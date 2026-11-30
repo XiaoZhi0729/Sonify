@@ -24,6 +24,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +87,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -121,6 +123,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.tatarka.google.material.palettes.TonalPalette
+import yos.music.player.ui.widgets.basic.AvatarSharpeningTransformation
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.objects.KugouFollowedArtist
@@ -133,6 +136,7 @@ import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImage
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.basic.hiresCoverUrl
 import yos.music.player.ui.widgets.liquid.claimHorizontalDragGestures
 import yos.music.player.ui.widgets.mochi.MochiButton
 import yos.music.player.ui.widgets.mochi.MochiButtonDefaults
@@ -141,6 +145,8 @@ import yos.music.player.ui.widgets.mochi.MochiPageControl
 import yos.music.player.ui.widgets.mochi.MochiPeerTransition
 import yos.music.player.ui.widgets.mochi.MochiPeerTransitionSpec
 import yos.music.player.ui.widgets.mochi.MochiSprings
+import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
+import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -390,13 +396,16 @@ fun KugouProfileAvatarButton(
                             ImageRequest.Builder(context)
                                 .data(avatarUrl)
                                 .crossfade(true)
-                                .allowHardware(true)
-                                .precision(Precision.INEXACT)
-                                .size(192)
+                                // 锐化要读像素，必须走软件位图
+                                .allowHardware(false)
+                                .precision(Precision.EXACT)
+                                .size(400)
+                                .transformations(AvatarSharpeningTransformation)
                                 .build()
                         },
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         onError = { avatarFailed = true },
                         modifier = Modifier
                             .fillMaxSize()
@@ -1766,10 +1775,19 @@ fun LibraryFollowedArtistsRail(
             spacing = 14.dp
         )
     }
-
+    // 与主页横向 rail 同一套滑动手感：松手后按 item 起点吸附。
+    // 尾部**不**补一屏宽（主页那套 calculateStartAlignedRailEndPadding 只用于宽卡片 rail）：
+    // 补齐后即使只剩两三个艺人，列表仍能滑进一片空白再吸附停住；不补则剩余内容一屏放得下时
+    // 列表已不可前滚，撞边速度会直接还给 MOCHI 弹簧 → 弹性回弹，而不是"停"在空白处。
     LazyRow(
         state = listState,
-        modifier = Modifier.fillMaxWidth(),
+        flingBehavior = rememberMochiSnapFlingBehavior(
+            lazyListState = listState,
+            snapPosition = SnapPosition.Start
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .mochiHorizontalOverscroll(),
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1778,6 +1796,9 @@ fun LibraryFollowedArtistsRail(
             key = { "followed_artist:${it.artistId}" },
             contentType = { "followed_artist_avatar" }
         ) { artist ->
+            // 与歌手详情页同源：详情页把头像升到 1080 档（[hiresCoverUrl]）。这里是资料库里
+            // 最大的头像（96dp+，3x 屏约 300px），沿用数据层的 400 档放大后明显发虚。
+            val avatarSource = remember(artist.avatarUrl) { hiresCoverUrl(artist.avatarUrl) }
             Column(
                 modifier = Modifier
                     .width(layout.itemSize)
@@ -1785,19 +1806,20 @@ fun LibraryFollowedArtistsRail(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 AsyncImage(
-                    model = remember(artist.avatarUrl) {
+                    model = remember(avatarSource) {
                         ImageRequest.Builder(context)
-                            .data(artist.avatarUrl)
+                            .data(avatarSource)
                             .crossfade(true)
                             .placeholder(R.drawable.songcredits_monogram_person)
                             .error(R.drawable.songcredits_monogram_person)
                             .fallback(R.drawable.songcredits_monogram_person)
                             .allowHardware(true)
-                            .precision(Precision.INEXACT)
-                            .size(320)
+                            .precision(Precision.EXACT)
+                            .size(400)
                             .build()
                     },
                     contentDescription = artist.name,
+                    filterQuality = FilterQuality.High,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()

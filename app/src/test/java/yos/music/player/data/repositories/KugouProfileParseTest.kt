@@ -36,26 +36,34 @@ class KugouProfileParseTest {
                 "pic" to "https://imge.kugou.com/kugouicon/165/c.jpg"
             )
         )
-        assertEquals("https://imge.kugou.com/kugouicon/165/a.jpg", d?.avatarUrl)
+        assertEquals("https://imge.kugou.com/kugouicon/400/a.jpg", d?.avatarUrl)
     }
 
     @Test
     fun avatarFallsBackToImgThenPic() {
-        assertEquals(
-            "https://imge.kugou.com/kugouicon/165/b.jpg",
-            detail(mapOf("nickname" to "n", "img" to "https://imge.kugou.com/kugouicon/165/b.jpg", "pic" to "https://imge.kugou.com/kugouicon/165/c.jpg"))?.avatarUrl
+        val img = detail(
+            mapOf(
+                "nickname" to "n",
+                "img" to "https://imge.kugou.com/kugouicon/165/b.jpg",
+                "pic" to "https://imge.kugou.com/kugouicon/165/c.jpg"
+            )
         )
+        assertEquals("https://imge.kugou.com/kugouicon/400/b.jpg", img?.avatarUrl)
         assertEquals(
-            "https://imge.kugou.com/kugouicon/165/c.jpg",
-            detail(mapOf("nickname" to "n", "pic" to "https://imge.kugou.com/kugouicon/165/c.jpg"))?.avatarUrl
+            "https://imge.kugou.com/kugouicon/400/c.jpg",
+            detail(
+                mapOf("nickname" to "n", "pic" to "https://imge.kugou.com/kugouicon/165/c.jpg")
+            )?.avatarUrl
         )
     }
 
     @Test
     fun avatarAcceptsUserPicFallback() {
         assertEquals(
-            "https://imge.kugou.com/kugouicon/165/u.jpg",
-            detail(mapOf("nickname" to "n", "user_pic" to "https://imge.kugou.com/kugouicon/165/u.jpg"))?.avatarUrl
+            "https://imge.kugou.com/kugouicon/400/u.jpg",
+            detail(
+                mapOf("nickname" to "n", "user_pic" to "https://imge.kugou.com/kugouicon/165/u.jpg")
+            )?.avatarUrl
         )
     }
 
@@ -73,15 +81,31 @@ class KugouProfileParseTest {
     fun replacesSizePlaceholderWith400() {
         assertEquals(
             "https://imge.kugou.com/kugouicon/400/20260101/a.jpg",
-            detail(mapOf("nickname" to "n", "pic" to "https://imge.kugou.com/kugouicon/{size}/20260101/a.jpg"))?.avatarUrl
+            detail(
+                mapOf("nickname" to "n", "pic" to "https://imge.kugou.com/kugouicon/{size}/20260101/a.jpg")
+            )?.avatarUrl
         )
+    }
+
+    @Test
+    fun preservesAvatarSizeAbove400() {
+        val url = "https://imge.kugou.com/kugouicon/800/20260101/a.jpg"
+        assertEquals(url, detail(mapOf("nickname" to "n", "pic" to url))?.avatarUrl)
+    }
+
+    @Test
+    fun leavesNonAvatarImageSizeUntouched() {
+        val url = "https://imge.kugou.com/stdmusic/165/20260101/a.jpg"
+        assertEquals(url, detail(mapOf("nickname" to "n", "pic" to url))?.avatarUrl)
     }
 
     @Test
     fun upgradesCleartextHttpToHttps() {
         assertEquals(
-            "https://imge.kugou.com/kugouicon/165/a.jpg",
-            detail(mapOf("nickname" to "n", "pic" to "http://imge.kugou.com/kugouicon/165/a.jpg"))?.avatarUrl
+            "https://imge.kugou.com/kugouicon/400/a.jpg",
+            detail(
+                mapOf("nickname" to "n", "pic" to "http://imge.kugou.com/kugouicon/165/a.jpg")
+            )?.avatarUrl
         )
     }
 

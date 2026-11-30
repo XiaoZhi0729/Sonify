@@ -5,11 +5,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.util.Log
 import com.tencent.mmkv.MMKV
+import yos.music.player.data.repositories.normalizeKugouProfileAvatarUrl
 
 /** `/user/detail` 解析结果（对齐 md3Music KugouUserDetail 的子集）。 */
 data class KugouUserDetail(
     val nickname: String?,
-    /** 头像绝对 URL（已归一化：{size}→400、http→https）。为空表示上游没有头像。 */
+    /** 头像绝对 URL（已归一化尺寸与 HTTPS）。为空表示上游没有头像。 */
     val avatarUrl: String?,
     val userid: String?,
     /** 用户等级（上游 data.level），暂未上 UI，留着给后续徽章用。 */
@@ -59,8 +60,12 @@ object KugouProfileState {
      */
     fun onAccountResolved(userid: String?) {
         keySuffix = if (userid != null) "_$userid" else "_anon"
-        avatarUrl = store?.decodeString("$K_AVATAR$keySuffix")?.takeIf { it.isNotBlank() }
+        val cachedAvatar = store?.decodeString("$K_AVATAR$keySuffix")?.takeIf { it.isNotBlank() }
+        avatarUrl = normalizeKugouProfileAvatarUrl(cachedAvatar)
         nickname = store?.decodeString("$K_NICKNAME$keySuffix")?.takeIf { it.isNotBlank() }
+        if (avatarUrl != null && avatarUrl != cachedAvatar) {
+            store?.encode("$K_AVATAR$keySuffix", avatarUrl)
+        }
         // level 只来自网络响应，不持久化
         level = null
         Log.d("KugouProfileState", "onAccountResolved uid=$userid cachedAvatar=${avatarUrl != null}")

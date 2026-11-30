@@ -13,6 +13,20 @@ import yos.music.player.data.objects.KugouUserDetail
 import yos.music.player.native.KugouApiService
 import yos.music.player.native.toPlainAny
 
+private const val KUGOU_PROFILE_AVATAR_SIZE = 400
+private val KUGOU_PROFILE_AVATAR_SIZE_REGEX = Regex("/kugouicon/(\\d+)/")
+
+/**
+ * 归一化用户头像 URL，并将酷狗小尺寸档位提升到 400。
+ */
+internal fun normalizeKugouProfileAvatarUrl(raw: String?): String? {
+    val url = normalizeKugouImageUrl(raw) ?: return null
+    val match = KUGOU_PROFILE_AVATAR_SIZE_REGEX.find(url) ?: return url
+    val size = match.groupValues[1].toIntOrNull() ?: return url
+    if (size >= KUGOU_PROFILE_AVATAR_SIZE) return url
+    return url.replaceRange(match.range, "/kugouicon/$KUGOU_PROFILE_AVATAR_SIZE/")
+}
+
 /**
  * `/user/detail` 响应 → [KugouUserDetail]。
  *
@@ -54,7 +68,7 @@ internal fun parseKugouUserDetail(root: Map<*, *>): KugouUserDetail? {
         return null
     }
 
-    val avatar = normalizeKugouImageUrl(
+    val avatar = normalizeKugouProfileAvatarUrl(
         text("avatar", "img", "pic", "user_pic")
     )
     val nickname = text("nickname", "username", "name")
