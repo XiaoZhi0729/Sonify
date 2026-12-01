@@ -6,6 +6,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.vocalsep.MssEngine
+import yos.music.player.data.vocalsep.VocalSepBackend
 import java.nio.ByteBuffer
 
 /** 人声分离工作模式。 */
@@ -57,6 +58,8 @@ enum class VocalSeparationMode {
 class VocalSeparationProcessor(
     private val engineProvider: () -> MssEngine?,
     private val onUnavailable: (String) -> Unit = {},
+    private val fallbackEngineProvider: (() -> MssEngine?)? = null,
+    private val onHardwareFallback: ((VocalSepBackend, String) -> Unit)? = null,
 ) : BaseAudioProcessor() {
 
     companion object {
@@ -265,6 +268,7 @@ class VocalSeparationProcessor(
 
     override fun onReset() {
         engine?.reset()
+        engine?.close()
         engine = null
         engineResolved = false
         toEngine?.reset()
@@ -384,6 +388,8 @@ class VocalSeparationProcessor(
         val block = pending
         stepRamps(MssEngine.CHUNK)
 
+        val measureInfer = !blocksLogged && blockLogCount < MAX_BLOCK_LOGS
+        val t0 = if (measureInfer) System.nanoTime() else 0L
         val stems = try {
             eng.process(block, MssEngine.CHUNK)
         } catch (t: Throwable) {
@@ -392,16 +398,20 @@ class VocalSeparationProcessor(
             if (errorBlocks == 0) {
                 YosDiagnostics.log(
                     "VSEP_ERR", "what" to "infer",
+                    "backend" to eng.backend.name,
                     "type" to t.javaClass.simpleName,
                     "msg" to runCatching { t.message }.getOrNull()
                 )
             }
-            if (++errorBlocks >= MAX_ERROR_BLOCKS) fail("inference_failed")
+            if (++errorBlocks >= MAX_ERROR_BLOCKS) {
+                handleEngineError(eng, "inference_failed")
+            }
             // 失败块直通：把本块干声推进 FIFO，保证内容连续
             pushFifo(block, MssEngine.CHUNK)
             System.arraycopy(block, 0, dryPrev, 0, dryPrev.size)
             return
         }
+        val inferMs = if (measureInfer) (System.nanoTime() - t0) / 1_000_000f else -1f
         errorBlocks = 0
 
         val vocals = stems[0]
@@ -411,7 +421,9 @@ class VocalSeparationProcessor(
         // 在真实音乐上必然误报（参考实现实测报过 2.07 并误杀播放）。
         for (i in vocals.indices) {
             if (!vocals[i].isFinite() || !accomp[i].isFinite()) {
-                if (++nanBlocks >= MAX_NAN_BLOCKS) fail("non_finite_output")
+                if (++nanBlocks >= MAX_NAN_BLOCKS) {
+                    handleEngineError(eng, "non_finite_output")
+                }
                 pushFifo(block, MssEngine.CHUNK)
                 System.arraycopy(block, 0, dryPrev, 0, dryPrev.size)
                 return
@@ -423,22 +435,28 @@ class VocalSeparationProcessor(
         // 输入的产物。若 accomp 与 vocals 的能量和≈干声、且各占一半，说明模型在这台
         // 机器上跑出了近似"恒等拆分"（TFLite 指令集差异的典型表现），那时"开关能点、
         // 听感没变化"就有了实证，不必再猜。只在首块记一次，不污染日志。
-        if (!blocksLogged && blockLogCount < MAX_BLOCK_LOGS) {
-            blocksLogged = true
-            blockLogCount++
+        if (measureInfer) {
             val dRms = rms(block)
             val vRms = rms(vocals)
             val aRms = rms(accomp)
-            YosDiagnostics.log(
-                "VSEP_BLOCK",
-                "dry" to dRms,
-                "voc" to vRms,
-                "acc" to aRms,
-                "dry2" to (dRms * dRms),
-                "wet2" to (vRms * vRms + aRms * aRms),
-                "r" to rampedRatio,
-                "mix" to rampedMix
-            )
+            // 首块前瞻缓冲尚未填满（4096 < 4608）不会触发真实推理，跳过纯静音首块，
+            // 记录真正跑出分离结果的块，这样 infer_ms 反映真实推理耗时。
+            if (vRms > 0f || aRms > 0f || dRms == 0f) {
+                blocksLogged = true
+                blockLogCount++
+                YosDiagnostics.log(
+                    "VSEP_BLOCK",
+                    "backend" to eng.backend.name,
+                    "infer_ms" to inferMs,
+                    "dry" to dRms,
+                    "voc" to vRms,
+                    "acc" to aRms,
+                    "dry2" to (dRms * dRms),
+                    "wet2" to (vRms * vRms + aRms * aRms),
+                    "r" to rampedRatio,
+                    "mix" to rampedMix
+                )
+            }
         }
 
         // 不能用等功率（sin/cos）：分离出的分轨与原声**同源高度相关**
@@ -564,6 +582,7 @@ class VocalSeparationProcessor(
         YosDiagnostics.log(
             "VSEP_ENG",
             "ok" to (engine != null),
+            "backend" to (engine?.backend?.name ?: "none"),
             "cpus" to Runtime.getRuntime().availableProcessors(),
             "threads" to (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
         )
@@ -573,6 +592,35 @@ class VocalSeparationProcessor(
             onUnavailable("model_unavailable")
         }
         return engine
+    }
+
+    /**
+     * 硬件加速引擎在运行中连续异常/NaN 时，尝试平滑降级到 CPU + XNNPACK；
+     * 若当前已是 CPU 或降级失败，才判定功能不可用。
+     */
+    private fun handleEngineError(failedEngine: MssEngine, reason: String) {
+        val backend = failedEngine.backend
+        val provider = fallbackEngineProvider
+        if (backend != VocalSepBackend.CPU_XNNPACK && provider != null) {
+            runCatching { failedEngine.close() }
+            runCatching { onHardwareFallback?.invoke(backend, reason) }
+            val fallback = runCatching { provider.invoke() }.getOrNull()
+            if (fallback != null) {
+                engine = fallback
+                errorBlocks = 0
+                nanBlocks = 0
+                blocksLogged = false
+                YosDiagnostics.log(
+                    "VSEP_FALLBACK",
+                    "from" to backend.name,
+                    "to" to fallback.backend.name,
+                    "why" to reason
+                )
+                return
+            }
+            engine = null
+        }
+        fail(reason)
     }
 
     private fun fail(reason: String) {

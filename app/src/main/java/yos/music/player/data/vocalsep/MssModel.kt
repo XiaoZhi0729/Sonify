@@ -17,6 +17,10 @@ package yos.music.player.data.vocalsep
  */
 interface MssModel {
 
+    /** 当前推理后端（GPU / NNAPI / CPU_XNNPACK）。默认 CPU 以兼容纯 JVM 单测假实现。 */
+    val backend: VocalSepBackend
+        get() = VocalSepBackend.CPU_XNNPACK
+
     /** 28 路流式状态各自的元素个数（形状连乘）。 */
     val stateSizes: IntArray
 

@@ -187,6 +187,17 @@
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 
+        <!-- TFLite GPU Delegate (OpenCL) 在 Android 12+ 需要显式声明原生库权限，否则 linker 会拦截 libOpenCL.so -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL-car.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL-pixel.so"
+            android:required="false" />
+
     </application>
 
 </manifest>

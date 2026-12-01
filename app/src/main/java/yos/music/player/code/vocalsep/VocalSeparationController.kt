@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.vocalsep.MssEngine
-import yos.music.player.data.vocalsep.TfliteMssModel
+import yos.music.player.data.vocalsep.VocalSepBackend
 import yos.music.player.data.vocalsep.VocalSepModels
 import java.util.concurrent.ConcurrentHashMap
 
@@ -132,7 +132,16 @@ object VocalSeparationController {
 
     /** 该 [playerKey] 的引擎懒加载闭包（由 [yos.music.player.code.YosRenderFactory] 取用）。 */
     fun engineProviderFor(playerKey: String): () -> MssEngine? =
-        engineProviders.getOrPut(playerKey) { { loadEngineSync() } }
+        engineProviders.getOrPut(playerKey) { { loadEngineSync(forceCpu = false) } }
+
+    /** 硬件后端运行时故障时的 CPU + XNNPACK 兜底加载闭包。 */
+    fun cpuFallbackProvider(): () -> MssEngine? = { loadEngineSync(forceCpu = true) }
+
+    /** 硬件后端运行时发生持续异常或 NaN 时拉黑，避免下次重建继续踩坑。 */
+    fun onHardwareFallback(backend: VocalSepBackend, reason: String) {
+        val ctx = appContext ?: return
+        VocalSepModels.markBackendFailed(ctx, backend, reason)
+    }
 
     fun release() {
         processors.clear()
@@ -190,12 +199,13 @@ object VocalSeparationController {
     private suspend fun ensureModelThen(turnOn: Boolean) {
         val ctx = appContext ?: return
         val ok = withContext(Dispatchers.IO) {
-            // 只验证能建出解释器；建完立刻关掉——真正推理用的引擎由处理器各自持有
-            val interpreter = runCatching { VocalSepModels.load(ctx) }.getOrNull()
-            if (interpreter == null) {
+            // 验证能建出模型（并趁机完成首次 GPU 探测与编译缓存预热），建完立刻关掉——
+            // 真正推理用的引擎由处理器各自在播放线程持有
+            val model = runCatching { VocalSepModels.loadModel(ctx) }.getOrNull()
+            if (model == null) {
                 false
             } else {
-                runCatching { interpreter.close() }
+                runCatching { model.close() }
                 true
             }
         }
@@ -217,13 +227,9 @@ object VocalSeparationController {
     }
 
     /** 同步加载一份新引擎（调用方：处理器在播放线程上首次需要时）。 */
-    private fun loadEngineSync(): MssEngine? {
+    private fun loadEngineSync(forceCpu: Boolean = false): MssEngine? {
         val ctx = appContext ?: return null
-        val interpreter = VocalSepModels.load(ctx) ?: return null
-        val model = runCatching { TfliteMssModel(interpreter) }.getOrElse {
-            runCatching { interpreter.close() }
-            return null
-        }
+        val model = VocalSepModels.loadModel(ctx, forceCpu = forceCpu) ?: return null
         return runCatching { MssEngine(model) }.getOrElse {
             runCatching { model.close() }
             null

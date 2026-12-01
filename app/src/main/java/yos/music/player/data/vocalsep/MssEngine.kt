@@ -17,6 +17,10 @@ import kotlin.math.sin
  */
 class MssEngine(private val model: MssModel) {
 
+    /** 当前引擎使用的推理后端。 */
+    val backend: VocalSepBackend
+        get() = model.backend
+
     companion object {
         const val SR = 44100
         const val NFFT = 2048
@@ -112,6 +116,11 @@ class MssEngine(private val model: MssModel) {
         ringR = 0
         ringN = 0
         ringOff = 0
+    }
+
+    /** 释放底层模型及硬件 delegate 资源。可重复调用。 */
+    fun close() {
+        model.close()
     }
 
     /**

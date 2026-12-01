@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import yos.music.player.data.vocalsep.MssEngine
 import yos.music.player.data.vocalsep.MssModel
+import yos.music.player.data.vocalsep.VocalSepBackend
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -539,5 +540,61 @@ class VocalSeparationProcessorTest {
             toFrame = totalFrames
         )
         assertTrue("after switching to vocals mode SNR must be > 100 dB, was $snrDb dB", snrDb > 100.0)
+    }
+
+    @Test
+    fun `hardware backend NaN falls back to CPU engine seamlessly without failing processor`() {
+        var gpuClosed = false
+        val nanGpuModel = object : MssModel {
+            override val backend: VocalSepBackend = VocalSepBackend.GPU
+            override val stateSizes = IntArray(0)
+            override fun run(spectrumIn: FloatArray, states: Array<FloatArray>, spectrumOut: FloatArray) {
+                java.util.Arrays.fill(spectrumOut, Float.NaN)
+            }
+            override fun close() {
+                gpuClosed = true
+            }
+        }
+
+        var unavailableReason: String? = null
+        var fallbackNotifiedBackend: VocalSepBackend? = null
+        var fallbackNotifiedReason: String? = null
+        var cpuCreated = 0
+
+        val p = VocalSeparationProcessor(
+            engineProvider = { MssEngine(nanGpuModel) },
+            onUnavailable = { unavailableReason = it },
+            fallbackEngineProvider = {
+                cpuCreated++
+                MssEngine(IdentityModel())
+            },
+            onHardwareFallback = { backend, reason ->
+                fallbackNotifiedBackend = backend
+                fallbackNotifiedReason = reason
+            },
+        )
+        p.configure(AudioFormat(MssEngine.SR, 2, C.ENCODING_PCM_FLOAT))
+        p.flush()
+        p.setMode(VocalSeparationMode.VOCALS)
+        p.setRatio(0f)
+        p.setEnabled(true)
+
+        // 送入 16 块：前 8 块 GPU 吐 NaN 触发降级，后 8 块由 CPU 引擎接管继续工作
+        val totalFrames = MssEngine.CHUNK * 16
+        val input = stereoSine(totalFrames)
+        for (b in 0 until 16) {
+            val start = b * MssEngine.CHUNK * 2
+            val chunk = input.copyOfRange(start, start + MssEngine.CHUNK * 2)
+            p.queueInput(pcmFloat(*chunk))
+            p.getOutput()
+        }
+
+        assertTrue("GPU model must be closed on fallback", gpuClosed)
+        assertEquals(VocalSepBackend.GPU, fallbackNotifiedBackend)
+        assertEquals("non_finite_output", fallbackNotifiedReason)
+        assertEquals(1, cpuCreated)
+        assertTrue("processor must stay usable after CPU fallback", p.isUsable())
+        assertTrue("processor must stay enabled after CPU fallback", p.currentEnabled())
+        assertEquals(null, unavailableReason)
     }
 }

@@ -201,10 +201,10 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
     implementation("dev.chrisbanes.haze:haze-blur-materials:2.1.0")
 
-    // 人声分离实时推理（TFLite 解释器）
+    // 人声分离实时推理（TFLite 解释器 + 硬件加速）
     // -api 件不可省：Interpreter/Tensor 的公开类型在 api artifact 里，缺了会报
-    // "Tensor not found"；-gpu 两件只为补类，不挂 delegate（旧 GpuDelegate 在部分
-    // SoC 驱动上会 SIGSEGV，Java 层拦不住，本功能只走 CPU + XNNPACK）
+    // "Tensor not found"；-gpu 提供 GpuDelegate + CompatibilityList，由 VocalSepAccelGuard
+    // 做崩溃熔断哨兵与预热校验，异常或超慢自动降级到 NNAPI / CPU + XNNPACK。
     implementation "org.tensorflow:tensorflow-lite:2.16.1"
     implementation "org.tensorflow:tensorflow-lite-api:2.16.1"
     implementation "org.tensorflow:tensorflow-lite-gpu:2.16.1"

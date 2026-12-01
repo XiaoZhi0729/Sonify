@@ -56,7 +56,11 @@ class YosRenderFactory(
             engineProvider = VocalSeparationController.engineProviderFor(playerKey),
             onUnavailable = { reason ->
                 yos.music.player.data.objects.VocalSeparationState.onEngineFailed(reason)
-            }
+            },
+            fallbackEngineProvider = VocalSeparationController.cpuFallbackProvider(),
+            onHardwareFallback = { backend, reason ->
+                VocalSeparationController.onHardwareFallback(backend, reason)
+            },
         ).also { VocalSeparationController.attach(playerKey, it) }
     }
 
