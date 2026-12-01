@@ -456,9 +456,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.RecommendPlaylistsDetail) }
                     )
 
-                    Box(Modifier.fillMaxWidth()) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = LocalConfiguration.current.screenWidthDp.dp,
+                            containerWidth = maxWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -547,9 +547,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.NewAlbumsDetail) }
                     )
 
-                    Box(Modifier.fillMaxWidth()) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = LocalConfiguration.current.screenWidthDp.dp,
+                            containerWidth = maxWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -605,9 +605,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.RankListDetail) }
                     )
 
-                    Box(Modifier.fillMaxWidth()) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = LocalConfiguration.current.screenWidthDp.dp,
+                            containerWidth = maxWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )

@@ -53,4 +53,18 @@ class AdaptiveImageLayoutTest {
         assertEquals(1, layout.itemCount)
         assertEquals(DiscoveryMinImageSize, layout.itemSize)
     }
+
+    @Test
+    fun portraitNarrowViewportKeepsMinimumCardWidthInsteadOfStretching() {
+        for (width in listOf(320.dp, 340.dp, 349.dp)) {
+            val layout = calculateAdaptiveImageLayout(
+                containerWidth = width,
+                startPadding = 20.dp,
+                endPadding = 20.dp
+            )
+
+            assertEquals(1, layout.itemCount)
+            assertEquals(DiscoveryMinImageSize, layout.itemSize)
+        }
+    }
 }

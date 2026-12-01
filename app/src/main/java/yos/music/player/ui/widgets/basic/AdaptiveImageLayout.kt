@@ -35,7 +35,7 @@ fun calculateAdaptiveImageLayout(
             .toInt()
     )
     val itemSize = if (itemCount == 1) {
-        max(availableWidth.value, safeMinImageSize.value).dp
+        safeMinImageSize
     } else {
         ((availableWidth.value - (itemCount - 1) * safeSpacing.value) / itemCount)
             .coerceAtLeast(safeMinImageSize.value)
