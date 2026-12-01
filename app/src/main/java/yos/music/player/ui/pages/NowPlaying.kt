@@ -2882,6 +2882,10 @@ internal fun Lyric(
     onScrollDown: () -> Unit = onBackClick,
     topSpacerHeight: Dp = 110.dp,
     topSpacerWithStatusBar: Boolean = true,
+    // 应用侧左右留白（默认 16dp：竖屏与封面两侧齐平）。平板横屏歌词栏贴着屏幕右缘，
+    // 没有需要对齐的对象，调用方收紧右侧留白即可把宽度让给歌词行。
+    startInset: Dp = 16.dp,
+    endInset: Dp = 16.dp,
     modifier: Modifier = Modifier,
     // 歌词内容的入出场滑动机（调用方传 animateEnterExit）。挂在 mask/clip **之内**：
     // 渐隐渐显与裁剪固定在静止后的可视区域坐标上，滑动全程歌词只出现在该区域内。
@@ -2952,6 +2956,8 @@ internal fun Lyric(
                 modifier = lyricViewModifier,
                 onBackClick = onBackClick,
                 onScrollDown = onScrollDown,
+                startInset = startInset,
+                endInset = endInset,
                 lastLineObstructionFraction = lastLineObstructionFraction,
                 active = active,
                 isPlaying = isPlaying,

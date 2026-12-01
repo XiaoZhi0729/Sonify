@@ -1,15 +1,17 @@
 package yos.music.player.ui.widgets.basic
 
-import android.graphics.RenderEffect
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -29,7 +31,8 @@ import com.kyant.backdrop.internal.RuntimeShaderEffect
  * 着色器直接写在离屏缓冲上，缓冲由 backdrop 的 `padding` 向外扩一圈，
  * 使模糊能采样到节点框外的真实内容，边缘不发虚。
  *
- * API < 33 降级为单一半径模糊（与旧实现一致，无渐进）。
+ * API 31–32（有 RenderEffect、无 AGSL）：6dp 均匀模糊 + 垂直底色渐变 + 底部 DstIn 柔和淡出。
+ * API < 31（无 RenderEffect）：多段平滑垂直底色渐变遮罩（跳过无效的 backdrop 模糊拷贝）。
  */
 private val MaxBlurRadius = 14.dp
 
@@ -76,6 +79,9 @@ fun titleBarProgressiveBlur(
     tintColor: Color,
     exportedBackdrop: LayerBackdrop? = null
 ): Modifier {
+    val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val isApi31To32 = !isApi33Plus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
     val effects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
         remember(tintColor) {
             {
@@ -102,12 +108,70 @@ fun titleBarProgressiveBlur(
                     blurShader.setColorUniform("tint", tintColor)
                     blurShader.setFloatUniform("tintMax", TINT_MAX_ALPHA)
                     effect(RuntimeShaderEffect(blurShader, "content"))
-                } else {
-                    // 无 AGSL：保持旧观感（恒定半径），不扩边
-                    blur(4.dp.toPx())
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // API 31–32：无 AGSL，使用 6dp 均匀模糊，配合表面底色渐变与底部柔和淡出
+                    blur(6.dp.toPx())
                 }
             }
         }
+
+    val onDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit = remember(isApi33Plus, isApi31To32) {
+        if (isApi33Plus || isApi31To32) {
+            { drawBackdrop -> drawBackdrop() }
+        } else {
+            // API < 31 无 RenderEffect 支持，跳过无模糊的 backdrop 拷贝
+            {}
+        }
+    }
+
+    val onDrawSurface: (DrawScope.() -> Unit)? = remember(tintColor, isApi33Plus, isApi31To32) {
+        when {
+            isApi33Plus -> null
+            isApi31To32 -> {
+                {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to tintColor.copy(alpha = 0.85f),
+                            0.55f to tintColor.copy(alpha = 0.50f),
+                            1.0f to tintColor.copy(alpha = 0.0f)
+                        )
+                    )
+                }
+            }
+            else -> {
+                {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to tintColor.copy(alpha = 0.96f),
+                            0.45f to tintColor.copy(alpha = 0.86f),
+                            0.72f to tintColor.copy(alpha = 0.52f),
+                            0.88f to tintColor.copy(alpha = 0.18f),
+                            1.00f to tintColor.copy(alpha = 0.00f)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    val onDrawFront: (DrawScope.() -> Unit)? = remember(isApi31To32) {
+        if (isApi31To32) {
+            {
+                val fadeStartFraction = ((size.height - FadeLength.toPx()) / size.height.coerceAtLeast(1f))
+                    .coerceIn(0f, 1f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Black,
+                        fadeStartFraction to Color.Black,
+                        1.0f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+        } else {
+            null
+        }
+    }
 
     return Modifier
         // 只放大测量/绘制，不改上报高度：顶栏布局仍是原高度，
@@ -125,11 +189,23 @@ fun titleBarProgressiveBlur(
                 layout(placeable.width, barHeight) { placeable.place(0, 0) }
             }
         }
+        // API 31–32 的 DstIn 淡出必须跑在独立离屏缓冲里，且不能通过 drawPlainBackdrop 的 layerBlock
+        // 传参（会禁用 DrawBackdropNode 的 canReuse 层缓存），故前置独立 graphicsLayer。
+        .then(
+            if (isApi31To32) {
+                Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            } else {
+                Modifier
+            }
+        )
         .drawPlainBackdrop(
             backdrop = backdrop,
             shape = { RectangleShape },
             effects = effects,
-            exportedBackdrop = exportedBackdrop
+            exportedBackdrop = exportedBackdrop,
+            onDrawBackdrop = onDrawBackdrop,
+            onDrawSurface = onDrawSurface,
+            onDrawFront = onDrawFront
         )
 }
 

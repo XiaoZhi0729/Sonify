@@ -123,7 +123,7 @@ import yos.music.player.code.utils.lrc.LyricEntry
 import yos.music.player.code.utils.lrc.LyricLayoutSpec
 import yos.music.player.code.utils.lrc.LyricPreparedCache
 import yos.music.player.code.utils.lrc.LyricRenderWarmup
-import yos.music.player.code.utils.lrc.buildSyncedLyrics
+import yos.music.player.code.utils.lrc.resolveSyncedLyrics
 import yos.music.player.code.utils.lrc.effectiveLyricFontScale
 import yos.music.player.code.utils.lrc.lyricListStateKey
 import yos.music.player.code.utils.lrc.lyricMainTextStyle
@@ -298,6 +298,11 @@ fun YosLyricViewLib(
     modifier: Modifier,
     onBackClick: () -> Unit,
     onScrollDown: () -> Unit = onBackClick,
+    // 应用侧左右留白（库内部另有 16dp）。默认 16dp：竖屏与封面两侧齐平；
+    // 平板横屏的歌词栏贴着屏幕右缘，没有需要对齐的对象，调用方可以只收右侧留白，
+    // 把省下的宽度让给歌词行，减少长句折行。
+    startInset: Dp = 16.dp,
+    endInset: Dp = 16.dp,
     lastLineObstructionFraction: Float = 0f,
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
@@ -305,12 +310,14 @@ fun YosLyricViewLib(
 ) {
     val entries = lrcEntriesLambda()
     val otherSideForLines = MediaViewModelObject.otherSideForLines
+    val richSyncedLyrics = MediaViewModelObject.syncedLyrics.value
     val renderStyleRevision by LyricRenderWarmup.renderStyleRevision
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val fontScaleSetting = effectiveLyricFontScale(isLandscape)
     val fontWeightSetting = SettingsLibrary.LyricFontWeight
     val lineBalanceSetting = SettingsLibrary.LyricLineBalance
     val duetAlignmentSetting = SettingsLibrary.LyricDuetAlignment
+    val showPhoneticSetting = SettingsLibrary.LyricShowPhonetic
     val customFontPathSetting = SettingsLibrary.LyricCustomFontPath
     val style = remember(
         renderStyleRevision,
@@ -374,8 +381,14 @@ fun YosLyricViewLib(
         if (hdrBoost > 1.001f) hdrSolidBrush(textColor.copy(alpha = 1f), hdrBoost) else null
     }
 
-    val lyrics = remember(entries, duetAlignmentSetting) {
-        buildSyncedLyrics(entries, otherSideForLines, duetAlignment = duetAlignmentSetting)
+    val lyrics = remember(entries, richSyncedLyrics, duetAlignmentSetting, showPhoneticSetting) {
+        resolveSyncedLyrics(
+            entries = entries,
+            otherSideForLines = otherSideForLines,
+            syncedLyrics = richSyncedLyrics,
+            duetAlignment = duetAlignmentSetting,
+            showPhonetic = showPhoneticSetting,
+        )
     }
 
     // 库要求 currentPosition 必须来自 Compose 状态，否则 snapshotFlow 收不到变化、歌词不会走。
@@ -465,7 +478,8 @@ fun YosLyricViewLib(
             )
         } else {
             // 库内部左右各留 16dp，封面是 32dp；这里再补 16dp，两侧与封面齐平
-            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            // （平板横屏传 16/4：左留白保持不变，右侧只留 4dp，行宽多出 12dp）
+            BoxWithConstraints(Modifier.fillMaxSize().padding(start = startInset, end = endInset)) {
                 val localDensity = LocalDensity.current
                 // 库内顶部渐隐与应用层遮罩用同一份几何：短视口（手机横屏约 267dp）时
                 // 常量 32dp inset 会把 anchor−inset 压到 0，渐隐带整条消失变成硬边。
@@ -491,6 +505,8 @@ fun YosLyricViewLib(
                     fontWeightSetting,
                     lineBalanceSetting,
                     duetAlignmentSetting,
+                    showPhoneticSetting,
+                    richSyncedLyrics != null,
                     customFontPathSetting,
                     localDensity.fontScale,
                 ) {
@@ -505,6 +521,8 @@ fun YosLyricViewLib(
                         lineBalance = lineBalanceSetting,
                         customFontPath = customFontPathSetting,
                         duetAlignment = duetAlignmentSetting,
+                        showPhonetic = showPhoneticSetting,
+                        hasRichSyncedLyrics = richSyncedLyrics != null,
                     )
                 }
                 // 排版结果只读缓存：这里绝不发起测量。组合期测量的结果回写状态会让库的
@@ -565,6 +583,7 @@ fun YosLyricViewLib(
                                 entries = entries,
                                 otherSideForLines = otherSideForLines.toList(),
                                 reason = "rewarm_after_leave",
+                                syncedLyrics = richSyncedLyrics,
                             )
                         }
                     }
@@ -654,8 +673,8 @@ fun YosLyricViewLib(
                         fontSize = scaledLyricTranslationFontSizeSp(uiConfig.subTextSize, fontScaleSetting).sp,
                         fontWeight = FontWeight.Normal,
                     ),
-                    accompanimentLineTextStyle = style.copy(fontSize = 22.sp),
-                    phoneticTextStyle = style.copy(fontSize = 18.sp),
+                    accompanimentLineTextStyle = style.copy(fontSize = (22f * fontScaleSetting).sp),
+                    phoneticTextStyle = style.copy(fontSize = (18f * fontScaleSetting).sp),
                     textColor = textColor,
                     // 混合模式：真 HDR 生效时（hdrBrush != null）直接绘制且使用 SrcOver，
                     // 由 KaraokeLyricsView 绕开 Offscreen 图层，并经逐行 ModulateAlpha 应用
@@ -673,7 +692,7 @@ fun YosLyricViewLib(
                     },
                     useBlurEffect = blurLambda(),
                     showTranslation = translationLambda(),
-                    showPhonetic = false,
+                    showPhonetic = showPhoneticSetting,
                     anchor = LyricsAnchor.Fraction(LYRIC_ACTIVE_ANCHOR_FRACTION),
                     topFade = LyricsFade.ToAnchor(topFadeInset),
                     bottomFade = if (weightLambda()) {

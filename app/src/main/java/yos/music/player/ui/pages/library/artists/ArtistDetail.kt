@@ -852,9 +852,6 @@ fun ArtistDetail(
             }
             // 与上屏/取色共用同一张软件位图（单次解码），不再各自解码。
             val src = heroBitmap.value ?: return@LaunchedEffect
-            val shader = newArtistHeroReflectionShader(
-                bakeW, bakePhotoH, bakeBandH, bakeBlurPx, extendSides = isLandscape
-            )
             // 串行化 + 过时放弃：withLock 在协程取消时自动释放不会漏解锁。
             // 锁只包住真正阻塞的 GPU 烘焙段（最长 3s 忙等）；拿到锁后再 ensureActive 一次，
             // 若排队期间几何又变了（本 effect 已被重启 → 已取消）就直接放弃，不白跑一遍。
@@ -865,7 +862,7 @@ fun ArtistDetail(
                 withContext(Dispatchers.Default) {
                     try {
                         bakeHeroReflection(
-                            src, bakeW, bakePhotoH, bakeBandH, bakeBlurPx, shader,
+                            src, bakeW, bakePhotoH, bakeBandH, bakeBlurPx,
                             extendSides = isLandscape
                         )
                     } catch (e: CancellationException) {

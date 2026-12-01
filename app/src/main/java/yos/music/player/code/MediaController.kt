@@ -74,6 +74,7 @@ import yos.music.player.code.MediaController.mediaSession
 import yos.music.player.code.MediaController.musicPlaying
 import yos.music.player.code.MediaController.onServiceRunning
 import yos.music.player.code.utils.lrc.YosLrcFactory
+import yos.music.player.code.utils.lrc.YosTtmlParser
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.code.utils.lrc.LyricDiskCache
 import yos.music.player.code.utils.lrc.LocalLyricCache
@@ -1772,6 +1773,7 @@ object MediaController {
         MediaViewModelObject.lrcEntries.value = payload.entries
         MediaViewModelObject.otherSideForLines.clear()
         MediaViewModelObject.otherSideForLines.addAll(payload.otherSideForLines)
+        MediaViewModelObject.syncedLyrics.value = payload.syncedLyrics
         MediaViewModelObject.lyricMediaId.value = mediaId
         MediaViewModelObject.lyricLoading.value = false
         publishSuperIslandLyric(mediaId, payload.entries)
@@ -1782,12 +1784,14 @@ object MediaController {
             entries = payload.entries,
             otherSideForLines = payload.otherSideForLines,
             reason = "publish",
+            syncedLyrics = payload.syncedLyrics,
         )
     }
 
     private fun clearLyricFor(mediaId: String) {
         MediaViewModelObject.lrcEntries.value = emptyList()
         MediaViewModelObject.otherSideForLines.clear()
+        MediaViewModelObject.syncedLyrics.value = null
         MediaViewModelObject.lyricMediaId.value = mediaId
         MediaViewModelObject.lyricLoading.value = true
     }
@@ -1915,6 +1919,40 @@ object MediaController {
      * 所以这里解析前快照、解析后原样还原：预取「下一首」时会走到这里，若让它的解析结果
      * 留在全局，正在显示的那首歌的对齐标记会被别的歌覆盖。
      */
+    /**
+     * 本地/内嵌歌词统一解析入口：自动嗅探 TTML（优先），解析失败或非 TTML 时回退 LRC/纯文本。
+     * 与 [parseOnlineLyrics] 共用 [lyricParseLock]，避免 IO 线程解析污染全局 `otherSideForLines`。
+     */
+    internal fun parseLocalLyrics(
+        rawContent: String,
+        totalDurationMs: Long,
+    ): LyricLoadCoordinator.Payload {
+        if (YosTtmlParser.isTtml(rawContent)) {
+            val parsedTtml = runCatching { YosTtmlParser.parse(rawContent) }.getOrNull()
+            if (parsedTtml != null) {
+                return LyricLoadCoordinator.Payload(
+                    entries = parsedTtml.entries,
+                    otherSideForLines = parsedTtml.otherSideForLines,
+                    syncedLyrics = parsedTtml.syncedLyrics,
+                )
+            }
+        }
+        return synchronized(lyricParseLock) {
+            val restore = MediaViewModelObject.otherSideForLines.toList()
+            try {
+                val entries = YosLrcFactory().formatLrcEntriesWithFallback(rawContent, totalDurationMs)
+                LyricLoadCoordinator.Payload(
+                    entries = entries,
+                    otherSideForLines = MediaViewModelObject.otherSideForLines.toList(),
+                    syncedLyrics = null,
+                )
+            } finally {
+                MediaViewModelObject.otherSideForLines.clear()
+                MediaViewModelObject.otherSideForLines.addAll(restore)
+            }
+        }
+    }
+
     private fun parseOnlineLyrics(
         mediaId: String,
         lyrics: LyricDiskCache.CachedLyrics
@@ -3333,10 +3371,16 @@ class YosPlaybackService : MediaSessionService() {
                 val alreadyLoaded = mediaId != null &&
                     MediaViewModelObject.lyricMediaId.value == mediaId &&
                     MediaViewModelObject.lrcEntries.value.isNotEmpty()
-                // 本地歌词内存缓存：key = 路径@mtime，命中则零 IO 直接上屏。
+                // 外挂歌词按 .ttml > .lrc 优先解析，缓存键同时纳入音频与外挂文件 mtime，
+                // 避免后续同目录补放 .ttml/.lrc 时命中旧缓存。
+                val sidecarFile = thisPath?.let { AudioMetadataUtils.findSidecarLyricFile(it) }
                 val localKey = thisPath?.let { fp ->
                     val mtime = runCatching { java.io.File(fp).lastModified() }.getOrDefault(0L)
-                    "$fp@$mtime"
+                    val sidecarPart = sidecarFile?.let { f ->
+                        val sidecarMtime = runCatching { f.lastModified() }.getOrDefault(0L)
+                        "${f.path}@$sidecarMtime"
+                    } ?: "embedded"
+                    "$fp@$mtime|$sidecarPart"
                 }
                 val cachedLocal = if (alreadyLoaded) null else localKey?.let { LocalLyricCache.get(it) }
                 if (alreadyLoaded) {
@@ -3347,66 +3391,71 @@ class YosPlaybackService : MediaSessionService() {
                         entries = MediaViewModelObject.lrcEntries.value,
                         otherSideForLines = MediaViewModelObject.otherSideForLines.toList(),
                         reason = "local_already",
+                        syncedLyrics = MediaViewModelObject.syncedLyrics.value,
                     )
                 } else if (cachedLocal != null) {
-                    MediaViewModelObject.lrcEntries.value = cachedLocal
+                    MediaViewModelObject.lrcEntries.value = cachedLocal.entries
+                    MediaViewModelObject.otherSideForLines.clear()
+                    MediaViewModelObject.otherSideForLines.addAll(cachedLocal.otherSideForLines)
+                    MediaViewModelObject.syncedLyrics.value = cachedLocal.syncedLyrics
                     MediaViewModelObject.lyricMediaId.value = mediaId
                     MediaViewModelObject.lyricLoading.value = false
-                    YosControllerObject.publishSuperIslandLyric(mediaId, cachedLocal)
+                    YosControllerObject.publishSuperIslandLyric(mediaId, cachedLocal.entries)
                     LyricRenderWarmup.onLyricsPublished(
                         context = yos.music.player.code.MediaController.appContext,
                         mediaIdKey = mediaId.orEmpty(),
-                        entries = cachedLocal,
-                        otherSideForLines = MediaViewModelObject.otherSideForLines.toList(),
+                        entries = cachedLocal.entries,
+                        otherSideForLines = cachedLocal.otherSideForLines,
                         reason = "local_memory",
+                        syncedLyrics = cachedLocal.syncedLyrics,
                     )
                 } else {
-                // 本地歌词：同名 .lrc 优先，读不到再取音频内嵌歌词（M4A ©lyr / MP3 USLT / FLAC）。
-                // TagLib 解析是磁盘 IO，放 IO 线程；发布前回主线程校验 mediaId 防串歌。
-                val durationMs = p.duration.takeIf { it > 0 } ?: 0L
-                MediaViewModelObject.lrcEntries.value = emptyList()
-                MediaViewModelObject.lyricLoading.value = true
-                CoroutineScope(Dispatchers.IO).launch {
-                    val lrcContent = runCatching {
-                        val fromFile = thisPath?.let { fp ->
-                            println("读取本地歌词：${fp.substringBeforeLast(".")}.lrc")
-                            AudioMetadataUtils.loadLrcFile(
-                                this@YosPlaybackService,
-                                "${fp.substringBeforeLast(".")}.lrc"
-                            )
-                        }
-                        val embedded = fromFile?.takeIf { it.isNotBlank() } ?: run {
-                            if (thisPath != null) println("未找到同名 .lrc，尝试读取内嵌歌词")
-                            thisPath?.let { AudioMetadataUtils.loadEmbeddedLyric(it) }
-                        }
-                        embedded
-                    }.getOrNull().orEmpty()
+                    // 本地歌词优先级：同名 .ttml > 同名 .lrc > 音频内嵌歌词（M4A ©lyr / MP3 USLT / FLAC，含内嵌 TTML 自动嗅探）。
+                    // TagLib 与 XML 解析是磁盘/CPU 工作，放 IO 线程；发布前回主线程校验 mediaId 防串歌。
+                    val durationMs = p.duration.takeIf { it > 0 } ?: 0L
+                    MediaViewModelObject.lrcEntries.value = emptyList()
+                    MediaViewModelObject.otherSideForLines.clear()
+                    MediaViewModelObject.syncedLyrics.value = null
+                    MediaViewModelObject.lyricLoading.value = true
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val rawContent = runCatching {
+                            val fromSidecar = sidecarFile?.let { file ->
+                                println("读取本地歌词：${file.path}")
+                                AudioMetadataUtils.loadLrcFile(this@YosPlaybackService, file.path)
+                            }
+                            fromSidecar?.takeIf { it.isNotBlank() } ?: run {
+                                if (thisPath != null) println("未找到同名 .ttml/.lrc，尝试读取内嵌歌词")
+                                thisPath?.let { AudioMetadataUtils.loadEmbeddedLyric(it) }
+                            }
+                        }.getOrNull().orEmpty()
 
-                    // player.duration 在部分轨道上仍是 UNSET，用 TagLib 读文件时长兜底
-                    val totalDurationMs = if (durationMs > 0) durationMs
-                    else thisPath?.let { AudioMetadataUtils.getAudioLengthMs(it) } ?: 0L
+                        // player.duration 在部分轨道上仍是 UNSET，用 TagLib 读文件时长兜底
+                        val totalDurationMs = if (durationMs > 0) durationMs
+                        else thisPath?.let { AudioMetadataUtils.getAudioLengthMs(it) } ?: 0L
 
-                    val lrcEntries = YosLrcFactory()
-                        .formatLrcEntriesWithFallback(lrcContent, totalDurationMs)
+                        val payload = YosControllerObject.parseLocalLyrics(rawContent, totalDurationMs)
+                        localKey?.let { LocalLyricCache.put(it, payload) }
 
-                    localKey?.let { LocalLyricCache.put(it, lrcEntries) }
-
-                    withContext(Dispatchers.Main) {
-                        if (p.currentMediaItem?.mediaId == mediaId) {
-                            MediaViewModelObject.lrcEntries.value = lrcEntries
-                            MediaViewModelObject.lyricMediaId.value = mediaId
-                            MediaViewModelObject.lyricLoading.value = false
-                            YosControllerObject.publishSuperIslandLyric(mediaId, lrcEntries)
-                            LyricRenderWarmup.onLyricsPublished(
-                                context = yos.music.player.code.MediaController.appContext,
-                                mediaIdKey = mediaId.orEmpty(),
-                                entries = lrcEntries,
-                                otherSideForLines = MediaViewModelObject.otherSideForLines.toList(),
-                                reason = "local_disk",
-                            )
+                        withContext(Dispatchers.Main) {
+                            if (p.currentMediaItem?.mediaId == mediaId) {
+                                MediaViewModelObject.lrcEntries.value = payload.entries
+                                MediaViewModelObject.otherSideForLines.clear()
+                                MediaViewModelObject.otherSideForLines.addAll(payload.otherSideForLines)
+                                MediaViewModelObject.syncedLyrics.value = payload.syncedLyrics
+                                MediaViewModelObject.lyricMediaId.value = mediaId
+                                MediaViewModelObject.lyricLoading.value = false
+                                YosControllerObject.publishSuperIslandLyric(mediaId, payload.entries)
+                                LyricRenderWarmup.onLyricsPublished(
+                                    context = yos.music.player.code.MediaController.appContext,
+                                    mediaIdKey = mediaId.orEmpty(),
+                                    entries = payload.entries,
+                                    otherSideForLines = payload.otherSideForLines,
+                                    reason = "local_disk",
+                                    syncedLyrics = payload.syncedLyrics,
+                                )
+                            }
                         }
                     }
-                }
                 }
             }
 

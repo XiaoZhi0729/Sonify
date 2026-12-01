@@ -737,7 +737,8 @@ internal fun parseIpZones(
     val out = ArrayList<KugouIpZone>(rawList.size)
     for (item in rawList) {
         val id = item.fieldLong("id", 0L)
-        val name = item.fieldText("name").ifEmpty { item.fieldText("title") }.trim()
+        val rawName = item.fieldText("name").ifEmpty { item.fieldText("title") }.trim()
+        val name = rawName.replace("专区", "").trim().ifEmpty { rawName }
         if (id <= 0L || name.isEmpty() || !seenIds.add(id)) continue
         val ipId = item.fieldLong("ip_id", 0L).let {
             if (it > 0L) it else extractIpIdFromSpecialLink(item.fieldText("special_link"))
@@ -3363,17 +3364,15 @@ object KugouRepository {
             requirePlaylistAuth(auth)
             KugouApiService.getInstance().getMyPlaylists(page, pageSize, auth).mapCatching { json ->
                 requirePlaylistAuth(auth)
-                if (playlistBusinessOutcome(toPlainAny(json) as Map<*, *>) == PlaylistBusinessOutcome.FAILURE) {
+                val plain = toPlainAny(json) as? Map<*, *> ?: throw IOException("歌单响应缺少列表字段")
+                if (playlistBusinessOutcome(plain) == PlaylistBusinessOutcome.FAILURE) {
                     throw PlaylistBusinessException("获取歌单失败")
                 }
-                val entries = parsePlaylists(json) ?: throw IOException("歌单响应缺少列表字段")
-                val data = json.optJSONObject("data") ?: json
-                val array = data.optJSONArray("info") ?: data.optJSONArray("list") ?: data.optJSONArray("special_list")
-                    ?: throw IOException("歌单响应缺少列表字段")
-                if (array.length() != entries.size || entries.any { it.listid == "null" || it.gid == "null" }) {
+                val payload = parseUserPlaylistsResponse(plain) ?: throw IOException("歌单响应缺少列表字段")
+                if (payload.rawItemCount != payload.entries.size || payload.entries.any { it.listid == "null" || it.gid == "null" }) {
                     throw IOException("歌单响应包含无效条目，无法保证完整性")
                 }
-                UserPlaylistPage(entries, parseOptionalInt(data.toFieldMap(), "total", "total_count", "count"))
+                UserPlaylistPage(payload.entries, payload.total)
             }
         }
     }
@@ -3486,52 +3485,8 @@ object KugouRepository {
      * 但各自做不同的过滤——绝不能复用 [getMyPlaylists] 再过滤，那会把专辑条目先滤掉。
      */
     internal fun parsePlaylists(json: JSONObject): List<KugouPlaylist>? {
-        val data = json.optJSONObject("data") ?: json
-        val arr = data.optJSONArray("info")
-            ?: data.optJSONArray("list")
-            ?: data.optJSONArray("special_list")
-            ?: return null
-        return (0 until arr.length()).mapNotNull { i ->
-            runCatching {
-                val p = arr.getJSONObject(i)
-                // 封面取链对齐 Dart KugouPlaylistBrief：sizable_cover/imgurl/img/pic/cover_url/cover；
-                // 实测部分歌单（如默认“我喜欢”）这些字段均为空，此时封面由
-                // PlaylistCoverCache 按「歌单内最新添加歌曲」重建
-                val rawCover = p.optString("sizable_cover", "")
-                    .ifEmpty { p.optString("imgurl", "") }
-                    .ifEmpty { p.optString("img", "") }
-                    .ifEmpty { p.optString("pic", "") }
-                    .ifEmpty { p.optString("cover_url", "") }
-                    .ifEmpty { p.optString("cover", "") }
-                KugouPlaylist(
-                    listid = p.optString("listid", ""),
-                    gid = p.optString("global_collection_id", ""),
-                    name = p.optString("name", p.optString("specialname", "")),
-                    coverUrl = resolveArtworkUrl(rawCover) ?: "",
-                    songCount = p.optInt("count", p.optInt("songcount", 0)),
-                    // 真机实测：1=默认收藏，2=系统「我喜欢」（收藏歌单定位标识，不按名称）
-                    isDef = p.optInt("is_def", 0),
-                    type = p.optInt("type", 0),
-                    // 2 = 收藏的专辑（/playlist/add type=1&source=2 创建）
-                    source = p.optInt("source", 0),
-                    listCreateListid = p.optString("list_create_listid", ""),
-                    specialId = p.optString("specialid", ""),
-                    listCreateUserid = p.optString("list_create_userid", "").takeUnless { it == "null" }.orEmpty(),
-                    listCreateGid = p.optString("list_create_gid", "").takeUnless { it == "null" }.orEmpty(),
-                    isEdit = when (p.opt("is_edit")?.toString()) {
-                        "1", "true" -> true
-                        "0", "false" -> false
-                        else -> null
-                    },
-                    // 自定义封面标记：1/"true" 才保留服务端 pic，其余按最新歌曲重建封面
-                    isCustomPic = when (p.opt("is_custom_pic")?.toString()) {
-                        "1", "true" -> true
-                        else -> false
-                    },
-                    listVer = p.optInt("list_ver", 0)
-                )
-            }.getOrNull()
-        }.filter { it.listid.isNotEmpty() || it.gid.isNotEmpty() }
+        val plain = toPlainAny(json) as? Map<*, *> ?: return null
+        return parseUserPlaylistsResponse(plain)?.entries
     }
 
     // ---------- 收藏的专辑（资料库›专辑） ----------
@@ -4446,4 +4401,143 @@ suspend fun getRecommendPlaylistSongCount(globalCollectionId: String): Result<In
         modifiedDate = null,
         cdTrackNumber = null
     )
+}
+
+internal data class ParsedUserPlaylistsPayload(
+    val entries: List<KugouPlaylist>,
+    val rawItemCount: Int,
+    val total: Int?
+)
+
+private val USER_PLAYLIST_ARRAY_KEYS = listOf(
+    "info", "list", "special_list", "lists", "playlists",
+    "playlist", "specials", "special", "records", "items", "rows"
+)
+
+private fun Map<*, *>.toStringKeyMap(): Map<String, Any?> =
+    entries.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }.toMap()
+
+private fun extractUserPlaylistArray(container: Map<String, Any?>): Pair<List<*>?, Boolean> {
+    var hasEmptyMarker = false
+    for (key in USER_PLAYLIST_ARRAY_KEYS) {
+        if (!container.containsKey(key)) continue
+        when (val value = container[key]) {
+            is List<*> -> return value to false
+            null -> hasEmptyMarker = true
+            is String -> if (value.isBlank() || value.equals("null", ignoreCase = true)) {
+                hasEmptyMarker = true
+            }
+        }
+    }
+    for (nestedKey in listOf("list", "data")) {
+        val nested = (container[nestedKey] as? Map<*, *>)?.toStringKeyMap() ?: continue
+        val (arr, nestedEmpty) = extractUserPlaylistArray(nested)
+        if (arr != null) return arr to false
+        if (nestedEmpty) hasEmptyMarker = true
+    }
+    return null to hasEmptyMarker
+}
+
+private fun Map<String, Any?>.firstNonNullString(vararg keys: String): String? {
+    for (key in keys) {
+        when (val v = this[key]) {
+            is String -> {
+                val trimmed = v.trim()
+                if (trimmed.isNotEmpty() && !trimmed.equals("null", ignoreCase = true)) return v
+            }
+            is Number -> return when (v) {
+                is Double, is Float -> {
+                    val d = v.toDouble()
+                    if (d % 1.0 == 0.0) d.toLong().toString() else v.toString()
+                }
+                else -> v.toLong().toString()
+            }
+        }
+    }
+    return null
+}
+
+private fun parseFlagOrNull(value: Any?): Boolean? = when (value) {
+    is Boolean -> value
+    is Number -> when (value.toInt()) {
+        1 -> true
+        0 -> false
+        else -> null
+    }
+    is String -> when (value.trim().lowercase()) {
+        "1", "true" -> true
+        "0", "false" -> false
+        else -> null
+    }
+    else -> null
+}
+
+/**
+ * 解析 `/user/playlist` 响应体（纯 stdlib 结构，便于 JVM 单测直接覆盖）。
+ *
+ * 兼容：
+ * - `data` 为数组（`{"status":1,"data":[...]}`）或对象（`data.info` / `data.list` / `data.special_list` 等）
+ * - `data.list.info` / `data.data.info` 二级嵌套
+ * - 空列表语义（`info: null` / `info: ""` / `total: 0` / `data: {}` / `status: 1` 且 `data: null`）
+ * - 忽略 JSON `null` 引起的 `"null"` 字符串伪值，支持 `listid`/`list_id`/`id`、`global_collection_id`/`gid`、`name`/`specialname`/`title` 等字段回退
+ */
+internal fun parseUserPlaylistsResponse(
+    fields: Map<*, *>,
+    artworkResolver: (String?) -> String? = ::normalizeKugouImageUrl
+): ParsedUserPlaylistsPayload? {
+    val outcome = playlistBusinessOutcome(fields)
+    if (outcome == PlaylistBusinessOutcome.FAILURE) return null
+
+    val rootMap = fields.toStringKeyMap()
+    val rawData = rootMap["data"]
+    val dataMap = (rawData as? Map<*, *>)?.toStringKeyMap()
+
+    val total = dataMap?.let { parseOptionalInt(it, "total", "total_count", "count", "list_count") }
+        ?: parseOptionalInt(rootMap, "total", "total_count", "count", "list_count")
+
+    var hasEmptyMarker = false
+    val rawArray: List<*>? = when (rawData) {
+        is List<*> -> rawData
+        else -> {
+            val fromData = dataMap?.let { extractUserPlaylistArray(it) }
+            if (fromData?.second == true) hasEmptyMarker = true
+            fromData?.first ?: run {
+                val fromRoot = extractUserPlaylistArray(rootMap)
+                if (fromRoot.second) hasEmptyMarker = true
+                fromRoot.first
+            }
+        }
+    }
+
+    if (rawArray == null) {
+        val validEmpty = hasEmptyMarker ||
+            total == 0 ||
+            (dataMap != null && dataMap.isEmpty()) ||
+            (rootMap.containsKey("data") && rawData == null && outcome == PlaylistBusinessOutcome.SUCCESS)
+        return if (validEmpty) ParsedUserPlaylistsPayload(emptyList(), 0, total ?: 0) else null
+    }
+
+    val entries = rawArray.mapNotNull { item ->
+        val p = (item as? Map<*, *>)?.toStringKeyMap() ?: return@mapNotNull null
+        val rawCover = p.firstNonNullString("sizable_cover", "imgurl", "img", "pic", "cover_url", "cover").orEmpty()
+        KugouPlaylist(
+            listid = p.firstNonNullString("listid", "list_id", "id").orEmpty(),
+            gid = p.firstNonNullString("global_collection_id", "gid", "global_collectionid").orEmpty(),
+            name = p.firstNonNullString("name", "specialname", "title").orEmpty(),
+            coverUrl = if (rawCover.isNotEmpty()) artworkResolver(rawCover).orEmpty() else "",
+            songCount = parseOptionalInt(p, "count", "songcount", "song_count") ?: 0,
+            isDef = parseOptionalInt(p, "is_def") ?: 0,
+            type = parseOptionalInt(p, "type") ?: 0,
+            source = parseOptionalInt(p, "source") ?: 0,
+            listCreateListid = p.firstNonNullString("list_create_listid").orEmpty(),
+            specialId = p.firstNonNullString("specialid", "special_id").orEmpty(),
+            listCreateUserid = p.firstNonNullString("list_create_userid").orEmpty(),
+            listCreateGid = p.firstNonNullString("list_create_gid").orEmpty(),
+            isEdit = parseFlagOrNull(p["is_edit"]),
+            isCustomPic = parseFlagOrNull(p["is_custom_pic"]) == true,
+            listVer = parseOptionalInt(p, "list_ver") ?: 0
+        )
+    }.filter { it.listid.isNotEmpty() || it.gid.isNotEmpty() }
+
+    return ParsedUserPlaylistsPayload(entries, rawArray.size, total)
 }

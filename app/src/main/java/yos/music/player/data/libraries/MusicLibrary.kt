@@ -240,6 +240,29 @@ object MusicLibrary {
         println("recordRecentlyPlayed ${item.title}，历史 ${recentlyPlayed.size} 条")
     }
 
+    /**
+     * 从「最近播放」中移除指定歌曲，并返回其原本所在位置索引（未找到返回 -1）。
+     */
+    fun removeRecentlyPlayed(item: YosMediaItem): Int {
+        val targetKey = item.mediaId ?: item.uri?.toString() ?: return -1
+        val idx = recentlyPlayed.indexOfFirst { (it.mediaId ?: it.uri?.toString()) == targetKey }
+        if (idx < 0) return -1
+        recentlyPlayed = recentlyPlayed.toMutableList().apply { removeAt(idx) }
+        return idx
+    }
+
+    /**
+     * 按原索引位置把歌曲插回「最近播放」（用于左滑移除后的撤销恢复）。
+     */
+    fun insertRecentlyPlayed(item: YosMediaItem, index: Int) {
+        if (index < 0) return
+        val targetKey = item.mediaId ?: item.uri?.toString() ?: return
+        if (recentlyPlayed.any { (it.mediaId ?: it.uri?.toString()) == targetKey }) return
+        recentlyPlayed = recentlyPlayed.toMutableList().apply {
+            add(index.coerceIn(0, size), item)
+        }.take(RECENTLY_PLAYED_LIMIT)
+    }
+
     fun MediaItem.toYosMediaItem(): YosMediaItem {
         return YosMediaItem(
             uri = this.localConfiguration?.uri,

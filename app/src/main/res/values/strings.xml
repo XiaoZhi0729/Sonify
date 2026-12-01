@@ -278,6 +278,8 @@
     <string name="settings_play_crossfade_mode_desc">Smooth uses a fixed equal-power fade; Smart analyzes intro/outro energy, tempo and trailing silence to adapt entry timing, loudness balance, underwater tone EQ and spatial reverb.</string>
     <string name="settings_play_crossfade_duration_auto">Auto (Smart)</string>
     <string name="settings_play_smart_fx_intensity">Tone &amp; Spatial Reverb</string>
+    <string name="settings_play_auto_play_on_bluetooth_connect">Auto-play on Bluetooth connect</string>
+    <string name="settings_play_auto_play_on_bluetooth_connect_desc">Automatically resume music when a Bluetooth audio device connects.</string>
     <string name="settings_extend_statusbarlyric">Status Bar Lyrics</string>
     <string name="settings_others">Others</string>
     <string name="settings_others_about">About</string>
@@ -472,6 +474,8 @@
     <string name="settings_performance_lyric_line_balance_desc">Balance the number of characters per line in the lyrics to make the layout more neat. There may be side effects for lyrics in certain languages.</string>
     <string name="settings_performance_lyric_duet_alignment">Duet Split Alignment</string>
     <string name="settings_performance_lyric_duet_alignment_desc">Align duet vocals to alternating sides. Turn off to left-align all lyrics at full width.</string>
+    <string name="settings_performance_lyric_show_phonetic">Show Phonetic / Romanization</string>
+    <string name="settings_performance_lyric_show_phonetic_desc">Display pronunciation or romanization alongside translations when available in TTML or KRC lyrics.</string>
     <string name="settings_performance_lyric_style_font_size">Font Size</string>
     <string name="settings_performance_lyric_smart_wbw_lyric">Smart Word-by-Word Lyrics</string>
     <string name="settings_performance_lyric_smart_wbw_lyric_desc">Display non-word-by-word lyrics with linear gradient speed for a similar word-by-word effect.</string>
@@ -534,6 +538,8 @@
     <string name="home_personal_fm_title">Personal FM</string>
     <string name="home_personal_fm_subtitle">Tune in anytime</string>
     <string name="page_music_gallery_title">Music Gallery</string>
+    <string name="page_music_gallery_back">Back</string>
+    <string name="page_music_gallery_load_failed">Couldn\'t load the gallery. Check your connection and try again.</string>
     <string name="page_music_gallery_subtitle">ORBIT / GALLERY</string>
     <string name="page_music_gallery_wip">Under development</string>
     <string name="page_music_gallery_retry">Retry</string>
@@ -1014,6 +1020,7 @@
     <string name="swipe_toast_play_last">Playing Last</string>
     <string name="swipe_toast_removed_playlist">Removed from Playlist</string>
     <string name="swipe_toast_removed_queue">Removed from Queue</string>
+    <string name="swipe_toast_removed_recent">Removed from Recently Played</string>
     <string name="swipe_toast_remove_failed">Failed to remove</string>
     <string name="swipe_action_undo">Undo</string>
     <string name="swipe_toast_restored">Restored</string>

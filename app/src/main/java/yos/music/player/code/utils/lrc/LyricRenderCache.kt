@@ -74,6 +74,7 @@ fun isCjkChar(c: Char): Boolean {
  */
 private fun List<Pair<Float, String>>.toKaraokeLine(
     translation: String?,
+    phonetic: String?,
     otherSide: Boolean,
     nextLineStart: Float?,
 ): KaraokeLine {
@@ -101,11 +102,12 @@ private fun List<Pair<Float, String>>.toKaraokeLine(
         cursor = safeEnd
     }
     return KaraokeLine.MainKaraokeLine(
-        syllables,
-        translation,
-        if (otherSide) KaraokeAlignment.End else KaraokeAlignment.Start,
-        lineStart.toInt(),
-        lineEnd.toInt(),
+        syllables = syllables,
+        translation = translation,
+        alignment = if (otherSide) KaraokeAlignment.End else KaraokeAlignment.Start,
+        start = lineStart.toInt(),
+        end = lineEnd.toInt(),
+        phonetic = phonetic,
     )
 }
 
@@ -114,15 +116,62 @@ fun buildSyncedLyrics(
     entries: List<LyricEntry>,
     otherSideForLines: List<Boolean>,
     duetAlignment: Boolean = true,
+    showPhonetic: Boolean = false,
 ): SyncedLyrics = SyncedLyrics(
     entries.mapIndexed { index, entry ->
+        val effectiveTranslation = entry.translation ?: if (!showPhonetic) entry.romanization else null
         entry.mainLyric.toKaraokeLine(
-            entry.translation ?: entry.romanization,
-            if (duetAlignment) otherSideForLines.getOrElse(index) { false } else false,
-            entries.getOrNull(index + 1)?.startTime,
+            translation = effectiveTranslation,
+            phonetic = entry.romanization,
+            otherSide = if (duetAlignment) otherSideForLines.getOrElse(index) { false } else false,
+            nextLineStart = entries.getOrNull(index + 1)?.startTime,
         )
     }
 )
+
+/** 按设置决定是否保留富歌词（如 TTML）的对唱左右分栏；关闭时统一左对齐。 */
+fun applyDuetAlignment(
+    syncedLyrics: SyncedLyrics,
+    duetAlignment: Boolean,
+): SyncedLyrics {
+    if (duetAlignment) return syncedLyrics
+    return syncedLyrics.copy(
+        lines = syncedLyrics.lines.map { line ->
+            when (line) {
+                is KaraokeLine.MainKaraokeLine -> line.copy(
+                    alignment = KaraokeAlignment.Start,
+                    accompanimentLines = line.accompanimentLines?.map { bg ->
+                        bg.copy(alignment = KaraokeAlignment.Start)
+                    },
+                )
+
+                is KaraokeLine.AccompanimentKaraokeLine -> line.copy(
+                    alignment = KaraokeAlignment.Start,
+                )
+
+                else -> line
+            }
+        }
+    )
+}
+
+/** 统一解析最终交给渲染库与后台预热的 [SyncedLyrics]（富格式 TTML 优先，否则由 [LyricEntry] 构造）。 */
+fun resolveSyncedLyrics(
+    entries: List<LyricEntry>,
+    otherSideForLines: List<Boolean>,
+    syncedLyrics: SyncedLyrics? = null,
+    duetAlignment: Boolean = true,
+    showPhonetic: Boolean = false,
+): SyncedLyrics = if (syncedLyrics != null) {
+    applyDuetAlignment(syncedLyrics, duetAlignment)
+} else {
+    buildSyncedLyrics(
+        entries = entries,
+        otherSideForLines = otherSideForLines,
+        duetAlignment = duetAlignment,
+        showPhonetic = showPhonetic,
+    )
+}
 
 /** 排版用的四套文本样式（主行/对唱/音译/翻译），UI 与预热共用。 */
 class LyricRenderStyles(
@@ -213,8 +262,8 @@ fun lyricRenderStyles(
     val normal = lyricMainTextStyle(isLandscape = isLandscape, scaleOverride = scale)
     return LyricRenderStyles(
         normal = normal,
-        accompaniment = normal.copy(fontSize = 22.sp),
-        phonetic = normal.copy(fontSize = 18.sp),
+        accompaniment = normal.copy(fontSize = (22f * scale).sp),
+        phonetic = normal.copy(fontSize = (18f * scale).sp),
         translation = normal.copy(
             fontSize = scaledLyricTranslationFontSizeSp(subTextSize, scale).sp,
             fontWeight = FontWeight.Normal,
@@ -245,6 +294,8 @@ fun lyricRenderKey(
     lineBalance: Boolean = SettingsLibrary.LyricLineBalance,
     customFontPath: String = "",
     duetAlignment: Boolean = SettingsLibrary.LyricDuetAlignment,
+    showPhonetic: Boolean = false,
+    hasRichSyncedLyrics: Boolean = false,
 ): String = buildString {
     append(mediaIdKey)
     append('|').append(layoutWidthDp.roundToInt())
@@ -256,6 +307,8 @@ fun lyricRenderKey(
     append('|').append((systemFontScale * 100).roundToInt())
     append('|').append(customFontPath)
     append('|').append(duetAlignment)
+    append('|').append(showPhonetic)
+    append('|').append(hasRichSyncedLyrics)
 }
 
 /**
@@ -444,6 +497,7 @@ object LyricRenderWarmup {
         entries: List<LyricEntry>,
         otherSideForLines: List<Boolean>,
         reason: String,
+        syncedLyrics: SyncedLyrics? = null,
     ) {
         if (context == null || entries.isEmpty() || mediaIdKey.isBlank()) return
         val appContext = context.applicationContext
@@ -457,6 +511,7 @@ object LyricRenderWarmup {
         val isLandscape = appContext.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val activeScale = effectiveLyricFontScale(isLandscape)
         val duetAlignment = SettingsLibrary.LyricDuetAlignment
+        val showPhonetic = SettingsLibrary.LyricShowPhonetic
         val widthPx = widthDp * density
         val key = lyricRenderKey(
             mediaIdKey = mediaIdKey,
@@ -467,6 +522,8 @@ object LyricRenderWarmup {
             fontScaleSetting = activeScale,
             customFontPath = SettingsLibrary.LyricCustomFontPath,
             duetAlignment = duetAlignment,
+            showPhonetic = showPhonetic,
+            hasRichSyncedLyrics = syncedLyrics != null,
         )
 
         if (key == liveKey) {
@@ -494,7 +551,13 @@ object LyricRenderWarmup {
                     scaleOverride = activeScale,
                 )
                 prepareLyrics(
-                    lyrics = buildSyncedLyrics(entries, otherSideForLines, duetAlignment = duetAlignment),
+                    lyrics = resolveSyncedLyrics(
+                        entries = entries,
+                        otherSideForLines = otherSideForLines,
+                        syncedLyrics = syncedLyrics,
+                        duetAlignment = duetAlignment,
+                        showPhonetic = showPhonetic,
+                    ),
                     profiles = DefaultLyricsProfiles,
                     measurer = TextMeasurer(
                         createFontFamilyResolver(appContext),
@@ -506,8 +569,7 @@ object LyricRenderWarmup {
                     phoneticStyle = styles.phonetic,
                     width = widthPx,
                     density = density,
-                    // 与 LyricsLayoutRequest.prepare() 保持逐项一致
-                    showPhonetic = true,
+                    showPhonetic = showPhonetic,
                     fontScale = fontScale,
                     translationStyle = styles.translation,
                     lineBalance = SettingsLibrary.LyricLineBalance,
@@ -546,6 +608,7 @@ object LyricRenderWarmup {
             entries = entries,
             otherSideForLines = MediaViewModelObject.otherSideForLines.toList(),
             reason = "style_changed",
+            syncedLyrics = MediaViewModelObject.syncedLyrics.value,
         )
     }
 

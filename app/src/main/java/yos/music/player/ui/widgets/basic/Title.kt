@@ -114,6 +114,7 @@ import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarIconTint
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
+import yos.music.player.ui.widgets.mochi.LocalParentVerticalScrollState
 
 /*@OptIn(ExperimentalCupertinoApi::class)
 @Composable
@@ -535,6 +536,7 @@ private fun BaseTitleGrid(
     CompositionLocalProvider(
         LocalTitlePageBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
+        LocalParentVerticalScrollState provides state,
     ) {
         Box(Modifier.fillMaxSize()) {
             val gridContent: @Composable () -> Unit = {
@@ -702,6 +704,7 @@ private fun BaseTitleList(
     CompositionLocalProvider(
         LocalTitlePageBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
+        LocalParentVerticalScrollState provides state,
     ) {
         Box(Modifier.fillMaxSize()) {
             val listContent: @Composable () -> Unit = {

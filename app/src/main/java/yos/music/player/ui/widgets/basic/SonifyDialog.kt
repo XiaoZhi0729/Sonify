@@ -68,7 +68,7 @@ import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.liquid.GlassBoxShadowAlpha
 import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.applyGlassDragScale
-import yos.music.player.ui.widgets.liquid.glassBlurScale
+import yos.music.player.ui.widgets.liquid.activeBlurScale
 import yos.music.player.ui.widgets.liquid.glassBoxShadow
 
 private class DialogOverlayHost {
@@ -271,9 +271,12 @@ private fun DialogPanel(
                 Modifier.widthIn(max = if (wide) 560.dp else Dp.Infinity).width(width)
                     .heightIn(max = maxHeight * 0.92f)
                     .onGloballyPositioned { gestureTargets.panelOrigin = it.positionInRoot() }
+                    // 按压形变与入场缩放统一挂在最外层 graphicsLayer（与 LiquidTopBarButton 同款做法），
+                    // 避免传给 drawBackdrop.layerBlock 后在宽弹窗上触发 InverseLayerScope 反向缩放导致采样向一侧偏移、另一侧露空。
+                    .graphicsLayer(panelLayerBlock)
                     .crestoDialogShadow(shape, dark) { alpha.value }
                     // 实体外描边：侧面暗影 + 清晰外轮廓，只留玻璃外侧。
-                    .glassBoxShadow({ shape }, GlassBoxShadowAlpha, panelLayerBlock)
+                    .glassBoxShadow({ shape }, GlassBoxShadowAlpha)
                     .then(if (backdrop != null && Build.VERSION.SDK_INT >= 33) {
                         Modifier.drawBackdrop(
                             backdrop = backdrop,
@@ -281,22 +284,29 @@ private fun DialogPanel(
                             effects = {
                                 // padding 是离屏扩展量，必须跟着半径一起放大，
                                 // 否则半径变大后模糊溢出被裁掉（圆角处露硬边）。
-                                val radius = (if (dark) 8.dp else 16.dp).toPx() * glassBlurScale
+                                val scale = activeBlurScale(liquidGlass)
+                                val radius = (if (dark) 8.dp else 16.dp).toPx() * scale
                                 padding = radius * 2
-                                blur(radius, TileMode.Mirror)
+                                if (radius > 0f) blur(radius, TileMode.Mirror)
                             },
                             // 均匀白环：Highlight.Plain 无 shader，配合外描边给玻璃一圈内高光。
                             highlight = { if (liquidGlass) Highlight.Plain else null },
                             shadow = { null },
                             innerShadow = { null },
-                            layerBlock = panelLayerBlock,
+                            layerBlock = null,
                             onDrawSurface = {
                                 // 多层 BlendMode 叠色，替代原先单层静态亮度映射：
                                 // 让玻璃后面的内容透出层次，而不是压成一层灰雾。
+                                // 当玻璃/磨砂模糊倍率调低时，模糊不足以遮挡底层文字，
+                                // 需同步抬高底色不透明度，防止弹窗内容与底层按钮/列表文字叠在一起穿帮。
+                                val scale = activeBlurScale(liquidGlass)
+                                val lowBlurCompensation = 1f - scale.coerceIn(0f, 1f)
                                 val a = if (dark) 0.64f else 0.72f
                                 if (!dark) {
+                                    val baseWhiteAlpha = 0.35f + 0.57f * lowBlurCompensation
+                                    drawRect(Color.White.copy(alpha = baseWhiteAlpha))
                                     drawRect(
-                                        Color.White.copy(alpha = 0.70f * a),
+                                        Color.White.copy(alpha = 0.70f * a * (1f - lowBlurCompensation * 0.5f)),
                                         blendMode = BlendMode.Lighten,
                                     )
                                     drawRect(
@@ -304,6 +314,9 @@ private fun DialogPanel(
                                         blendMode = BlendMode.Darken,
                                     )
                                 } else {
+                                    if (lowBlurCompensation > 0f) {
+                                        drawRect(Color(0xFF1B1C1D).copy(alpha = 0.88f * lowBlurCompensation))
+                                    }
                                     drawRect(
                                         Color(0xB31A1A1A).copy(alpha = 0.70f * a),
                                         blendMode = BlendMode.Luminosity,
@@ -319,7 +332,7 @@ private fun DialogPanel(
                                 }
                             }
                         )
-                    } else Modifier.graphicsLayer(panelLayerBlock).clip(shape).background(surface))
+                    } else Modifier.clip(shape).background(surface))
                     .then(if (!liquidGlass) Modifier.crestoHighlight(shape) else Modifier)
                     .then(panelHighlight.modifier)
                     // 单一手势源：按在按钮上只驱动该按钮，面板保持静止。

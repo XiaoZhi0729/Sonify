@@ -1,5 +1,6 @@
 package yos.music.player.code.utils.lrc
 
+import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -12,7 +13,8 @@ class LyricLoadCoordinator {
 
     data class Payload(
         val entries: List<LyricEntry>,
-        val otherSideForLines: List<Boolean>
+        val otherSideForLines: List<Boolean>,
+        val syncedLyrics: SyncedLyrics? = null,
     )
 
     sealed interface Selection {

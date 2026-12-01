@@ -42,6 +42,7 @@ internal class EglRenderThread(
     private val renderingEnabled = AtomicBoolean(initiallyRenderingEnabled)
     private val idle = AtomicBoolean(false)
     private val size = AtomicLong(packSize(initialWidth, initialHeight))
+    private val resizeGeneration = AtomicLong(0L)
     private val renderSessionGeneration = AtomicLong(0L)
     private val invalidationGen = AtomicLong(0L)
     private val renderingLock = ReentrantLock()
@@ -55,6 +56,7 @@ internal class EglRenderThread(
 
     fun resize(width: Int, height: Int) {
         size.set(packSize(width, height))
+        resizeGeneration.incrementAndGet()
         wakeFromIdle()
     }
 
@@ -160,6 +162,11 @@ internal class EglRenderThread(
             var animationNanos = 0L
             var observedSessionGeneration = renderSessionGeneration.get()
             var frameErrorLogged = false
+            val eglDim = IntArray(2)
+            var observedResizeGen = resizeGeneration.get()
+            var resizeSettleRemaining = 0
+            var surfaceRecreatedForGen = -1L
+            var unexpectedMismatchRetries = 0
             while (running.get()) {
                 val resumedAfterPause = awaitRenderingEnabled()
                 if (!running.get()) break
@@ -183,7 +190,19 @@ internal class EglRenderThread(
                 val packedSize = size.get()
                 val width = unpackWidth(packedSize)
                 val height = unpackHeight(packedSize)
+                var needsImmediateRedraw = false
                 if (width > 0 && height > 0) {
+                    val curResizeGen = resizeGeneration.get()
+                    if (curResizeGen != observedResizeGen) {
+                        observedResizeGen = curResizeGen
+                        resizeSettleRemaining = 2
+                        unexpectedMismatchRetries = 0
+                    }
+
+                    querySurfaceSize(display, eglSurface, eglDim)
+                    val preW = eglDim[0]
+                    val preH = eglDim[1]
+
                     try {
                         renderer.render(
                             width = width,
@@ -206,10 +225,41 @@ internal class EglRenderThread(
                         }
                         error("eglSwapBuffers failed: 0x${error.toString(16)}")
                     }
+
+                    querySurfaceSize(display, eglSurface, eglDim)
+                    val postW = eglDim[0]
+                    val postH = eglDim[1]
+
+                    if (resizeSettleRemaining > 0) {
+                        resizeSettleRemaining--
+                        if (resizeSettleRemaining > 0) {
+                            needsImmediateRedraw = true
+                        } else if (
+                            postW > 0 && postH > 0 &&
+                            (postW != width || postH != height) &&
+                            surfaceRecreatedForGen != observedResizeGen
+                        ) {
+                            eglSurface = recreateWindowSurface(display, config, eglSurface, eglContext)
+                            if (eglSurface === EGL14.EGL_NO_SURFACE) break
+                            surfaceRecreatedForGen = observedResizeGen
+                            needsImmediateRedraw = true
+                        }
+                    } else if (
+                        preW > 0 && preH > 0 &&
+                        (preW != width || preH != height) &&
+                        unexpectedMismatchRetries < 2
+                    ) {
+                        unexpectedMismatchRetries++
+                        needsImmediateRedraw = true
+                    } else if (preW == width && preH == height) {
+                        unexpectedMismatchRetries = 0
+                    }
                 }
 
-                // 暂停且无进行中的切歌渐变或状态失效时进入 idle 等待，消除后台 GL/CPU 空转。
-                if (!state.isPlaybackPlaying &&
+                // 暂停且无进行中的切歌渐变、表面尺寸稳定且无状态失效时进入 idle 等待，消除后台 GL/CPU 空转。
+                if (!needsImmediateRedraw &&
+                    resizeSettleRemaining == 0 &&
+                    !state.isPlaybackPlaying &&
                     state.pauseFlowEnabled &&
                     !renderer.hasPendingWork() &&
                     invalidationGen.get() == genBeforeFrame
@@ -225,6 +275,11 @@ internal class EglRenderThread(
                     if (enteredIdle) {
                         continue
                     }
+                }
+
+                if (needsImmediateRedraw) {
+                    nextFrame = System.nanoTime()
+                    continue
                 }
 
                 val frameNanos = 1_000_000_000L / state.targetFrameRate
@@ -281,6 +336,54 @@ internal class EglRenderThread(
             }
         }
         return waited
+    }
+
+    private fun querySurfaceSize(display: EGLDisplay, surface: EGLSurface, out: IntArray) {
+        if (surface === EGL14.EGL_NO_SURFACE) {
+            out[0] = 0
+            out[1] = 0
+            return
+        }
+        EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, out, 0)
+        EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, out, 1)
+    }
+
+    private fun recreateWindowSurface(
+        display: EGLDisplay,
+        config: EGLConfig,
+        oldSurface: EGLSurface,
+        context: EGLContext,
+    ): EGLSurface {
+        EGL14.eglMakeCurrent(
+            display,
+            EGL14.EGL_NO_SURFACE,
+            EGL14.EGL_NO_SURFACE,
+            EGL14.EGL_NO_CONTEXT,
+        )
+        if (oldSurface !== EGL14.EGL_NO_SURFACE) {
+            EGL14.eglDestroySurface(display, oldSurface)
+        }
+        if (!surface.isValid) {
+            return EGL14.EGL_NO_SURFACE
+        }
+        val newSurface = EGL14.eglCreateWindowSurface(
+            display,
+            config,
+            surface,
+            intArrayOf(EGL14.EGL_NONE),
+            0,
+        )
+        if (newSurface === EGL14.EGL_NO_SURFACE) {
+            android.util.Log.w(TAG, "recreateWindowSurface failed: 0x${EGL14.eglGetError().toString(16)}")
+            return EGL14.EGL_NO_SURFACE
+        }
+        if (!EGL14.eglMakeCurrent(display, newSurface, newSurface, context)) {
+            android.util.Log.w(TAG, "recreateWindowSurface makeCurrent failed: 0x${EGL14.eglGetError().toString(16)}")
+            EGL14.eglDestroySurface(display, newSurface)
+            return EGL14.EGL_NO_SURFACE
+        }
+        EGL14.eglSwapInterval(display, 1)
+        return newSurface
     }
 
     private fun chooseConfig(display: EGLDisplay): EGLConfig {

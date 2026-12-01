@@ -146,6 +146,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             // 把 DataSaver 状态创建到非全局快照里，主线程（设置页）再读即崩。
             yos.music.player.data.libraries.SettingsLibrary.AudioCacheCapMb
             yos.music.player.data.libraries.SettingsLibrary.ImageCacheCapMb
+            yos.music.player.data.libraries.SettingsLibrary.AutoPlayOnBluetoothConnect
             // 主页板块布局：MMKV+Gson 落盘，主线程先建好状态，避免首帧组合才读磁盘
             yos.music.player.data.libraries.HomeLayoutStore.sections.value
             // 资料库板块布局：MMKV+Gson 落盘，主线程先建好状态，避免首帧组合才读磁盘
@@ -197,6 +198,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         yos.music.player.code.MediaController.appContext = applicationContext
         yos.music.player.data.repositories.NetworkObserver.init(this)
         yos.music.player.data.objects.DynamicCoverState.init(this)
+        yos.music.player.code.BluetoothAutoPlayMonitor.init(this)
         yos.music.player.data.repositories.QualityTrace.strict =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 

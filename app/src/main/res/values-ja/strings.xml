@@ -194,6 +194,8 @@
     <string name="settings_play_crossfade_mode_desc">スムーズは固定秒数でクロスフェードします。スマートは曲の前後のリズム・音量・無音区間を解析し、最適なタイミングと音量バランス、フィルターとリバーブを自動調整します。</string>
     <string name="settings_play_crossfade_duration_auto">自動（スマート）</string>
     <string name="settings_play_smart_fx_intensity">音色と空間リバーブ</string>
+    <string name="settings_play_auto_play_on_bluetooth_connect">Bluetooth 接続時に自動再生</string>
+    <string name="settings_play_auto_play_on_bluetooth_connect_desc">Bluetooth オーディオ機器が接続されると自動で再生を再開します。</string>
     <string name="settings_extend_statusbarlyric">ステータスバーの歌詞</string>
     <string name="settings_others">その他</string>
     <string name="settings_others_about">Sonify について</string>
@@ -383,6 +385,8 @@
     <string name="settings_performance_lyric_line_balance_desc">歌詞の各行の文字数をバランスさせ、レイアウトを整えます。特定の言語の歌詞には副作用がある可能性があります。</string>
     <string name="settings_performance_lyric_duet_alignment">デュエット左右分割</string>
     <string name="settings_performance_lyric_duet_alignment_desc">デュエット曲のパートを左右に分けて表示します。オフにするとすべて左揃え・全幅で表示されます。</string>
+    <string name="settings_performance_lyric_show_phonetic">音訳・ローマ字を表示</string>
+    <string name="settings_performance_lyric_show_phonetic_desc">TTML や KRC 歌詞に音訳・ローマ字が含まれる場合、翻訳と併せて表示します。</string>
     <string name="settings_performance_lyric_style_font_size">文字サイズ</string>
     <string name="settings_performance_lyric_smart_wbw_lyric">スマート逐字歌詞</string>
     <string name="settings_performance_lyric_smart_wbw_lyric_desc">逐字タイムスタンプのない歌詞を、線形のグラデーション速度で逐字表示に近づけて表示します。</string>
@@ -427,6 +431,8 @@
     <string name="home_personal_fm_title">パーソナルFM</string>
     <string name="home_personal_fm_subtitle">いつでも聴く</string>
     <string name="page_music_gallery_title">ミュージックギャラリー</string>
+    <string name="page_music_gallery_back">戻る</string>
+    <string name="page_music_gallery_load_failed">ギャラリーを読み込めませんでした。通信環境を確認して再試行してください</string>
     <string name="page_music_gallery_subtitle">ORBIT / GALLERY</string>
     <string name="page_music_gallery_wip">開発中</string>
     <string name="page_music_gallery_retry">再試行</string>
@@ -880,6 +886,7 @@
     <string name="swipe_toast_play_last">最後に再生に追加</string>
     <string name="swipe_toast_removed_playlist">プレイリストから削除</string>
     <string name="swipe_toast_removed_queue">キューから削除</string>
+    <string name="swipe_toast_removed_recent">最近の再生から削除</string>
     <string name="swipe_toast_remove_failed">削除に失敗しました</string>
     <string name="swipe_action_undo">元に戻す</string>
     <string name="swipe_toast_restored">元に戻しました</string>

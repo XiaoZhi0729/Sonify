@@ -281,7 +281,11 @@ internal fun SongsPagerSection(
                     androidx.compose.foundation.layout.Box(
                         Modifier.fillMaxWidth().measureProbe("Row$row").drawProbe("Row$row")
                     ) {
-                        MusicList(item, horizontalPadding = 0.dp) { onPlayAt(index) }
+                        MusicList(
+                            item,
+                            horizontalPadding = 0.dp,
+                            enableSwipeRight = false
+                        ) { onPlayAt(index) }
                     }
                     if (row < safeRows - 1 && index + 1 < songs.size) {
                         OnlineListItemDivider(startPadding = 66.dp, endPadding = 16.dp)

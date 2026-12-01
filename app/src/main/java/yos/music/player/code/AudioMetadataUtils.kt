@@ -11,6 +11,18 @@ import java.io.File
 import java.nio.charset.Charset
 
 object AudioMetadataUtils {
+    /**
+     * 按优先级查找与音频文件同目录同名的外挂歌词文件：`.ttml` 优先于 `.lrc`。
+     */
+    fun findSidecarLyricFile(songPath: String): File? {
+        val base = songPath.substringBeforeLast(".", missingDelimiterValue = songPath)
+        val ttml = File("$base.ttml")
+        if (ttml.isFile) return ttml
+        val lrc = File("$base.lrc")
+        if (lrc.isFile) return lrc
+        return null
+    }
+
     fun loadLrcFile(context: Context, filePath: String): String? {
         return try {
             val file = File(filePath)

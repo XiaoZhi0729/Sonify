@@ -302,6 +302,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 显示音译/罗马音（开启后支持与翻译同时显示，覆盖 TTML 与 KRC 音译）
+     */
+    var LyricShowPhonetic by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_lyric_show_phonetic",
+        initialValue = false
+    )
+
+    /**
      * 歌词模糊效果
      */
     var LyricBlurEffect by mutableDataSaverStateOf(
@@ -855,6 +864,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 连接蓝牙音频设备后自动播放音乐：默认关闭（保持原行为）。
+     */
+    var AutoPlayOnBluetoothConnect by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_auto_play_on_bluetooth_connect",
+        initialValue = false
+    )
+
+    /**
      * 诊断日志落盘开关（[yos.music.player.code.utils.others.YosDiagnostics]）。
      *
      * 默认开：要抓的恰恰是"熄屏后无人旁观时"的无声事件——日志只在事发前就在写才有用。
@@ -938,6 +956,7 @@ object SettingsLibrary {
         LyricFontWeight = "800"
         LyricLineBalance = false
         LyricDuetAlignment = true
+        LyricShowPhonetic = false
         LyricBlurEffect = false
         LyricHdrEffect = false
         LyricHdrStrength = 0.6f
@@ -992,6 +1011,7 @@ object SettingsLibrary {
             yos.music.player.code.utils.player.CrossfadePolicy.DEFAULT_DURATION_SEC.toString()
         CrossfadeMode = CROSSFADE_MODE_SMOOTH
         SmartTransitionFxIntensity = 1
+        AutoPlayOnBluetoothConnect = false
         DiagLogEnabled = true
         ColorOsLyricDiagEnabled = false
         AudioCacheCapMb = 1024

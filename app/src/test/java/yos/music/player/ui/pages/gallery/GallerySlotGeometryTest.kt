@@ -601,6 +601,21 @@ class GallerySlotGeometryTest {
     }
 
     @Test
+    fun readGeometryMatchesAllocatingVersion() {
+        // 逐帧路径改用 readGeometry，结果必须与 geometry 完全一致（含负值与多圈环位置）
+        val out = FloatArray(3)
+        var p = -8f
+        while (p <= 12f) {
+            val expected = GallerySlotGeometry.geometry(p)
+            GallerySlotGeometry.readGeometry(p, out)
+            assertEquals("p=$p offsetX", expected.offsetX, out[0], 1e-5f)
+            assertEquals("p=$p offsetY", expected.offsetY, out[1], 1e-5f)
+            assertEquals("p=$p scale", expected.scale, out[2], 1e-5f)
+            p += 0.037f
+        }
+    }
+
+    @Test
     fun geometryWrapsAroundRing() {
         // geometry 对环形位置取模：4.5 等价于 0.5
         val a = GallerySlotGeometry.geometry(0.5f)
@@ -679,6 +694,82 @@ class GallerySlotGeometryTest {
         assertTrue("卡片簇右越界：right=$right", right < 0.5f)
     }
 
+    // ---------- 舞台几何：竖屏 / 横屏 ----------
+
+    /** 卡片簇在页面坐标中的外沿 `[左, 右, 上, 下]`，与页面 translation 同一公式。 */
+    private fun stageEdges(stage: GalleryStage): FloatArray {
+        var left = Float.MAX_VALUE
+        var right = -Float.MAX_VALUE
+        var top = Float.MAX_VALUE
+        var bottom = -Float.MAX_VALUE
+        for (slot in 0 until 4) {
+            val s = GallerySlotGeometry.slot(slot)
+            val half = GallerySlotGeometry.BASE_SIZE_FRACTION * 0.5f * s.scale
+            left = minOf(left, stage.centerX + (s.offsetX - half) * stage.unit)
+            right = maxOf(right, stage.centerX + (s.offsetX + half) * stage.unit)
+            top = minOf(
+                top,
+                stage.centerY + (s.offsetY + GallerySlotGeometry.STAGE_Y_BIAS - half) * stage.unit
+            )
+            bottom = maxOf(
+                bottom,
+                stage.centerY + (s.offsetY + GallerySlotGeometry.STAGE_Y_BIAS + half) * stage.unit
+            )
+        }
+        return floatArrayOf(left, right, top, bottom)
+    }
+
+    @Test
+    fun portraitStageKeepsWidthScaleAndCenteredRing() {
+        // 竖屏（含 16:9 手机与竖放平板）必须与原实现完全一致：标尺=页宽、环心居中
+        for ((w, h) in listOf(1080f to 2340f, 1080f to 1920f, 1600f to 2560f)) {
+            val stage = GallerySlotGeometry.stageGeom(w, h)
+            assertEquals("w=$w h=$h 标尺应为页宽", w, stage.unit, 1e-3f)
+            assertEquals("w=$w h=$h 环心横向应居中", w / 2f, stage.centerX, 1e-3f)
+            assertEquals("w=$w h=$h 环心纵向应居中", h / 2f, stage.centerY, 1e-3f)
+        }
+    }
+
+    @Test
+    fun landscapeStageKeepsClusterInsideScreen() {
+        // 手机横屏 / 平板横屏 / 近方形分屏窗：卡片簇必须完整落在屏内，且为底部控件留白
+        for ((w, h) in listOf(2340f to 1080f, 2208f to 1080f, 2560f to 1600f, 1000f to 1000f)) {
+            val stage = GallerySlotGeometry.stageGeom(w, h)
+            val e = stageEdges(stage)
+            assertTrue("w=$w h=$h 顶部越界：${e[2]}", e[2] >= 0f)
+            assertTrue("w=$w h=$h 底部越界：${e[3]} > $h", e[3] <= h)
+            assertTrue(
+                "w=$w h=$h 底部未给播放药丸留出空间：${e[3]} > ${h * 0.76f}",
+                e[3] <= h * 0.76f + 1f
+            )
+            assertTrue(
+                "w=$w h=$h 卡片簇压到左侧文字栏：${e[0]} < ${w * 0.40f}",
+                e[0] >= w * 0.40f - 1f
+            )
+            assertTrue("w=$w h=$h 右侧越界：${e[1]}", e[1] <= w)
+            assertTrue("w=$w h=$h 标尺必须为正", stage.unit > 0f)
+        }
+    }
+
+    @Test
+    fun landscapeCardStaysLargeEnoughOnPhone() {
+        // 手机横屏 2340x1080（density 2.75 → 约 851x393dp）：主卡不得小于 130dp
+        val stage = GallerySlotGeometry.stageGeom(2340f, 1080f)
+        val cardDp = stage.unit * GallerySlotGeometry.BASE_SIZE_FRACTION / 2.75f
+        assertTrue("横屏主卡仅 ${cardDp}dp，过小", cardDp >= 130f)
+    }
+
+    @Test
+    fun wideLayoutFlagMatchesAspectThreshold() {
+        // 20:9 / 16:9 竖屏与竖放平板走竖屏布局；横屏与近方形分屏走分栏布局
+        assertFalse(GallerySlotGeometry.isWideLayout(1080f, 2340f))
+        assertFalse(GallerySlotGeometry.isWideLayout(1080f, 1920f))
+        assertFalse(GallerySlotGeometry.isWideLayout(1600f, 2560f))
+        assertTrue(GallerySlotGeometry.isWideLayout(2340f, 1080f))
+        assertTrue(GallerySlotGeometry.isWideLayout(2560f, 1600f))
+        assertTrue(GallerySlotGeometry.isWideLayout(1000f, 1000f))
+    }
+
     @Test
     fun baseSizeIsAbout205Dp() {
         val baseSizeDp = 1280f * GallerySlotGeometry.BASE_SIZE_FRACTION / (520f / 160f)
@@ -734,6 +825,31 @@ class GallerySlotGeometryTest {
         assertEquals(1, GallerySlotGeometry.stepTarget(1.2f, 2, -1))
         // 无上界：队列长度之外仍可继续递增
         assertEquals(101, GallerySlotGeometry.stepTarget(100f, null, 1))
+    }
+
+    @Test
+    fun playbackFollowsOnlyWhenSettledOnAnotherCard() {
+        // 弹回原卡（含越界回弹、被抢占后就近吸附）不切歌
+        assertFalse(GallerySlotGeometry.isPlaybackFollowRequired(3, 3))
+        assertFalse(GallerySlotGeometry.isPlaybackFollowRequired(0, 0))
+        // 前进或后退一张卡才算一次翻页
+        assertTrue(GallerySlotGeometry.isPlaybackFollowRequired(3, 4))
+        assertTrue(GallerySlotGeometry.isPlaybackFollowRequired(3, 2))
+    }
+
+    @Test
+    fun counterSlidesForwardAcrossQueueWrap() {
+        // 60 首：59 → 60 向前；60 → 1 也是向前（跨队尾回绕）
+        assertTrue(GallerySlotGeometry.isCounterForward(59, 60, 60))
+        assertTrue(GallerySlotGeometry.isCounterForward(60, 1, 60))
+        // 1 → 60 是后退
+        assertFalse(GallerySlotGeometry.isCounterForward(1, 60, 60))
+        assertFalse(GallerySlotGeometry.isCounterForward(30, 29, 60))
+        // 单曲队列恒为向前
+        assertTrue(GallerySlotGeometry.isCounterForward(1, 1, 1))
+        // 2 首队列两个方向等距，按向前处理
+        assertTrue(GallerySlotGeometry.isCounterForward(1, 2, 2))
+        assertTrue(GallerySlotGeometry.isCounterForward(2, 1, 2))
     }
 
     @Test

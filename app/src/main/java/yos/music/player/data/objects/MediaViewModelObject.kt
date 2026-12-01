@@ -7,6 +7,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
 import yos.music.player.code.utils.lrc.LyricEntry
 
 enum class TransitionDisplayMode {
@@ -17,6 +18,8 @@ enum class TransitionDisplayMode {
 @Stable
 object MediaViewModelObject {
     val lrcEntries: MutableState<List<LyricEntry>> = mutableStateOf(listOf())
+    /** 富格式歌词模型（如 TTML 原生解析结果，保留和声/逐字音译/精确起止）；非富格式时为 null。 */
+    val syncedLyrics: MutableState<SyncedLyrics?> = mutableStateOf(null)
     val lyricMediaId: MutableState<String?> = mutableStateOf(null)
     val lyricLoading: MutableState<Boolean> = mutableStateOf(false)
     val otherSideForLines = mutableStateListOf<Boolean>()

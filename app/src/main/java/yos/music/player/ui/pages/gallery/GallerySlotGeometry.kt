@@ -24,6 +24,18 @@ data class GallerySlot(
 )
 
 /**
+ * 舞台几何：卡片标尺与环心在页面坐标中的位置（像素）。
+ *
+ * [unit] 是槽位坐标与卡片尺寸的换算基准（卡片边长 = `unit * BASE_SIZE_FRACTION`），
+ * [centerX] / [centerY] 是环心相对页面左上角的像素位置。
+ */
+data class GalleryStage(
+    val unit: Float,
+    val centerX: Float,
+    val centerY: Float
+)
+
+/**
  * 恒定 4 实体卡片的闭环轨道（No Add / No Remove）。
  *
  * **运动模型**：界面上永远只有 4 个卡片容器，没有任何卡片被创建或销毁。
@@ -67,6 +79,24 @@ object GallerySlotGeometry {
 
     /** 闭环槽位数量：恒定 4 个。 */
     const val SLOT_COUNT = 4
+
+    /** 卡片簇整体下移量（unit 比例）。 */
+    const val STAGE_Y_BIAS = 0.065f
+
+    /** 横屏环心横向位置（页宽比）。 */
+    private const val LANDSCAPE_CENTER_X = 0.66f
+
+    /** 横屏左侧文字栏宽度（页宽比）。 */
+    private const val LANDSCAPE_TEXT_COLUMN = 0.40f
+
+    /** 横屏顶部预留（页高比）。 */
+    private const val LANDSCAPE_TOP_RESERVE = 0.04f
+
+    /** 横屏底部预留（页高比，让出播放药丸与计数器）。 */
+    private const val LANDSCAPE_BOTTOM_RESERVE = 0.24f
+
+    /** 竖屏布局所需的最小高宽比：低于此值改走横屏分栏几何。 */
+    private const val PORTRAIT_MIN_ASPECT = 1.15f
 
     /** 向外扩散系数：槽位坐标整体乘以本系数（只放大位置，不放尺寸）。 */
     private const val SPREAD = 1.22f
@@ -112,6 +142,26 @@ object GallerySlotGeometry {
     private val precomputedSlots: Array<GallerySlot> = Array(SLOT_COUNT) { i ->
         val (bx, by) = slotBase[i]
         GallerySlot(bx * SPREAD, by * SPREAD, slotScale[i], slotZ[i])
+    }
+
+    /**
+     * 卡片簇相对环心的外沿：`[左, 右, 上, 下]`，单位为 unit。
+     *
+     * 由槽位表 + 卡片尺寸推导，槽位表调整后无需另行维护。
+     */
+    private val clusterBounds: FloatArray = run {
+        var left = Float.MAX_VALUE
+        var right = -Float.MAX_VALUE
+        var top = Float.MAX_VALUE
+        var bottom = -Float.MAX_VALUE
+        for (s in precomputedSlots) {
+            val half = BASE_SIZE_FRACTION * 0.5f * s.scale
+            left = minOf(left, s.offsetX - half)
+            right = maxOf(right, s.offsetX + half)
+            top = minOf(top, s.offsetY + STAGE_Y_BIAS - half)
+            bottom = maxOf(bottom, s.offsetY + STAGE_Y_BIAS + half)
+        }
+        floatArrayOf(left, right, top, bottom)
     }
 
     /** 预计算的槽位极坐标半径与极角（Pivot 固定，编译期即确定）。 */
@@ -204,8 +254,9 @@ object GallerySlotGeometry {
      */
     fun crossfadeAlpha(containerIndex: Int, scroll: Float, size: Int): Float {
         if (size <= 0) return 0f
-        val pair = songPair(containerIndex, scroll, size)
-        if (pair.first == pair.second) return 0f
+        val old = songIndexAt(containerIndex, scroll, size, newer = false)
+        val next = songIndexAt(containerIndex, scroll, size, newer = true)
+        if (old == next) return 0f
         return crossfadeAlpha(containerIndex, scroll)
     }
 
@@ -214,13 +265,23 @@ object GallerySlotGeometry {
      *
      * 返回的是**可直接用于 `songs[...]`** 的下标。
      */
-    fun songPair(containerIndex: Int, scroll: Float, size: Int): Pair<Int, Int> {
+    fun songPair(containerIndex: Int, scroll: Float, size: Int): Pair<Int, Int> =
+        songIndexAt(containerIndex, scroll, size, newer = false) to
+            songIndexAt(containerIndex, scroll, size, newer = true)
+
+    /** 单个下标版本，供逐帧调用方避免分配 Pair。 */
+    private fun songIndexAt(
+        containerIndex: Int,
+        scroll: Float,
+        size: Int,
+        newer: Boolean
+    ): Int {
         val seg = segmentAt(scroll)
         val slot = slotAt(containerIndex, scroll)
         val old = displaySongIndex(songAt(seg, slot), size)
         // 只有 slot1 这一段会在到达 slot2 时换图（+4）
-        val next = if (slot == 1) displaySongIndex(songAt(seg + 1, 2), size) else old
-        return old to next
+        if (!newer || slot != 1) return old
+        return displaySongIndex(songAt(seg + 1, 2), size)
     }
 
     /**
@@ -298,6 +359,33 @@ object GallerySlotGeometry {
         )
     }
 
+    /**
+     * 写入式几何读取：[geometry] 的零分配版本，结果写入 [out]（`[offsetX, offsetY, scale]`）。
+     *
+     * @param ringPos 连续环位置
+     * @param out 长度不小于 3 的复用数组
+     */
+    fun readGeometry(ringPos: Float, out: FloatArray) {
+        val p = if (ringPos < 0f) ringPos % SLOT_COUNT + SLOT_COUNT else ringPos % SLOT_COUNT
+        val from = floor(p).toInt().coerceIn(0, SLOT_COUNT - 1)
+        val t = p - from
+        val a = precomputedSlots[from]
+        if (t == 0f) {
+            out[0] = a.offsetX
+            out[1] = a.offsetY
+            out[2] = a.scale
+            return
+        }
+        val next = (from + 1) % SLOT_COUNT
+        val b = precomputedSlots[next]
+        val eased = smoothStep(t)
+        val radius = slotRadii[from] + (slotRadii[next] - slotRadii[from]) * eased
+        val angle = slotAngles[from] + slotDeltaAngles[from] * eased
+        out[0] = PIVOT_X + radius * cos(angle)
+        out[1] = PIVOT_Y + radius * sin(angle)
+        out[2] = a.scale + (b.scale - a.scale) * t
+    }
+
     /** 仅计算指定环位置的缩放倍率（零对象分配、零三角函数），供 [zRank] 热路径使用。 */
     internal fun scaleAt(ringPos: Float): Float {
         val p = if (ringPos < 0f) ringPos % SLOT_COUNT + SLOT_COUNT else ringPos % SLOT_COUNT
@@ -311,6 +399,39 @@ object GallerySlotGeometry {
 
     /** 平滑缓动 `t*t*(3-2t)`：两端速度为 0，消除跨槽位交界处的速度折点。 */
     private fun smoothStep(t: Float): Float = t * t * (3f - 2f * t)
+
+    /**
+     * 是否使用横屏分栏几何（环在右、文字在左）。
+     *
+     * @param widthPx 页面宽度（像素）
+     * @param heightPx 页面高度（像素）
+     */
+    fun isWideLayout(widthPx: Float, heightPx: Float): Boolean =
+        heightPx < widthPx * PORTRAIT_MIN_ASPECT
+
+    /**
+     * 计算舞台几何：竖屏以页宽为标尺、环心居中；横屏把环移到右侧并按可用高度收缩。
+     *
+     * @param widthPx 页面宽度（像素）
+     * @param heightPx 页面高度（像素）
+     */
+    fun stageGeom(widthPx: Float, heightPx: Float): GalleryStage {
+        if (widthPx <= 0f || heightPx <= 0f) {
+            return GalleryStage(1f, widthPx * 0.5f, heightPx * 0.5f)
+        }
+        if (!isWideLayout(widthPx, heightPx)) {
+            return GalleryStage(widthPx, widthPx * 0.5f, heightPx * 0.5f)
+        }
+        val centerX = widthPx * LANDSCAPE_CENTER_X
+        val top = heightPx * LANDSCAPE_TOP_RESERVE
+        val bottom = heightPx * (1f - LANDSCAPE_BOTTOM_RESERVE)
+        val clusterH = clusterBounds[3] - clusterBounds[2]
+        val byHeight = (bottom - top) / clusterH
+        val byWidth = (centerX - widthPx * LANDSCAPE_TEXT_COLUMN) / -clusterBounds[0]
+        val unit = minOf(byHeight, byWidth).coerceAtLeast(1f)
+        val centerY = top + (bottom - top - clusterH * unit) * 0.5f - clusterBounds[2] * unit
+        return GalleryStage(unit, centerX, centerY)
+    }
 
     /** 槽位到圆环枢轴的距离（舞台比例）。 */
     internal fun radiusOf(s: GallerySlot): Float =
@@ -492,6 +613,30 @@ object GallerySlotGeometry {
     /** 是否允许点击「上一首」（已处第 0 首且无正向目标时禁用）。 */
     fun canStepPrevious(scrollIndex: Float, activeTarget: Int?): Boolean =
         (activeTarget ?: scrollIndex.roundToInt()).coerceAtLeast(0) > 0
+
+    /**
+     * 松手落位后是否需要跟随切歌：落位卡片与手势起始卡片不同才算一次翻页。
+     *
+     * @param startIndex 手势按下时的整数聚焦位
+     * @param committedIndex 松手落位后的整数聚焦位
+     */
+    fun isPlaybackFollowRequired(startIndex: Int, committedIndex: Int): Boolean =
+        startIndex != committedIndex
+
+    /**
+     * 计数器是否向前翻页（决定数字上滑还是下滑）。
+     *
+     * 按环形距离判定：跨过队尾回绕到第 1 首也算向前，不会因为数值变小而下滑。
+     *
+     * @param from 变化前的队列位置（1 起）
+     * @param to 变化后的队列位置（1 起）
+     * @param size 队列长度
+     */
+    fun isCounterForward(from: Int, to: Int, size: Int): Boolean {
+        if (size <= 1) return true
+        val forward = ((to - from) % size + size) % size
+        return forward in 1..(size / 2)
+    }
 
     /**
      * 点击第 [containerIndex] 个卡片容器后应当跳转到的整数聚焦位。

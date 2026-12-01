@@ -53,6 +53,7 @@ internal fun PearMeshBackground(
     val latestFirstFrame = rememberUpdatedState(onFirstFrameRendered)
     val lifecycleOwner = LocalLifecycleOwner.current
     val renderThread = remember { AtomicReference<EglRenderThread?>(null) }
+    val lastSyncedSize = remember { IntArray(2) }
 
     val lifecycleState = lifecycleOwner.lifecycle.currentState
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && renderingActive
@@ -89,6 +90,16 @@ internal fun PearMeshBackground(
             TextureView(viewContext).apply {
                 isOpaque = false
                 var firstFrameNotified = false
+                addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+                    val textureView = v as TextureView
+                    syncPearMeshTextureViewResize(
+                        textureView = textureView,
+                        width = right - left,
+                        height = bottom - top,
+                        lastSyncedSize = lastSyncedSize,
+                        eglThread = renderThread.get(),
+                    )
+                }
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(
                         surfaceTexture: SurfaceTexture,
@@ -96,6 +107,11 @@ internal fun PearMeshBackground(
                         height: Int,
                     ) {
                         firstFrameNotified = false
+                        lastSyncedSize[0] = width
+                        lastSyncedSize[1] = height
+                        if (width > 0 && height > 0) {
+                            surfaceTexture.setDefaultBufferSize(width, height)
+                        }
                         val surface = Surface(surfaceTexture)
                         val thread = EglRenderThread(
                             context = viewContext.applicationContext,
@@ -115,12 +131,21 @@ internal fun PearMeshBackground(
                         width: Int,
                         height: Int,
                     ) {
-                        renderThread.get()?.resize(width, height)
+                        syncPearMeshTextureViewResize(
+                            textureView = this@apply,
+                            width = width,
+                            height = height,
+                            lastSyncedSize = lastSyncedSize,
+                            eglThread = renderThread.get(),
+                            force = true,
+                        )
                     }
 
                     override fun onSurfaceTextureDestroyed(
                         surfaceTexture: SurfaceTexture,
                     ): Boolean {
+                        lastSyncedSize[0] = 0
+                        lastSyncedSize[1] = 0
                         renderThread.getAndSet(null)?.let { thread ->
                             thread.stopAndJoin()
                             thread.releaseSurface()
@@ -139,6 +164,15 @@ internal fun PearMeshBackground(
                 }
             }
         },
+        update = { textureView ->
+            syncPearMeshTextureViewResize(
+                textureView = textureView,
+                width = textureView.width,
+                height = textureView.height,
+                lastSyncedSize = lastSyncedSize,
+                eglThread = renderThread.get(),
+            )
+        },
     )
 
     // Re-arm the render thread when visibility or lifecycle rendering gate changes.
@@ -147,4 +181,21 @@ internal fun PearMeshBackground(
             .isAtLeast(Lifecycle.State.RESUMED) && renderingActive
         renderThread.get()?.setRenderingEnabled(enabled)
     }
+}
+
+private fun syncPearMeshTextureViewResize(
+    textureView: TextureView,
+    width: Int,
+    height: Int,
+    lastSyncedSize: IntArray,
+    eglThread: EglRenderThread?,
+    force: Boolean = false,
+) {
+    if (width <= 0 || height <= 0) return
+    if (!force && width == lastSyncedSize[0] && height == lastSyncedSize[1]) return
+    lastSyncedSize[0] = width
+    lastSyncedSize[1] = height
+    textureView.surfaceTexture?.setDefaultBufferSize(width, height)
+    eglThread?.resize(width, height)
+    textureView.postInvalidateOnAnimation()
 }

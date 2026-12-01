@@ -113,15 +113,11 @@ private val SongInkInset = 2.dp
 /**
  * 方卡封面与标题之间的间距。
  *
- * 两种真实卡片的结构不同，必须分开传：
- *  - [RankCardItem] 在封面 Box 之后有一个显式 `Spacer(height = 5.dp)` → 5dp；
- *  - [NewAlbumCard] / [RecommendPlaylistCard] 没有 Spacer，那 5dp 是封面 Box **内部**
- *    给 ShadowImage 的 `padding(bottom = 5.dp)`，标题紧贴正方形外壳 → 0dp。
- *
- * 用同一个值会导致其中一类卡片整体差 5dp（真机上看得出灰条与文字不重合）。
+ * [RankCardItem] / [NewAlbumCard] / [RecommendPlaylistCard] 均在封面 Box 之后使用
+ * 显式 `Spacer(height = 5.dp)`，因此三者统一为 `5.dp`。
  */
 private val RankCardCoverToTitleGap = 5.dp
-internal val AlbumCardCoverToTitleGap = 0.dp
+internal val AlbumCardCoverToTitleGap = 5.dp
 
 /**
  * 方卡标题行盒：14sp 文字且未指定 lineHeight，按默认行高约 1.2 倍取 17dp。

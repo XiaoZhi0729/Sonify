@@ -277,6 +277,8 @@
     <string name="settings_play_crossfade_mode_desc">平滑过渡按下方时长等功率重叠；智能过渡将分析歌曲首尾节奏、能量与静音尾段，自动决定切入时机、响度平衡与下潜混响融合。</string>
     <string name="settings_play_crossfade_duration_auto">由智能过渡自动决定</string>
     <string name="settings_play_smart_fx_intensity">音色与空间混响</string>
+    <string name="settings_play_auto_play_on_bluetooth_connect">连接蓝牙后自动播放音乐</string>
+    <string name="settings_play_auto_play_on_bluetooth_connect_desc">蓝牙音频设备连接后自动续播上次队列。</string>
     <string name="settings_extend_statusbarlyric">状态栏歌词</string>
     <string name="settings_others">其它</string>
     <string name="settings_others_about">关于</string>
@@ -471,6 +473,8 @@
     <string name="settings_performance_lyric_line_balance_desc">将歌词的每行字数进行平衡，使版式更整齐。对于某些语言的歌词，可能存在副作用。</string>
     <string name="settings_performance_lyric_duet_alignment">对唱分栏对齐</string>
     <string name="settings_performance_lyric_duet_alignment_desc">对唱歌曲自动按演唱者左右分栏显示；关闭后全部左对齐并以完整宽度排版。</string>
+    <string name="settings_performance_lyric_show_phonetic">显示音译/罗马音</string>
+    <string name="settings_performance_lyric_show_phonetic_desc">当 TTML 或 KRC 歌词包含音译/罗马音时，与翻译同时显示。</string>
     <string name="settings_performance_lyric_style_font_size">歌词字号</string>
     <string name="settings_performance_lyric_smart_wbw_lyric">智能逐字歌词</string>
     <string name="settings_performance_lyric_smart_wbw_lyric_desc">为非逐字歌词按线性渐变速度模拟逐字扫色效果。</string>
@@ -533,6 +537,8 @@
     <string name="home_personal_fm_title">私人电台</string>
     <string name="home_personal_fm_subtitle">随心聆听</string>
     <string name="page_music_gallery_title">音乐画廊</string>
+    <string name="page_music_gallery_back">返回</string>
+    <string name="page_music_gallery_load_failed">画廊加载失败，请检查网络后重试</string>
     <string name="page_music_gallery_subtitle">ORBIT / GALLERY</string>
     <string name="page_music_gallery_wip">正在开发中</string>
     <string name="page_music_gallery_retry">重试</string>
@@ -1013,6 +1019,7 @@
     <string name="swipe_toast_play_last">已加入最后播放</string>
     <string name="swipe_toast_removed_playlist">已从歌单移除</string>
     <string name="swipe_toast_removed_queue">已从队列移除</string>
+    <string name="swipe_toast_removed_recent">已从最近播放移除</string>
     <string name="swipe_toast_remove_failed">移除失败</string>
     <string name="swipe_action_undo">撤销</string>
     <string name="swipe_toast_restored">已撤销移除</string>

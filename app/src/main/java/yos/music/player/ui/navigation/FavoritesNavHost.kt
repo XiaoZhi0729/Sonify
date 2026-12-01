@@ -33,13 +33,20 @@ fun FavoritesNavHost(
             popExitTransition = { fadeOut() }
         ) {
             composable(UI.Favorites) { entry ->
-                FavoriteSongsPage(
-                    navController = navController,
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedVisibilityScope = this@composable,
+                // 封面取色渐变只作用于本 Tab 根页；同 NavHost 下的二级页不包，
+                // 继续用各自的提取色。entryId + scrimTransition 让底栏换色与页面淡入淡出同帧同曲线。
+                PageGradientRoot(
                     entryId = entry.id,
                     scrimTransition = scrimTransition()
-                )
+                ) {
+                    FavoriteSongsPage(
+                        navController = navController,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedVisibilityScope = this@composable,
+                        entryId = entry.id,
+                        scrimTransition = scrimTransition()
+                    )
+                }
             }
             // 保留歌单详情路由：与其它 house 一致，页内后续跳转有落点
             composable(

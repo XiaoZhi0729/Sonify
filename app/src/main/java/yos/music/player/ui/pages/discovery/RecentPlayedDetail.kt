@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -15,6 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -26,10 +29,12 @@ import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.YosMediaItem
+import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.ui.pages.library.MusicList
 import yos.music.player.ui.pages.library.albums.NormalButton
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.Title
+import yos.music.player.ui.widgets.mochi.LocalMochiToast
 import yos.music.player.ui.navigation.popBackStackSafely
 
 /**
@@ -111,11 +116,44 @@ fun RecentPlayedDetail(navController: NavController) {
 
         itemsIndexed(
             songs,
-            key = { index, song -> song.mediaId ?: index },
+            key = { index, song -> song.mediaId ?: song.uri?.toString() ?: index },
             contentType = { _, _ -> "recent_played_song" }
         ) { index, song ->
-            key(song.mediaId ?: index) {
-                MusicList(song) {
+            val context = LocalContext.current
+            val mochiToast = LocalMochiToast.current
+            key(song.mediaId ?: song.uri?.toString() ?: index) {
+                MusicList(
+                    music = song,
+                    enableSwipeRight = true,
+                    enableSwipeLeft = true,
+                    onSwipeRemove = {
+                        val removedIndex = MusicLibrary.removeRecentlyPlayed(song)
+                        if (removedIndex >= 0) {
+                            val songTitle = song.title ?: defaultTitle
+                            mochiToast?.show(
+                                title = context.getString(R.string.swipe_toast_removed_recent),
+                                subtitle = songTitle,
+                                icon = { _ ->
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_song_menu_trash),
+                                        contentDescription = null,
+                                        tint = Color(0xFFFF453A),
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                },
+                                durationMillis = 3600L,
+                                actionLabel = context.getString(R.string.swipe_action_undo),
+                                onAction = {
+                                    MusicLibrary.insertRecentlyPlayed(song, removedIndex)
+                                    mochiToast.show(
+                                        title = context.getString(R.string.swipe_toast_restored),
+                                        subtitle = songTitle,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                ) {
                     playAt(index)
                 }
             }

@@ -163,12 +163,6 @@ fun Settings(navController: NavController) =
                             LabelItem(title = stringResource(id = R.string.settings_performance_notification_title)) {
                                 navController.toUI(UI.Settings.NotificationSetting)
                             }
-                            // 状态栏歌词原先单独占一个「扩展」分组；它改变的就是「歌词显示在哪」，
-                            // 与上面四项同属外观，并进来后主页面少一个只服务单行的标题。
-                            Divider()
-                            LabelItem(title = stringResource(id = R.string.settings_extend_statusbarlyric)) {
-                                navController.toUI(UI.Settings.LyricGetter)
-                            }
                         }
 
                         GroupSpacer()
@@ -301,6 +295,16 @@ fun Settings(navController: NavController) =
 
                             // 电池优化豁免原本挂在外观组：它管的是「熄屏后能不能继续放」，
                             // 属于播放行为，和听歌历史、平滑过渡同组才说得通。
+                            Divider()
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_play_auto_play_on_bluetooth_connect),
+                                desc = stringResource(id = R.string.settings_play_auto_play_on_bluetooth_connect_desc),
+                                onClick = {
+                                    SettingsLibrary.AutoPlayOnBluetoothConnect =
+                                        !SettingsLibrary.AutoPlayOnBluetoothConnect
+                                },
+                                checkedLambda = { SettingsLibrary.AutoPlayOnBluetoothConnect }
+                            )
                             Divider()
                             BatteryOptimizationItem()
                         }

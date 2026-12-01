@@ -10,20 +10,38 @@ import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import com.cormor.overscroll.core.overScrollHorizontal
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -488,6 +506,123 @@ internal class MochiPagerSnapFlingBehavior(
 
         return with(delegate) {
             performFling(initialVelocity, onRemainingDistanceUpdated)
+        }
+    }
+}
+
+/**
+ * 由外层竖向滚动容器（如 [yos.music.player.ui.widgets.basic.Title]）提供，
+ * 供嵌套的横向滚动栏目在父列表处于惯性滚动时协同处理手势冲突。
+ */
+val LocalParentVerticalScrollState = compositionLocalOf<ScrollableState?> { null }
+
+private class ScaledTouchSlopViewConfiguration(
+    private val base: ViewConfiguration,
+    private val touchSlopMultiplier: Float,
+) : ViewConfiguration by base {
+    override val touchSlop: Float
+        get() = base.touchSlop * touchSlopMultiplier
+}
+
+/**
+ * 为嵌套在竖向列表中的横向可滚动栏目（`HorizontalPager` / `LazyRow`）提供手势优先判定：
+ * 1. 适当收窄横向触发阈值（[touchSlopMultiplier]），让拇指自然弧线侧滑更容易优先锁定横向；
+ * 2. 当外层竖向列表正在惯性滚动（`isScrollInProgress == true`）时，按下先停住惯性但不让父列表
+ *    在 1px 时直接抢占拖拽，而是把判定机会公平让给子级横向滚动（若用户确实竖滑，仍会无缝接管）。
+ */
+@Composable
+fun MochiHorizontalScrollBox(
+    modifier: Modifier = Modifier,
+    touchSlopMultiplier: Float = 0.80f,
+    content: @Composable () -> Unit,
+) {
+    val parentState = LocalParentVerticalScrollState.current
+    val baseViewConfig = LocalViewConfiguration.current
+    val scaledViewConfig = remember(baseViewConfig, touchSlopMultiplier) {
+        ScaledTouchSlopViewConfiguration(baseViewConfig, touchSlopMultiplier)
+    }
+    val scope = rememberCoroutineScope()
+    val flingBehavior = ScrollableDefaults.flingBehavior()
+
+    Box(
+        modifier = modifier.pointerInput(parentState, flingBehavior) {
+            if (parentState == null) return@pointerInput
+            val verticalTouchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!parentState.isScrollInProgress) {
+                    return@awaitEachGesture
+                }
+                // 父列表正在惯性滚动：吃掉 down 避免父级 ScrollableNode 因 startImmediately=true
+                // 在首帧未过 touchSlop 时直接抢走手势；同时立即打断惯性。
+                down.consume()
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    parentState.scroll(MutatePriority.UserInput) {}
+                }
+
+                var totalDx = 0f
+                var totalDy = 0f
+                var verticalClaimed = false
+                var deltaChannel: Channel<Float>? = null
+                var finalVelocityY = 0f
+                val velocityTracker = VelocityTracker()
+                velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (verticalClaimed) {
+                                change.consume()
+                                finalVelocityY = velocityTracker.calculateVelocity().y
+                            }
+                            break
+                        }
+                        if (change.isConsumed) {
+                            // 子级横向滚动（或内部可点击/手势）已接管，退出协同。
+                            break
+                        }
+
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                        if (!verticalClaimed) {
+                            if (abs(totalDy) > verticalTouchSlop && abs(totalDy) > abs(totalDx)) {
+                                verticalClaimed = true
+                                val channel = Channel<Float>(Channel.UNLIMITED)
+                                deltaChannel = channel
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    parentState.scroll(MutatePriority.UserInput) {
+                                        for (dy in channel) {
+                                            scrollBy(-dy)
+                                        }
+                                        val vy = finalVelocityY
+                                        if (abs(vy) > 50f) {
+                                            with(flingBehavior) {
+                                                performFling(-vy)
+                                            }
+                                        }
+                                    }
+                                }
+                                channel.trySend(totalDy)
+                                change.consume()
+                            }
+                        } else {
+                            deltaChannel?.trySend(delta.y)
+                            change.consume()
+                        }
+                    }
+                } finally {
+                    deltaChannel?.close()
+                }
+            }
+        }
+    ) {
+        CompositionLocalProvider(LocalViewConfiguration provides scaledViewConfig) {
+            content()
         }
     }
 }

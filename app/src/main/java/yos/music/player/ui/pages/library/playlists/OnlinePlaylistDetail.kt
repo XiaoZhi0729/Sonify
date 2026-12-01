@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -121,6 +122,7 @@ import yos.music.player.data.repositories.KugouSearchSong
 import yos.music.player.data.repositories.PendingPlaylistStore
 import yos.music.player.ui.navigation.ArtistArtworkColors
 import yos.music.player.ui.navigation.ArtistPageAppearance
+import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.PageScrimTransition
 import yos.music.player.ui.navigation.artworkContentColor
 import yos.music.player.ui.navigation.accentTintOf
@@ -801,7 +803,10 @@ fun OnlinePlaylistDetail(
         playlistId = playlistId.orEmpty(),
         coverUrl = coverUrl.takeIf { it.isNotEmpty() }
     )
+    val pageGradient = LocalPageGradient.current
+    val useTrackGradient = pageGradient != null && SettingsLibrary.TrackBackdropGradient
     val isDark = isFlamingoInDarkMode()
+    val themeBackground = if (isDark) Color.Black else Color.White
     val themeAccent = remember(isDark) { ArtistArtworkColors.fromRgb(null, isDark).accent }
     val resolvedAccent = playlistColors?.accent
     val hasHadResolvedAccent = remember(playlistId) { mutableStateOf(resolvedAccent != null) }
@@ -815,17 +820,22 @@ fun OnlinePlaylistDetail(
         label = "onlinePlaylistBackdrop"
     )
     val backdrop = backdropState.value
-    // 文字色：歌单提取色 → 主题默认（继承 LocalContentColor），与底色同步过渡
-    val targetContentColor = playlistColors?.let { artworkContentColor(it.accent) }
-        ?: LocalContentColor.current
+    // 文字色：Tab 根页跟随当前播放取色渐变时保持主题默认文字色；其余情况走歌单提取色 → 主题默认
+    val defaultContentColor = LocalContentColor.current
+    val targetContentColor = if (useTrackGradient) {
+        defaultContentColor
+    } else {
+        playlistColors?.let { artworkContentColor(it.accent) } ?: defaultContentColor
+    }
     val contentColor = animateColorAsState(
         targetValue = targetContentColor,
         animationSpec = if (useAnimatedTransition) tween(600) else tween(0),
         label = "onlinePlaylistContentColor"
     ).value
 
-    // 底栏遮罩 / NavHost 底衬：注册本条目当前底色，与页面铺底同源同帧
-    if (entryId.isNotBlank() && scrimTransition != null) {
+    // 底栏遮罩 / NavHost 底衬：注册本条目当前底色，与页面铺底同源同帧。
+    // 当作为「喜爱」Tab 根页且开启封面取色背景时，由外层 PageGradientRoot 负责注册渐变底色。
+    if (!useTrackGradient && entryId.isNotBlank() && scrimTransition != null) {
         DisposableEffect(entryId, scrimTransition) {
             val registration = ArtistPageAppearance.register(entryId, backdropState, scrimTransition)
             onDispose { ArtistPageAppearance.unregister(entryId, registration) }
@@ -837,13 +847,16 @@ fun OnlinePlaylistDetail(
     // 从而让顶栏渐进模糊的采样底色与页面背景/底栏遮罩严格同帧同步。
     val state = rememberLazyListState()
     val topBarHeightPx = rememberIndexScrollOffsetPx()
-    val titleBackdrop = rememberTitleBackdrop(backdrop)
+    val titleBackdrop = rememberTitleBackdrop(
+        pageColorOverride = if (useTrackGradient) themeBackground else backdrop,
+        gradient = if (useTrackGradient) pageGradient else null
+    )
     val showSmallTitle = rememberShowSmallTitle(rememberAlpha(state), state)
     val barBackgroundVisible = rememberBarBackgroundVisible(state)
     // 封面滚动动效（模糊 / 下沉 / 缩放 / 淡出），与顶栏折叠共用同一个 LazyListState
     val coverMotion = rememberCoverScrollMotion(state)
     // 简介底色明暗：用当前底色亮度判定（与专辑页一致）
-    val lightBackdrop = backdrop.luminance() > 0.179f
+    val lightBackdrop = if (useTrackGradient) !isDark else backdrop.luminance() > 0.179f
     // 页面级弹层宿主：右上「更多」的 LiquidDropdown 注册进它就能**同窗口**渲染，
     // 跨窗口 Popup 采不到本页的 layerBackdrop，玻璃材质会退化成实色面板。
     val overlayHost = remember { TitleOverlayHost() }
@@ -852,17 +865,28 @@ fun OnlinePlaylistDetail(
 
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
-        LocalTitlePageColor provides backdrop,
+        LocalTitlePageColor provides if (useTrackGradient) themeBackground else backdrop,
         LocalTitlePageBackdrop provides titleBackdrop,
         // 顶栏玻璃圆钮的表面 tint：与底栏胶囊同一套（固定表面色 + 当前动画底色 tint），
         // 跟随 backdrop 逐帧同步过渡；从未有过提取色时为 null，钮回退到纯固定色。
-        LocalTitleBarAccentTint provides if (useAnimatedTransition) accentTintOf(backdrop, isDark) else null,
+        LocalTitleBarAccentTint provides if (!useTrackGradient && useAnimatedTransition) accentTintOf(backdrop, isDark) else null,
         LocalTitleOverlayHost provides overlayHost
     ) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(backdrop)
+                .drawBehind {
+                    if (useTrackGradient) {
+                        val active = pageGradient.current()
+                        if (active != null) {
+                            drawRect(brush = active.brush)
+                        } else {
+                            drawRect(color = themeBackground)
+                        }
+                    } else {
+                        drawRect(color = backdropState.value)
+                    }
+                }
                 // 点搜索框以外的空白处收起搜索。
                 //
                 // 用「只观察、不消费」的手势监听：搜索期间列表照常滚动、行照常可点 ——

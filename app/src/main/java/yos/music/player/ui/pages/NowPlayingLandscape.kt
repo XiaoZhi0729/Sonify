@@ -106,12 +106,13 @@ import yos.music.player.ui.widgets.effects.coverArtworkGesture
  * - 底部悬浮行：输出设备（左）、歌词/队列入口（右）；翻译切换（右上）
  *
  * 分栏与尺寸（以正确布局的真机截图为准，1120x800dp 横屏平板）：
- * - 左媒体栏 45%（504dp），右歌词/队列栏 57%（638.4dp，自屏幕右缘起算）
+ * - 左媒体栏 45%（504dp），右歌词/队列栏 58.5%（655dp，自屏幕右缘起算）
  * - 封面视觉正方形 = 45% 屏高，控件带 = 视觉封面 + 120dp
  * - 传输键 52/52.5dp、键间距 30dp（竖屏仍为 61/58.5dp、43dp）
  * - 内容区上 96dp / 下 44dp：下方留白不能再大，否则音量行会被 Column 挤成 0 高度
- * - 主内容（封面/标题/控件带 + 右栏歌词·评论·队列）整体上抬 20dp，
- *   最底部悬浮入口行（输出设备/歌词/评论/队列）留在原位
+ * - 右栏不挂在内容区里：整屏定位上 72dp / 下 56dp，可视高度 672dp，
+ *   上沿在顶部胶囊之下、下沿在底部悬浮入口行上方（歌词区最大化，且不压控件）
+ * - 左列主内容（封面/标题/控件带）整体上抬 20dp；右栏与最底部悬浮入口行留在原位
  *
  * 实现要点（避免切换时"重载"感）：
  * - 左列媒体是常驻单一实例，"居中 ↔ 左对齐"仅对容器 start padding 做动画
@@ -241,6 +242,23 @@ internal fun NowPlayingLandscape(
             label = "bottomRowStartPadding"
         )
 
+        // ── 右侧歌词/评论/队列栏几何（只由整屏尺寸决定）─────────────────────────
+        // 它不再挂在下面那块 96/44 内容区里：歌词区此前被「内容区上 96dp + 行内 32dp 顶垫」
+        // 和「内容区下 44dp + 栏内 40dp 内缩」两头夹住，实占 588dp。
+        // 现在改为整屏定位：
+        // - 上沿 72dp：位于顶部小白条与右上角人声分离/翻译胶囊（≈36..102dp）之下；
+        // - 下沿 744dp：停在底部悬浮入口行（≈758dp 起）上方 14dp；
+        // - 可视高度 672dp（原 588dp，+14%）。
+        // 栏宽 58.5%（655dp，原 638dp）是被点击区卡住的上限：栏左缘 465dp，
+        // 而左列控件带的墨迹右缘实测 ≈454dp（进度条/音量条右端、收藏与更多按钮）。
+        // 栏再往左（例如 60% → 448dp）歌词层那整块「点一下收起」的点击区就会盖住
+        // 音量条右端与「更多」按钮，表现为「点按钮却把歌词收起来了」。
+        // 宽度剩下的增量从右侧留白拿：应用侧右侧留白 16→4dp，
+        // 文字左缘 = 465 + 16 + 16 = 497dp，右缘 1100dp，行宽 603dp（原 574dp）。
+        val rightPaneFraction = 0.585f
+        val rightPaneTopPadding = 72.dp
+        val rightPaneBottomPadding = 56.dp
+
         // 主内容区（顶部给翻译按钮留白）。
         // 底部留白从 84dp 收到 44dp：媒体列在音量行之前的内容就接近 620dp，
         // 音量行（26.5dp）+ PlayerControl 底部 15dp 会被 Column 挤到 0 高度而“静默消失”
@@ -256,20 +274,17 @@ internal fun NowPlayingLandscape(
             // 两处不能各算一遍，否则改一个漏一个就又是错位。
             val paneWidth = outerPaneWidth
 
-            // 平板横屏定版：封面/标题/控件带与右侧歌词·评论·队列整体上抬 20dp。
-            // 不能靠改内容区的上下 padding 实现——左列内容在内容区内「居中」、右栏
-            // 「贴内容区底部」，同一份 padding 变化会让两者移动量不同（左列只走一半）。
-            // 两块区域各自 offset 平移，尺寸与内部间距完全不变；最底部悬浮入口行在
-            // 这个 Box 之外，留在原位。
+            // 平板横屏定版：左列（封面/标题/控件带）整体上抬 20dp。
+            // 右栏（歌词·评论·队列）已改为整屏定位（见外层 rightPaneFraction），不参与这次平移。
+            // 不能靠改内容区的上下 padding 实现——左列内容在内容区内「居中」，
+            // 同一份 padding 变化只会让它走一半、与右栏错位。
             val contentLift = 20.dp
 
-            // 分栏比例（以正确布局的真机截图为准，1120x800dp 横屏平板）：
+            // 分栏几何（以正确布局的真机截图为准，1120x800dp 横屏平板）：
             // - 左媒体栏 45%（504dp）：控件列中心 252dp
-            // - 右歌词/队列栏 57%（638.4dp，自屏幕右缘起算）：歌词文字左缘 510.9dp
-            //   （原 60% 会让歌词文字落在 477.3dp，比目标偏左 33dp）
+            // - 右栏宽与上下沿不在这里算：右栏已改为整屏定位，见外层 rightPaneFraction
             // 两栏在视觉上错开，不会互相压字。
             val mediaPaneWidth = outerMediaPaneWidth
-            val rightPaneFraction = 0.57f
 
             // 封面呼吸内缩：播放态 7dp、暂停态 42dp。
             // 横屏取 42dp（竖屏为 34dp）：参考图实测「封面下缘 → 歌名墨迹上缘」= 57.7dp，
@@ -346,100 +361,100 @@ internal fun NowPlayingLandscape(
                 )
             }
 
-            val previousPage = remember { mutableStateOf(page) }
-            val paneSlideIn = slideInHorizontally(
-                animationSpec = tween(durationMillis = 365, easing = FastOutSlowInEasing),
-                initialOffsetX = { fullWidth -> fullWidth }
-            ) + fadeIn(animationSpec = tween(250))
-            val paneSlideOut = slideOutHorizontally(
-                animationSpec = tween(durationMillis = 274, easing = FastOutSlowInEasing),
-                targetOffsetX = { fullWidth -> fullWidth }
-            ) + fadeOut(animationSpec = tween(205))
-            val paneFadeIn = fadeIn(animationSpec = tween(250))
-            val paneFadeOut = fadeOut(animationSpec = tween(205))
-
-            // 固定右栏尺寸，内容只在 X 轴平移；不使用 AnimatedContent 的尺寸变换，
-            // 因此不会出现从右下向左上的斜向/缩放运动。
-            // 栏宽取 57%（638.4dp），滑入位移比 50%（560dp）时多 14%，
-            // 故把 enter/exit 时长同比放大（320→365 / 240→274），保持原来的行进速度感。
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .fillMaxWidth(rightPaneFraction)
-                    // 媒体列为了救回音量行把内容区下沿从 716dp 扩到 756dp，
-                    // 但歌词/队列不该跟着变高（否则整块歌词下移 20dp）：
-                    // 这里把右栏的下沿钉回原来的 716dp。
-                    .padding(bottom = 40.dp)
-                    // 右栏（歌词/评论/队列）与左列同步上抬；
-                    // 上抬后不得裁切——父级 Box 不裁剪，面板顶部溢出内容区 20dp 是预期的。
-                    .offset { androidx.compose.ui.unit.IntOffset(0, -contentLift.roundToPx()) }
-            ) {
-                // 从 Album 打开歌词时水平滑入；从队列切到歌词时只淡入淡出。
-                AnimatedVisibility(
-                    visible = page == Lyric,
-                    enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
-                    exit = if (page == PlayingList || page == Comment) paneFadeOut else paneSlideOut,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Lyric(
-                        lyricState = lyricState,
-                        lrcEntries = lrcEntries,
-                        weightLambda = { false },
-                        translationLambda = { translation.value },
-                        mainViewModel = mainViewModel,
-                        mediaViewModel = mediaViewModel,
-                        onBackClick = {
-                            showControl.value = true
-                            lastClickTime.longValue = TimeUtils.getNowMills()
-                        },
-                        // 参考图：歌词区（含无歌词占位文字块）中心在屏顶起 438.6dp，
-                        // 即 pane 中心之下约 32dp；占位文字块在歌词区内垂直居中，
-                        // 故顶部垫高取 32dp（原 8dp 会让歌词整体偏高 24dp）。
-                        topSpacerHeight = 32.dp,
-                        topSpacerWithStatusBar = false,
-                        modifier = Modifier.fillMaxSize(),
-                        active = !showMiniPlayer && page == Lyric,
-                        isPlaying = isPlayingStatusLambda
-                    )
-                }
-
-                // 从 Album 打开队列时水平滑入；从歌词切到队列时只淡入淡出。
-                AnimatedVisibility(
-                    visible = page == PlayingList,
-                    enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
-                    exit = if (page == Lyric || page == Comment) paneFadeOut else paneSlideOut,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    PlayingList(
-                        shuffleModeEnabledLambda = { shuffleModeEnabled.value },
-                        shuffleModeOnChanged = { shuffleModeEnabled.value = it },
-                        repeatModeLambda = { repeatMode.intValue },
-                        repeatModeOnChanged = { repeatMode.intValue = it },
-                        thisMusicPlayingLambda = thisMusicPlayingLambda,
-                        heightFraction = 1f,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // 评论：与歌词/队列同款编排（从 Album 进横滑入，页间切换只淡入淡出）
-                AnimatedVisibility(
-                    visible = page == Comment,
-                    enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
-                    exit = if (page == Lyric || page == PlayingList) paneFadeOut else paneSlideOut,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    SongCommentsPanel(
-                        hash = thisMusicPlayingLambda()?.kugouHash(),
-                        onOpenLogin = onOpenLogin,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-            // 在本次状态切换的 transition 参数读取完后再记录当前页，保留上一次页面用于下一次判断。
-            SideEffect { previousPage.value = page }
-
         }
+
+        // ── 右栏：歌词 / 队列 / 评论 ─────────────────────────────────────────────
+        // 整屏定位（上 72dp / 下 56dp），不再挂在上面那块 96/44 的内容区里，
+        // 也不跟着左列做 contentLift 平移——歌词区因此拿到 672dp 可视高度。
+        val previousPage = remember { mutableStateOf(outerPage) }
+        val paneSlideIn = slideInHorizontally(
+            animationSpec = tween(durationMillis = 365, easing = FastOutSlowInEasing),
+            initialOffsetX = { fullWidth -> fullWidth }
+        ) + fadeIn(animationSpec = tween(250))
+        val paneSlideOut = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 274, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> fullWidth }
+        ) + fadeOut(animationSpec = tween(205))
+        val paneFadeIn = fadeIn(animationSpec = tween(250))
+        val paneFadeOut = fadeOut(animationSpec = tween(205))
+
+        // 固定右栏尺寸，内容只在 X 轴平移；不使用 AnimatedContent 的尺寸变换，
+        // 因此不会出现从右下向左上的斜向/缩放运动。
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .fillMaxWidth(rightPaneFraction)
+                .padding(top = rightPaneTopPadding, bottom = rightPaneBottomPadding)
+        ) {
+            // 从 Album 打开歌词时水平滑入；从队列切到歌词时只淡入淡出。
+            AnimatedVisibility(
+                visible = outerPage == Lyric,
+                enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
+                exit = if (outerPage == PlayingList || outerPage == Comment) paneFadeOut else paneSlideOut,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Lyric(
+                    lyricState = lyricState,
+                    lrcEntries = lrcEntries,
+                    weightLambda = { false },
+                    translationLambda = { translation.value },
+                    mainViewModel = mainViewModel,
+                    mediaViewModel = mediaViewModel,
+                    onBackClick = {
+                        showControl.value = true
+                        lastClickTime.longValue = TimeUtils.getNowMills()
+                    },
+                    // 顶垫归零：可视高度已经给到 672dp，再多垫 32dp 会把当前行压到
+                    // 0.12 x 672 ≈ 81dp 之外，整块歌词反而下坠、下方留白继续变多。
+                    // 当前行中心落在 72 + 0.12 x 672 ≈ 153dp（原来 ≈ 179dp），
+                    // 上方仍保留 1 行淡出行、下方多出约 48dp 可用高度。
+                    topSpacerHeight = 0.dp,
+                    topSpacerWithStatusBar = false,
+                    // 标题栏贴着屏幕右缘：右侧留白收到 4dp，把 12dp 让给行宽；
+                    // 左侧仍 16dp，和左列控件带之间保留约 43dp 空档。
+                    startInset = 16.dp,
+                    endInset = 4.dp,
+                    modifier = Modifier.fillMaxSize(),
+                    active = !showMiniPlayer && outerPage == Lyric,
+                    isPlaying = isPlayingStatusLambda
+                )
+            }
+
+            // 从 Album 打开队列时水平滑入；从歌词切到队列时只淡入淡出。
+            AnimatedVisibility(
+                visible = outerPage == PlayingList,
+                enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
+                exit = if (outerPage == Lyric || outerPage == Comment) paneFadeOut else paneSlideOut,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                PlayingList(
+                    shuffleModeEnabledLambda = { shuffleModeEnabled.value },
+                    shuffleModeOnChanged = { shuffleModeEnabled.value = it },
+                    repeatModeLambda = { repeatMode.intValue },
+                    repeatModeOnChanged = { repeatMode.intValue = it },
+                    thisMusicPlayingLambda = thisMusicPlayingLambda,
+                    heightFraction = 1f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // 评论：与歌词/队列同款编排（从 Album 进横滑入，页间切换只淡入淡出）
+            AnimatedVisibility(
+                visible = outerPage == Comment,
+                enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
+                exit = if (outerPage == Lyric || outerPage == PlayingList) paneFadeOut else paneSlideOut,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                SongCommentsPanel(
+                    hash = thisMusicPlayingLambda()?.kugouHash(),
+                    onOpenLogin = onOpenLogin,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        // 在本次状态切换的 transition 参数读取完后再记录当前页，保留上一次页面用于下一次判断。
+        SideEffect { previousPage.value = outerPage }
 
         // 右上角悬浮控制：仅在歌词页显示（人声分离药丸向下展开 + 翻译切换按钮）
         AnimatedVisibility(

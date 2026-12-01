@@ -3,6 +3,7 @@ package yos.music.player.ui.pages.gallery
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -26,6 +27,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +72,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -110,6 +115,7 @@ import yos.music.player.data.objects.PersonalFmObject
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.FavoriteRepository
 import yos.music.player.data.repositories.KugouRepository
+import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.widgets.basic.navigationBarsPadding
 import yos.music.player.ui.widgets.basic.rawNavigationBarsBottomDp
@@ -215,7 +221,7 @@ private const val MAX_SETTLE_VELOCITY = 2.2f
 /** 封面卡片圆角：接近直角的微圆角实体唱片封面（不要大圆角 App 图标观感）。 */
 private val GalleryCardCornerRadius = 4.dp
 
-/** 文字区高度：容纳最多 2 行 30sp/36sp 标题 + 6dp + 16sp 歌手名。 */
+/** 文字区高度：容纳最多 2 行 30sp/36sp 标题 + 6dp + 16sp 歌手名（随系统字号等比放大）。 */
 private val GalleryTitleBlockHeight = 104.dp
 
 /** 底部药丸：距**屏幕底边**（含系统导航条 inset 在内）的设计距离（用户裁决整体抬高 16dp）。 */
@@ -234,15 +240,6 @@ private val GalleryPillHeight = 46.dp
 
 /** 页码计数器：距**屏幕底边**的设计距离（药丸右上方，与药丸同步抬高 16dp）。 */
 private val GalleryCounterBottomFromScreen = 112.dp
-
-/**
- * 卡片舞台整体下移量（占舞台宽度 W 的比例）。
- *
- * 槽位坐标是**相对舞台中心**的，主卡顶边在 y = -0.15W - 0.26W = -0.41W，
- * 而标题区在歌名折成两行时底边约 268dp —— 两者几乎重合，实机里主卡会压住歌手名。
- * 这里只把整簇下移，不改任何槽位之间的相对关系。
- */
-private const val STAGE_Y_BIAS = 0.065f
 
 // =====================================================================================
 // 按钮的液态玻璃材质
@@ -377,6 +374,16 @@ private fun glassEffectsOf(glassScale: Float): BackdropEffectScope.() -> Unit = 
 }
 
 
+/** 以 [song] 为起点、当前 FM 队列为上下文开始播放。 */
+private fun playGallerySong(scope: CoroutineScope, song: KugouNewSong) {
+    val item = KugouRepository.toQueueMediaItem(song)
+    scope.launch(Dispatchers.IO) {
+        val queue = PersonalFmObject.songs.value.map { KugouRepository.toQueueMediaItem(it) }
+        MediaController.prepare(item, queue, fmQueue = true)
+    }
+}
+
+
 @Composable
 fun MusicGalleryPage(navController: NavController) {
     LaunchedEffect(Unit) { PersonalFmObject.ensureLoaded() }
@@ -406,6 +413,14 @@ fun MusicGalleryPage(navController: NavController) {
     val stageSize = remember { mutableStateOf(IntSize.Zero) }
     val context = LocalContext.current
     val meshSupported = remember(context) { isPearMeshSupported(context) }
+    // 系统「移除动画」开关：关闭后落位直接跳转，不跑弹簧
+    val isAnimationsEnabled = remember(context) {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) > 0f
+    }
     val effectiveBgMode = resolveGalleryBackgroundMode(
         followPlayback = SettingsLibrary.GalleryFollowPlaybackBackground,
         customGalleryMode = SettingsLibrary.GalleryBackgroundMode,
@@ -430,9 +445,11 @@ fun MusicGalleryPage(navController: NavController) {
     var gestureNetX by remember { mutableFloatStateOf(0f) }
     // 是否有手势正在拖拽（松手落位与看门狗都依赖它）
     var dragging by remember { mutableStateOf(false) }
-    // 滑动翻页自动切歌的扳机：只在真实手势（onEnd/onCancel）置位。页面刚打开、
-    // 看门狗兜底归位都不置位——进画廊只是浏览，不能劫持后台正在播的歌。
+    // 滑动翻页自动切歌的扳机：只在手势落位到另一张卡时置位。页面刚打开、
+    // 看门狗兜底归位、手势被抢占都不置位——进画廊只是浏览，不能劫持后台正在播的歌。
     var pendingFollow by remember { mutableStateOf(false) }
+    // 手势按下时的整数聚焦位：落位回到同一张卡时不切歌
+    var dragStartIndex by remember { mutableStateOf(0) }
     // 进页锚定只做一次：补货会让列表增长（songCount 变化），不能反复重锚。
     var entryAnchored by remember { mutableStateOf(false) }
 
@@ -442,6 +459,14 @@ fun MusicGalleryPage(navController: NavController) {
         spec: AnimationSpec<Float> = GallerySettleSpec
     ) {
         settleJob?.cancel()
+        // 系统关闭动画时直接落位，不跑弹簧
+        if (!isAnimationsEnabled) {
+            settleJob = null
+            settleTarget = null
+            settleVelocity = 0f
+            scrollIndex = target
+            return
+        }
         settleTarget = target.roundToInt().coerceAtLeast(0)
         // 速度限幅：见 MAX_SETTLE_VELOCITY 注释（防大力滑动时归位过猛）。
         val clampedVelocity = initialVelocity.coerceIn(-MAX_SETTLE_VELOCITY, MAX_SETTLE_VELOCITY)
@@ -469,15 +494,13 @@ fun MusicGalleryPage(navController: NavController) {
         if (currentSongs.isEmpty()) return
         val song = currentSongs.getOrNull(GallerySlotGeometry.wrapSong(index, currentSongs.size))
             ?: return
-        val item = KugouRepository.toQueueMediaItem(song)
         // 已在播（含暂停态）就是这首歌：不打断、不从头重播
-        if (MediaController.musicPlaying.value?.mediaId == item.mediaId) return
-        scope.launch(Dispatchers.IO) {
-            val queue = PersonalFmObject.songs.value.map {
-                KugouRepository.toQueueMediaItem(it)
-            }
-            MediaController.prepare(item, queue, fmQueue = true)
+        if (MediaController.musicPlaying.value?.mediaId ==
+            KugouRepository.toQueueMediaItem(song).mediaId
+        ) {
+            return
         }
+        playGallerySong(scope, song)
     }
 
     fun stepSong(delta: Int) {
@@ -563,7 +586,7 @@ fun MusicGalleryPage(navController: NavController) {
         if (entryAnchored || songCount == 0) return@LaunchedEffect
         entryAnchored = true
         val cur = MediaController.musicPlaying.value?.mediaId ?: return@LaunchedEffect
-        val idx = songs.indexOfFirst { "kugou-online-${it.hash.lowercase()}" == cur }
+        val idx = songs.indexOfFirst { KugouRepository.toQueueMediaItem(it).mediaId == cur }
         if (idx > 0) scrollIndex = idx.toFloat()
     }
 
@@ -603,21 +626,23 @@ fun MusicGalleryPage(navController: NavController) {
                         tracker.resetTracking()
                         accumX = 0f
                         gestureNetX = 0f
-                        // 舞台（BoxWithConstraints）铺满全屏，节点原点即舞台左上角，
-                        // 减去半宽高即得"相对舞台中心"的坐标——枢轴用的是同一套基准。
-                        val w = stageSize.value.width.toFloat()
-                        val h = stageSize.value.height.toFloat()
-                        fingerX = down.position.x - w / 2f
-                        fingerY = down.position.y - h / 2f
+                        dragStartIndex = scrollIndex.roundToInt().coerceAtLeast(0)
+                        // 手指坐标换算到「环心」坐标系，与槽位偏移共用同一标尺
+                        val stage = GallerySlotGeometry.stageGeom(
+                            stageSize.value.width.toFloat(),
+                            stageSize.value.height.toFloat()
+                        )
+                        fingerX = down.position.x - stage.centerX
+                        fingerY = down.position.y - stage.centerY
                     },
                     onEnd = {
                         if (!didDrag) return@claimDragGestures
                         dragging = false
-                        // 手势落位完成后自动跟随切歌（先置扳机再 settle：settleJob
-                        // 同步赋值，collector 首帧看到的就是 settling=true，不会误消费）
-                        pendingFollow = true
-                        val widthPx = stageSize.value.width.toFloat()
-                        val triggerPx = (widthPx * TRIGGER_FRACTION).coerceAtLeast(1f)
+                        val stage = GallerySlotGeometry.stageGeom(
+                            stageSize.value.width.toFloat(),
+                            stageSize.value.height.toFloat()
+                        )
+                        val triggerPx = (stage.unit * TRIGGER_FRACTION).coerceAtLeast(1f)
                         val velocity = runCatching { tracker.calculateVelocity() }.getOrNull()?.x ?: 0f
                         // 手势方向：向右滑(dx>0) = 下一首 = scrollIndex 增大，故速度直接同号。
                         val vIndex = velocity / triggerPx
@@ -638,13 +663,20 @@ fun MusicGalleryPage(navController: NavController) {
                                 }
                             }
                         }
+                        // 落在另一张卡上才置切歌扳机；弹回原卡不动播放
+                        pendingFollow = GallerySlotGeometry.isPlaybackFollowRequired(
+                            dragStartIndex,
+                            target.roundToInt().coerceAtLeast(0)
+                        )
+                        // 真正翻页给一次触感，与按钮步进一致
+                        if (pendingFollow) Vibrator.click(context)
                         settle(target, vIndex)
                     },
                     onCancel = {
                         if (!didDrag) return@claimDragGestures
                         dragging = false
-                        // 手势被抢占：无方向信息，就近吸附（同样视为一次翻页意图）
-                        pendingFollow = true
+                        // 手势被抢占：就近吸附，不视为翻页意图
+                        pendingFollow = false
                         settle(scrollIndex.roundToInt().coerceAtLeast(0).toFloat(), 0f)
                     },
                     onDrag = { delta ->
@@ -659,9 +691,12 @@ fun MusicGalleryPage(navController: NavController) {
                             buttonFollowJob = null
                             dragging = true
                         }
-                        val widthPx = stageSize.value.width.toFloat()
-                        if (widthPx <= 0f) return@claimDragGestures
-                        val triggerPx = widthPx * TRIGGER_FRACTION
+                        val stage = GallerySlotGeometry.stageGeom(
+                            stageSize.value.width.toFloat(),
+                            stageSize.value.height.toFloat()
+                        )
+                        if (stage.unit <= 0f) return@claimDragGestures
+                        val triggerPx = stage.unit * TRIGGER_FRACTION
                         // 手指位置随位移推进（切线方向依赖当前位置）
                         fingerX += delta.x
                         fingerY += delta.y
@@ -677,7 +712,7 @@ fun MusicGalleryPage(navController: NavController) {
                             dy = delta.y,
                             fingerX = fingerX,
                             fingerY = fingerY,
-                            stageWidthPx = widthPx,
+                            stageWidthPx = stage.unit,
                             triggerPx = triggerPx
                         )
                         // 越界橡皮筋只作用在下界（第一首之前）。
@@ -691,8 +726,16 @@ fun MusicGalleryPage(navController: NavController) {
             }
     ) {
         val stageWidthPx = with(density) { maxWidth.toPx() }
-        // 卡片基准尺寸：scale=1.0 时边长 = W * 0.52（本机 ≈205dp）
-        val baseSize: Dp = maxWidth * GallerySlotGeometry.BASE_SIZE_FRACTION
+        val stageHeightPx = with(density) { maxHeight.toPx() }
+        val isLandscape = GallerySlotGeometry.isWideLayout(stageWidthPx, stageHeightPx)
+        // 舞台标尺与环心：竖屏以页宽为单位、环心居中；横屏把环移到右侧并按高度收缩
+        val stage = GallerySlotGeometry.stageGeom(stageWidthPx, stageHeightPx)
+        val centerShiftX = stage.centerX - stageWidthPx / 2f
+        val centerShiftY = stage.centerY - stageHeightPx / 2f
+        // 卡片基准尺寸：scale=1.0 时边长 = unit * 0.52（竖屏即 W * 0.52）
+        val baseSize: Dp = with(density) {
+            (stage.unit * GallerySlotGeometry.BASE_SIZE_FRACTION).toDp()
+        }
         val sharedShadowImage = rememberGalleryCardShadow(baseSize + GalleryShadowPad * 2)
 
         // 当前四舍五入聚焦位（背景暖热与锚点使用；由 derivedStateOf 门控，仅跨半程整数切换时变化）
@@ -798,11 +841,11 @@ fun MusicGalleryPage(navController: NavController) {
                 }
             }
 
-            // 顶部轻 scrim，保证标题区在浅色封面上可读（背景层已自带烘焙压暗）
+            // 顶部 scrim，保证标题区与歌手名在浅色封面上可读（背景层已自带烘焙压暗）
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(180.dp)
+                    .height(220.dp)
                     .background(GalleryTopScrimBrush)
             )
 
@@ -813,7 +856,9 @@ fun MusicGalleryPage(navController: NavController) {
                         GalleryCardContainer(
                             containerIndex = containerIndex,
                             songs = songs,
-                            stageWidthPx = stageWidthPx,
+                            stageUnit = stage.unit,
+                            centerShiftX = centerShiftX,
+                            centerShiftY = centerShiftY,
                             baseSize = baseSize,
                             shadowImage = sharedShadowImage,
                             scroll = { scrollIndex },
@@ -834,6 +879,7 @@ fun MusicGalleryPage(navController: NavController) {
             glassOn = glassOn,
             glassEffects = glassEffects,
             glassSurface = glassSurface,
+            onBack = { navController.popBackStackSafely() },
             onOpenSettings = {
                 Vibrator.click(context)
                 settingsSheetState.show()
@@ -842,7 +888,8 @@ fun MusicGalleryPage(navController: NavController) {
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 16.dp)
+                // start 16dp / top 5dp：与其余页面 54dp 顶栏的返回键同一落点
+                .padding(start = 16.dp, end = 24.dp, top = 5.dp)
         )
 
         // ---------- 文字区：当前歌 ↔ 下一首 的交叉淡化（Draw 阶段淡出，零每帧重组） ----------
@@ -852,7 +899,8 @@ fun MusicGalleryPage(navController: NavController) {
             scroll = { scrollIndex },
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .fillMaxWidth()
+                // 横屏时文字只占左栏，避免压到右侧的卡片环
+                .fillMaxWidth(if (isLandscape) 0.44f else 1f)
                 .statusBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, top = 88.dp)
         )
@@ -892,11 +940,13 @@ fun MusicGalleryPage(navController: NavController) {
                     buttonFollowJob = null
                 },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    // 横屏时控件贴左栏底部，避开右侧卡片环
+                    .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
                     // 距**屏幕底边**（含手势栏）44dp：navigationBarsPadding 已让出 inset，
                     // 这里扣掉它，实机量出来才是设计值而不是 设计值 + inset。
                     .navigationBarsPadding()
                     .padding(
+                        start = if (isLandscape) 24.dp else 0.dp,
                         bottom = (GalleryPillBottomFromScreen - navigationBarInset)
                             .coerceAtLeast(0.dp)
                     )
@@ -912,7 +962,10 @@ fun MusicGalleryPage(navController: NavController) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = loadError ?: stringResource(R.string.personal_fm_empty),
+                        text = stringResource(
+                            if (loadError != null) R.string.page_music_gallery_load_failed
+                            else R.string.personal_fm_empty
+                        ),
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 14.sp
                     )
@@ -923,10 +976,12 @@ fun MusicGalleryPage(navController: NavController) {
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
+                            .heightIn(min = GalleryMinTouchTarget)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.2f))
                             .clickable { PersonalFmObject.load() }
-                            .padding(horizontal = 22.dp, vertical = 9.dp)
+                            .semantics { role = Role.Button }
+                            .padding(horizontal = 22.dp, vertical = 14.dp)
                     )
                 }
             }
@@ -956,6 +1011,7 @@ private fun GalleryTopBar(
     glassOn: Boolean,
     glassEffects: BackdropEffectScope.() -> Unit,
     glassSurface: DrawScope.() -> Unit,
+    onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -969,21 +1025,39 @@ private fun GalleryTopBar(
     val focusedSong = songs.getOrNull(focusedSongIndex)
     val focusedItem = focusedSong?.let { KugouRepository.toQueueMediaItem(it) }
     val focusedFavorite = focusedItem?.let { FavoriteRepository.isFavorite(it) } == true
+    val favoriteFailedText = stringResource(R.string.song_menu_favorite_failed)
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        GalleryCircleButton(
+            iconRes = R.drawable.ic_back,
+            backdrop = pageBackdrop,
+            glassOn = glassOn,
+            glassEffects = glassEffects,
+            glassSurface = glassSurface,
+            contentDescription = stringResource(R.string.page_music_gallery_back),
+            iconSize = 18.dp,
+            // 与顶栏返回键同一套光学参数：ic_back 18dp、x -2dp
+            iconOffset = DpOffset((-2).dp, 0.dp),
+            onClick = onBack,
+            // 48dp 热区比 42dp 视觉圆大 3dp，反向位移让圆左缘仍落在 16dp
+            modifier = Modifier.offset(x = (-3).dp)
+        )
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = stringResource(R.string.page_music_gallery_title),
                 color = Color.White,
                 fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = stringResource(R.string.page_music_gallery_subtitle),
-                color = Color.White.copy(alpha = 0.62f),
+                color = Color.White.copy(alpha = 0.72f),
                 fontSize = 10.sp,
                 letterSpacing = 2.sp
             )
@@ -996,6 +1070,12 @@ private fun GalleryTopBar(
             glassOn = glassOn,
             glassEffects = glassEffects,
             glassSurface = glassSurface,
+            contentDescription = stringResource(
+                if (focusedFavorite) R.string.song_menu_unfavorite
+                else R.string.song_menu_favorite
+            ),
+            iconTint = Color.White.copy(alpha = if (focusedItem != null) 1f else 0.35f),
+            enabled = focusedItem != null,
             onClick = {
                 val item = focusedItem ?: return@GalleryCircleButton
                 Vibrator.click(context)
@@ -1006,8 +1086,8 @@ private fun GalleryTopBar(
                     } else {
                         FavoriteRepository.addFavorite(item)
                     }
-                    result.onFailure { e ->
-                        Toast.makeText(context, e.message ?: "收藏操作失败", Toast.LENGTH_SHORT).show()
+                    result.onFailure {
+                        Toast.makeText(context, favoriteFailedText, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1019,6 +1099,7 @@ private fun GalleryTopBar(
             glassOn = glassOn,
             glassEffects = glassEffects,
             glassSurface = glassSurface,
+            contentDescription = stringResource(R.string.page_music_gallery_settings_title),
             onClick = onOpenSettings
         )
     }
@@ -1034,11 +1115,12 @@ private fun GalleryTitleCrossfade(
     val segment by remember {
         derivedStateOf { GallerySlotGeometry.segmentAt(scroll()) }
     }
+    val fontScale = LocalDensity.current.fontScale
     Column(modifier = modifier) {
         // 固定小标签：私人电台（不参与 Crossfade，位置恒定）
         Text(
             text = stringResource(R.string.home_personal_fm_title),
-            color = Color.White.copy(alpha = 0.6f),
+            color = Color.White.copy(alpha = 0.72f),
             fontSize = 13.sp
         )
         Spacer(Modifier.height(8.dp))
@@ -1047,7 +1129,7 @@ private fun GalleryTitleCrossfade(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(GalleryTitleBlockHeight)
+                .height(GalleryTitleBlockHeight * fontScale)
         ) {
             if (songCount > 0) {
                 for (i in segment..(segment + 1)) {
@@ -1081,7 +1163,7 @@ private fun GalleryTitleCrossfade(
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = song.author,
-                                    color = Color.White.copy(alpha = 0.45f),
+                                    color = Color.White.copy(alpha = 0.72f),
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -1116,8 +1198,11 @@ private fun GalleryCounter(
     AnimatedContent(
         targetState = counterValue,
         transitionSpec = {
+            // 方向按环形距离判定：跨过队尾回绕到第 1 首仍算向前
+            val isForward =
+                GallerySlotGeometry.isCounterForward(initialState, targetState, songCount)
             val offsetSpec = tween<IntOffset>(240)
-            if (targetState > initialState) {
+            if (isForward) {
                 (slideInVertically(offsetSpec) { it / 2 } + fadeIn(tween(240))) togetherWith
                     (slideOutVertically(offsetSpec) { -it / 2 } + fadeOut(tween(150)))
             } else {
@@ -1130,7 +1215,7 @@ private fun GalleryCounter(
     ) { value ->
         Text(
             text = String.format(Locale.US, "%d / %d", value, songCount),
-            color = Color.White.copy(alpha = 0.7f),
+            color = Color.White.copy(alpha = 0.85f),
             fontSize = 12.sp
         )
     }
@@ -1180,16 +1265,14 @@ private fun GalleryBottomControls(
             if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
             else MediaController.mediaControl?.fadePlay()
         } else {
-            scope.launch(Dispatchers.IO) {
-                val queue = PersonalFmObject.songs.value.map {
-                    KugouRepository.toQueueMediaItem(it)
-                }
-                MediaController.prepare(item, queue, fmQueue = true)
-            }
+            playGallerySong(scope, song)
         }
     }
 
     val pillHighlight = rememberGalleryHighlight(scope)
+    val playLabel = stringResource(
+        if (isFocusedPlaying) R.string.fm_button_pause else R.string.normal_button_play
+    )
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1240,7 +1323,10 @@ private fun GalleryBottomControls(
                         indication = null
                     ) { playFocused() }
                     .galleryPressGesture(pillHighlight)
-                    .semantics { role = Role.Button },
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = playLabel
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1287,7 +1373,9 @@ private fun GalleryBottomControls(
 private fun GalleryCardContainer(
     containerIndex: Int,
     songs: List<KugouNewSong>,
-    stageWidthPx: Float,
+    stageUnit: Float,
+    centerShiftX: Float,
+    centerShiftY: Float,
     baseSize: Dp,
     shadowImage: ImageBitmap?,
     scroll: () -> Float,
@@ -1298,6 +1386,8 @@ private fun GalleryCardContainer(
     val zRank by remember(containerIndex) {
         derivedStateOf { GallerySlotGeometry.zRank(containerIndex, scroll()) }
     }
+    // 逐帧复用的几何暂存区（避免每帧分配 GallerySlot）
+    val geom = remember { FloatArray(3) }
     Box(
         modifier
             .zIndex(GallerySlotGeometry.zIndexForRank(zRank))
@@ -1305,11 +1395,12 @@ private fun GalleryCardContainer(
             .size(baseSize + GalleryShadowPad * 2)
             .graphicsLayer {
                 val p = GallerySlotGeometry.ringPosition(containerIndex, scroll())
-                val g = GallerySlotGeometry.geometry(p)
-                translationX = g.offsetX * stageWidthPx
-                translationY = (g.offsetY + STAGE_Y_BIAS) * stageWidthPx
-                scaleX = g.scale
-                scaleY = g.scale
+                GallerySlotGeometry.readGeometry(p, geom)
+                translationX = centerShiftX + geom[0] * stageUnit
+                translationY = centerShiftY +
+                    (geom[1] + GallerySlotGeometry.STAGE_Y_BIAS) * stageUnit
+                scaleX = geom[2]
+                scaleY = geom[2]
             }
             .drawBehind {
                 if (shadowImage != null) {
@@ -1342,6 +1433,13 @@ private fun GalleryCardContainer(
                 if (isCrossfading) songPair.second else songPair.first
             )
             val fadeSong = songs.getOrNull(songPair.first)
+
+            // 封面未解码完成时的底色，避免露出空框
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = 0.06f))
+            )
 
             if (baseSong != null) {
                 key("card-base") {
@@ -1470,9 +1568,11 @@ private fun GalleryCircleButton(
     iconTint: Color = Color.White,
     buttonSize: Dp = 42.dp,
     iconSize: Dp = 23.dp,
+    iconOffset: DpOffset = DpOffset.Zero,
     fallbackSurfaceAlpha: Float = 0.18f,
     enabled: Boolean = true,
-    onClick: () -> Unit = {}
+    onClick: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val highlight = rememberGalleryHighlight(scope)
@@ -1482,34 +1582,12 @@ private fun GalleryCircleButton(
     }
     // 开关翻转必须换 key 强制重建节点，否则库内 DrawBackdropElement 会被原地 update、
     // 模糊层不出图（同 LiquidBottomTabs 记过的坑）。key 是组合级 API，包住整个 Box。
+    val touchSize = if (buttonSize < GalleryMinTouchTarget) GalleryMinTouchTarget else buttonSize
     key(glassOn) {
+        // 外层为热区，内层为视觉与玻璃，热区不小于 48dp
         Box(
-            Modifier
-                .size(buttonSize)
-                // 放大 + 朝手指方向微倾作用在整个按钮（玻璃/边框/图标同一图层），
-                // 而不是 drawBackdrop 的采样层：采样层内动会让磨砂内容在固定圆形窗口里
-                // 滑动（看着像被圆罩圈住），图标也不会跟玻璃一起动。
-                .galleryPressTransform(highlight, GalleryCirclePressLift)
-                .then(
-                    if (glassOn) {
-                        Modifier
-                            .galleryGlass(
-                                backdrop = backdrop,
-                                shapeProvider = GalleryCircleShapeProvider,
-                                effects = glassEffects,
-                                surface = glassSurface
-                            )
-                            // 玻璃之上的轻微压暗，让"按下去"有减色依据
-                            .galleryPressDim(highlight)
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = fallbackSurfaceAlpha))
-                            .galleryPressDim(highlight)
-                    }
-                )
-                // 弥散高光：夹在材质与图标之间，盖在玻璃上、图标之下
-                .then(highlight.modifier)
+            modifier
+                .size(touchSize)
                 .clickable(
                     enabled = enabled,
                     interactionSource = remember { MutableInteractionSource() },
@@ -1523,18 +1601,53 @@ private fun GalleryCircleButton(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                painter = painter,
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(iconSize)
-            )
+            Box(
+                Modifier
+                    .size(buttonSize)
+                    // 放大 + 朝手指方向微倾作用在整个按钮（玻璃/边框/图标同一图层），
+                    // 而不是 drawBackdrop 的采样层：采样层内动会让磨砂内容在固定圆形窗口里
+                    // 滑动（看着像被圆罩圈住），图标也不会跟玻璃一起动。
+                    .galleryPressTransform(highlight, GalleryCirclePressLift)
+                    .then(
+                        if (glassOn) {
+                            Modifier
+                                .galleryGlass(
+                                    backdrop = backdrop,
+                                    shapeProvider = GalleryCircleShapeProvider,
+                                    effects = glassEffects,
+                                    surface = glassSurface
+                                )
+                                // 玻璃之上的轻微压暗，让"按下去"有减色依据
+                                .galleryPressDim(highlight)
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = fallbackSurfaceAlpha))
+                                .galleryPressDim(highlight)
+                        }
+                    )
+                    // 弥散高光：夹在材质与图标之间，盖在玻璃上、图标之下
+                    .then(highlight.modifier),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painter,
+                    contentDescription = contentDescription,
+                    tint = iconTint,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .offset(x = iconOffset.x, y = iconOffset.y)
+                )
+            }
         }
     }
 }
 
 /** 圆钮按压放大当量：42dp 圆上 +6dp ≈ 14%（与主页「更多」圆钮同规格）。 */
 private val GalleryCirclePressLift = 6.dp
+
+/** 圆钮最小触控热区（视觉尺寸更小时热区取该值）。 */
+private val GalleryMinTouchTarget = 48.dp
 
 /**
  * 播放药丸按压放大当量：46dp 高上 +6dp ≈ 13%。
@@ -1549,9 +1662,9 @@ private val GalleryPillGlassShape = Capsule()
 private val GalleryCircleShapeProvider: () -> Shape = { CircleShape }
 private val GalleryPillShapeProvider: () -> Shape = { GalleryPillGlassShape }
 
-/** 顶部轻 scrim 渐变画刷：避免每次组合重新分配 Brush 与 ColorStop 列表。 */
+/** 顶部 scrim 渐变画刷：覆盖标题区与歌手名。 */
 private val GalleryTopScrimBrush = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.22f),
+    0f to Color.Black.copy(alpha = 0.30f),
     1f to Color.Transparent
 )
 

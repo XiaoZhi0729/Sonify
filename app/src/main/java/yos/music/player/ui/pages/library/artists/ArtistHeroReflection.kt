@@ -12,13 +12,12 @@ import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.hardware.HardwareBuffer
 import android.os.Build
-import kotlin.math.atan
+import androidx.annotation.RequiresApi
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * 艺人页 Hero 倒影配方（头像→提取色的纵向过渡）：
@@ -41,7 +40,7 @@ import kotlin.math.sqrt
  * 渐隐在烘焙后用 DST_IN 打在位图 alpha 上，起点/幂次各自可调（见
  * [ArtistReflectionFadeStartFraction] / [ArtistReflectionFadePower]）。
  *
- * API < 33（无 AGSL）降级为金字塔降采样-回放分条模糊（[bakeHeroReflection] 内分支）。
+ * API < 33（无 AGSL）降级为高斯金字塔 + 逐像素连续 2D 三线性插值渐进模糊（[bakeHeroReflection] 内分支）。
  */
 /**
  * 倒影带高占照片高的比例（0.7 = 照片高的七成）。
@@ -232,11 +231,9 @@ const val ArtistReflectionBlurPower = 1.1f
  * v15：渐进模糊整体加长加大——起点按照片高抬到 0.70（照片下 30% 起雾）、带高 0.5→0.7、
  *      maxBlur 96→120dp、半径幂次 1.35→1.1（路径变长后补回中段浓度）。
  * v16：横屏适配——居中 1:1 主图 + 左右 35% 镜像延伸铺满屏宽 + 2D 渐进模糊（左右自内缩 22% 向边缘起雾）。
+ * v17：API < 33 回退改用多遍可分离盒式高斯金字塔 + 逐像素连续 2D 三线性插值，消除 12×32 分块锯齿与离散层级台阶。
  */
-const val ArtistHeroBakeRecipeVersion = 16
-
-/** 金字塔降级模糊的分条数（仅 API < 33 回退分支使用）。 */
-private const val FallbackStrips = 32
+const val ArtistHeroBakeRecipeVersion = 17
 
 /**
  * 32 点黄金角抖动多重采样渐进模糊（移植自 TitleBarProgressiveBlur，去掉
@@ -462,9 +459,9 @@ private fun drawPhotoAndStretchedReflection(
 
 /**
  * 烘焙「照片 + 纵向拉伸倒影」位图（宽 [widthPx]，上部 [photoHeightPx] 照片区、
- * 下部 [bandHeightPx] 倒影带）。[shader] 非 null 且 API≥33 走 AGSL 真渐进模糊
- * （HardwareRenderer 离屏渲染，质量与顶栏同源）；否则退化为金字塔降采样-回放
- * 分条模糊（近似质量，仅低版本回退）。必须在后台线程调用。
+ * 下部 [bandHeightPx] 倒影带）。API≥33 走 AGSL 真渐进模糊
+ * （HardwareRenderer 离屏渲染，质量与顶栏同源）；否则退化为多遍可分离盒式高斯金字塔
+ * + 逐像素连续 2D 三线性插值（近似质量，兼容 API < 33）。必须在后台线程调用。
  *
  * 带内渐隐统一在模糊之后由 [applyReflectionFade] 打在位图 alpha 上——硬件路径的
  * RenderEffect 输出只有不透明缓冲，着色器里的 alpha 会被丢弃（见 [ArtistHeroReflectionShader]）。
@@ -475,21 +472,20 @@ fun bakeHeroReflection(
     photoHeightPx: Int,
     bandHeightPx: Int,
     maxBlurRadiusPx: Float,
-    shader: RuntimeShader?,
     extendSides: Boolean = false
 ): Bitmap {
-    if (shader != null && Build.VERSION.SDK_INT >= 33) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         // 渐隐失败（硬件位图无法复制）时整条硬件结果作废，回落到能保留 alpha 的软件路径
         val faded = runCatching {
-            val hardware = bakeWithHardwareRenderer(
-                src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, shader, extendSides
+            val hardware = ArtistHeroReflectionApi33.bake(
+                src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, extendSides
             )
             applyReflectionFade(hardware, photoHeightPx, bandHeightPx)
         }.getOrNull()
         if (faded != null) return faded
-        android.util.Log.w("ArtistDetail", "hero reflection: hardware bake/fade failed, falling back to pyramid blur")
+        android.util.Log.w("ArtistDetail", "hero reflection: hardware bake/fade failed, falling back to smooth pyramid blur")
     }
-    val pyramid = bakeWithPyramidBlur(
+    val pyramid = bakeWithSmoothPyramidBlur(
         src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, extendSides
     )
     return applyReflectionFade(pyramid, photoHeightPx, bandHeightPx) ?: pyramid
@@ -555,33 +551,9 @@ private fun applyReflectionFade(source: Bitmap, photoHeightPx: Int, bandHeightPx
 }
 
 /**
- * AGSL 渐进模糊着色器实例（每次烘焙新建，uniform 按几何赋值）。
- */
-fun newArtistHeroReflectionShader(
-    widthPx: Int,
-    photoHeightPx: Int,
-    bandHeightPx: Int,
-    maxBlurRadiusPx: Float,
-    extendSides: Boolean = false
-): RuntimeShader? {
-    if (Build.VERSION.SDK_INT < 33) return null
-    return runCatching {
-        val blurStart = artistReflectionBlurStartPx(photoHeightPx)
-        val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
-        RuntimeShader(ArtistHeroReflectionShader).apply {
-            setFloatUniform("layerSize", widthPx.toFloat(), (photoHeightPx + bandHeightPx).toFloat())
-            setFloatUniform("photoBottom", photoHeightPx.toFloat())
-            setFloatUniform("bandBottom", (photoHeightPx + bandHeightPx).toFloat())
-            setFloatUniform("blurStart", blurStart)
-            setFloatUniform("leftBlurStart", layout.leftBlurStartPx)
-            setFloatUniform("rightBlurStart", layout.rightBlurStartPx)
-            setFloatUniform("maxRadius", maxBlurRadiusPx)
-            setFloatUniform("blurPower", ArtistReflectionBlurPower)
-        }
-    }.getOrNull()
-}
-
-/**
+ * API 33+ AGSL / HardwareRenderer 离屏烘焙隔离层：避免 RuntimeShader 等 API 33+
+ * 类型进入低版本 ART 类的签名与直接校验路径。
+ *
  * RenderNode 录制「照片+拉伸倒影」→ 挂 AGSL RenderEffect → HardwareRenderer 渲进
  * ImageReader 的硬件缓冲 → 回读成可变软件位图。整条链路与系统模糊材质同一实现，
  * RenderEffect 真实作用于像素内容（与 Paint.maskFilter 的掩码语义完全不同）。
@@ -589,77 +561,448 @@ fun newArtistHeroReflectionShader(
  * 返回软件位图而非硬件位图：着色器算出的 alpha 在合成进不透明缓冲时会被丢弃，
  * 所以渐隐必须由调用方在位图 alpha 上补（见 [applyReflectionFade]），而硬件位图不可写。
  */
-private fun bakeWithHardwareRenderer(
-    src: Bitmap,
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object ArtistHeroReflectionApi33 {
+    fun bake(
+        src: Bitmap,
+        widthPx: Int,
+        photoHeightPx: Int,
+        bandHeightPx: Int,
+        maxBlurRadiusPx: Float,
+        extendSides: Boolean
+    ): Bitmap {
+        val total = photoHeightPx + bandHeightPx
+        val blurStart = artistReflectionBlurStartPx(photoHeightPx)
+        val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
+        val shader = RuntimeShader(ArtistHeroReflectionShader).apply {
+            setFloatUniform("layerSize", widthPx.toFloat(), total.toFloat())
+            setFloatUniform("photoBottom", photoHeightPx.toFloat())
+            setFloatUniform("bandBottom", total.toFloat())
+            setFloatUniform("blurStart", blurStart)
+            setFloatUniform("leftBlurStart", layout.leftBlurStartPx)
+            setFloatUniform("rightBlurStart", layout.rightBlurStartPx)
+            setFloatUniform("maxRadius", maxBlurRadiusPx)
+            setFloatUniform("blurPower", ArtistReflectionBlurPower)
+        }
+        val node = RenderNode("artistHeroBake").apply { setPosition(0, 0, widthPx, total) }
+        val canvas = node.beginRecording(widthPx, total)
+        drawPhotoAndStretchedReflection(canvas, src, widthPx, photoHeightPx, bandHeightPx, extendSides)
+        node.endRecording()
+        // 两道链式效果：32 采样渐进散焦 → 8 点去噪（大半径下抖动细噪必须压，
+        // 与 TitleBarProgressiveBlur 的双 shader 管线同构）
+        val blurEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
+        val denoise = RuntimeShader(ArtistHeroDenoiseShader).apply {
+            setFloatUniform("layerSize", widthPx.toFloat(), total.toFloat())
+            setFloatUniform("photoBottom", photoHeightPx.toFloat())
+            setFloatUniform("blurStart", blurStart)
+            setFloatUniform("leftBlurStart", layout.leftBlurStartPx)
+            setFloatUniform("rightBlurStart", layout.rightBlurStartPx)
+            setFloatUniform("bandBottom", total.toFloat())
+            setFloatUniform("maxRadius", maxBlurRadiusPx)
+            setFloatUniform("blurPower", ArtistReflectionBlurPower)
+        }
+        val denoiseEffect = RenderEffect.createRuntimeShaderEffect(denoise, "content")
+        node.setRenderEffect(RenderEffect.createChainEffect(blurEffect, denoiseEffect))
+        val renderer = HardwareRenderer()
+        val reader = android.media.ImageReader.newInstance(
+            widthPx, total, PixelFormat.RGBA_8888, 1,
+            HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
+        )
+        try {
+            renderer.setSurface(reader.surface)
+            renderer.setContentRoot(node)
+            renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+            var image: android.media.Image? = null
+            // 死线放宽到 3s：GPU 繁忙（转场/滚动）时 acquireLatestImage 偶尔要等，1s 过紧会让
+            // 烘焙概率性失败（调用方 getOrNull → 无倒影硬衔接）。正常情况 syncAndDraw 后即取到。
+            val deadline = android.os.SystemClock.uptimeMillis() + 3000
+            while (image == null && android.os.SystemClock.uptimeMillis() < deadline) {
+                image = reader.acquireLatestImage()
+                if (image == null) Thread.sleep(4)
+            }
+            val hardwareBuffer = image?.hardwareBuffer
+                ?: throw IllegalStateException("hero bake: no image from HardwareRenderer")
+            val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, ColorSpace.get(ColorSpace.Named.SRGB))
+                ?: throw IllegalStateException("hero bake: wrapHardwareBuffer failed")
+            // 必须在 image.close() 之前回读成可变软件位图：后续 DST_IN 渐隐要写入 alpha，
+            // 且硬件缓冲释放后再复制会失败。复制只做一次（这里），applyReflectionFade 原地打。
+            val software = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                ?: throw IllegalStateException("hero bake: copy to ARGB_8888 failed")
+            bitmap.recycle()
+            image.close()
+            return software
+        } finally {
+            renderer.setSurface(null)
+            renderer.destroy()
+            reader.close()
+        }
+    }
+}
+
+internal data class PyramidLevelSpec(
+    val downsample: Int,
+    val passes: Int,
+    val radius: Int,
+    val effectiveBlurRadiusPx: Float
+)
+
+internal val SmoothPyramidLevels: Array<PyramidLevelSpec> = arrayOf(
+    PyramidLevelSpec(downsample = 1, passes = 0, radius = 0, effectiveBlurRadiusPx = 0f),
+    PyramidLevelSpec(downsample = 2, passes = 1, radius = 1, effectiveBlurRadiusPx = 3.7f),
+    PyramidLevelSpec(downsample = 4, passes = 2, radius = 1, effectiveBlurRadiusPx = 10.2f),
+    PyramidLevelSpec(downsample = 4, passes = 3, radius = 2, effectiveBlurRadiusPx = 21.2f),
+    PyramidLevelSpec(downsample = 4, passes = 3, radius = 4, effectiveBlurRadiusPx = 38.5f),
+    PyramidLevelSpec(downsample = 8, passes = 3, radius = 4, effectiveBlurRadiusPx = 77.1f),
+    PyramidLevelSpec(downsample = 8, passes = 3, radius = 8, effectiveBlurRadiusPx = 146.1f),
+    PyramidLevelSpec(downsample = 8, passes = 3, radius = 15, effectiveBlurRadiusPx = 266.5f)
+)
+
+internal class PixelBuffer(
+    val pixels: IntArray,
+    val width: Int,
+    val height: Int
+)
+
+internal fun downsample2x(src: PixelBuffer): PixelBuffer {
+    val sw = src.width.coerceAtLeast(1)
+    val sh = src.height.coerceAtLeast(1)
+    val dw = (sw / 2).coerceAtLeast(1)
+    val dh = (sh / 2).coerceAtLeast(1)
+    val srcPixels = src.pixels
+    val dst = IntArray(dw * dh)
+    for (dy in 0 until dh) {
+        val sy0 = (dy * 2).coerceAtMost(sh - 1)
+        val sy1 = (sy0 + 1).coerceAtMost(sh - 1)
+        val row0 = sy0 * sw
+        val row1 = sy1 * sw
+        val dstRow = dy * dw
+        for (dx in 0 until dw) {
+            val sx0 = (dx * 2).coerceAtMost(sw - 1)
+            val sx1 = (sx0 + 1).coerceAtMost(sw - 1)
+            val c00 = srcPixels[row0 + sx0]
+            val c10 = srcPixels[row0 + sx1]
+            val c01 = srcPixels[row1 + sx0]
+            val c11 = srcPixels[row1 + sx1]
+            val r = (((c00 ushr 16) and 0xFF) + ((c10 ushr 16) and 0xFF) +
+                ((c01 ushr 16) and 0xFF) + ((c11 ushr 16) and 0xFF) + 2) ushr 2
+            val g = (((c00 ushr 8) and 0xFF) + ((c10 ushr 8) and 0xFF) +
+                ((c01 ushr 8) and 0xFF) + ((c11 ushr 8) and 0xFF) + 2) ushr 2
+            val b = ((c00 and 0xFF) + (c10 and 0xFF) +
+                (c01 and 0xFF) + (c11 and 0xFF) + 2) ushr 2
+            dst[dstRow + dx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+    return PixelBuffer(dst, dw, dh)
+}
+
+internal fun boxBlurSeparable(
+    pixels: IntArray,
+    scratch: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int,
+    passes: Int
+) {
+    if (radius <= 0 || passes <= 0 || width <= 0 || height <= 0) return
+    val div = 2 * radius + 1
+    val halfDiv = div ushr 1
+    repeat(passes) {
+        for (y in 0 until height) {
+            val rowOff = y * width
+            val first = pixels[rowOff]
+            var rSum = ((first ushr 16) and 0xFF) * (radius + 1)
+            var gSum = ((first ushr 8) and 0xFF) * (radius + 1)
+            var bSum = (first and 0xFF) * (radius + 1)
+            for (k in 1..radius) {
+                val c = pixels[rowOff + k.coerceAtMost(width - 1)]
+                rSum += (c ushr 16) and 0xFF
+                gSum += (c ushr 8) and 0xFF
+                bSum += c and 0xFF
+            }
+            for (x in 0 until width) {
+                val r = (rSum + halfDiv) / div
+                val g = (gSum + halfDiv) / div
+                val b = (bSum + halfDiv) / div
+                scratch[rowOff + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                val addC = pixels[rowOff + (x + radius + 1).coerceAtMost(width - 1)]
+                val subC = pixels[rowOff + (x - radius).coerceAtLeast(0)]
+                rSum += ((addC ushr 16) and 0xFF) - ((subC ushr 16) and 0xFF)
+                gSum += ((addC ushr 8) and 0xFF) - ((subC ushr 8) and 0xFF)
+                bSum += (addC and 0xFF) - (subC and 0xFF)
+            }
+        }
+        for (x in 0 until width) {
+            val first = scratch[x]
+            var rSum = ((first ushr 16) and 0xFF) * (radius + 1)
+            var gSum = ((first ushr 8) and 0xFF) * (radius + 1)
+            var bSum = (first and 0xFF) * (radius + 1)
+            for (k in 1..radius) {
+                val c = scratch[k.coerceAtMost(height - 1) * width + x]
+                rSum += (c ushr 16) and 0xFF
+                gSum += (c ushr 8) and 0xFF
+                bSum += c and 0xFF
+            }
+            for (y in 0 until height) {
+                val r = (rSum + halfDiv) / div
+                val g = (gSum + halfDiv) / div
+                val b = (bSum + halfDiv) / div
+                pixels[y * width + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                val addC = scratch[(y + radius + 1).coerceAtMost(height - 1) * width + x]
+                val subC = scratch[(y - radius).coerceAtLeast(0) * width + x]
+                rSum += ((addC ushr 16) and 0xFF) - ((subC ushr 16) and 0xFF)
+                gSum += ((addC ushr 8) and 0xFF) - ((subC ushr 8) and 0xFF)
+                bSum += (addC and 0xFF) - (subC and 0xFF)
+            }
+        }
+    }
+}
+
+internal fun continuousPyramidLod(
+    t: Float,
+    maxBlurRadiusPx: Float,
+    levelRadii: FloatArray
+): Float {
+    if (t <= 0f || maxBlurRadiusPx < 0.5f || levelRadii.size <= 1) return 0f
+    val r = maxBlurRadiusPx * t.coerceIn(0f, 1f).pow(ArtistReflectionBlurPower)
+    if (r >= levelRadii.last()) return levelRadii.lastIndex.toFloat()
+    if (r <= levelRadii[1]) return (r / levelRadii[1]).coerceIn(0f, 1f)
+    for (k in 1 until levelRadii.lastIndex) {
+        val rLo = levelRadii[k]
+        val rHi = levelRadii[k + 1]
+        if (r <= rHi) {
+            return k + (ln((r / rLo).toDouble()) / ln((rHi / rLo).toDouble())).toFloat().coerceIn(0f, 1f)
+        }
+    }
+    return levelRadii.lastIndex.toFloat()
+}
+
+private class HorizontalSampleTable(
+    val bw: Int,
+    val bh: Int,
+    val x0: IntArray,
+    val x1: IntArray,
+    val fx: IntArray
+)
+
+private fun buildHorizontalSampleTable(widthPx: Int, bw: Int, bh: Int): HorizontalSampleTable {
+    val x0 = IntArray(widthPx)
+    val x1 = IntArray(widthPx)
+    val fx = IntArray(widthPx)
+    val maxX = (bw - 1).coerceAtLeast(0)
+    val maxXf = maxX.toFloat()
+    for (x in 0 until widthPx) {
+        val u = ((x + 0.5f) * bw / widthPx - 0.5f).coerceIn(0f, maxXf)
+        val ix0 = floor(u).toInt().coerceIn(0, maxX)
+        x0[x] = ix0
+        x1[x] = (ix0 + 1).coerceAtMost(maxX)
+        fx[x] = ((u - ix0) * 256f + 0.5f).toInt().coerceIn(0, 256)
+    }
+    return HorizontalSampleTable(bw, bh, x0, x1, fx)
+}
+
+private fun sampleBilinearFixed(
+    buf: IntArray,
+    bw: Int,
+    x0: Int,
+    x1: Int,
+    fx: Int,
+    y0: Int,
+    y1: Int,
+    fy: Int
+): Int {
+    val row0 = y0 * bw
+    val row1 = y1 * bw
+    val c00 = buf[row0 + x0]
+    val c10 = buf[row0 + x1]
+    val c01 = buf[row1 + x0]
+    val c11 = buf[row1 + x1]
+    val invFx = 256 - fx
+    val invFy = 256 - fy
+    val w00 = invFx * invFy
+    val w10 = fx * invFy
+    val w01 = invFx * fy
+    val w11 = fx * fy
+    val r = (((c00 ushr 16) and 0xFF) * w00 + ((c10 ushr 16) and 0xFF) * w10 +
+        ((c01 ushr 16) and 0xFF) * w01 + ((c11 ushr 16) and 0xFF) * w11 + 32768) ushr 16
+    val g = (((c00 ushr 8) and 0xFF) * w00 + ((c10 ushr 8) and 0xFF) * w10 +
+        ((c01 ushr 8) and 0xFF) * w01 + ((c11 ushr 8) and 0xFF) * w11 + 32768) ushr 16
+    val b = ((c00 and 0xFF) * w00 + (c10 and 0xFF) * w10 +
+        (c01 and 0xFF) * w01 + (c11 and 0xFF) * w11 + 32768) ushr 16
+    return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+internal fun applySmoothPyramidBlurPixels(
+    pixels: IntArray,
     widthPx: Int,
     photoHeightPx: Int,
     bandHeightPx: Int,
     maxBlurRadiusPx: Float,
-    shader: RuntimeShader,
-    extendSides: Boolean
-): Bitmap {
+    extendSides: Boolean = false
+) {
     val total = photoHeightPx + bandHeightPx
-    val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
-    val node = RenderNode("artistHeroBake").apply { setPosition(0, 0, widthPx, total) }
-    val canvas = node.beginRecording(widthPx, total)
-    drawPhotoAndStretchedReflection(canvas, src, widthPx, photoHeightPx, bandHeightPx, extendSides)
-    node.endRecording()
-    // 两道链式效果：32 采样渐进散焦 → 8 点去噪（大半径下抖动细噪必须压，
-    // 与 TitleBarProgressiveBlur 的双 shader 管线同构）
-    val blurEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-    val denoise = RuntimeShader(ArtistHeroDenoiseShader).apply {
-        setFloatUniform("layerSize", widthPx.toFloat(), total.toFloat())
-        setFloatUniform("photoBottom", photoHeightPx.toFloat())
-        setFloatUniform("blurStart", artistReflectionBlurStartPx(photoHeightPx))
-        setFloatUniform("leftBlurStart", layout.leftBlurStartPx)
-        setFloatUniform("rightBlurStart", layout.rightBlurStartPx)
-        setFloatUniform("bandBottom", total.toFloat())
-        setFloatUniform("maxRadius", maxBlurRadiusPx)
-        setFloatUniform("blurPower", ArtistReflectionBlurPower)
-    }
-    val denoiseEffect = RenderEffect.createRuntimeShaderEffect(denoise, "content")
-    node.setRenderEffect(RenderEffect.createChainEffect(blurEffect, denoiseEffect))
-    val renderer = HardwareRenderer()
-    val reader = android.media.ImageReader.newInstance(
-        widthPx, total, PixelFormat.RGBA_8888, 1,
-        HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
-    )
-    try {
-        renderer.setSurface(reader.surface)
-        renderer.setContentRoot(node)
-        renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
-        var image: android.media.Image? = null
-        // 死线放宽到 3s：GPU 繁忙（转场/滚动）时 acquireLatestImage 偶尔要等，1s 过紧会让
-        // 烘焙概率性失败（调用方 getOrNull → 无倒影硬衔接）。正常情况 syncAndDraw 后即取到。
-        val deadline = android.os.SystemClock.uptimeMillis() + 3000
-        while (image == null && android.os.SystemClock.uptimeMillis() < deadline) {
-            image = reader.acquireLatestImage()
-            if (image == null) Thread.sleep(4)
+    if (widthPx <= 0 || total <= 0 || maxBlurRadiusPx < 0.5f || pixels.size < widthPx * total) return
+
+    var maxBuiltLevel = SmoothPyramidLevels.lastIndex
+    for (k in 1 until SmoothPyramidLevels.size) {
+        if (SmoothPyramidLevels[k].effectiveBlurRadiusPx >= maxBlurRadiusPx) {
+            maxBuiltLevel = k
+            break
         }
-        val hardwareBuffer = image?.hardwareBuffer
-            ?: throw IllegalStateException("hero bake: no image from HardwareRenderer")
-        val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, ColorSpace.get(ColorSpace.Named.SRGB))
-            ?: throw IllegalStateException("hero bake: wrapHardwareBuffer failed")
-        // 必须在 image.close() 之前回读成可变软件位图：后续 DST_IN 渐隐要写入 alpha，
-        // 且硬件缓冲释放后再复制会失败。复制只做一次（这里），applyReflectionFade 原地打。
-        val software = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-            ?: throw IllegalStateException("hero bake: copy to ARGB_8888 failed")
-        bitmap.recycle()
-        image.close()
-        return software
-    } finally {
-        renderer.setSurface(null)
-        renderer.destroy()
-        reader.close()
+    }
+
+    val base = PixelBuffer(pixels, widthPx, total)
+    val half = downsample2x(base)
+    val quarter = if (maxBuiltLevel >= 2) downsample2x(half) else null
+    val eighth = if (maxBuiltLevel >= 5) downsample2x(quarter!!) else null
+
+    val scratch = IntArray(half.pixels.size)
+    val levels = arrayOfNulls<PixelBuffer>(maxBuiltLevel + 1)
+    for (k in 1..maxBuiltLevel) {
+        val spec = SmoothPyramidLevels[k]
+        val srcBuf = when (spec.downsample) {
+            2 -> half
+            4 -> quarter!!
+            else -> eighth!!
+        }
+        val bufPixels = srcBuf.pixels.copyOf()
+        boxBlurSeparable(bufPixels, scratch, srcBuf.width, srcBuf.height, spec.radius, spec.passes)
+        levels[k] = PixelBuffer(bufPixels, srcBuf.width, srcBuf.height)
+    }
+
+    val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
+    val blurStartY = artistReflectionBlurStartPx(photoHeightPx)
+    val spanY = (total - blurStartY).coerceAtLeast(1f)
+    val rightSpan = widthPx.toFloat() - layout.rightBlurStartPx
+    val invTx = FloatArray(widthPx) { x ->
+        val px = x + 0.5f
+        val txLeft = if (layout.leftBlurStartPx > 0.5f) {
+            ((layout.leftBlurStartPx - px) / layout.leftBlurStartPx).coerceIn(0f, 1f)
+        } else 0f
+        val txRight = if (rightSpan > 0.5f) {
+            ((px - layout.rightBlurStartPx) / rightSpan).coerceIn(0f, 1f)
+        } else 0f
+        1f - maxOf(txLeft, txRight)
+    }
+    val invTy = FloatArray(total) { y ->
+        val py = y + 0.5f
+        val ty = ((py - blurStartY) / spanY).coerceIn(0f, 1f)
+        1f - ty
+    }
+
+    val levelRadii = FloatArray(maxBuiltLevel + 1) { SmoothPyramidLevels[it].effectiveBlurRadiusPx }
+    val lodLut = FloatArray(1024) { i ->
+        continuousPyramidLod(i / 1023f, maxBlurRadiusPx, levelRadii).coerceIn(0f, maxBuiltLevel.toFloat())
+    }
+
+    val halfTable = buildHorizontalSampleTable(widthPx, half.width, half.height)
+    val quarterTable = quarter?.let { buildHorizontalSampleTable(widthPx, it.width, it.height) }
+    val eighthTable = eighth?.let { buildHorizontalSampleTable(widthPx, it.width, it.height) }
+    val levelTables = arrayOfNulls<HorizontalSampleTable>(maxBuiltLevel + 1)
+    for (k in 1..maxBuiltLevel) {
+        levelTables[k] = when (SmoothPyramidLevels[k].downsample) {
+            2 -> halfTable
+            4 -> quarterTable!!
+            else -> eighthTable!!
+        }
+    }
+
+    val levelY0 = IntArray(maxBuiltLevel + 1)
+    val levelY1 = IntArray(maxBuiltLevel + 1)
+    val levelFy = IntArray(maxBuiltLevel + 1)
+
+    for (y in 0 until total) {
+        val invTY = invTy[y]
+        val pyCenter = y + 0.5f
+
+        val halfMaxY = (half.height - 1).coerceAtLeast(0)
+        val hv = (pyCenter * half.height / total - 0.5f).coerceIn(0f, halfMaxY.toFloat())
+        val hy0 = floor(hv).toInt().coerceIn(0, halfMaxY)
+        val hy1 = (hy0 + 1).coerceAtMost(halfMaxY)
+        val hfy = ((hv - hy0) * 256f + 0.5f).toInt().coerceIn(0, 256)
+
+        var qy0 = 0
+        var qy1 = 0
+        var qfy = 0
+        if (quarter != null) {
+            val qMaxY = (quarter.height - 1).coerceAtLeast(0)
+            val qv = (pyCenter * quarter.height / total - 0.5f).coerceIn(0f, qMaxY.toFloat())
+            qy0 = floor(qv).toInt().coerceIn(0, qMaxY)
+            qy1 = (qy0 + 1).coerceAtMost(qMaxY)
+            qfy = ((qv - qy0) * 256f + 0.5f).toInt().coerceIn(0, 256)
+        }
+
+        var ey0 = 0
+        var ey1 = 0
+        var efy = 0
+        if (eighth != null) {
+            val eMaxY = (eighth.height - 1).coerceAtLeast(0)
+            val ev = (pyCenter * eighth.height / total - 0.5f).coerceIn(0f, eMaxY.toFloat())
+            ey0 = floor(ev).toInt().coerceIn(0, eMaxY)
+            ey1 = (ey0 + 1).coerceAtMost(eMaxY)
+            efy = ((ev - ey0) * 256f + 0.5f).toInt().coerceIn(0, 256)
+        }
+
+        for (k in 1..maxBuiltLevel) {
+            when (SmoothPyramidLevels[k].downsample) {
+                2 -> {
+                    levelY0[k] = hy0; levelY1[k] = hy1; levelFy[k] = hfy
+                }
+                4 -> {
+                    levelY0[k] = qy0; levelY1[k] = qy1; levelFy[k] = qfy
+                }
+                else -> {
+                    levelY0[k] = ey0; levelY1[k] = ey1; levelFy[k] = efy
+                }
+            }
+        }
+
+        val rowOff = y * widthPx
+        for (x in 0 until widthPx) {
+            val t = 1f - invTx[x] * invTY
+            if (t <= 0f) continue
+
+            val scaledT = (t * 1023f).coerceIn(0f, 1023f)
+            val lutIdx = scaledT.toInt().coerceAtMost(1022)
+            val lutFrac = scaledT - lutIdx
+            val lod = (lodLut[lutIdx] + (lodLut[lutIdx + 1] - lodLut[lutIdx]) * lutFrac)
+                .coerceIn(0f, maxBuiltLevel.toFloat())
+
+            val lo = lod.toInt().coerceIn(0, maxBuiltLevel - 1)
+            val hi = lo + 1
+            val alpha256 = ((lod - lo) * 256f + 0.5f).toInt().coerceIn(0, 256)
+            val invAlpha256 = 256 - alpha256
+
+            val cLo = if (lo == 0) {
+                pixels[rowOff + x]
+            } else {
+                val tbl = levelTables[lo]!!
+                sampleBilinearFixed(
+                    levels[lo]!!.pixels, tbl.bw,
+                    tbl.x0[x], tbl.x1[x], tbl.fx[x],
+                    levelY0[lo], levelY1[lo], levelFy[lo]
+                )
+            }
+            val tblHi = levelTables[hi]!!
+            val cHi = sampleBilinearFixed(
+                levels[hi]!!.pixels, tblHi.bw,
+                tblHi.x0[x], tblHi.x1[x], tblHi.fx[x],
+                levelY0[hi], levelY1[hi], levelFy[hi]
+            )
+
+            val r = (((cLo ushr 16) and 0xFF) * invAlpha256 + ((cHi ushr 16) and 0xFF) * alpha256 + 128) ushr 8
+            val g = (((cLo ushr 8) and 0xFF) * invAlpha256 + ((cHi ushr 8) and 0xFF) * alpha256 + 128) ushr 8
+            val b = ((cLo and 0xFF) * invAlpha256 + (cHi and 0xFF) * alpha256 + 128) ushr 8
+            pixels[rowOff + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
     }
 }
 
 /**
- * API < 33 回退：金字塔降采样-回放分条模糊（链式 2x 缩小 + 双线性放大回原尺寸，
- * 级 ≈ log2(r)）。注意 Paint.maskFilter(BlurMaskFilter) 只模糊图元边缘掩码、
- * 不模糊位图内容，不可用作内容模糊。
+ * API < 33 回退：多遍可分离盒式高斯金字塔 + 逐像素连续 2D 三线性插值。
+ * 消除旧版 64× 粗暴降采样方块感、整数等级硬台阶及 12×32 分块锯齿。
+ * 注意 Paint.maskFilter(BlurMaskFilter) 只模糊图元边缘掩码、不可用作内容模糊。
  */
-private fun bakeWithPyramidBlur(
+private fun bakeWithSmoothPyramidBlur(
     src: Bitmap,
     widthPx: Int,
     photoHeightPx: Int,
@@ -672,155 +1015,17 @@ private fun bakeWithPyramidBlur(
     val canvas = Canvas(out)
     drawPhotoAndStretchedReflection(canvas, src, widthPx, photoHeightPx, bandHeightPx, extendSides)
 
-    val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
-    val blurStart = artistReflectionBlurStartPx(photoHeightPx)
-    val span = (total - blurStart).coerceAtLeast(1f)
-    val base = out.copy(Bitmap.Config.ARGB_8888, false)
-    val maxLevel = 6
-    // 折半链：downChain[k] 与旧实现「每级从 base 重新 createScaledBitmap 折半 k 次」逐像素相同
-    // （同一条 w/2f→roundToInt 递推、同一 filter=true、同样的起点），故放大回全尺寸的结果不变，
-    // 因此**不需要** bump ArtistHeroBakeRecipeVersion（否则所有用户缓存集体失效、重烘一次）。
-    val downChain = arrayOfNulls<Bitmap>(maxLevel + 1)
-    downChain[0] = base
-    var builtLevel = 0
-    var bw = widthPx
-    var bh = total
-    fun downTo(level: Int): Bitmap {
-        while (builtLevel < level) {
-            bw = (bw / 2f).roundToInt().coerceAtLeast(1)
-            bh = (bh / 2f).roundToInt().coerceAtLeast(1)
-            builtLevel++
-            // 尺寸到 1px 后 createScaledBitmap 可能返回源图本身（同尺寸不复制），
-            // 此时 downChain 相邻两级持有同一实例——回收时靠 isShared 判重（见下方）。
-            downChain[builtLevel] = Bitmap.createScaledBitmap(downChain[builtLevel - 1]!!, bw, bh, true)
-        }
-        return downChain[level]!!
-    }
-
-    // 全尺寸回放图只保留当前一级：旧实现把 7 张全尺寸位图（每张 ~6MB）全程驻留并在最后才
-    // 回收，单次烘焙瞬时可达 54MB+。这里换级时立刻回收上一张，峰值只多 1 张 ≈ 6MB。
-    // replayOwned 记录这张是不是独立分配：createScaledBitmap 在尺寸相同时**返回源对象本身**
-    // （level 0 的回放图就是 base），此时不能回收，否则会回收掉 downChain[0]。
-    var replay: Bitmap? = null
-    var replayLevel = -1
-    var replayOwned = false
-    fun replayFor(level: Int): Bitmap {
-        val current = replay
-        if (current != null && replayLevel == level) return current
-        if (current != null && replayOwned) current.recycle()
-        val downSrc = downTo(level)
-        val next = Bitmap.createScaledBitmap(downSrc, widthPx, total, true)
-        replay = next
-        replayLevel = level
-        replayOwned = next !== downSrc
-        return next
-    }
-
-    fun levelForT(t: Float): Int {
-        val r = maxBlurRadiusPx * t.coerceIn(0f, 1f).pow(ArtistReflectionBlurPower)
-        return if (r < 1f) 0 else ceil(ln(r.toDouble()) / ln(2.0))
-            .roundToInt().coerceIn(0, maxLevel)
-    }
-
-    val copyPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    fun blitRegion(x0: Float, y0: Float, x1: Float, y1: Float, level: Int, skipZero: Boolean = true) {
-        if ((skipZero && level <= 0) || x1 <= x0 || y1 <= y0) return
-        val pad = (1 shl level) * 2f
-        val sx0 = (x0 - pad).coerceAtLeast(0f)
-        val sy0 = (y0 - pad).coerceAtLeast(0f)
-        val sx1 = (x1 + pad).coerceAtMost(widthPx.toFloat())
-        val sy1 = (y1 + pad).coerceAtMost(total.toFloat())
-        canvas.save()
-        canvas.clipRect(x0, y0, (x1 + 1f).coerceAtMost(widthPx.toFloat()), (y1 + 1f).coerceAtMost(total.toFloat()))
-        canvas.drawBitmap(
-            replayFor(level),
-            Rect(sx0.roundToInt(), sy0.roundToInt(), sx1.roundToInt(), sy1.roundToInt()),
-            android.graphics.RectF(sx0, sy0, sx1, sy1),
-            copyPaint
-        )
-        canvas.restore()
-    }
-
-    if (layout.centerLeftPx <= 0) {
-        for (i in 0 until FallbackStrips) {
-            val y0 = blurStart + span * i / FallbackStrips
-            val y1 = blurStart + span * (i + 1) / FallbackStrips
-            val t = (((y0 + y1) / 2f - blurStart) / span).coerceIn(0f, 1f)
-            blitRegion(0f, y0, widthPx.toFloat(), y1, levelForT(t), skipZero = false)
-        }
-    } else {
-        // 1) 左侧上半渐进模糊条带 [0 .. leftBlurStartPx] × [0 .. blurStart]（从内向外，tx 单调递增）
-        if (layout.leftBlurStartPx > 0.5f) {
-            for (i in 0 until FallbackStrips) {
-                val x1 = layout.leftBlurStartPx * (FallbackStrips - i) / FallbackStrips
-                val x0 = layout.leftBlurStartPx * (FallbackStrips - i - 1) / FallbackStrips
-                val xm = (x0 + x1) / 2f
-                val tx = ((layout.leftBlurStartPx - xm) / layout.leftBlurStartPx).coerceIn(0f, 1f)
-                blitRegion(x0, 0f, x1, blurStart, levelForT(tx))
-            }
-        }
-        // 2) 右侧上半渐进模糊条带 [rightBlurStartPx .. widthPx] × [0 .. blurStart]（从内向外，tx 单调递增）
-        val rightSpan = widthPx.toFloat() - layout.rightBlurStartPx
-        if (rightSpan > 0.5f) {
-            for (i in 0 until FallbackStrips) {
-                val x0 = layout.rightBlurStartPx + rightSpan * i / FallbackStrips
-                val x1 = layout.rightBlurStartPx + rightSpan * (i + 1) / FallbackStrips
-                val xm = (x0 + x1) / 2f
-                val tx = ((xm - layout.rightBlurStartPx) / rightSpan).coerceIn(0f, 1f)
-                blitRegion(x0, 0f, x1, blurStart, levelForT(tx))
-            }
-        }
-        // 3) 中央下半倒影带 [leftBlurStartPx .. rightBlurStartPx] × [blurStart .. total]（tx=0，t=ty）
-        for (i in 0 until FallbackStrips) {
-            val y0 = blurStart + span * i / FallbackStrips
-            val y1 = blurStart + span * (i + 1) / FallbackStrips
-            val ty = (((y0 + y1) / 2f - blurStart) / span).coerceIn(0f, 1f)
-            blitRegion(layout.leftBlurStartPx, y0, layout.rightBlurStartPx, y1, levelForT(ty))
-        }
-        // 4) 左右下角 2D 合成模糊区：按 level 分组绘制，避免 replayFor 在层级间往返重建
-        val wingCols = 12
-        for (targetLevel in 1..maxLevel) {
-            for (row in 0 until FallbackStrips) {
-                val y0 = blurStart + span * row / FallbackStrips
-                val y1 = blurStart + span * (row + 1) / FallbackStrips
-                val ym = (y0 + y1) / 2f
-                if (layout.leftBlurStartPx > 0.5f) {
-                    for (col in 0 until wingCols) {
-                        val x0 = layout.leftBlurStartPx * col / wingCols
-                        val x1 = layout.leftBlurStartPx * (col + 1) / wingCols
-                        val xm = (x0 + x1) / 2f
-                        val t = artistHeroBlurProgression2D(
-                            xm, ym, widthPx, photoHeightPx, bandHeightPx, extendSides
-                        )
-                        if (levelForT(t) == targetLevel) {
-                            blitRegion(x0, y0, x1, y1, targetLevel)
-                        }
-                    }
-                }
-                if (rightSpan > 0.5f) {
-                    for (col in 0 until wingCols) {
-                        val x0 = layout.rightBlurStartPx + rightSpan * col / wingCols
-                        val x1 = layout.rightBlurStartPx + rightSpan * (col + 1) / wingCols
-                        val xm = (x0 + x1) / 2f
-                        val t = artistHeroBlurProgression2D(
-                            xm, ym, widthPx, photoHeightPx, bandHeightPx, extendSides
-                        )
-                        if (levelForT(t) == targetLevel) {
-                            blitRegion(x0, y0, x1, y1, targetLevel)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // ★回收红线：createScaledBitmap 在目标尺寸与源相同时**返回源对象本身**（不复制），
-    // 极端 / 退化几何（宽或高先折到 1px 后不再变化）会让 downChain 相邻级、乃至 replay
-    // 与 base 持有同一实例；按引用逐个 recycle 会双重回收而崩。故用按身份去重的一次性收集，
-    // 每个实例只回收一次。旧实现同样有此隐患（7 张全尺寸位图各自 recycle 也有同实例风险）。
-    val released = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Bitmap, Boolean>())
-    replay?.let { if (released.add(it)) it.recycle() }
-    for (k in 1..maxLevel) downChain[k]?.let { if (released.add(it)) it.recycle() }
-    if (released.add(base)) base.recycle()
+    val pixels = IntArray(widthPx * total)
+    out.getPixels(pixels, 0, widthPx, 0, 0, widthPx, total)
+    applySmoothPyramidBlurPixels(
+        pixels = pixels,
+        widthPx = widthPx,
+        photoHeightPx = photoHeightPx,
+        bandHeightPx = bandHeightPx,
+        maxBlurRadiusPx = maxBlurRadiusPx,
+        extendSides = extendSides
+    )
+    out.setPixels(pixels, 0, widthPx, 0, 0, widthPx, total)
     // 带内渐隐由 bakeHeroReflection 末尾统一施加（见 applyReflectionFade）
     return out
 }

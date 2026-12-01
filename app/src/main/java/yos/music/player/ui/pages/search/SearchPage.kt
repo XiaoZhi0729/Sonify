@@ -989,6 +989,9 @@ internal fun IpZoneCardArtwork(
     enableCrossfade: Boolean = true
 ) {
     val context = LocalContext.current
+    val displayName = remember(name) {
+        name.replace("专区", "").trim().ifEmpty { name }
+    }
     Box(
         modifier = modifier.background(tintColor)
     ) {
@@ -1031,8 +1034,8 @@ internal fun IpZoneCardArtwork(
                 )
         )
         Text(
-            text = name,
-            fontSize = 13.5.sp,
+            text = displayName,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = Color.White,
             maxLines = 1,

@@ -118,6 +118,7 @@ import yos.music.player.ui.widgets.basic.rememberSkeletonShimmer
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiPagerFlingBehavior
 
@@ -464,6 +465,7 @@ fun Discovery(
                         )
                         val pagerState = rememberPagerState(pageCount = { recommendPlaylists.value.size })
 
+                        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
                         HorizontalPager(
                             state = pagerState,
                             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -499,6 +501,7 @@ fun Discovery(
                                     )
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -555,6 +558,7 @@ fun Discovery(
                         )
                         val pagerState = rememberPagerState(pageCount = { newAlbums.value.size })
 
+                        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
                         HorizontalPager(
                             state = pagerState,
                             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -581,6 +585,7 @@ fun Discovery(
                                     navController.navigate(UI.onlineAlbumRoute(album.albumId))
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -613,6 +618,7 @@ fun Discovery(
                         )
                         val pagerState = rememberPagerState(pageCount = { rankList.value.size })
 
+                        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
                         HorizontalPager(
                             state = pagerState,
                             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -637,6 +643,7 @@ fun Discovery(
                                 RankObject.setSelected(rank)
                                 navController.toUI(UI.RankDetail)
                             }
+                        }
                         }
                     }
                 }
@@ -865,6 +872,7 @@ private fun DiscoveryPagedSongColumns(
             endInset = endInset
         )
 
+        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -892,7 +900,8 @@ private fun DiscoveryPagedSongColumns(
                     if (globalIndex >= songs.size) return@repeat
                     MusicList(
                         displaySongs[globalIndex],
-                        horizontalPadding = 0.dp
+                        horizontalPadding = 0.dp,
+                        enableSwipeRight = false
                     ) {
                         onSongClick(globalIndex)
                     }
@@ -901,6 +910,7 @@ private fun DiscoveryPagedSongColumns(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1071,15 +1081,14 @@ internal fun NewAlbumCard(
             ShadowImage(
                 dataLambda = { album.coverUrl.takeIf { it.isNotEmpty() } },
                 contentDescription = album.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 5.dp),
+                modifier = Modifier.fillMaxSize(),
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
                 matchDisplaySize = true
             )
         }
+        Spacer(Modifier.height(5.dp))
         Text(
             text = album.name,
             fontSize = 14.sp,
@@ -1187,15 +1196,14 @@ internal fun RecommendPlaylistCard(
             ShadowImage(
                 dataLambda = { playlist.artworkUrl.takeIf { it.isNotEmpty() } },
                 contentDescription = playlist.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 5.dp),
+                modifier = Modifier.fillMaxSize(),
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
                 matchDisplaySize = true
             )
         }
+        Spacer(Modifier.height(5.dp))
         Text(
             text = playlist.name,
             fontSize = 14.sp,
