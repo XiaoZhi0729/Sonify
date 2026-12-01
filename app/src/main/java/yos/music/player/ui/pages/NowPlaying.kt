@@ -1454,13 +1454,14 @@ internal fun NowPlaying(
                                 ),
                                 label = "PortraitControlAlpha"
                             )
-                            // 淡出结束（alpha==0）后整棵控件移出组合：alpha 只影响绘制不影响
-                            // 命中，常驻子树的进度条/传输键会在歌词上留下幽灵命中区；重显时
-                            // 进度由轮询首帧回读 mediaControl 立即同步，playedTime 等经
-                            // rememberSaveable 保留，无闪变。
+                            // 淡出结束（alpha==0）后不再放置控件节点（layout 0x0 且不 place）：
+                            // 既彻底消除歌词上的幽灵命中区与绘制开销，又保持子树常驻组合，
+                            // 避免重显时同步重建 Slider / 音质面板 / 音量条 / 蓝牙 BroadcastReceiver
+                            // 造成首帧卡顿。
                             val controlMounted by remember {
                                 derivedStateOf { controlAlpha > 0f }
                             }
+                            val controlKeepAlive = !showMiniPlayer || controlMounted
 
                             // 人声分离药丸：住在外层**加高**的控件带（Box(1344)，比原控件带
                             // 高 52dp），而不是下面那个钉回原尺寸的 Box——只有这里的高度
@@ -1474,10 +1475,20 @@ internal fun NowPlaying(
                             // 槽位底边 = 本容器顶边 + 88dp = 原控件带顶边 + 36dp
                             // = 药丸原来的底边。于是收起态与改动前逐像素一致，
                             // 展开时向上长满槽位上方那 52dp——底边固定、只向上延伸。
-                            if (page == Lyric && controlMounted) {
+                            if (page == Lyric && controlKeepAlive) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints)
+                                            if (!controlMounted) {
+                                                layout(0, 0) {}
+                                            } else {
+                                                layout(placeable.width, placeable.height) {
+                                                    placeable.placeRelative(0, 0)
+                                                }
+                                            }
+                                        }
                                         .padding(end = 32.dp)
                                         .height(VocalSeparationPillHeight)
                                         .graphicsLayer {
@@ -1532,8 +1543,18 @@ internal fun NowPlaying(
                                     }
                                 }
 
-                                if (controlMounted) Column(
+                                if (controlKeepAlive) Column(
                                     Modifier
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(constraints)
+                                            if (!controlMounted) {
+                                                layout(0, 0) {}
+                                            } else {
+                                                layout(placeable.width, placeable.height) {
+                                                    placeable.placeRelative(0, 0)
+                                                }
+                                            }
+                                        }
                                         .fillMaxSize()
                                         .graphicsLayer {
                                             compositingStrategy =
@@ -1578,7 +1599,7 @@ internal fun NowPlaying(
                                         modifier = Modifier
                                             .padding(top = 52.dp)
                                             .padding(bottom = portraitBottomCompensation),
-                                        active = !showMiniPlayer,
+                                        active = !showMiniPlayer && controlVisible,
                                         onWhile = onWhileAction)
                                 }
 
@@ -2825,6 +2846,7 @@ internal fun Lyric(
     mainViewModel: MainViewModel,
     mediaViewModel: MediaViewModel,
     onBackClick: () -> Unit,
+    onScrollDown: () -> Unit = onBackClick,
     topSpacerHeight: Dp = 110.dp,
     topSpacerWithStatusBar: Boolean = true,
     modifier: Modifier = Modifier,
@@ -2896,6 +2918,7 @@ internal fun Lyric(
                 weightLambda = weightLambda,
                 modifier = lyricViewModifier,
                 onBackClick = onBackClick,
+                onScrollDown = onScrollDown,
                 lastLineObstructionFraction = lastLineObstructionFraction,
                 active = active,
                 isPlaying = isPlaying,

@@ -175,6 +175,16 @@ private const val LyricSungCoverMix = 0.3f
 // 避免关闭 HDR 或不支持 HDR 时在外层遮罩之外再叠加一次衰减）。
 private val HdrBottomFadeStopsControlsVisible = listOf(1f, 0.233f, 0.043f, 0f)
 private val HdrBottomFadeStopsControlsHidden = listOf(1f, 0.262f, 0.124f, 0.032f, 0f)
+private val BottomFadeControlsVisible = LyricsFade.Range(
+    7f / 17f,
+    10f / 17f,
+    alphaStops = HdrBottomFadeStopsControlsVisible,
+)
+private val BottomFadeControlsHidden = LyricsFade.Range(
+    15f / 19f,
+    1f,
+    alphaStops = HdrBottomFadeStopsControlsHidden,
+)
 
 private object LyricCoverTint {
     val color = mutableStateOf(Color.White)
@@ -287,6 +297,7 @@ fun YosLyricViewLib(
     weightLambda: () -> Boolean,
     modifier: Modifier,
     onBackClick: () -> Unit,
+    onScrollDown: () -> Unit = onBackClick,
     lastLineObstructionFraction: Float = 0f,
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
@@ -565,6 +576,47 @@ fun YosLyricViewLib(
                     delay(600)
                     firstFollow = false
                 }
+                val latestOnScrollDown by rememberUpdatedState(onScrollDown)
+                val swipeDownThresholdPx = with(localDensity) { 12.dp.toPx() }
+                val showControlsOnScrollDown = remember(swipeDownThresholdPx) {
+                    object : NestedScrollConnection {
+                        private var downwardDragPx = 0f
+                        private var triggeredInGesture = false
+                        private var lastTriggerUptimeMs = 0L
+
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (source == NestedScrollSource.UserInput) {
+                                if (available.y > 0f) {
+                                    downwardDragPx += available.y
+                                    if (downwardDragPx >= swipeDownThresholdPx) {
+                                        val now = android.os.SystemClock.uptimeMillis()
+                                        if (!triggeredInGesture || now - lastTriggerUptimeMs >= 300L) {
+                                            triggeredInGesture = true
+                                            lastTriggerUptimeMs = now
+                                            latestOnScrollDown()
+                                        }
+                                    }
+                                } else if (available.y < 0f) {
+                                    downwardDragPx = 0f
+                                    triggeredInGesture = false
+                                }
+                            }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            downwardDragPx = 0f
+                            triggeredInGesture = false
+                            return Velocity.Zero
+                        }
+
+                        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                            downwardDragPx = 0f
+                            triggeredInGesture = false
+                            return Velocity.Zero
+                        }
+                    }
+                }
                 KaraokeLyricsView(
                     listState = listState,
                     lyrics = lyrics,
@@ -595,7 +647,8 @@ fun YosLyricViewLib(
                             nestedScrollToParent = false,
                             offsetObserver = { overscrollOffsetPx.floatValue = it },
                             applyVisualOffset = false,
-                        ),
+                        )
+                        .nestedScroll(showControlsOnScrollDown),
                     normalLineTextStyle = style,
                     translationTextStyle = style.copy(
                         fontSize = scaledLyricTranslationFontSizeSp(uiConfig.subTextSize, fontScaleSetting).sp,
@@ -624,17 +677,9 @@ fun YosLyricViewLib(
                     anchor = LyricsAnchor.Fraction(LYRIC_ACTIVE_ANCHOR_FRACTION),
                     topFade = LyricsFade.ToAnchor(topFadeInset),
                     bottomFade = if (weightLambda()) {
-                        LyricsFade.Range(
-                            7f / 17f,
-                            10f / 17f,
-                            alphaStops = HdrBottomFadeStopsControlsVisible,
-                        )
+                        BottomFadeControlsVisible
                     } else {
-                        LyricsFade.Range(
-                            15f / 19f,
-                            1f,
-                            alphaStops = HdrBottomFadeStopsControlsHidden,
-                        )
+                        BottomFadeControlsHidden
                     },
                     itemSpacing = 12.dp,
                     scrollAnimationSpec =
