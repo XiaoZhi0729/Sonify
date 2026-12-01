@@ -1872,6 +1872,7 @@ private fun ColumnScope.Album(
 
 private val QueueRowShape = RoundedCornerShape(12.dp)
 private val QueueCircleShape = RoundedCornerShape(50)
+private val QueuePlayingRowHighlightColor = Color.White.copy(alpha = 0.12f)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -1915,6 +1916,7 @@ internal fun PlayingList(
     val editControlsMounted = editMode || editControlsHold
     var showSortMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var sortScrollNonce by remember { mutableIntStateOf(0) }
     val queueScope = rememberCoroutineScope()
 
     var dragGeometry by remember { mutableStateOf<QueueDragGeometryState?>(null) }
@@ -2105,21 +2107,25 @@ internal fun PlayingList(
                                         R.string.queue_sort_title_asc to { descending: Boolean ->
                                             queueScope.launch {
                                                 MediaController.sortQueue(compareBy { it.title ?: "" }, descending = descending)
+                                                sortScrollNonce++
                                             }
                                         },
                                         R.string.queue_sort_title_desc to { descending: Boolean ->
                                             queueScope.launch {
                                                 MediaController.sortQueue(compareBy { it.title ?: "" }, descending = descending)
+                                                sortScrollNonce++
                                             }
                                         },
                                         R.string.queue_sort_duration_asc to { descending: Boolean ->
                                             queueScope.launch {
                                                 MediaController.sortQueue(compareBy { it.duration ?: 0L }, descending = descending)
+                                                sortScrollNonce++
                                             }
                                         },
                                         R.string.queue_sort_duration_desc to { descending: Boolean ->
                                             queueScope.launch {
                                                 MediaController.sortQueue(compareBy { it.duration ?: 0L }, descending = descending)
+                                                sortScrollNonce++
                                             }
                                         },
                                     )
@@ -2213,31 +2219,47 @@ internal fun PlayingList(
                     }
                 }
             } else {
-                val musicIndex = remember(musicList.value, thisMusicPlayingLambda()) {
-                    val list = musicList.value
-                    val current = musicPlaying.value
+                val currentPlaying = thisMusicPlayingLambda() ?: musicPlaying.value
+                val musicIndex = remember(queueItems, currentPlaying) {
                     // 当前歌不能直接 indexOf(equals)：冷启动恢复/媒体条目重建路径给出的
                     // musicPlaying 是重建实例（如 PlayStatus 存的 duration=0），与队列里
                     // 同一首的完整条目全字段不等，equals 必失配（酷狗在线歌单实测命中的
                     // 就是这条）——当前歌以 mediaId 为稳定身份优先按 mediaId 找。
-                    if (list == null) 0
-                    else if (current != null && current.mediaId != null &&
-                        list.any { it.mediaId == current.mediaId }
-                    ) list.indexOfFirst { it.mediaId == current.mediaId }
-                    else list.indexOf(current)
+                    if (queueItems.isEmpty() || currentPlaying == null) -1
+                    else if (currentPlaying.mediaId != null) {
+                        val idx = queueItems.indexOfFirst { it.mediaId == currentPlaying.mediaId }
+                        if (idx >= 0) idx else queueItems.indexOf(currentPlaying)
+                    } else {
+                        queueItems.indexOf(currentPlaying)
+                    }
                 }
                 val scope = rememberCoroutineScope()
                 val state = rememberLazyListState(
                     initialFirstVisibleItemIndex = musicIndex.coerceAtLeast(0),
                     initialFirstVisibleItemScrollOffset = 0
                 )
-                // 每次打开列表都重新定位：把当前歌的上一项滚到视口顶部，当前歌落在第二行。
-                // initial 参数只在状态首次创建时生效（saveable 会恢复上次滚动位置），
-                // 所以每次进入组合必须显式 scrollToItem；只读定位，不改队列真实顺序。
-                // 当前歌不在队列（indexOf == -1）时不定位。
-                LaunchedEffect(Unit) {
-                    if (musicIndex >= 0) {
+                // 每次打开列表都直接定位（把当前歌的上一项滚到视口顶部，当前歌落在第二行）；
+                // 列表保持打开期间切换歌曲或对队列排序后，平滑滚动跟随当前曲，确保时刻看到当前歌曲。
+                // 不在编辑/拖拽中触发，且仅删除其他歌曲时保持当前滚动位置不跳动。
+                var hasPositionedInitial by remember { mutableStateOf(false) }
+                var lastScrolledTrackKey by remember { mutableStateOf<Any?>(null) }
+                var lastHandledSortNonce by remember { mutableIntStateOf(0) }
+                val currentTrackKey = currentPlaying?.mediaId ?: currentPlaying?.uri?.toString() ?: currentPlaying
+                LaunchedEffect(musicIndex, currentTrackKey, sortScrollNonce, editMode) {
+                    if (musicIndex < 0) return@LaunchedEffect
+                    if (!hasPositionedInitial) {
+                        hasPositionedInitial = true
+                        lastScrolledTrackKey = currentTrackKey
+                        lastHandledSortNonce = sortScrollNonce
                         state.scrollToItem(index = musicIndex)
+                        return@LaunchedEffect
+                    }
+                    val trackChanged = currentTrackKey != null && currentTrackKey != lastScrolledTrackKey
+                    val sortTriggered = sortScrollNonce != lastHandledSortNonce
+                    if ((trackChanged || sortTriggered) && !editMode && !dragActive && !dragLatched) {
+                        lastScrolledTrackKey = currentTrackKey
+                        lastHandledSortNonce = sortScrollNonce
+                        state.animateScrollToItem(index = musicIndex)
                     }
                 }
                 val density = LocalDensity.current
@@ -2482,10 +2504,17 @@ internal fun PlayingList(
                                             },
                                         )
                                     },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = tween(durationMillis = 120),
-                                        placementSpec = tween(durationMillis = 120)
-                                    ),
+                                    // 仅在编辑态（拖拽落定 / 批量删除）挂载 animateItem：
+                                    // 常规态切歌自动滚动若同时挂载 placementSpec，Compose 在快速滚动+重组时
+                                    // 会给已可见行叠上一帧错位偏移，导致首行空出、末两行短暂重叠。
+                                    modifier = if (editControlsMounted) {
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(durationMillis = 120),
+                                            placementSpec = tween(durationMillis = 120)
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
                                 ) {
                                     SmallMusicListItem(
                                         music = music,
@@ -2494,6 +2523,7 @@ internal fun PlayingList(
                                         editMode = editMode,
                                         editControlsMounted = editControlsMounted,
                                         animateEditEnter = animateEditEnter,
+                                        isPlaying = index == musicIndex && index != currentDragIndex,
                                         isSelected = { (music.mediaId ?: "index:$index") in selectedIds },
                                         dragging = index == currentDragIndex,
                                         hideWhenDragging = true,
@@ -2612,6 +2642,7 @@ private fun SmallMusicListItem(
     editMode: Boolean = false,
     editControlsMounted: Boolean = editMode,
     animateEditEnter: Boolean = false,
+    isPlaying: Boolean = false,
     isSelected: () -> Boolean = { false },
     dragging: Boolean = false,
     hideWhenDragging: Boolean = false,
@@ -2668,6 +2699,8 @@ private fun SmallMusicListItem(
                         color = selectionBgColor,
                         cornerRadius = CornerRadius(radiusPx, radiusPx)
                     )
+                } else if (isPlaying) {
+                    drawRect(color = QueuePlayingRowHighlightColor)
                 }
             }
             .combinedClickable(
