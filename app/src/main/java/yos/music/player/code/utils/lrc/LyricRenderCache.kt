@@ -247,11 +247,54 @@ fun lyricMainTextStyle(
     )
 }
 
-/** 根据基准译文字号（100% 时为 18sp）与当前字号缩放比例计算等比例译文字号（sp）。 */
+/** 译文行高与译文字号的比例（20sp → 26sp，折行时紧凑自然、不继承主行 47.5sp 超大行高）。 */
+const val LyricTranslationLineHeightRatio = 1.3f
+
+/** 根据基准译文字号（100% 时为 20sp）与当前字号缩放比例计算等比例译文字号（sp）。 */
 fun scaledLyricTranslationFontSizeSp(
     subTextSize: Int,
     scale: Float,
 ): Float = subTextSize * scale.coerceIn(0.8f, 1.2f)
+
+/** 根据基准译文字号与缩放比例计算译文行高（sp）。 */
+fun scaledLyricTranslationLineHeightSp(
+    subTextSize: Int,
+    scale: Float,
+): Float = scaledLyricTranslationFontSizeSp(subTextSize, scale) * LyricTranslationLineHeightRatio
+
+/**
+ * 由主行样式派生伴唱/音译/翻译样式（UI 与后台预热共用同一份实现）。
+ * 必须为每一类小字显式覆盖 `lineHeight`，防止继承主行 47.5sp 行高导致折行间距过大。
+ */
+fun lyricRenderStylesFromMain(
+    normal: TextStyle,
+    subTextSize: Int,
+    scale: Float,
+): LyricRenderStyles {
+    val clampedScale = scale.coerceIn(0.8f, 1.2f)
+    val compactLineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.Both,
+    )
+    return LyricRenderStyles(
+        normal = normal,
+        accompaniment = normal.copy(
+            fontSize = (22f * clampedScale).sp,
+            lineHeight = (28.5f * clampedScale).sp,
+        ),
+        phonetic = normal.copy(
+            fontSize = (18f * clampedScale).sp,
+            lineHeight = (22f * clampedScale).sp,
+            lineHeightStyle = compactLineHeightStyle,
+        ),
+        translation = normal.copy(
+            fontSize = scaledLyricTranslationFontSizeSp(subTextSize, clampedScale).sp,
+            lineHeight = scaledLyricTranslationLineHeightSp(subTextSize, clampedScale).sp,
+            fontWeight = FontWeight.Medium,
+            lineHeightStyle = compactLineHeightStyle,
+        ),
+    )
+}
 
 fun lyricRenderStyles(
     subTextSize: Int,
@@ -260,15 +303,7 @@ fun lyricRenderStyles(
 ): LyricRenderStyles {
     val scale = (scaleOverride ?: effectiveLyricFontScale(isLandscape)).coerceIn(0.8f, 1.2f)
     val normal = lyricMainTextStyle(isLandscape = isLandscape, scaleOverride = scale)
-    return LyricRenderStyles(
-        normal = normal,
-        accompaniment = normal.copy(fontSize = (22f * scale).sp),
-        phonetic = normal.copy(fontSize = (18f * scale).sp),
-        translation = normal.copy(
-            fontSize = scaledLyricTranslationFontSizeSp(subTextSize, scale).sp,
-            fontWeight = FontWeight.Normal,
-        ),
-    )
+    return lyricRenderStylesFromMain(normal = normal, subTextSize = subTextSize, scale = scale)
 }
 
 /**

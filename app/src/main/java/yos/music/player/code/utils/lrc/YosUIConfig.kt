@@ -26,8 +26,8 @@ data class YosUIConfig(
     val noLrcText: String = "No lyrics",
     val blankHeight: Int = 70,
     val mainTextSize: Int = 34,
-    // Flamingo 新版：次要文本 18sp（34-16）
-    val subTextSize: Int = mainTextSize - 16,
+    // 播放页译文基准字号 20sp（配 37.5sp 主行，100% 缩放下行高 26sp）
+    val subTextSize: Int = 20,
     val mainTextBasicColor: Long = 0xFFF2F2F2,
     val subTextBasicColor: Long = 0xFF919191,
     val normalMainTextAlpha: Float = 0.4f,

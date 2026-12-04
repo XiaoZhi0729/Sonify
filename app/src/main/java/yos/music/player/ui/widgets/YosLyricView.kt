@@ -128,7 +128,7 @@ import yos.music.player.code.utils.lrc.effectiveLyricFontScale
 import yos.music.player.code.utils.lrc.lyricListStateKey
 import yos.music.player.code.utils.lrc.lyricMainTextStyle
 import yos.music.player.code.utils.lrc.lyricRenderKey
-import yos.music.player.code.utils.lrc.scaledLyricTranslationFontSizeSp
+import yos.music.player.code.utils.lrc.lyricRenderStylesFromMain
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.MainViewModelObject
@@ -331,6 +331,13 @@ fun YosLyricViewLib(
             isLandscape = isLandscape,
             scaleOverride = fontScaleSetting,
             customFontPath = customFontPathSetting,
+        )
+    }
+    val renderStyles = remember(style, uiConfig.subTextSize, fontScaleSetting) {
+        lyricRenderStylesFromMain(
+            normal = style,
+            subTextSize = uiConfig.subTextSize,
+            scale = fontScaleSetting,
         )
     }
     val context = LocalContext.current
@@ -668,13 +675,10 @@ fun YosLyricViewLib(
                             applyVisualOffset = false,
                         )
                         .nestedScroll(showControlsOnScrollDown),
-                    normalLineTextStyle = style,
-                    translationTextStyle = style.copy(
-                        fontSize = scaledLyricTranslationFontSizeSp(uiConfig.subTextSize, fontScaleSetting).sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                    accompanimentLineTextStyle = style.copy(fontSize = (22f * fontScaleSetting).sp),
-                    phoneticTextStyle = style.copy(fontSize = (18f * fontScaleSetting).sp),
+                    normalLineTextStyle = renderStyles.normal,
+                    translationTextStyle = renderStyles.translation,
+                    accompanimentLineTextStyle = renderStyles.accompaniment,
+                    phoneticTextStyle = renderStyles.phonetic,
                     textColor = textColor,
                     // 混合模式：真 HDR 生效时（hdrBrush != null）直接绘制且使用 SrcOver，
                     // 由 KaraokeLyricsView 绕开 Offscreen 图层，并经逐行 ModulateAlpha 应用
@@ -700,7 +704,7 @@ fun YosLyricViewLib(
                     } else {
                         BottomFadeControlsHidden
                     },
-                    itemSpacing = 12.dp,
+                    itemSpacing = 24.dp,
                     scrollAnimationSpec =
                         if (firstFollow) snap() else tween(650, easing = FastOutSlowInEasing),
                     // 换行时各行相对偏移的跟随弹簧：库里默认是欠阻尼（ζ≈0.6）会过冲回摆，

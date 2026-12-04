@@ -1,5 +1,9 @@
 package yos.music.player.code.utils.lrc
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -107,11 +111,37 @@ class LyricRenderKeyTest {
 
     @Test
     fun translationFontSizeScalesProportionallyFrom100Percent() {
-        assertEquals(18f, scaledLyricTranslationFontSizeSp(18, 1.0f), 0.001f)
-        assertEquals(14.4f, scaledLyricTranslationFontSizeSp(18, 0.8f), 0.001f)
-        assertEquals(21.6f, scaledLyricTranslationFontSizeSp(18, 1.2f), 0.001f)
+        assertEquals(20f, scaledLyricTranslationFontSizeSp(20, 1.0f), 0.001f)
+        assertEquals(16f, scaledLyricTranslationFontSizeSp(20, 0.8f), 0.001f)
+        assertEquals(24f, scaledLyricTranslationFontSizeSp(20, 1.2f), 0.001f)
         // 越界比例应被夹紧在 0.8f..1.2f
-        assertEquals(14.4f, scaledLyricTranslationFontSizeSp(18, 0.5f), 0.001f)
-        assertEquals(21.6f, scaledLyricTranslationFontSizeSp(18, 1.5f), 0.001f)
+        assertEquals(16f, scaledLyricTranslationFontSizeSp(20, 0.5f), 0.001f)
+        assertEquals(24f, scaledLyricTranslationFontSizeSp(20, 1.5f), 0.001f)
+    }
+
+    @Test
+    fun derivedStylesOverrideMainLineHeightSoWrappedTranslationsStayCompact() {
+        val main = TextStyle(
+            fontSize = 37.5.sp,
+            lineHeight = 47.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.None,
+            ),
+        )
+        val styles = lyricRenderStylesFromMain(normal = main, subTextSize = 20, scale = 1.0f)
+
+        assertEquals(20f, styles.translation.fontSize.value, 0.001f)
+        assertEquals(26f, styles.translation.lineHeight.value, 0.001f)
+        assertEquals(FontWeight.Medium, styles.translation.fontWeight)
+        assertEquals(LineHeightStyle.Trim.Both, styles.translation.lineHeightStyle?.trim)
+
+        assertEquals(22f, styles.accompaniment.fontSize.value, 0.001f)
+        assertEquals(28.5f, styles.accompaniment.lineHeight.value, 0.001f)
+
+        assertEquals(18f, styles.phonetic.fontSize.value, 0.001f)
+        assertEquals(22f, styles.phonetic.lineHeight.value, 0.001f)
+        assertEquals(LineHeightStyle.Trim.Both, styles.phonetic.lineHeightStyle?.trim)
     }
 }

@@ -3,12 +3,13 @@
   <groupId>com.mocharealm.accompanist</groupId>
   <artifactId>lyrics-ui-jvm</artifactId>
   <versioning>
-    <latest>2.0.0-rc.2-patched26</latest>
-    <release>2.0.0-rc.2-patched26</release>
+    <latest>2.0.0-rc.2-patched27</latest>
+    <release>2.0.0-rc.2-patched27</release>
     <versions>
       <version>2.0.0-rc.2-patched25</version>
       <version>2.0.0-rc.2-patched26</version>
+      <version>2.0.0-rc.2-patched27</version>
     </versions>
-    <lastUpdated>20261201134745</lastUpdated>
+    <lastUpdated>20261204070925</lastUpdated>
   </versioning>
 </metadata>

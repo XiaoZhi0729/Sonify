@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
@@ -99,10 +100,10 @@ private const val OFFSET_MAX_MS = 600f
 private const val OFFSET_ANCHOR_STEP_MS = 150f
 
 /** 与 YosUIConfig.subTextSize 对齐的播放页翻译字号（sp）。 */
-private const val PLAYBACK_TRANSLATION_FONT_SIZE_SP = 18f
+private const val PLAYBACK_TRANSLATION_FONT_SIZE_SP = 20f
 
 /** 100% 缩放下预览卡片翻译行高（sp），随字号缩放比例等比例调整。 */
-private const val PLAYBACK_TRANSLATION_LINE_HEIGHT_SP = 24f
+private const val PLAYBACK_TRANSLATION_LINE_HEIGHT_SP = 26f
 
 /**
  * 磁性吸附计算：当数值靠近最近的固定锚点（跨度的 [snapFraction] 内）时自动吸附，
@@ -574,8 +575,12 @@ private fun LyricStylePreviewArea(
         TextStyle(
             fontSize = (PLAYBACK_TRANSLATION_FONT_SIZE_SP * clampedScale).sp,
             lineHeight = (PLAYBACK_TRANSLATION_LINE_HEIGHT_SP * clampedScale).sp,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             fontFamily = mainStyle.fontFamily,
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both,
+            ),
         )
     }
     val cardShape = ContinuousRoundedRectangle(22.dp)
@@ -604,7 +609,7 @@ private fun LyricStylePreviewArea(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             PreviewLyricPair(
                 lyric = "I know, I know I've let you down",
@@ -612,7 +617,7 @@ private fun LyricStylePreviewArea(
                 mainStyle = mainStyle,
                 translationStyle = translationStyle,
                 mainColor = Color.White,
-                translationColor = Color.White.copy(alpha = 0.62f),
+                translationColor = Color.White.copy(alpha = 0.72f),
                 hdrBrush = hdrBrush,
                 plusGlowFallback = hdrEffect && hdrBrush == null,
             )
@@ -622,7 +627,7 @@ private fun LyricStylePreviewArea(
                 mainStyle = mainStyle,
                 translationStyle = translationStyle,
                 mainColor = Color.White.copy(alpha = 0.55f),
-                translationColor = Color.White.copy(alpha = 0.42f),
+                translationColor = Color.White.copy(alpha = 0.28f),
             )
 
             AnimatedContent(
@@ -676,7 +681,7 @@ private fun PreviewLyricPair(
     hdrBrush: Brush? = null,
     plusGlowFallback: Boolean = false,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = lyric,
             style = if (hdrBrush != null) mainStyle.copy(brush = hdrBrush) else mainStyle,
