@@ -169,7 +169,13 @@ class YosLrcFactory(private val formatText: Boolean = true) {
             val wordTagMatches = angleWordRegex.findAll(line).toList()
             if (matches.isEmpty() && wordTagMatches.isEmpty()) return@forEach
             val millis = matches.map { timestampMillis(it) }
-            val firstTimestamp = millis.firstOrNull() ?: timestampMillis(wordTagMatches.first())
+            val firstTimestamp = if (wordTagMatches.isNotEmpty()) {
+                matches.firstOrNull { it.range.first < wordTagMatches.first().range.first }
+                    ?.let { timestampMillis(it) }
+                    ?: timestampMillis(wordTagMatches.first())
+            } else {
+                millis.first()
+            }
             if (openWordRowIndex >= 0) {
                 val pending = result[openWordRowIndex]
                 val words = pending.words.orEmpty()
@@ -179,15 +185,19 @@ class YosLrcFactory(private val formatText: Boolean = true) {
                 openWordRowIndex = -1
             }
             // A2 增强型 LRC（常见于 FLAC/MP3 内嵌歌词）：行级 [mm:ss] 之外每个字还带
-            // <mm:ss> 字级标签。按字级标签切词，词结束 = 下一标签时间；行末孤立标签其后
-            // 无文本、被空文本过滤自然成为末词的结束标记。末词无后继标签时沿用挂起机制
-            // 由下一行首个时间戳回填。
+            // <mm:ss> 字级标签，部分文件还会在句末附带行尾 [mm:ss] 结束标签。按字级标签切词时，
+            // 文本同时截断在下一 <mm:ss> 或段内 [mm:ss] 之前，词结束 = 下一字级标签或行尾 [mm:ss] 时间；
+            // 行末孤立标签其后无文本、被空文本过滤自然成为末词的结束标记。末词无后继标签时
+            // 沿用挂起机制由下一行首个时间戳回填。
             if (wordTagMatches.isNotEmpty()) {
                 val words = wordTagMatches.mapIndexed { index, match ->
                     val textStart = match.range.last + 1
-                    val textEnd = wordTagMatches.getOrNull(index + 1)?.range?.first ?: line.length
+                    val nextWordTag = wordTagMatches.getOrNull(index + 1)
+                    val rawEnd = nextWordTag?.range?.first ?: line.length
+                    val bracketInSegment = matches.firstOrNull { it.range.first in textStart until rawEnd }
+                    val textEnd = bracketInSegment?.range?.first ?: rawEnd
                     WordSpan(
-                        endMs = wordTagMatches.getOrNull(index + 1)?.let { timestampMillis(it) },
+                        endMs = (nextWordTag ?: bracketInSegment)?.let { timestampMillis(it) },
                         text = normalizeWord(line.substring(textStart, textEnd))
                     )
                 }.filter { it.text.isNotEmpty() }

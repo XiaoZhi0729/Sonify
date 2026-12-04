@@ -352,6 +352,43 @@ class YosLrcFactoryTest {
         assertEquals(2, entries.single().mainLyric.size)
     }
 
+    @Test
+    fun a2LrcWithTrailingBracketEndTimestampStripsTimestampAndUsesItAsEndMs() {
+        // 秋天的玫瑰 - 陈瑞.flac 真实片段：行首 [mm:ss] + 逐字 <mm:ss> + 句末结束标记 [mm:ss]
+        val sample = """
+            [00:00.47]<00:00.47>陈<00:00.62>瑞 <00:00.78>- <00:00.93>秋<00:01.08>天<00:01.23>的<00:01.38>玫<00:01.54>瑰[00:01.64]
+            [00:01.64]<00:01.64>作<00:01.94>词<00:02.09>：<00:02.40>绿<00:02.60>柳[00:02.70]
+            [00:03.86]
+            [00:22.66]<00:22.66>夜<00:23.01>深<00:23.36>了<00:24.07>人<00:24.32>静<00:24.93>了[00:25.95]
+            [00:27.36]<00:27.36>为<00:27.72>何<00:27.92>你<00:28.22>还<00:28.62>没<00:29.49>有<00:29.74>睡[00:30.90]
+        """.trimIndent()
+
+        val entries = factory.formatLrcEntriesWithFallback(sample, 262_320)
+
+        assertEquals(3, entries.size)
+        assertEquals(
+            listOf("陈瑞 - 秋天的玫瑰", "夜深了人静了", "为何你还没有睡"),
+            entries.map { it.mainLyric.joinToString("") { pair -> pair.second } }
+        )
+        assertTrue(entries.all { entry -> entry.mainLyric.none { '[' in it.second || '<' in it.second } })
+        assertEquals(22660f, entries[1].startTime, 0f)
+        // 行尾 [00:25.95] 作为末词结束时间，不被下一行 [00:27.36] 覆盖
+        assertEquals(25950f, entries[1].mainLyric.last().first, 0f)
+        // 末行句尾 [00:30.90] 也直接生效，不走 +3000ms 兜底
+        assertEquals(30900f, entries[2].mainLyric.last().first, 0f)
+    }
+
+    @Test
+    fun a2LrcWithoutLeadingBracketUsesFirstAngleTagAsStartTime() {
+        val entries = factory.formatLrcEntries("<00:22.66>夜<00:23.01>深[00:25.95]")
+
+        assertEquals(1, entries.size)
+        val entry = entries.single()
+        assertEquals("夜深", entry.mainLyric.joinToString("") { it.second })
+        assertEquals(22660f, entry.startTime, 0f)
+        assertEquals(25950f, entry.mainLyric.last().first, 0f)
+    }
+
     // ---- 演唱者报幕标签（左右对唱排版） ----
 
     @Test

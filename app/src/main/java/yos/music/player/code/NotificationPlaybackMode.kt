@@ -1,6 +1,8 @@
 package yos.music.player.code
 
+import androidx.media3.common.HeartRating
 import androidx.media3.common.Player
+import androidx.media3.common.Rating
 
 /**
  * 媒体通知栏的「播放模式」四态。
@@ -57,3 +59,16 @@ fun nextNotificationMode(shuffleModeEnabled: Boolean, repeatMode: Int): Notifica
         NotificationPlaybackMode.REPEAT_ONE -> NotificationPlaybackMode.SHUFFLE
         NotificationPlaybackMode.SHUFFLE -> NotificationPlaybackMode.ORDER
     }
+
+/**
+ * 把系统媒体控件（ColorOS 原生收藏爱心 / Android Auto / Wear OS 等）经
+ * `MediaSession.Callback.onSetRating` 发来的 [Rating] 解析成「目标收藏态」。
+ *
+ * - 已评分的 [HeartRating]：直接采用 `rating.isHeart`（ColorOS 点击爱心会发目标态 `newHeartRating(!current)`）
+ * - 未评分的 [HeartRating]（部分系统/蓝牙把取消评分当切换用）：按当前收藏态取反
+ * - 其它评分制（星级/百分比/拇指）：返回 `null`，调用方回 `RESULT_ERROR_NOT_SUPPORTED`
+ */
+fun resolveHeartRatingTarget(rating: Rating, currentlyFavorited: Boolean): Boolean? {
+    if (rating !is HeartRating) return null
+    return if (rating.isRated) rating.isHeart else !currentlyFavorited
+}

@@ -12,8 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [audioCodecSelectorFor] 的单元测试：验证 `Auto` 模式下仅将 `audio/flac` 分流给 FFmpeg，
- * 普通格式原样透传，且非 `Auto` 模式或 FFmpeg 不支持 FLAC 时不拦截系统解码器选择。
+ * [audioCodecSelectorFor] 的单元测试：验证 `Auto` 模式下将 `audio/flac` 与 `audio/alac` 分流给 FFmpeg，
+ * 普通格式原样透传，且非 `Auto` 模式或 FFmpeg 不支持对应格式时不拦截系统解码器选择。
  */
 @OptIn(UnstableApi::class)
 class YosRenderFactoryCodecSelectorTest {
@@ -38,16 +38,18 @@ class YosRenderFactoryCodecSelectorTest {
     }
 
     @Test
-    fun `auto mode blocks system mediacodec for flac and delegates standard formats`() {
+    fun `auto mode blocks system mediacodec for flac and alac and delegates standard formats`() {
         val upstream = RecordingSelector()
         val selector = audioCodecSelectorFor(
             extensionRendererMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
             upstream = upstream,
-            ffmpegSupportsFlac = { true },
+            ffmpegSupportsFormat = { true },
         )
 
         assertTrue(selector.getDecoderInfos(MimeTypes.AUDIO_FLAC, false, false).isEmpty())
         assertTrue(selector.getDecoderInfos("AUDIO/FLAC", true, true).isEmpty())
+        assertTrue(selector.getDecoderInfos(MimeTypes.AUDIO_ALAC, false, false).isEmpty())
+        assertTrue(selector.getDecoderInfos("AUDIO/ALAC", true, true).isEmpty())
         assertEquals(0, upstream.calls.size)
 
         selector.getDecoderInfos(MimeTypes.AUDIO_MPEG, true, false)
@@ -62,18 +64,39 @@ class YosRenderFactoryCodecSelectorTest {
     }
 
     @Test
-    fun `auto mode falls back to upstream when ffmpeg does not support flac`() {
+    fun `auto mode only bypasses formats supported by ffmpeg`() {
         val upstream = RecordingSelector()
         val selector = audioCodecSelectorFor(
             extensionRendererMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
             upstream = upstream,
-            ffmpegSupportsFlac = { false },
+            ffmpegSupportsFormat = { mime -> mime == MimeTypes.AUDIO_ALAC },
+        )
+
+        assertTrue(selector.getDecoderInfos(MimeTypes.AUDIO_ALAC, false, false).isEmpty())
+        selector.getDecoderInfos(MimeTypes.AUDIO_FLAC, false, false)
+        assertEquals(
+            listOf(RecordingSelector.Call(MimeTypes.AUDIO_FLAC, false, false)),
+            upstream.calls,
+        )
+    }
+
+    @Test
+    fun `auto mode falls back to upstream when ffmpeg supports neither flac nor alac`() {
+        val upstream = RecordingSelector()
+        val selector = audioCodecSelectorFor(
+            extensionRendererMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            upstream = upstream,
+            ffmpegSupportsFormat = { false },
         )
 
         assertSame(upstream, selector)
         selector.getDecoderInfos(MimeTypes.AUDIO_FLAC, false, false)
+        selector.getDecoderInfos(MimeTypes.AUDIO_ALAC, false, false)
         assertEquals(
-            listOf(RecordingSelector.Call(MimeTypes.AUDIO_FLAC, false, false)),
+            listOf(
+                RecordingSelector.Call(MimeTypes.AUDIO_FLAC, false, false),
+                RecordingSelector.Call(MimeTypes.AUDIO_ALAC, false, false),
+            ),
             upstream.calls,
         )
     }
@@ -84,8 +107,8 @@ class YosRenderFactoryCodecSelectorTest {
         val selector = audioCodecSelectorFor(
             extensionRendererMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF,
             upstream = upstream,
-            ffmpegSupportsFlac = {
-                throw AssertionError("ffmpegSupportsFlac should not be queried in System mode")
+            ffmpegSupportsFormat = {
+                throw AssertionError("ffmpegSupportsFormat should not be queried in System mode")
             },
         )
 
@@ -98,8 +121,8 @@ class YosRenderFactoryCodecSelectorTest {
         val selector = audioCodecSelectorFor(
             extensionRendererMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
             upstream = upstream,
-            ffmpegSupportsFlac = {
-                throw AssertionError("ffmpegSupportsFlac should not be queried in FFmpeg mode")
+            ffmpegSupportsFormat = {
+                throw AssertionError("ffmpegSupportsFormat should not be queried in FFmpeg mode")
             },
         )
 

@@ -2,8 +2,7 @@
     android:width="128dp"
     android:height="128dp"
     android:viewportWidth="960"
-    android:viewportHeight="960"
-    android:tint="?attr/colorControlNormal">
+    android:viewportHeight="960">
     <group
         android:scaleX="0.7"
         android:scaleY="0.7"

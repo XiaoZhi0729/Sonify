@@ -1,7 +1,12 @@
 package yos.music.player.code
 
+import androidx.media3.common.HeartRating
+import androidx.media3.common.PercentageRating
 import androidx.media3.common.Player
+import androidx.media3.common.StarRating
+import androidx.media3.common.ThumbRating
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -158,5 +163,32 @@ class NotificationPlaybackModeTest {
             }
             assertEquals("四步没有回到起点：$expectedStart", expectedStart, notificationModeOf(shuffle, repeat))
         }
+    }
+
+    // ---------- 系统 HeartRating（ColorOS 媒体卡片收藏爱心）解析 ----------
+
+    @Test
+    fun `rated heart true always requests favorite`() {
+        assertEquals(true, resolveHeartRatingTarget(HeartRating(true), currentlyFavorited = false))
+        assertEquals(true, resolveHeartRatingTarget(HeartRating(true), currentlyFavorited = true))
+    }
+
+    @Test
+    fun `rated heart false always requests unfavorite`() {
+        assertEquals(false, resolveHeartRatingTarget(HeartRating(false), currentlyFavorited = true))
+        assertEquals(false, resolveHeartRatingTarget(HeartRating(false), currentlyFavorited = false))
+    }
+
+    @Test
+    fun `unrated heart toggles current favorite state`() {
+        assertEquals(true, resolveHeartRatingTarget(HeartRating(), currentlyFavorited = false))
+        assertEquals(false, resolveHeartRatingTarget(HeartRating(), currentlyFavorited = true))
+    }
+
+    @Test
+    fun `non heart ratings are rejected`() {
+        assertNull(resolveHeartRatingTarget(ThumbRating(true), currentlyFavorited = false))
+        assertNull(resolveHeartRatingTarget(StarRating(5, 4f), currentlyFavorited = false))
+        assertNull(resolveHeartRatingTarget(PercentageRating(80f), currentlyFavorited = true))
     }
 }

@@ -141,4 +141,15 @@ object FadeExo {
         isPlaying.value = shouldReport
     }
 
+    /**
+     * 播放出错时立即中止进行中的淡入动画并把状态归零，
+     * 避免起播后数十毫秒内触发 `onPlayerError` 时因淡入动画仍在跑导致状态长期谎报在播。
+     */
+    fun cancelOnError() {
+        fadeGeneration++
+        fadeVolumeAnimator?.cancel()
+        targetStatus = 0
+        isPlaying.value = false
+    }
+
 }

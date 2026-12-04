@@ -9,6 +9,7 @@ import android.os.Parcelable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.util.fastMap
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.funny.data_saver.core.mutableDataSaverListStateOf
@@ -27,6 +28,7 @@ import yos.music.player.code.MediaController
 import yos.music.player.data.NormalSaver
 import yos.music.player.data.SongListSaver
 import yos.music.player.data.objects.RecommendMaskCache
+import yos.music.player.data.repositories.FavoriteRepository
 import yos.music.player.data.repositories.KugouRepository.withPlayableUri
 
 /*@Parcelize
@@ -321,6 +323,23 @@ object MusicLibrary {
                     .setRecordingMonth(this.recordingMonth)
                     .setRecordingYear(this.recordingYear)
                     .setReleaseYear(this.releaseYear)
+                    // 写入标准 HeartRating（METADATA_KEY_USER_RATING）：
+                    // ColorOS 媒体控制中心/锁屏卡片左侧收藏槽对非 RUS 白名单应用不走
+                    // PlaybackState.CustomAction，而是通过 OplusMediaDataManagerStrategy.getHeartAction
+                    // 读取 MediaSession 的 ratingType=RATING_HEART 与 USER_RATING 来渲染原生爱心键。
+                    // 必须在入队（toMediaItem）时即带入：media3 1.4.0 的 MediaSessionLegacyStub
+                    // 仅在 onMediaItemTransition 里根据 userRating 调用 setRatingType(RATING_HEART)，
+                    // 且切歌即正确可避免额外一次 replaceMediaItem 撞上 OPlus 锁屏歌词防抖窗口。
+                    .setUserRating(
+                        HeartRating(
+                            runCatching { FavoriteRepository.isFavorite(this) }.getOrDefault(false)
+                        )
+                    )
+                    .setOverallRating(
+                        HeartRating(
+                            runCatching { FavoriteRepository.isFavorite(this) }.getOrDefault(false)
+                        )
+                    )
                     // 自有字段（ArtistId/AlbumId/Duration 等）不得写入 extras：发布给
                     // session 的条目 extras 必须保持 null。media3 向 framework 发布元数据
                     // 前用 MediaMetadata.equals 去重，而它对 extras 只比 null 与非 null

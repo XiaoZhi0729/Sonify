@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -34,6 +35,7 @@ import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Rating
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -93,6 +95,8 @@ import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
 import yos.music.player.code.utils.player.OnlineFailureKind
 import yos.music.player.code.utils.player.OnlineSkipPolicy
+import yos.music.player.code.utils.player.SinglePlayQueueAction
+import yos.music.player.code.utils.player.resolveSinglePlayQueueAction
 import yos.music.player.code.utils.player.OnlineSkipState
 import yos.music.player.code.utils.player.ShuffleNavigationHistory
 import yos.music.player.ui.widgets.basic.ImageQuality
@@ -703,6 +707,93 @@ object MediaController {
             syncQueueSnapshot(extra = item)
             PlayLastOutcome.Added to QueueUndoAction.RemoveInserted(mediaId, countBefore, fromTail = true)
         }
+
+    /**
+     * 仅将单曲加入当前播放队列并立即播放（不替换原有队列）。
+     *
+     * - 队列为空：直接以该单曲建单曲队列并起播；
+     * - 歌曲已在当前队列：直接跳到该曲原位置播放（不重复插入、不打乱原队列顺序）；
+     * - 歌曲不在当前队列：插入到当前播放曲之后（播完后顺接原队列下一首），先同步快照再跳转起播。
+     */
+    suspend fun playSingleInQueue(source: YosMediaItem) {
+        val item = source.withPlayableUri()
+        withContext(Dispatchers.Main) {
+            val controller = mediaControl ?: return@withContext
+            val count = controller.mediaItemCount
+            val queueIds = List(count) { idx -> controller.getMediaItemAt(idx).mediaId }
+            when (val action = resolveSinglePlayQueueAction(queueIds, controller.currentMediaItemIndex, item.mediaId)) {
+                SinglePlayQueueAction.PrepareSingle -> {
+                    prepare(item, listOf(item))
+                }
+
+                is SinglePlayQueueAction.SeekExisting -> {
+                    CrossfadeExo.abort("play_single_in_queue")
+                    OnlineSkipState.onUserIntent("play_single_in_queue")
+                    YosDiagnostics.log(
+                        "SRC",
+                        "fn" to "playSingleInQueue",
+                        "op" to "seek_existing",
+                        "mediaId" to item.mediaId,
+                        "idx" to action.index
+                    )
+                    ensureOnlineLyric(item)
+                    controller.seekToDefaultPosition(action.index)
+                    if (controller.playbackState == Player.STATE_IDLE ||
+                        controller.playbackState == Player.STATE_ENDED
+                    ) {
+                        controller.prepare()
+                    }
+                    controller.fadePlay()
+                }
+
+                is SinglePlayQueueAction.InsertAndSeek -> {
+                    CrossfadeExo.abort("play_single_in_queue")
+                    OnlineSkipState.onUserIntent("play_single_in_queue")
+                    val countBefore = controller.mediaItemCount
+                    val insertIndex = action.insertIndex.coerceIn(0, countBefore)
+                    YosDiagnostics.log(
+                        "SRC",
+                        "fn" to "playSingleInQueue",
+                        "op" to "insert",
+                        "mediaId" to item.mediaId,
+                        "idx" to insertIndex
+                    )
+                    controller.addMediaItem(insertIndex, item.toMediaItem())
+                    val applied = awaitQueueApplied(controller) { it.mediaItemCount > countBefore }
+                    // 先把完整元数据写入 playingMusicList 再切歌，避免 handleTrackSwitched 回退到缺字段的重建条目
+                    syncQueueSnapshot(extra = item)
+                    ensureOnlineLyric(item)
+                    val afterCount = controller.mediaItemCount
+                    val targetIndex = when {
+                        insertIndex in 0 until afterCount &&
+                            item.mediaId != null &&
+                            controller.getMediaItemAt(insertIndex).mediaId == item.mediaId -> insertIndex
+                        item.mediaId != null ->
+                            (0 until afterCount).firstOrNull {
+                                controller.getMediaItemAt(it).mediaId == item.mediaId
+                            }
+                        applied && insertIndex in 0 until afterCount -> insertIndex
+                        else -> null
+                    }
+                    if (targetIndex == null) {
+                        YosDiagnostics.log(
+                            "PLAY_SINGLE_LATE",
+                            "mediaId" to item.mediaId,
+                            "q" to afterCount
+                        )
+                        return@withContext
+                    }
+                    controller.seekToDefaultPosition(targetIndex)
+                    if (controller.playbackState == Player.STATE_IDLE ||
+                        controller.playbackState == Player.STATE_ENDED
+                    ) {
+                        controller.prepare()
+                    }
+                    controller.fadePlay()
+                }
+            }
+        }
+    }
 
     /** 撤销一次「下一首播放」或「最后播放」入队操作。 */
     suspend fun undoQueueAction(action: QueueUndoAction) = withContext(Dispatchers.Main) {
@@ -1929,11 +2020,19 @@ object MediaController {
     ): LyricLoadCoordinator.Payload {
         if (YosTtmlParser.isTtml(rawContent)) {
             val parsedTtml = runCatching { YosTtmlParser.parse(rawContent) }.getOrNull()
-            if (parsedTtml != null) {
-                return LyricLoadCoordinator.Payload(
+            return if (parsedTtml != null) {
+                LyricLoadCoordinator.Payload(
                     entries = parsedTtml.entries,
                     otherSideForLines = parsedTtml.otherSideForLines,
                     syncedLyrics = parsedTtml.syncedLyrics,
+                )
+            } else {
+                // TTML 识别命中但解析失败（如标签损坏/截断）时直接返回空歌词，
+                // 绝不回退给纯文本时间轴合成——整段单行 XML 塞进逐字排版会撑爆内存。
+                LyricLoadCoordinator.Payload(
+                    entries = emptyList(),
+                    otherSideForLines = emptyList(),
+                    syncedLyrics = null,
                 )
             }
         }
@@ -2107,10 +2206,12 @@ class YosPlaybackService : MediaSessionService() {
      * displayName 只是命令标识，沿用裸串即可。
      */
     @OptIn(UnstableApi::class)
-    private fun applyCustomButtons(shuffleModeEnabled: Boolean, repeatMode: Int) {
+    private fun buildCustomButtons(
+        shuffleModeEnabled: Boolean,
+        repeatMode: Int
+    ): ImmutableList<CommandButton> {
         if (!SettingsLibrary.NotificationEnableIcon) {
-            mediaSession?.setCustomLayout(emptyList())
-            return
+            return ImmutableList.of()
         }
         val useSmallerIcon = SettingsLibrary.NotificationSmallerIcon
 
@@ -2151,7 +2252,36 @@ class YosPlaybackService : MediaSessionService() {
             .setSessionCommand(SessionCommand(playbackMode, Bundle()))
             .build()
 
-        mediaSession?.setCustomLayout(ImmutableList.of(favoriteButton, modeButton))
+        return ImmutableList.of(favoriteButton, modeButton)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun applyCustomButtons(shuffleModeEnabled: Boolean, repeatMode: Int) {
+        mediaSession?.setCustomLayout(buildCustomButtons(shuffleModeEnabled, repeatMode))
+    }
+
+    /**
+     * 把当前曲的收藏态同步到活动 [MediaItem.mediaMetadata] 的 [HeartRating]（`METADATA_KEY_USER_RATING`）。
+     *
+     * ColorOS 媒体控制中心/锁屏卡片左侧收藏槽通过 `OplusMediaDataManagerStrategy.getHeartAction`
+     * 读取 `USER_RATING`（`hasHeartFromRating`）并按需渲染实心/空心爱心。
+     * 若当前条目的 `userRating` 已经与目标一致则直接跳过，不触发多余的 `replaceMediaItem`，
+     * 避免撞上 OPlus 锁屏歌词防抖窗口；更新时经 `buildUpon()` 原样保留 `extras`（含 `lyricInfo`）与标题。
+     */
+    private fun syncCurrentItemUserRating(favorited: Boolean) {
+        val fp = forwardingPlayer ?: return
+        val expectedMediaId = musicPlaying.value?.mediaId ?: return
+        val idx = fp.currentMediaItemIndex
+        if (idx == C.INDEX_UNSET || idx >= fp.mediaItemCount) return
+        val item = fp.currentMediaItem ?: return
+        if (item.mediaId != expectedMediaId) return
+        val desired = HeartRating(favorited)
+        if (item.mediaMetadata.userRating == desired && item.mediaMetadata.overallRating == desired) return
+        val updatedMetadata = item.mediaMetadata.buildUpon()
+            .setUserRating(desired)
+            .setOverallRating(desired)
+            .build()
+        fp.replaceMediaItem(idx, item.buildUpon().setMediaMetadata(updatedMetadata).build())
     }
 
     /**
@@ -2185,22 +2315,37 @@ class YosPlaybackService : MediaSessionService() {
     }
 
     /**
-     * 通知栏收藏键的动作：同步判当前态 → 走 [FavoriteRepository] 的加/减。
-     *
-     * 协程跑在主线程：与三处既有 UI 调用点（NowPlaying / 画廊 / 歌单菜单）口径一致，
-     * [FavoriteRepository] 内部只把真正取歌单的那步切到 IO，其余都是快照读写。
-     * 失败要 Toast 出原因（未登录、上游拒绝），并靠仓库自身的乐观回滚把图标退回去。
+     * 通知栏收藏键的动作：同步判当前态 → 走 [applyNotificationFavorite]。
      */
     private fun toggleNotificationFavorite() {
         val song = musicPlaying.value ?: return
+        applyNotificationFavorite(song, desiredFavorited = !FavoriteRepository.isFavorite(song))
+    }
+
+    /**
+     * 通知栏自定义收藏键与系统 `onSetRating`（ColorOS 原生爱心等）共用的收藏写入入口。
+     *
+     * 协程跑在主线程：与三处既有 UI 收藏调用点（NowPlaying / 画廊 / 歌单菜单）口径一致，
+     * [FavoriteRepository] 内部只把真正取歌单的那步切到 IO，其余都是快照读写。
+     * 失败要 Toast 出原因（未登录、上游拒绝），并靠仓库自身的乐观回滚把自定义图标与
+     * `USER_RATING` 同步退回去。
+     */
+    private fun applyNotificationFavorite(
+        song: yos.music.player.data.libraries.YosMediaItem,
+        desiredFavorited: Boolean
+    ) {
         val scope = notificationFavoriteScope ?: return
-        val removing = FavoriteRepository.isFavorite(song)
+        if (FavoriteRepository.isFavorite(song) == desiredFavorited) {
+            syncCurrentItemUserRating(desiredFavorited)
+            forwardingPlayer?.let { setCustomButtons(it) }
+            return
+        }
         scope.launch {
             val result =
-                if (removing) {
-                    FavoriteRepository.removeFavorite(song)
-                } else {
+                if (desiredFavorited) {
                     FavoriteRepository.addFavorite(song)
+                } else {
+                    FavoriteRepository.removeFavorite(song)
                 }
             result.onFailure { e ->
                 Toast.makeText(
@@ -2209,20 +2354,49 @@ class YosPlaybackService : MediaSessionService() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            // 仓库状态在成功/回滚后都可能变化，手动补一次，不依赖观察协程的时序
+            // 仓库状态在成功/回滚后都可能变化，手动补刷自定义按钮与 HeartRating，不依赖观察协程时序
+            val actualFavorited = musicPlaying.value
+                ?.let { FavoriteRepository.isFavorite(it) }
+                ?: false
+            syncCurrentItemUserRating(actualFavorited)
             forwardingPlayer?.let { setCustomButtons(it) }
         }
     }
 
+    private fun handleSessionSetRating(
+        controller: MediaSession.ControllerInfo,
+        mediaId: String?,
+        rating: Rating
+    ): ListenableFuture<SessionResult> {
+        YosDiagnostics.log(
+            "SVC_CMD",
+            "cmd" to "setRating",
+            "from" to controller.packageName,
+            "id" to mediaId,
+            "rating" to rating.toString()
+        )
+        val song = musicPlaying.value
+            ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+        if (!mediaId.isNullOrEmpty() && song.mediaId != mediaId) {
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+        }
+        val targetFavorited = resolveHeartRatingTarget(
+            rating = rating,
+            currentlyFavorited = FavoriteRepository.isFavorite(song)
+        ) ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+        applyNotificationFavorite(song, desiredFavorited = targetFavorited)
+        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+    }
+
     /**
-     * 订阅「通知栏两颗自定义按钮该长什么样」的三个输入，变了就重建。
+     * 订阅「通知栏两颗自定义按钮 + 系统 HeartRating 元数据该长什么样」的输入，变了就同步。
      *
      * 这是旧实现的一个真实缺陷的补丁：以前只在建服务、点随机/循环、改设置时刷按钮，
      * 于是**切歌不会刷新**（上一首的收藏态一直挂在那一首上），在播放页/画廊/歌单菜单里
      * 收藏也不会刷新（通知栏那颗心还是旧的）。
      *
-     * 三个输入都是 Compose 快照态，所以用 `snapshotFlow` 而不是轮询：
-     *   - `musicPlaying`：当前曲（收藏态按曲查）
+     * 四个输入都是 Compose 快照态，所以用 `snapshotFlow` 而不是轮询：
+     *   - `musicPlaying.mediaId`：切到先前已入队的曲目时也校验其 `userRating` 是否过期
      *   - 收藏集合本身：`FavoriteRepository.isFavorite` 内部读的
      *     `KugouRepository.favoriteHashes` / `FavPlayListLibrary.favPlayList` 都在快照里，
      *     在别处收藏也会让这里发射
@@ -2235,16 +2409,25 @@ class YosPlaybackService : MediaSessionService() {
     private fun startNotificationButtonsObserver() {
         notificationButtonsJob?.cancel()
         notificationButtonsJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+            var lastButtons: Triple<Boolean, Boolean, Int>? = null
             snapshotFlow {
-                Triple(
-                    musicPlaying.value?.let { FavoriteRepository.isFavorite(it) } ?: false,
-                    MediaViewModelObject.shuffleModeEnabled.value,
-                    MediaViewModelObject.repeatMode.intValue
+                val song = musicPlaying.value
+                Pair(
+                    song?.mediaId,
+                    Triple(
+                        song?.let { FavoriteRepository.isFavorite(it) } ?: false,
+                        MediaViewModelObject.shuffleModeEnabled.value,
+                        MediaViewModelObject.repeatMode.intValue
+                    )
                 )
             }
                 .distinctUntilChanged()
-                .collect {
-                    forwardingPlayer?.let { fp -> setCustomButtons(fp) }
+                .collect { (_, buttons) ->
+                    syncCurrentItemUserRating(buttons.first)
+                    if (buttons != lastButtons) {
+                        lastButtons = buttons
+                        forwardingPlayer?.let { fp -> setCustomButtons(fp) }
+                    }
                 }
         }
     }
@@ -2541,6 +2724,15 @@ class YosPlaybackService : MediaSessionService() {
                                     stopAutoSkip(reason)
                                 }
                         }
+                    } else {
+                        FadeExo.cancelOnError()
+                        val msg = when (error.errorCode) {
+                            PlaybackException.ERROR_CODE_DECODING_FAILED,
+                            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ->
+                                "音频解码失败，可尝试在设置中切换 FFmpeg 解码器"
+                            else -> "无法播放当前音频"
+                        }
+                        Toast.makeText(this@YosPlaybackService, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
 
@@ -2724,9 +2916,34 @@ class YosPlaybackService : MediaSessionService() {
                         .add(SessionCommand(favoriteToggle, Bundle.EMPTY))
                         .build()
 
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                val resultBuilder = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
-                    .build()
+                forwardingPlayer?.let { fp ->
+                    resultBuilder.setCustomLayout(
+                        buildCustomButtons(
+                            shuffleModeEnabled = fp.shuffleModeEnabled,
+                            repeatMode = fp.repeatMode
+                        )
+                    )
+                }
+                return resultBuilder.build()
+            }
+
+            override fun onSetRating(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                rating: Rating
+            ): ListenableFuture<SessionResult> {
+                return handleSessionSetRating(controller = controller, mediaId = null, rating = rating)
+            }
+
+            override fun onSetRating(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaId: String,
+                rating: Rating
+            ): ListenableFuture<SessionResult> {
+                return handleSessionSetRating(controller = controller, mediaId = mediaId, rating = rating)
             }
 
             override fun onSetMediaItems(

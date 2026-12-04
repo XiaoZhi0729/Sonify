@@ -131,16 +131,21 @@ class YosRenderFactory(
         // （DefaultRenderersFactory 里走的正是 (Handler, AudioRendererEventListener, AudioSink)
         // 这个构造器），所以人声分离处理器照样在管线上；只有 OFF（System 档）才完全不装软解。
         //
-        // ## 为什么 Auto 档也要把 FLAC 分流给 FFmpeg（2026-11-19 真机排查）
+        // ## 为什么 Auto 档也要把 FLAC / ALAC 分流给 FFmpeg（2026-11-19 / 2026-12-03 真机排查）
         //
-        // 在无损 FLAC 上，部分 Android 设备的系统 MediaCodec FLAC 解码器会在特定帧卡死，
-        // 既不输出 PCM 也不抛错，导致 ExoPlayer 在 STATE_READY ↔ STATE_BUFFERING 间以约
-        // 200ms 周期无限震荡、播放键抽搐（同一份缓存切到 FFmpeg 软解并重启后无需清缓存即恢复）。
-        // 因此 ON（Auto）档只要确认 FFmpeg FLAC 解码器可用（FfmpegLibrary.supportsFormat），
-        // 就对 audio/flac 返回空解码器列表，让 MediaCodecAudioRenderer 自动放弃并回落到
-        // 紧随其后的 FfmpegAudioRenderer；MP3/AAC 等普通格式继续走系统解码，System/FFmpeg
+        // 1. 无损 FLAC：部分 Android 设备的系统 MediaCodec FLAC 解码器会在特定帧卡死，
+        //    既不输出 PCM 也不抛错，导致 ExoPlayer 在 STATE_READY ↔ STATE_BUFFERING 间以约
+        //    200ms 周期无限震荡、播放键抽搐（同一份缓存切到 FFmpeg 软解并重启后无需清缓存即恢复）。
+        // 2. 无损 ALAC：部分高通设备（如 c2.qti.alac.sw.decoder / c2.qti.alac.hw.decoder）会向
+        //    MediaCodec 声称支持 audio/alac，但实际解码时直接抛 CodecException / IllegalStateException
+        //    （ERROR_CODE_DECODING_FAILED）；而 enableDecoderFallback 只在同一 MediaCodecAudioRenderer
+        //    内切换系统解码器，不会跨渲染器回退到 FfmpegAudioRenderer。
+        //
+        // 因此 ON（Auto）档只要确认 FFmpeg 对应解码器可用（FfmpegLibrary.supportsFormat），
+        // 就对 audio/flac 与 audio/alac 返回空解码器列表，让 MediaCodecAudioRenderer 自动放弃并
+        // 回落到紧随其后的 FfmpegAudioRenderer；MP3/AAC 等普通格式继续走系统解码，System/FFmpeg
         // 两档或 FFmpeg 不可用时保持原选择器不变：
-        //   Auto   → ON     → 普通格式硬件优先，FLAC 走 FFmpeg 软解，其余硬解不支持时 FFmpeg 兜底
+        //   Auto   → ON     → 普通格式硬件优先，FLAC/ALAC 走 FFmpeg 软解，其余硬解不支持时 FFmpeg 兜底
         //   FFmpeg → PREFER → FFmpeg 在最前，软解优先（排查硬件解码怪声/无声时用）
         //   System → OFF    → 只有硬件，完全不装软解
         val effectiveSelector = audioCodecSelectorFor(extensionRendererMode, mediaCodecSelector)
@@ -332,25 +337,34 @@ class YosRenderFactory(
 }
 
 /**
- * 为 `Auto` 档（[DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON]）分流 FLAC 解码器。
+ * 为 `Auto` 档（[DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON]）分流 FLAC / ALAC 解码器。
  *
- * 当 FFmpeg FLAC 解码器确认可用（[ffmpegSupportsFlac] 为真）时，对 `audio/flac` 返回空列表，
- * 让 Media3 跳过系统 `MediaCodecAudioRenderer` 并自动回退到紧随其后的 `FfmpegAudioRenderer`；
+ * 当 FFmpeg 对应解码器确认可用（[ffmpegSupportsFormat] 为真）时，对 `audio/flac` 与 `audio/alac`
+ * 返回空列表，让 Media3 跳过系统 `MediaCodecAudioRenderer`（规避系统解码器卡死及高通
+ * `c2.qti.alac.*` 抛 `CodecException` 的问题）并自动回退到紧随其后的 `FfmpegAudioRenderer`；
  * 其余格式原样透传给 [upstream]，`System` / `FFmpeg` 两档或 FFmpeg 不可用时不做拦截。
  */
 @OptIn(UnstableApi::class)
 internal fun audioCodecSelectorFor(
     extensionRendererMode: Int,
     upstream: MediaCodecSelector,
-    ffmpegSupportsFlac: () -> Boolean = {
-        runCatching { FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_FLAC) }.getOrDefault(false)
+    ffmpegSupportsFormat: (String) -> Boolean = { mimeType ->
+        runCatching { FfmpegLibrary.supportsFormat(mimeType) }.getOrDefault(false)
     },
 ): MediaCodecSelector {
-    if (extensionRendererMode != DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON || !ffmpegSupportsFlac()) {
+    if (extensionRendererMode != DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON) {
+        return upstream
+    }
+    val bypassFlac = ffmpegSupportsFormat(MimeTypes.AUDIO_FLAC)
+    val bypassAlac = ffmpegSupportsFormat(MimeTypes.AUDIO_ALAC)
+    if (!bypassFlac && !bypassAlac) {
         return upstream
     }
     return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-        if (mimeType.equals(MimeTypes.AUDIO_FLAC, ignoreCase = true)) {
+        val shouldBypass =
+            (bypassFlac && mimeType.equals(MimeTypes.AUDIO_FLAC, ignoreCase = true)) ||
+                (bypassAlac && mimeType.equals(MimeTypes.AUDIO_ALAC, ignoreCase = true))
+        if (shouldBypass) {
             emptyList()
         } else {
             upstream.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
