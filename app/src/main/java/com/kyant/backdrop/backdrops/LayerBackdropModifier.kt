@@ -92,6 +92,38 @@ private class LayerBackdropElement(
 
 private var activeParentRecordDepth = 0
 
+internal enum class LayerBackdropRecordDecision {
+    /** 跳过录制（禁用、无需重录，或已在父级录制二遍中由首遍录完的嵌套层）。 */
+    SKIP_RECORD,
+
+    /** 单遍直出：录制进 layer 后直接 drawLayer 上屏，不屏蔽子树里的嵌套 layerBackdrop。 */
+    RECORD_AND_BLIT,
+
+    /** 双遍路径：先画屏幕（让子 RenderNode 与嵌套 layerBackdrop 正常录制），再录进 layer。 */
+    DRAW_FIRST_THEN_RECORD,
+}
+
+internal fun decideLayerBackdropDraw(
+    enabled: Boolean,
+    shouldRecord: Boolean,
+    contentOnlyCapture: Boolean,
+    hasClipRect: Boolean,
+    activeParentRecordDepth: Int,
+    hasRecordedBefore: Boolean,
+): LayerBackdropRecordDecision {
+    if (!enabled || !shouldRecord) return LayerBackdropRecordDecision.SKIP_RECORD
+    // 只有已录制过的嵌套层才在父级二遍录制时跳过重录；从未录过（contentVersion == 0）
+    // 必须放行录制，避免内层 graphicsLayer 永久保持空白。
+    if (activeParentRecordDepth > 0 && hasRecordedBefore) {
+        return LayerBackdropRecordDecision.SKIP_RECORD
+    }
+    return if (contentOnlyCapture && !hasClipRect) {
+        LayerBackdropRecordDecision.RECORD_AND_BLIT
+    } else {
+        LayerBackdropRecordDecision.DRAW_FIRST_THEN_RECORD
+    }
+}
+
 private class LayerBackdropNode(
     var backdrop: LayerBackdrop,
     var recordKey: Any? = null,
@@ -107,59 +139,82 @@ private class LayerBackdropNode(
     fun markNeedsRecord() { needsRecord = true }
 
     override fun ContentDrawScope.draw() {
-        if (enabled?.invoke() == false) {
-            if (backdrop.contentOnlyCapture) {
-                backdrop.onDraw(this@draw)
-            } else {
-                drawContent()
-            }
-            return
-        }
-        if (activeParentRecordDepth > 0) {
-            if (backdrop.contentOnlyCapture) {
-                backdrop.onDraw(this@draw)
-            } else {
-                drawContent()
-            }
-            return
-        }
+        val isEnabled = enabled?.invoke() != false
         val w = size.width.roundToInt()
         val h = size.height.roundToInt()
-        val force = mustRecord?.invoke() == true
-        val shouldRecord = recordKey == null || force || needsRecord || recordedW != w || recordedH != h
+        val force = if (isEnabled) mustRecord?.invoke() == true else false
+        val shouldRecord = isEnabled &&
+            (recordKey == null || force || needsRecord || recordedW != w || recordedH != h)
         val clip = if (shouldRecord) clipRect?.invoke(this@draw) else null
-        if (shouldRecord) {
-            needsRecord = false
-            recordedW = w
-            recordedH = h
-            activeParentRecordDepth++
-            val recorded = try {
-                recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) {
-                    if (clip != null) {
-                        clipRect(clip.left, clip.top, clip.right, clip.bottom) {
-                            this@draw.clipRect(clip.left, clip.top, clip.right, clip.bottom) {
-                                backdrop.onDraw(this@draw)
-                            }
-                        }
-                    } else {
-                        backdrop.onDraw(this@draw)
-                    }
+
+        val decision = decideLayerBackdropDraw(
+            enabled = isEnabled,
+            shouldRecord = shouldRecord,
+            contentOnlyCapture = backdrop.contentOnlyCapture,
+            hasClipRect = clip != null,
+            activeParentRecordDepth = activeParentRecordDepth,
+            hasRecordedBefore = backdrop.contentVersion > 0,
+        )
+
+        when (decision) {
+            LayerBackdropRecordDecision.SKIP_RECORD -> {
+                if (backdrop.contentOnlyCapture) {
+                    backdrop.onDraw(this@draw)
+                } else {
+                    drawContent()
                 }
-            } finally {
-                activeParentRecordDepth--
             }
-            if (recorded) {
-                backdrop.contentVersion++
-                if (backdrop.contentOnlyCapture && clip == null) {
+
+            LayerBackdropRecordDecision.RECORD_AND_BLIT -> {
+                // 单遍直出只会遍历子树一次，不递增 activeParentRecordDepth，
+                // 让子树中的嵌套 layerBackdrop（如 LiquidSwitch 的 trackBackdrop）在本次遍历中完成录制。
+                val recorded = recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) {
+                    backdrop.onDraw(this@draw)
+                }
+                if (recorded) {
+                    needsRecord = false
+                    recordedW = w
+                    recordedH = h
+                    backdrop.contentVersion++
                     drawLayer(backdrop.graphicsLayer)
-                    return
+                } else {
+                    backdrop.onDraw(this@draw)
                 }
             }
-        }
-        if (backdrop.contentOnlyCapture) {
-            backdrop.onDraw(this@draw)
-        } else {
-            drawContent()
+
+            LayerBackdropRecordDecision.DRAW_FIRST_THEN_RECORD -> {
+                // 对齐上游 AndroidLiquidGlass 2.0.0：双遍路径必须先正常画屏、再录制离屏层。
+                // 否则子级 RenderNode（如 MainActivity 的 page graphicsLayer / NavHost / clip）
+                // 会在父级录制期（depth > 0）被首次构建并标记 clean，嵌套 layerBackdrop 被跳过后，
+                // 第二遍画屏直接回放已 clean 的 RenderNode，导致内层 graphicsLayer 永久为空。
+                if (backdrop.contentOnlyCapture) {
+                    backdrop.onDraw(this@draw)
+                } else {
+                    drawContent()
+                }
+                activeParentRecordDepth++
+                val recorded = try {
+                    recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) {
+                        if (clip != null) {
+                            clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                                this@draw.clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                                    backdrop.onDraw(this@draw)
+                                }
+                            }
+                        } else {
+                            backdrop.onDraw(this@draw)
+                        }
+                    }
+                } finally {
+                    activeParentRecordDepth--
+                }
+                if (recorded) {
+                    needsRecord = false
+                    recordedW = w
+                    recordedH = h
+                    backdrop.contentVersion++
+                }
+            }
         }
     }
 
