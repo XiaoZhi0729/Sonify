@@ -87,6 +87,19 @@ class MvPlayerMathTest {
     }
 
     @Test
+    fun applyRelativeScrubDelta_adjustsProgressByDragDeltaAndClamps() {
+        // 从 30% 处向右滑 200px（总宽 1000px）-> 50%
+        assertEquals(0.50f, MvPlayerMath.applyRelativeScrubDelta(0.30f, 200f, 1000f), 0.0001f)
+        // 从 50% 处向左滑 150px -> 35%
+        assertEquals(0.35f, MvPlayerMath.applyRelativeScrubDelta(0.50f, -150f, 1000f), 0.0001f)
+        // 超出边界时严密夹紧到 [0, 1]
+        assertEquals(1.0f, MvPlayerMath.applyRelativeScrubDelta(0.90f, 500f, 1000f), 0.0001f)
+        assertEquals(0.0f, MvPlayerMath.applyRelativeScrubDelta(0.10f, -500f, 1000f), 0.0001f)
+        // 宽度异常时保持原值
+        assertEquals(0.42f, MvPlayerMath.applyRelativeScrubDelta(0.42f, 100f, 0f), 0.0001f)
+    }
+
+    @Test
     fun formatFileSizeMb_formatsReadableSizes() {
         assertEquals("", MvPlayerMath.formatFileSizeMb(0L))
         assertEquals("76.8 MB", MvPlayerMath.formatFileSizeMb(80_567_372L))

@@ -96,6 +96,18 @@ internal object MvPlayerMath {
         }
     }
 
+    /**
+     * 底部进度条相对拖动步进：不跳至手指落点坐标，而是基于当前进度叠加水平位移增量。
+     */
+    fun applyRelativeScrubDelta(
+        currentFraction: Float,
+        deltaXPx: Float,
+        trackWidthPx: Float
+    ): Float {
+        if (trackWidthPx <= 0f) return currentFraction.coerceIn(0f, 1f)
+        return (currentFraction + deltaXPx / trackWidthPx).coerceIn(0f, 1f)
+    }
+
     /** 将字节体积格式化为人类可读的 MB 文本（用于清晰度菜单副标）。 */
     fun formatFileSizeMb(bytes: Long): String {
         if (bytes <= 0L) return ""
