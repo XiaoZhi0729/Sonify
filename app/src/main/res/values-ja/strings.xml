@@ -214,6 +214,10 @@
     <string name="settings_play_smart_fx_intensity">音色と空間リバーブ</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">Bluetooth 接続時に自動再生</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">Bluetooth オーディオ機器が接続されると自動で再生を再開します。</string>
+    <string name="settings_play_search_click_action">検索結果の曲をタップしたとき</string>
+    <string name="settings_play_search_click_action_desc">タップした曲のみ現在の再生リストに追加して再生するか、検索結果全体で再生リストを置き換えます。</string>
+    <string name="settings_play_search_click_single">曲を再生</string>
+    <string name="settings_play_search_click_replace_queue">曲を再生して再生リストを置換</string>
     <string name="settings_extend_statusbarlyric">ステータスバーの歌詞</string>
     <string name="settings_others">その他</string>
     <string name="settings_others_about">Sonify について</string>

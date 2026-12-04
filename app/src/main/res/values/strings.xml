@@ -298,6 +298,10 @@
     <string name="settings_play_smart_fx_intensity">Tone &amp; Spatial Reverb</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">Auto-play on Bluetooth connect</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">Automatically resume music when a Bluetooth audio device connects.</string>
+    <string name="settings_play_search_click_action">When tapping a search result song</string>
+    <string name="settings_play_search_click_action_desc">Insert only the tapped song into the current queue, or replace the queue with all search results.</string>
+    <string name="settings_play_search_click_single">Play song</string>
+    <string name="settings_play_search_click_replace_queue">Play and replace queue</string>
     <string name="settings_extend_statusbarlyric">Status Bar Lyrics</string>
     <string name="settings_others">Others</string>
     <string name="settings_others_about">About</string>

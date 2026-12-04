@@ -180,6 +180,31 @@ fun Settings(navController: NavController) =
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_play))
                         RoundColumn {
+                            val searchPlaySingleLabel =
+                                stringResource(id = R.string.settings_play_search_click_single)
+                            val searchReplaceQueueLabel =
+                                stringResource(id = R.string.settings_play_search_click_replace_queue)
+                            val searchClickOptions = listOf(searchPlaySingleLabel, searchReplaceQueueLabel)
+                            SelectItem(
+                                title = stringResource(id = R.string.settings_play_search_click_action),
+                                desc = stringResource(id = R.string.settings_play_search_click_action_desc),
+                                items = searchClickOptions,
+                                value = {
+                                    if (SettingsLibrary.isSearchClickPlaySingle()) searchPlaySingleLabel
+                                    else searchReplaceQueueLabel
+                                },
+                                onValueChange = { selected ->
+                                    SettingsLibrary.SearchResultClickAction =
+                                        if (selected == searchReplaceQueueLabel) {
+                                            SettingsLibrary.SEARCH_CLICK_REPLACE_QUEUE
+                                        } else {
+                                            SettingsLibrary.SEARCH_CLICK_PLAY_SINGLE
+                                        }
+                                }
+                            )
+
+                            Divider()
+
                             SwitchItem(
                                 title = stringResource(id = R.string.settings_play_history),
                                 // desc = stringResource(id = R.string.settings_play_history_desc),

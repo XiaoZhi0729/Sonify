@@ -214,6 +214,10 @@
     <string name="settings_play_smart_fx_intensity">音色與空間殘響</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">連線藍牙後自動播放音樂</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">藍牙音訊裝置連線後自動續播上次佇列。</string>
+    <string name="settings_play_search_click_action">點擊搜尋結果內單曲時</string>
+    <string name="settings_play_search_click_action_desc">僅將點擊的歌曲加入目前播放清單並播放，或以全部搜尋結果替換目前播放清單。</string>
+    <string name="settings_play_search_click_single">播放歌曲</string>
+    <string name="settings_play_search_click_replace_queue">播放歌曲並替換播放清單</string>
     <string name="settings_extend_statusbarlyric">狀態欄歌詞</string>
     <string name="settings_others">其它</string>
     <string name="settings_others_about">關於</string>

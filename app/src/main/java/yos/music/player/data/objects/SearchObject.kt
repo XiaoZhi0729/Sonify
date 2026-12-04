@@ -7,6 +7,7 @@ import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.repositories.KugouArtistBrief
 import yos.music.player.data.repositories.KugouIpZone
 import yos.music.player.data.repositories.KugouLyricSearchResult
+import yos.music.player.data.repositories.KugouMvItem
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.data.repositories.KugouPlaylistBrief
 import yos.music.player.data.repositories.KugouSearchSong
@@ -24,12 +25,13 @@ import yos.music.player.data.repositories.KugouSearchSong
  * 去重头插、上限 10 条，对齐上游 md3Music search_page.dart。
  */
 object SearchObject {
-    /** 搜索类型（结果 Tab）：song / artist / album / special / lyric。 */
+    /** 搜索类型（结果 Tab）：song / artist / album / special / lyric / mv。 */
     const val TYPE_SONG = "song"
     const val TYPE_ARTIST = "artist"
     const val TYPE_ALBUM = "album"
     const val TYPE_SPECIAL = "special"
     const val TYPE_LYRIC = "lyric"
+    const val TYPE_MV = "mv"
 
     val searchText = mutableStateOf("")
     val results = mutableStateOf<List<KugouSearchSong>>(emptyList())
@@ -48,6 +50,7 @@ object SearchObject {
     val lyricResults = mutableStateOf<List<KugouLyricSearchResult>>(emptyList())
     // /search/artist 上游无分页参数，歌手结果一次性全量返回
     val artistResults = mutableStateOf<List<KugouArtistBrief>>(emptyList())
+    val mvResults = mutableStateOf<List<KugouMvItem>>(emptyList())
 
     /** 各类型已搜到的总数（分页判断用；0=未知）。 */
     val songTotal = mutableStateOf(0)
@@ -146,6 +149,7 @@ object SearchObject {
         playlistResults.value = emptyList()
         lyricResults.value = emptyList()
         artistResults.value = emptyList()
+        mvResults.value = emptyList()
         songTotal.value = 0
         suggestions.value = emptyList()
         currentType.value = TYPE_SONG

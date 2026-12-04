@@ -873,6 +873,20 @@ object SettingsLibrary {
     )
 
     /**
+     * 搜索结果内单曲点击行为：
+     * - [SEARCH_CLICK_PLAY_SINGLE]：仅将该单曲加入当前播放列表并立即播放，不替换现有歌单（默认）
+     * - [SEARCH_CLICK_REPLACE_QUEUE]：以全部搜索结果替换当前播放列表并从点击曲起播
+     */
+    var SearchResultClickAction by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_search_result_click_action",
+        initialValue = SEARCH_CLICK_PLAY_SINGLE
+    )
+
+    fun isSearchClickPlaySingle(): Boolean =
+        SearchResultClickAction == SEARCH_CLICK_PLAY_SINGLE
+
+    /**
      * 诊断日志落盘开关（[yos.music.player.code.utils.others.YosDiagnostics]）。
      *
      * 默认开：要抓的恰恰是"熄屏后无人旁观时"的无声事件——日志只在事发前就在写才有用。
@@ -1012,6 +1026,7 @@ object SettingsLibrary {
         CrossfadeMode = CROSSFADE_MODE_SMOOTH
         SmartTransitionFxIntensity = 1
         AutoPlayOnBluetoothConnect = false
+        SearchResultClickAction = SEARCH_CLICK_PLAY_SINGLE
         DiagLogEnabled = true
         ColorOsLyricDiagEnabled = false
         AudioCacheCapMb = 1024
@@ -1027,4 +1042,7 @@ object SettingsLibrary {
 
     const val CROSSFADE_MODE_SMOOTH = "Smooth"
     const val CROSSFADE_MODE_SMART = "Smart"
+
+    const val SEARCH_CLICK_PLAY_SINGLE = "PlaySingle"
+    const val SEARCH_CLICK_REPLACE_QUEUE = "ReplaceQueue"
 }

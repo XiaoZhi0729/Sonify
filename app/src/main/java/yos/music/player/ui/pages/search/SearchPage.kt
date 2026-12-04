@@ -1,19 +1,27 @@
 package yos.music.player.ui.pages.search
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,15 +35,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import yos.music.player.ui.widgets.mochi.LocalMochiMvLaunchState
 import yos.music.player.ui.widgets.mochi.LocalMochiZoneLaunchState
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
+import yos.music.player.ui.widgets.mochi.MochiMotions
 import yos.music.player.ui.widgets.mochi.MochiZoneLaunchTarget
+import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
+import yos.music.player.ui.widgets.mochi.mochiMvSource
 import yos.music.player.ui.widgets.mochi.mochiPressDeform
 import yos.music.player.ui.widgets.mochi.mochiZoneSource
 import androidx.compose.material3.Icon
@@ -48,22 +62,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -75,6 +103,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,8 +111,10 @@ import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -91,18 +122,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.data.objects.MvPlayerState
 import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.objects.ArtistPresentationCache
 import yos.music.player.data.objects.SearchObject
 import yos.music.player.data.repositories.KugouArtistBrief
 import yos.music.player.data.repositories.KugouIpZone
 import yos.music.player.data.repositories.KugouLyricSearchResult
+import yos.music.player.data.repositories.KugouMvItem
+import yos.music.player.data.repositories.KugouMvRepository
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.data.repositories.KugouPlaylistBrief
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.data.repositories.KugouSearchSong
+import yos.music.player.data.repositories.formatMvDuration
 import yos.music.player.ui.UI
 import yos.music.player.ui.lazyItemKeys
+import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PlaylistSelection
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
@@ -158,6 +195,8 @@ fun SearchPage(
     val queue = SearchObject.queue
     val status = SearchObject.status
     val busy = remember("SearchPage_busy") { mutableStateOf(false) }
+    var activeTabJob by remember("SearchPage_activeTabJob") { mutableStateOf<Job?>(null) }
+    var tabRequestSeq by remember("SearchPage_tabRequestSeq") { mutableStateOf(0) }
     // 歌曲 Tab 滚动分页：服务端翻页边界有重叠(实测 p1∩p2 有重复)，按 hash 去重后
     // 全部重复/空页才算到底；页码独立计数，不能用 size/PAGE_SIZE 推算
     val songEndReached = remember("SearchPage_songEndReached") { mutableStateOf(false) }
@@ -169,6 +208,8 @@ fun SearchPage(
     val playlistEndReached = remember("SearchPage_playlistEndReached") { mutableStateOf(false) }
     val lyricNextPage = remember("SearchPage_lyricNextPage") { mutableStateOf(2) }
     val lyricEndReached = remember("SearchPage_lyricEndReached") { mutableStateOf(false) }
+    val mvNextPage = remember("SearchPage_mvNextPage") { mutableStateOf(2) }
+    val mvEndReached = remember("SearchPage_mvEndReached") { mutableStateOf(false) }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = SearchObject.browseScrollIndex,
         initialFirstVisibleItemScrollOffset = SearchObject.browseScrollOffset
@@ -192,6 +233,8 @@ fun SearchPage(
     val lyricKeys = remember(lyricItems) { lazyItemKeys(lyricItems) { it.song.hash } }
     val artistItems = SearchObject.artistResults.value
     val artistKeys = remember(artistItems) { lazyItemKeys(artistItems) { it.singerId } }
+    val mvItems = SearchObject.mvResults.value
+    val mvKeys = remember(mvItems) { lazyItemKeys(mvItems) { it.mvHash } }
     val zones = SearchObject.ipZones.value
     val zonesLoading = SearchObject.ipZonesLoading.value
     val zonesError = SearchObject.ipZonesError.value
@@ -200,6 +243,11 @@ fun SearchPage(
 
     val scope = rememberCoroutineScope()
     val zoneLaunchState = LocalMochiZoneLaunchState.current
+    val mvLaunchState = LocalMochiMvLaunchState.current
+    val mvPressDeformSuppressed = remember(mvLaunchState) {
+        { mvLaunchState?.isTransitioning == true }
+    }
+    var searchFieldFocused by remember("SearchPage_searchFieldFocused") { mutableStateOf(false) }
 
     fun loadIpZones(force: Boolean = false) {
         if (SearchObject.ipZonesLoading.value) return
@@ -272,10 +320,12 @@ fun SearchPage(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    // 统一搜索流程：重置全部类型缓存 → 搜歌曲页 1 → 记录历史
+    // 统一搜索流程：重置全部类型缓存 → 搜歌曲页 1 → 记录历史（随时可打断）
     fun doSearch() {
         val keyword = searchText.value.trim()
-        if (keyword.isEmpty() || busy.value) return
+        if (keyword.isEmpty()) return
+        activeTabJob?.cancel()
+        val seq = ++tabRequestSeq
         SearchObject.searchActive.value = true
         busy.value = true
         status.value = "loading"
@@ -287,27 +337,34 @@ fun SearchPage(
         playlistNextPage.value = 2
         lyricEndReached.value = false
         lyricNextPage.value = 2
+        mvEndReached.value = false
+        mvNextPage.value = 2
         SearchObject.resetForNewSearch()
         SearchObject.lastSearched.value = keyword
-        scope.launch {
+        activeTabJob = scope.launch {
             KugouRepository.searchSongs(keyword)
                 .onSuccess { songs ->
+                    if (tabRequestSeq != seq) return@onSuccess
                     results.value = songs
                     queue.value = songs.map { KugouRepository.toQueueMediaItem(it) }
                     status.value = if (songs.isEmpty()) "empty" else "ok"
                     SearchObject.recordHistory(keyword)
                 }
                 .onFailure { e ->
+                    if (tabRequestSeq != seq) return@onFailure
                     results.value = emptyList()
                     queue.value = emptyList()
                     status.value = "error:${e.message}"
                 }
-            busy.value = false
+            if (tabRequestSeq == seq) busy.value = false
         }
     }
 
-    /** 切换结果 Tab：有缓存直接展示，无缓存按类型补拉第一页。 */
+    /** 切换结果 Tab：随时可打断当前请求，有缓存秒切展示，无缓存立即补拉第一页。 */
     fun ensureTypeLoaded(type: String) {
+        if (SearchObject.currentType.value == type && status.value != "error:$requestFailedText") return
+        activeTabJob?.cancel()
+        val seq = ++tabRequestSeq
         SearchObject.switchType(type)
         val keyword = SearchObject.lastSearched.value ?: return
         val hasCache = when (type) {
@@ -316,35 +373,56 @@ fun SearchPage(
             SearchObject.TYPE_ALBUM -> SearchObject.albumResults.value.isNotEmpty()
             SearchObject.TYPE_SPECIAL -> SearchObject.playlistResults.value.isNotEmpty()
             SearchObject.TYPE_LYRIC -> SearchObject.lyricResults.value.isNotEmpty()
+            SearchObject.TYPE_MV -> SearchObject.mvResults.value.isNotEmpty()
             else -> false
         }
-        if (hasCache || busy.value) return
+        if (hasCache) {
+            busy.value = false
+            status.value = "ok"
+            return
+        }
         busy.value = true
         status.value = "loading"
-        scope.launch {
+        activeTabJob = scope.launch {
             val count = when (type) {
+                SearchObject.TYPE_SONG -> KugouRepository.searchSongs(keyword)
+                    .onSuccess { songs ->
+                        if (tabRequestSeq == seq) {
+                            results.value = songs
+                            queue.value = songs.map { KugouRepository.toQueueMediaItem(it) }
+                        }
+                    }
+                    .map { it.size }
+                    .getOrElse { -1 }
+
                 SearchObject.TYPE_ARTIST -> KugouRepository.searchArtists(keyword)
-                    .onSuccess { SearchObject.artistResults.value = it }
+                    .onSuccess { if (tabRequestSeq == seq) SearchObject.artistResults.value = it }
                     .map { it.size }
                     .getOrElse { -1 }
 
                 SearchObject.TYPE_ALBUM -> KugouRepository.searchAlbums(keyword)
-                    .onSuccess { SearchObject.albumResults.value = it }
+                    .onSuccess { if (tabRequestSeq == seq) SearchObject.albumResults.value = it }
                     .map { it.size }
                     .getOrElse { -1 }
 
                 SearchObject.TYPE_SPECIAL -> KugouRepository.searchSpecials(keyword)
-                    .onSuccess { SearchObject.playlistResults.value = it }
+                    .onSuccess { if (tabRequestSeq == seq) SearchObject.playlistResults.value = it }
                     .map { it.size }
                     .getOrElse { -1 }
 
                 SearchObject.TYPE_LYRIC -> KugouRepository.searchLyricSongs(keyword)
-                    .onSuccess { SearchObject.lyricResults.value = it }
+                    .onSuccess { if (tabRequestSeq == seq) SearchObject.lyricResults.value = it }
+                    .map { it.size }
+                    .getOrElse { -1 }
+
+                SearchObject.TYPE_MV -> KugouMvRepository.searchMvs(keyword, page = 1, pageSize = PAGE_SIZE)
+                    .onSuccess { if (tabRequestSeq == seq) SearchObject.mvResults.value = it }
                     .map { it.size }
                     .getOrElse { -1 }
 
                 else -> results.value.size
             }
+            if (tabRequestSeq != seq) return@launch
             status.value = when {
                 count < 0 -> "error:$requestFailedText"
                 count == 0 -> "empty"
@@ -356,6 +434,7 @@ fun SearchPage(
                 SearchObject.TYPE_ALBUM -> albumEndReached.value = true
                 SearchObject.TYPE_SPECIAL -> playlistEndReached.value = true
                 SearchObject.TYPE_LYRIC -> lyricEndReached.value = true
+                SearchObject.TYPE_MV -> mvEndReached.value = true
             }
             busy.value = false
         }
@@ -445,6 +524,12 @@ fun SearchPage(
                 { page, size -> KugouRepository.searchLyricSongs(keyword, page, size) },
                 SearchObject.lyricResults, lyricNextPage, lyricEndReached
             ) { it.song.hash }
+
+            SearchObject.TYPE_MV -> loadMorePage(
+                keyword,
+                { page, size -> KugouMvRepository.searchMvs(keyword, page, size) },
+                SearchObject.mvResults, mvNextPage, mvEndReached
+            ) { it.mvHash }
         }
     }
 
@@ -459,23 +544,33 @@ fun SearchPage(
         }
     }
 
-    /** 歌词结果点击：以歌词结果列表为播放上下文，从点击处整列表播放。 */
+    /** 歌词结果点击：按设置决定仅将点击单曲加入当前列表播放，或以歌词结果整列表替换队列。 */
     fun playLyricSong(item: KugouLyricSearchResult) {
         val list = SearchObject.lyricResults.value.map { KugouRepository.toQueueMediaItem(it.song) }
         val index = SearchObject.lyricResults.value.indexOf(item)
         if (index !in list.indices) return
+        val target = list[index]
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(list[index], list)
+            if (SettingsLibrary.isSearchClickPlaySingle()) {
+                MediaController.playSingleInQueue(target)
+            } else {
+                MediaController.prepare(target, list)
+            }
         }
     }
 
-    /** 歌曲结果点击（含滚动分页后的完整列表）。 */
+    /** 歌曲结果点击：按设置决定仅将点击单曲加入当前列表播放，或以搜索结果整列表替换队列。 */
     fun playSong(song: KugouSearchSong) {
         val index = results.value.indexOf(song)
         val list = queue.value
         if (index !in list.indices) return
+        val target = list[index]
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(list[index], list)
+            if (SettingsLibrary.isSearchClickPlaySingle()) {
+                MediaController.playSingleInQueue(target)
+            } else {
+                MediaController.prepare(target, list)
+            }
         }
     }
 
@@ -529,6 +624,7 @@ fun SearchPage(
                         modifier = Modifier.fillMaxSize(),
                         fraction = morph.value,
                         onFocusChanged = { focused ->
+                            searchFieldFocused = focused
                             // 只在获得焦点时置 true；丢失焦点不置 false，否则滚动导致
                             // 输入框滚出屏幕被销毁时会误收起历史列表
                             if (focused) SearchObject.searchActive.value = true
@@ -713,48 +809,10 @@ fun SearchPage(
             // 结果区：类型 Tab + 按类型内容
             else -> {
                 item("type_tabs") {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(22.dp)
-                    ) {
-                        listOf(
-                            SearchObject.TYPE_SONG to R.string.search_type_song,
-                            SearchObject.TYPE_ARTIST to R.string.search_type_artist,
-                            SearchObject.TYPE_ALBUM to R.string.search_type_album,
-                            SearchObject.TYPE_SPECIAL to R.string.search_type_special,
-                            SearchObject.TYPE_LYRIC to R.string.search_type_lyric
-                        ).forEach { (type, labelRes) ->
-                            val selected = SearchObject.currentType.value == type
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { ensureTypeLoaded(type) }
-                                    .padding(vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(id = labelRes),
-                                    fontSize = 15.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                )
-                                // 选中态底部指示条：只用变色在 5 个等宽 Tab 里不够明确
-                                Spacer(Modifier.height(3.dp))
-                                Box(
-                                    Modifier
-                                        .height(2.dp)
-                                        .width(if (selected) 18.dp else 0.dp)
-                                        .background(
-                                            MaterialTheme.colorScheme.primary,
-                                            RoundedCornerShape(1.dp)
-                                        )
-                                )
-                            }
-                        }
-                    }
+                    SearchTypePillBar(
+                        selectedType = SearchObject.currentType.value,
+                        onSelectType = { ensureTypeLoaded(it) }
+                    )
                 }
 
                 item("Status") {
@@ -771,7 +829,10 @@ fun SearchPage(
                         key = { index, _ -> "ar:${artistKeys.getOrElse(index) { "oob_$index" }}" },
                         contentType = { _, _ -> "search_artist" }
                     ) { index, artist ->
-                        ArtistResultRow(artist) {
+                        ArtistResultRow(
+                            artist = artist,
+                            topPadding = if (index == 0) SearchPillGap else 10.dp
+                        ) {
                             // 带 singerId 直进详情，跳过 ArtistDetail 内的按名解析
                             NavGuard.run {
                                 navController.navigate(UI.artistDetailRoute(artist.singerId, artist.name))
@@ -819,9 +880,46 @@ fun SearchPage(
                         key = { index, _ -> "ly:${lyricKeys.getOrElse(index) { "oob_$index" }}" },
                         contentType = { _, _ -> "search_lyric" }
                     ) { index, item ->
-                        LyricResultRow(item) { playLyricSong(item) }
+                        LyricResultRow(
+                            item = item,
+                            topPadding = if (index == 0) SearchPillGap else 10.dp
+                        ) { playLyricSong(item) }
                         if (index < lyricItems.size - 1) {
                             OnlineListItemDivider()
+                        }
+                    }
+
+                    SearchObject.TYPE_MV -> {
+                        if (mvItems.isNotEmpty()) {
+                            item("mv_top_spacer") {
+                                Spacer(Modifier.height(SearchPillGap))
+                            }
+                        }
+                        itemsIndexed(
+                            mvItems,
+                            key = { index, _ -> "mv:${mvKeys.getOrElse(index) { "oob_$index" }}" },
+                            contentType = { _, _ -> "search_mv" }
+                        ) { index, mv ->
+                            MvResultCard(
+                                item = mv,
+                                isFirst = index == 0,
+                                isLast = index == mvItems.lastIndex,
+                                suppressPressDeform = mvPressDeformSuppressed,
+                                onClick = {
+                                    if (searchFieldFocused) {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                    }
+                                    if (mvLaunchState != null) {
+                                        mvLaunchState.open(mv, mvItems)
+                                    } else {
+                                        MvPlayerState.open(mv, mvItems)
+                                    }
+                                }
+                            )
+                            if (index < mvItems.lastIndex) {
+                                Spacer(Modifier.height(3.5.dp))
+                            }
                         }
                     }
 
@@ -836,6 +934,11 @@ fun SearchPage(
                                 item("songs_header") {
                                     SectionHeader(stringResource(id = R.string.search_type_song))
                                 }
+                            }
+                        } else if (songItems.isNotEmpty()) {
+                            // MusicList 64dp 行高内 52dp 封面自带 6dp 上留白，补 2dp 与标签间隙对齐 8dp
+                            item("songs_top_spacer") {
+                                Spacer(Modifier.height((SearchPillGap - 6.dp).coerceAtLeast(0.dp)))
                             }
                         }
                         itemsIndexed(
@@ -861,6 +964,7 @@ fun SearchPage(
                     SearchObject.TYPE_ALBUM -> SearchObject.albumResults.value.isNotEmpty()
                     SearchObject.TYPE_SPECIAL -> SearchObject.playlistResults.value.isNotEmpty()
                     SearchObject.TYPE_LYRIC -> lyricItems.isNotEmpty()
+                    SearchObject.TYPE_MV -> mvItems.isNotEmpty()
                     else -> false
                 }
                 if (busy.value && paginatedListNotEmpty) {
@@ -1240,7 +1344,7 @@ private fun TopResultCard(song: KugouSearchSong, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 6.dp)
+            .padding(start = 18.dp, end = 18.dp, top = SearchPillGap, bottom = 6.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
             .clickable { onClick() }
@@ -1485,12 +1589,16 @@ internal fun PlaylistGrid(
 
 /** 歌词结果行：副标题展示命中片段。 */
 @Composable
-private fun LyricResultRow(item: KugouLyricSearchResult, onClick: () -> Unit) {
+private fun LyricResultRow(
+    item: KugouLyricSearchResult,
+    topPadding: Dp = 10.dp,
+    onClick: () -> Unit
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 22.dp, vertical = 10.dp),
+            .padding(start = 22.dp, end = 22.dp, top = topPadding, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ShadowImageWithCache(
@@ -1536,7 +1644,11 @@ private fun LyricResultRow(item: KugouLyricSearchResult, onClick: () -> Unit) {
  * 行内经 [ArtistPresentationCache.loadDetail]（空 accountId，不污染真实账号关注态）
  * 补拉 /artist/detail 头像，顺带预热详情页缓存。 */
 @Composable
-internal fun ArtistResultRow(artist: KugouArtistBrief, onClick: () -> Unit) {
+internal fun ArtistResultRow(
+    artist: KugouArtistBrief,
+    topPadding: Dp = 10.dp,
+    onClick: () -> Unit
+) {
     val density = LocalDensity.current
     val avatarUrl = remember(artist.singerId) { mutableStateOf(artist.avatarUrl) }
     LaunchedEffect(artist.singerId) {
@@ -1554,7 +1666,7 @@ internal fun ArtistResultRow(artist: KugouArtistBrief, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 22.dp, vertical = 10.dp),
+            .padding(start = 22.dp, end = 22.dp, top = topPadding, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
             val imgContext = LocalContext.current
@@ -1609,5 +1721,358 @@ internal fun ArtistResultRow(artist: KugouArtistBrief, onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+/** 搜索框与筛选胶囊之间、以及筛选胶囊与下方搜索结果之间的统一垂直间隙。 */
+private val SearchPillGap = 8.dp
+
+/**
+ * Apple Music 风格横向滚动分类条：
+ * - 单颗 G2 连续圆角矩形指示器在标签间平滑平移并同步跟随目标标签宽度形变，全程 120Hz 随时可打断转向；
+ * - 双层文字 + 沿胶囊实时路径裁剪（`clipPath`）：被胶囊覆盖到的笔画实时显现反色，未覆盖部分保持原色；
+ * - 切 Tab 时自动居中滚动入视口，两端带 MOCHI iOS 越界弹性回弹。
+ */
+@Composable
+private fun SearchTypePillBar(
+    selectedType: String,
+    onSelectType: (String) -> Unit
+) {
+    val tabs = remember {
+        listOf(
+            SearchObject.TYPE_SONG to R.string.search_type_song,
+            SearchObject.TYPE_ARTIST to R.string.search_type_artist,
+            SearchObject.TYPE_ALBUM to R.string.search_type_album,
+            SearchObject.TYPE_SPECIAL to R.string.search_type_special,
+            SearchObject.TYPE_LYRIC to R.string.search_type_lyric,
+            SearchObject.TYPE_MV to R.string.search_type_mv
+        )
+    }
+    val selectedIndex = remember(selectedType) {
+        tabs.indexOfFirst { it.first == selectedType }.coerceAtLeast(0)
+    }
+
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val sidePaddingPx = with(density) { 18.dp.toPx() }
+    val pillColor = MaterialTheme.colorScheme.primary
+    val coveredTextColor = MaterialTheme.colorScheme.onPrimary
+    val uncoveredTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+    // 与上方 AppleSearchField 完全一致的 G2 平滑连续胶囊（ContinuousCapsule）
+    val indicatorShape = remember { ContinuousCapsule() }
+    val clipPath = remember { Path() }
+
+    // 记录每个标签在 Row 内的精确 (leftPx, widthPx)；标签统一使用 Medium 字重避免切换时宽度抖动
+    val tabBounds = remember { arrayOfNulls<Pair<Float, Float>>(tabs.size) }
+    var firstBoundsReady by remember { mutableStateOf(false) }
+    var viewportWidthPx by remember { mutableStateOf(0) }
+
+    val indicatorLeft = remember { Animatable(0f) }
+    val indicatorWidth = remember { Animatable(0f) }
+    var hasInitializedIndicator by remember { mutableStateOf(false) }
+    val latestOnSelect by rememberUpdatedState(onSelectType)
+
+    LaunchedEffect(selectedIndex, firstBoundsReady) {
+        val target = tabBounds.getOrNull(selectedIndex) ?: return@LaunchedEffect
+        val (targetLeft, targetWidth) = target
+        if (targetWidth <= 0f) return@LaunchedEffect
+
+        if (!hasInitializedIndicator) {
+            indicatorLeft.snapTo(targetLeft)
+            indicatorWidth.snapTo(targetWidth)
+            hasInitializedIndicator = true
+        } else {
+            // 像素级 visibilityThreshold=0.5f：避免 0..1 阈值在像素空间留下 1~2 秒亚像素长尾
+            val glideSpec = spring(
+                dampingRatio = 0.88f,
+                stiffness = MochiMotions.stiffnessFor(0.34f),
+                visibilityThreshold = 0.5f
+            )
+            coroutineScope {
+                launch { indicatorLeft.animateTo(targetLeft, glideSpec) }
+                launch { indicatorWidth.animateTo(targetWidth, glideSpec) }
+                if (viewportWidthPx > 0 && scrollState.maxValue > 0) {
+                    val itemStart = sidePaddingPx + targetLeft
+                    val itemEnd = itemStart + targetWidth
+                    val visibleStart = scrollState.value + sidePaddingPx
+                    val visibleEnd = scrollState.value + viewportWidthPx - sidePaddingPx
+                    // 仅当目标标签靠近/超出可视区边缘时才自动居中滚屏，避免多余触发 scrollInProgress
+                    val needsScroll = itemStart < visibleStart || itemEnd > visibleEnd
+                    if (needsScroll) {
+                        val centerInScroll = itemStart + targetWidth * 0.5f
+                        val desiredScroll = (centerInScroll - viewportWidthPx * 0.5f)
+                            .toInt()
+                            .coerceIn(0, scrollState.maxValue)
+                        if (kotlin.math.abs(desiredScroll - scrollState.value) > 2) {
+                            launch {
+                                scrollState.animateScrollTo(
+                                    value = desiredScroll,
+                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { viewportWidthPx = it.width }
+            .mochiHorizontalOverscroll()
+            .horizontalScroll(state = scrollState, overscrollEffect = null)
+            .padding(start = 18.dp, end = 18.dp, top = SearchPillGap, bottom = 0.dp)
+    ) {
+        Box(
+            // 独立轻点命中检测（PointerEventPass.Initial + touchSlop 判据）：
+            // 即使 horizontalScroll 正在跑滚屏动画，点按其它标签也不会被 ScrollableNode 吞成"刹停滚动"，
+            // 抬手瞬间即刻命中并打断转向；若位移超过 touchSlop 则无缝交由横滑与越界回弹处理。
+            modifier = Modifier.pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val startPos = down.position
+                    var movedTooFar = false
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if ((change.position - startPos).getDistance() > slop) {
+                            movedTooFar = true
+                        }
+                        if (!change.pressed) {
+                            if (!movedTooFar) {
+                                val tapX = change.position.x
+                                val hitIdx = tabBounds.indexOfFirst { b ->
+                                    b != null && tapX >= b.first && tapX <= b.first + b.second
+                                }
+                                if (hitIdx in tabs.indices) {
+                                    latestOnSelect(tabs[hitIdx].first)
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+        ) {
+            // 第一层：常规原色标签（负责测量各标签精确位置与按压微形变）
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { index, (_, labelRes) ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .onPlaced { coords ->
+                                val left = coords.positionInParent().x
+                                val width = coords.size.width.toFloat()
+                                val prev = tabBounds[index]
+                                if (prev == null || prev.first != left || prev.second != width) {
+                                    tabBounds[index] = left to width
+                                    if (!firstBoundsReady && index == selectedIndex && width > 0f) {
+                                        firstBoundsReady = true
+                                    }
+                                }
+                            }
+                            .mochiPressDeform(scale = 0.96f, follow = 1.5.dp)
+                            .clip(indicatorShape)
+                            .padding(horizontal = 16.dp, vertical = 8.5.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = labelRes),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = uncoveredTextColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // 第二层（纯绘制、不拦截触摸）：先在胶囊范围内画实体 G2 胶囊盖住底层深字，
+            // 再沿同一胶囊路径 clipPath 绘制反色文字 → 被胶囊扫过的每一像素精准变色、零边缘杂色
+            Row(
+                modifier = Modifier.drawWithContent {
+                    val w = indicatorWidth.value
+                    val h = size.height
+                    if (w > 0.5f && h > 0.5f) {
+                        val offsetX = indicatorLeft.value
+                        val outline = indicatorShape.createOutline(
+                            size = Size(w, h),
+                            layoutDirection = layoutDirection,
+                            density = this
+                        )
+                        translate(left = offsetX, top = 0f) {
+                            drawOutline(outline = outline, color = pillColor)
+                        }
+                        clipPath.rewind()
+                        when (outline) {
+                            is Outline.Generic -> clipPath.addPath(outline.path, Offset(offsetX, 0f))
+                            is Outline.Rounded -> clipPath.addRoundRect(
+                                outline.roundRect.translate(Offset(offsetX, 0f))
+                            )
+                            is Outline.Rectangle -> clipPath.addRect(
+                                outline.rect.translate(Offset(offsetX, 0f))
+                            )
+                        }
+                        clipPath(clipPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                },
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { (_, labelRes) ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.5.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = labelRes),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = coveredTextColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * MD3 分组圆角风格音乐视频卡片：
+ * - 列表首项上大圆角（20dp）/下小圆角（5dp），中间项四角小圆角（5dp），末项上小圆角（5dp）/下大圆角（20dp）；
+ * - 卡片间 3.5dp 清晰分隔缝，纯净色调分层无阴影糊缝；
+ * - 左侧 16:9 G2 平滑圆角封面 + 右侧常规字重标题与 `歌手 · 时长`。
+ */
+@Composable
+private fun MvResultCard(
+    item: KugouMvItem,
+    isFirst: Boolean,
+    isLast: Boolean,
+    suppressPressDeform: () -> Boolean,
+    onClick: () -> Unit
+) {
+    val topRadius = if (isFirst) 20.dp else 5.dp
+    val bottomRadius = if (isLast) 20.dp else 5.dp
+    val cardShape = remember(topRadius, bottomRadius) {
+        ContinuousRoundedRectangle(
+            topStart = CornerSize(topRadius),
+            topEnd = CornerSize(topRadius),
+            bottomEnd = CornerSize(bottomRadius),
+            bottomStart = CornerSize(bottomRadius)
+        )
+    }
+    val thumbShape = remember { ContinuousRoundedRectangle(11.dp) }
+    val isDark = yos.music.player.ui.theme.isFlamingoInDarkMode()
+    // 页面底色默认采用分组灰（#F2F1F6 / #000002），卡片用 onSecondary（纯白 / #1C1C1E）；
+    // 当开启「封面取色背景」且封面渐变激活时，自动改用 MD3 同色系柔和容器色（cardSurface）以融入背景。
+    val pageGradient = LocalPageGradient.current
+    val activeGradient = pageGradient?.current()
+    val defaultCardBg = MaterialTheme.colorScheme.onSecondary
+    val cardBg = activeGradient?.cardSurface ?: defaultCardBg
+    // 开启封面取色背景时使用同色相 HCT 派生的次级文字色（呈柔和染色质感，而非中性灰）；
+    // 未开启时卡片为纯白/深灰，回退常规次级文字色。
+    val subtitleColor = activeGradient?.cardSecondaryText
+        ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+    val thumbPlaceholder = if (isDark) Color(0xFF262629) else Color(0xFF1C1C1E)
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val durationText = remember(item.durationSec) { formatMvDuration(item.durationSec) }
+    val subtitle = remember(item.artist, durationText) {
+        listOf(item.artist, durationText)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+    }
+    val imgContext = LocalContext.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .mochiMvSource(
+                mvHash = item.mvHash,
+                topCornerRadius = topRadius,
+                bottomCornerRadius = bottomRadius,
+                color = cardBg
+            )
+            .mochiPressDeform(scale = 0.985f, follow = 1.5.dp, suppress = suppressPressDeform)
+            .clip(cardShape)
+            .background(cardBg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(96.dp)
+                .height(54.dp)
+                .graphicsLayer {
+                    clip = true
+                    shape = thumbShape
+                }
+                .background(thumbPlaceholder)
+        ) {
+            AsyncImage(
+                model = remember(item.coverUrl) {
+                    ImageRequest.Builder(imgContext)
+                        .data(item.coverUrl)
+                        .crossfade(true)
+                        .allowHardware(true)
+                        .precision(Precision.INEXACT)
+                        .size(320, 180)
+                        .build()
+                },
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = thumbShape
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 14.dp, end = 4.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = item.title,
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
     }
 }

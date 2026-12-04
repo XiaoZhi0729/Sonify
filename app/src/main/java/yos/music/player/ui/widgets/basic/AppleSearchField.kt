@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -44,10 +44,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.capsule.ContinuousCapsule
 import yos.music.player.R
 import yos.music.player.ui.theme.withNight
 
@@ -116,17 +118,31 @@ fun AppleSearchField(
     val fontSize = 17.sp
     val contentColor = Color.Black withNight Color.White
     val clearDescription = stringResource(id = R.string.search_clear_input)
+    // 占位与输入共用同一套行高与居中策略，避免继承 Typography.bodyLarge 的行高/字距差异，
+    // 同时避免 padding(vertical = 12.dp) 把 44dp 容器裁成 20dp 导致文字被顶偏下。
+    val inputTextStyle = TextStyle(
+        color = contentColor,
+        fontSize = fontSize,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp,
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None
+        )
+    )
 
-    // 放大镜随形变略微放大并加深：激活态读作"已进入搜索"，浏览态是安静的提示
-    val magAlpha = 0.45f + 0.15f * clamp01(fraction)
+    // 放大镜随形变加深（清除钮同步使用同一透明度，保持左右图标色彩完全一致）
+    val iconAlpha = 0.45f + 0.15f * clamp01(fraction)
+    val iconTint = contentColor.copy(alpha = iconAlpha)
 
     // 宽度**不在这里算**：由外层 SearchFieldRow 统一分配（见该组件注释）。
     // 自己再算一遍会与父级约束打架，表现为宽度算错、被挤到中间。
+    val searchCapsuleShape = remember { ContinuousCapsule() }
     Row(
         modifier = modifier
             .background(
                 (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f),
-                CircleShape
+                searchCapsuleShape
             )
             .fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically
@@ -135,47 +151,49 @@ fun AppleSearchField(
             painter = painterResource(id = R.drawable.ic_magnifying_glass),
             contentDescription = null,
             modifier = Modifier
-                .padding(start = 14.dp)
-                .size(17.dp)
-                .alpha(magAlpha),
-            tint = contentColor
+                .padding(start = 13.dp)
+                .size(23.dp),
+            tint = iconTint
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(7.dp))
 
-        Box(
-            Modifier
+        BasicTextField(
+            value = text,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = inputTextStyle,
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Search
+            ),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier
                 .weight(1f)
-                .padding(vertical = 12.dp)
-        ) {
-            if (text.isEmpty()) {
-                Text(
-                    placeholder,
-                    fontSize = fontSize,
-                    modifier = Modifier.alpha(0.6f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = text,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = contentColor, fontSize = fontSize),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Search
+                .fillMaxHeight()
+                .then(
+                    if (onFocusChanged != null) {
+                        Modifier.onFocusChanged { onFocusChanged(it.isFocused) }
+                    } else Modifier
                 ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (onFocusChanged != null) {
-                            Modifier.onFocusChanged { onFocusChanged(it.isFocused) }
-                        } else Modifier
-                    )
-            )
-        }
+            decorationBox = { innerTextField ->
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (text.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = inputTextStyle.copy(color = contentColor.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    innerTextField()
+                }
+            }
+        )
 
         if (text.isNotEmpty()) {
             Spacer(Modifier.width(4.dp))
@@ -193,7 +211,7 @@ fun AppleSearchField(
                     painter = painterResource(id = R.drawable.ic_search_clear),
                     contentDescription = clearDescription,
                     modifier = Modifier.size(19.dp),
-                    tint = contentColor.copy(alpha = 0.55f)
+                    tint = iconTint
                 )
             }
             Spacer(Modifier.width(6.dp))

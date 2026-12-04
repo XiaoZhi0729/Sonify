@@ -297,6 +297,10 @@
     <string name="settings_play_smart_fx_intensity">音色与空间混响</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">连接蓝牙后自动播放音乐</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">蓝牙音频设备连接后自动续播上次队列。</string>
+    <string name="settings_play_search_click_action">点击搜索结果内单曲时</string>
+    <string name="settings_play_search_click_action_desc">仅将点击的歌曲加入当前播放列表并播放，或用全部搜索结果替换当前播放列表。</string>
+    <string name="settings_play_search_click_single">播放歌曲</string>
+    <string name="settings_play_search_click_replace_queue">播放歌曲并替换播放列表</string>
     <string name="settings_extend_statusbarlyric">状态栏歌词</string>
     <string name="settings_others">其它</string>
     <string name="settings_others_about">关于</string>
