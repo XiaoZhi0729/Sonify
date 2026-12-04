@@ -6,11 +6,14 @@ import androidx.compose.ui.geometry.Size
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import yos.music.player.data.objects.MvPlayerState
 import yos.music.player.data.repositories.KugouArtistBrief
 import yos.music.player.data.repositories.KugouIpZoneHomeData
+import yos.music.player.data.repositories.KugouMvItem
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.data.repositories.KugouPlaylistBrief
 import yos.music.player.data.repositories.KugouSearchSong
@@ -354,5 +357,113 @@ class MochiAppLaunchTransitionTest {
         // 若所选 Tab 在结果中为空（例如退化数据集），回退到首个可用 Tab
         val songsOnlyHome = homeWithAll.copy(albums = emptyList())
         assertEquals(ZoneContentTab.Songs, fresh.resolveZoneHomeTab(songsOnlyHome))
+    }
+
+    @Test
+    fun computeFrameInterpolatesAsymmetricTopBottomCornersAndDownSwipeRect() {
+        val mvCardRect = Rect(54f, 640f, 1026f, 874f)
+        val start = MochiAppLaunchMath.computeFrame(
+            hostSize = hostSize,
+            rawSourceRect = mvCardRect,
+            sourceCornerPx = 37.5f,
+            screenCornerPx = 120f,
+            sizeProgress = 0f,
+            moveProgress = 0f,
+            sourceTopCornerPx = 60f,
+            sourceBottomCornerPx = 15f
+        )
+        assertEquals(60f, start.topCornerPx, 0.01f)
+        assertEquals(15f, start.bottomCornerPx, 0.01f)
+
+        val end = MochiAppLaunchMath.computeFrame(
+            hostSize = hostSize,
+            rawSourceRect = mvCardRect,
+            sourceCornerPx = 37.5f,
+            screenCornerPx = 120f,
+            sizeProgress = 1f,
+            moveProgress = 1f,
+            sourceTopCornerPx = 60f,
+            sourceBottomCornerPx = 15f
+        )
+        assertEquals(120f, end.topCornerPx, 0.01f)
+        assertEquals(120f, end.bottomCornerPx, 0.01f)
+
+        // 预测性返回拖到最底（backProgress = 1f, rect 缩至 0.86x < 卡片宽 0.90x）：
+        // 仍应完整保持屏幕物理圆角，不能提前变成胶囊卡片圆角
+        val predictiveBackEnd = MochiAppLaunchMath.computeFrame(
+            hostSize = hostSize,
+            rawSourceRect = mvCardRect,
+            sourceCornerPx = 37.5f,
+            screenCornerPx = 120f,
+            sizeProgress = 1f,
+            moveProgress = 1f,
+            backProgress = 1f,
+            backEdge = BackEventCompat.EDGE_LEFT,
+            sourceTopCornerPx = 60f,
+            sourceBottomCornerPx = 15f
+        )
+        assertEquals(120f, predictiveBackEnd.topCornerPx, 0.01f)
+        assertEquals(120f, predictiveBackEnd.bottomCornerPx, 0.01f)
+
+        // 松手进入正式关闭动画后（sizeProgress = 0.25f），圆角才从屏幕圆角平滑过渡回卡片上下圆角
+        val formalClosingMid = MochiAppLaunchMath.computeFrame(
+            hostSize = hostSize,
+            rawSourceRect = mvCardRect,
+            sourceCornerPx = 37.5f,
+            screenCornerPx = 120f,
+            sizeProgress = 0.25f,
+            moveProgress = 0.25f,
+            sourceTopCornerPx = 60f,
+            sourceBottomCornerPx = 15f
+        )
+        assertTrue(formalClosingMid.topCornerPx in 61f..119f)
+        assertTrue(formalClosingMid.bottomCornerPx in 16f..119f)
+
+        // 竖屏下滑返回：保持水平居中、向下偏移并按 BackScale 缩小
+        val full = Rect(0f, 0f, hostSize.width, hostSize.height)
+        val downDragged = MochiAppLaunchMath.gestureRect(
+            base = full,
+            hostSize = hostSize,
+            back = 1f,
+            backDy = 400f,
+            backEdge = MochiAppLaunchMath.BackEdgeDown
+        )
+        assertEquals(full.center.x, downDragged.center.x, 0.01f)
+        assertTrue(downDragged.center.y > full.center.y)
+        assertEquals(hostSize.width * MochiAppLaunchMath.BackScale, downDragged.width, 0.5f)
+    }
+
+    @Test
+    fun mochiMvLaunchStateSyncsQueueActiveSourceAndMidFlightReversal() {
+        MvPlayerState.close()
+        val mv1 = KugouMvItem(1L, "abc123", "MV One", "Singer A", 210, null)
+        val mv2 = KugouMvItem(2L, "def456", "MV Two", "Singer B", 195, null)
+        val state = MochiMvLaunchState()
+
+        state.open(mv1, listOf(mv1, mv2))
+        val entry = state.entries.single()
+        assertEquals(mv1, MvPlayerState.activeItem)
+        assertEquals(mvSourceKey("ABC123"), entry.sourceKey)
+        assertTrue(state.canPop)
+
+        // 播放器内切到下一首 MV：当前条目来源键同步切至新卡片，关闭时缩回新卡片
+        assertTrue(MvPlayerState.playNext())
+        state.updateActiveItem(mv2)
+        assertEquals(mvSourceKey("DEF456"), entry.sourceKey)
+        assertEquals(mv2, entry.item)
+
+        // 关闭中途点击掉头：沿用原 entry，不清空播放状态
+        assertTrue(state.close())
+        assertFalse(state.canPop)
+        state.reopenEntry(entry)
+        assertSame(entry, state.entries.single())
+        assertTrue(state.canPop)
+        assertEquals(mv2, MvPlayerState.activeItem)
+
+        // 彻底关闭并移除条目后，同步清理 MvPlayerState
+        assertTrue(state.close())
+        state.removeEntry(entry)
+        assertTrue(state.entries.isEmpty())
+        assertNull(MvPlayerState.activeItem)
     }
 }

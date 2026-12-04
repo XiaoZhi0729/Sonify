@@ -89,11 +89,14 @@ class InteractiveHighlight(
     }
 
     // 弥散高光：官方 demo 同款 AGSL，径向 smoothstep 渐隐 + Plus 混合；
-    // 之前简化成 drawCircle 纯色圆，边缘生硬，视觉上退化为半透明遮罩
-    private val shader =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            RuntimeShader(
-                """
+    // 按需懒编译：只有用户真正按下（progress > 0）时才编译 RuntimeShader，
+    // 避免页面首次挂载 8+ 个玻璃按钮时在 Frame 0 同步扎堆编译 AGSL 着色器。
+    private var shader: RuntimeShader? = null
+
+    private fun obtainShader(): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return shader ?: RuntimeShader(
+            """
 uniform float2 size;
 layout(color) uniform half4 color;
 uniform float radius;
@@ -104,10 +107,8 @@ half4 main(float2 coord) {
     float intensity = smoothstep(radius, radius * 0.5, dist);
     return color * intensity;
 }"""
-            )
-        } else {
-            null
-        }
+        ).also { shader = it }
+    }
 
     val modifier = Modifier.drawWithContent {
         val progress = press.value
@@ -122,19 +123,20 @@ half4 main(float2 coord) {
                 center.x.fastCoerceIn(0f, size.width),
                 center.y.fastCoerceIn(0f, size.height)
             )
-            if (shader != null) {
+            val activeShader = obtainShader()
+            if (activeShader != null) {
                 drawRect(
                     Color.White.copy(0.08f * progress),
                     blendMode = BlendMode.Plus
                 )
-                shader.apply {
+                activeShader.apply {
                     setFloatUniform("size", size.width, size.height)
                     setColorUniform("color", Color.White.copy(peak).toArgb())
                     setFloatUniform("radius", radius)
                     setFloatUniform("position", haloCenter.x, haloCenter.y)
                 }
                 drawRect(
-                    ShaderBrush(shader),
+                    ShaderBrush(activeShader),
                     blendMode = BlendMode.Plus
                 )
             } else {

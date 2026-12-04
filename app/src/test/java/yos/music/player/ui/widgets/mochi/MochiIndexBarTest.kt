@@ -1,6 +1,7 @@
 package yos.music.player.ui.widgets.mochi
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import yos.music.player.data.libraries.SettingsLibrary
@@ -176,5 +177,39 @@ class MochiIndexBarTest {
         )
         assertTrue(searching.labels.isEmpty())
         assertEquals(3, searching.sortedItems.size)
+    }
+
+    @Test
+    fun gesturePolicy_ignoresHorizontalBackSwipeAndActivatesVerticalDrag() {
+        val slop = 24f
+
+        assertEquals(
+            IndexBarMoveDecision.PENDING,
+            IndexBarGesturePolicy.classifyMove(dx = -12f, dy = 4f, touchSlop = slop),
+        )
+        assertEquals(
+            IndexBarMoveDecision.IGNORE_HORIZONTAL,
+            IndexBarGesturePolicy.classifyMove(dx = -30f, dy = 8f, touchSlop = slop),
+        )
+        assertEquals(
+            IndexBarMoveDecision.ACTIVATE_VERTICAL,
+            IndexBarGesturePolicy.classifyMove(dx = -6f, dy = 26f, touchSlop = slop),
+        )
+        assertEquals(
+            IndexBarMoveDecision.ACTIVATE_VERTICAL,
+            IndexBarGesturePolicy.classifyMove(dx = 25f, dy = -25f, touchSlop = slop),
+        )
+    }
+
+    @Test
+    fun gesturePolicy_distinguishesTapAndHoldFromHorizontalDrift() {
+        val slop = 24f
+
+        assertTrue(IndexBarGesturePolicy.shouldTreatReleaseAsTap(dx = -2f, dy = 1f, touchSlop = slop))
+        assertTrue(IndexBarGesturePolicy.shouldTreatReleaseAsTap(dx = -4f, dy = 8f, touchSlop = slop))
+        assertFalse(IndexBarGesturePolicy.shouldTreatReleaseAsTap(dx = -12f, dy = 2f, touchSlop = slop))
+
+        assertTrue(IndexBarGesturePolicy.shouldActivateOnHold(dx = -2f, dy = 1f, touchSlop = slop))
+        assertFalse(IndexBarGesturePolicy.shouldActivateOnHold(dx = -10f, dy = 2f, touchSlop = slop))
     }
 }

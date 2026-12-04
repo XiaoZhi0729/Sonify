@@ -50,17 +50,20 @@ object MochiPressDefaults {
 fun Modifier.mochiPressDeform(
     scale: Float = MochiPressDefaults.Scale,
     follow: Dp = MochiPressDefaults.Follow,
-): Modifier = this then PressDeformElement(scale, follow)
+    suppress: (() -> Boolean)? = null,
+): Modifier = this then PressDeformElement(scale, follow, suppress)
 
 private data class PressDeformElement(
     val scale: Float,
     val follow: Dp,
+    val suppress: (() -> Boolean)? = null,
 ) : ModifierNodeElement<PressDeformNode>() {
-    override fun create(): PressDeformNode = PressDeformNode(scale, follow)
+    override fun create(): PressDeformNode = PressDeformNode(scale, follow, suppress)
 
     override fun update(node: PressDeformNode) {
         node.scale = scale
         node.follow = follow
+        node.suppress = suppress
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -73,6 +76,7 @@ private data class PressDeformElement(
 private class PressDeformNode(
     var scale: Float,
     var follow: Dp,
+    var suppress: (() -> Boolean)? = null,
 ) : DelegatingNode(), LayoutModifierNode {
     private var press by mutableStateOf(Offset(1f, 0f))
     private var shift by mutableStateOf(Offset.Zero)
@@ -91,6 +95,7 @@ private class PressDeformNode(
                     awaitMochiPress(
                         inScrollContainer = inScroll,
                         onPress = { p ->
+                            if (suppress?.invoke() == true) return@awaitMochiPress
                             release?.cancel()
                             finger = p
                             held = true
@@ -99,6 +104,10 @@ private class PressDeformNode(
                         onMove = { finger = it },
                         onRelease = { hold ->
                             release?.cancel()
+                            if (suppress?.invoke() == true) {
+                                held = false
+                                return@awaitMochiPress
+                            }
                             if (hold <= 0L) {
                                 held = false
                             } else {
@@ -123,6 +132,12 @@ private class PressDeformNode(
     }
 
     private fun startLoop() {
+        if (suppress?.invoke() == true) {
+            held = false
+            press = Offset(1f, 0f)
+            shift = Offset.Zero
+            return
+        }
         if (loop?.isActive == true) return
         loop = coroutineScope.launch {
             val s = MochiFollowSpring(0.24f, 0.62f)
@@ -131,6 +146,12 @@ private class PressDeformNode(
             o.snapTo(shift)
             while (true) {
                 val dt = s.awaitFrameDelta()
+                if (suppress?.invoke() == true) {
+                    held = false
+                    press = Offset(1f, 0f)
+                    shift = Offset.Zero
+                    break
+                }
                 press = s.step(Offset(if (held) scale else 1f, 0f), dt)
                 shift = o.step(shiftTarget(), dt)
                 val rest = !held && abs(press.x - 1f) < 0.0005f && abs(s.velocity.x) < 0.01f &&

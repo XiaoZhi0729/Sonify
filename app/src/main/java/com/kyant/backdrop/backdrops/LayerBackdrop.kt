@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -77,6 +79,30 @@ class LayerBackdrop internal constructor(
     internal var layerCoordinates: LayoutCoordinates? by mutableStateOf(null)
 
     private var inverseLayerScope: InverseLayerScope? = null
+
+    override fun sampleBoundsTopLeft(coordinates: LayoutCoordinates?): Offset {
+        val coords = coordinates?.takeIf { it.isAttached } ?: return Offset.Unspecified
+        val layerCoords = layerCoordinates?.takeIf { it.isAttached } ?: return coords.positionInWindow()
+        return try {
+            layerCoords.localPositionOf(coords, Offset.Zero)
+        } catch (_: Exception) {
+            coords.positionInWindow() - layerCoords.positionInWindow()
+        }
+    }
+
+    override fun sampleBoundsBottomRight(coordinates: LayoutCoordinates?, size: Size): Offset {
+        val coords = coordinates?.takeIf { it.isAttached } ?: return Offset.Unspecified
+        val layerCoords = layerCoordinates?.takeIf { it.isAttached } ?: run {
+            val tl = coords.positionInWindow()
+            return Offset(tl.x + size.width, tl.y + size.height)
+        }
+        return try {
+            layerCoords.localPositionOf(coords, Offset(size.width, size.height))
+        } catch (_: Exception) {
+            val tl = coords.positionInWindow() - layerCoords.positionInWindow()
+            Offset(tl.x + size.width, tl.y + size.height)
+        }
+    }
 
     override fun DrawScope.drawBackdrop(
         density: Density,

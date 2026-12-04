@@ -2,10 +2,13 @@ package yos.music.player.ui.navigation
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.OnBackCompletedFallback
@@ -43,12 +46,39 @@ class HouseBackDispatcherOwner(
 
     private val directInput = DirectNavigationEventInput()
 
+    /**
+     * house 内当前「需要跟手预测性返回进度」的宿主数量（如搜索页 Mochi 专区展开页）。
+     * 大于 0 时，AppTabsShell 的 bridge 把系统预测性返回的 started/progress/cancel 逐帧转发；
+     * 否则维持旧行为，只在松手确认时转发一次 completed，不改变其它二级页的返回表现。
+     */
+    var predictiveClaims: Int by androidx.compose.runtime.mutableIntStateOf(0)
+
     init {
         navigationEventDispatcher.addInput(directInput)
     }
 
     /** 把一次系统返回派发给本 house 当前优先级最高且 enabled 的回调。 */
     fun dispatchBack() {
+        directInput.backCompleted()
+    }
+
+    /** 转发预测性返回手势开始事件给本 house 当前优先级最高且 enabled 的回调。 */
+    fun dispatchBackStarted(event: NavigationEvent) {
+        directInput.backStarted(event)
+    }
+
+    /** 转发预测性返回手势过程事件给本 house 当前优先级最高且 enabled 的回调。 */
+    fun dispatchBackProgressed(event: NavigationEvent) {
+        directInput.backProgressed(event)
+    }
+
+    /** 转发预测性返回手势取消事件（松手滑回边缘）。 */
+    fun dispatchBackCancelled() {
+        directInput.backCancelled()
+    }
+
+    /** 转发预测性返回手势提交事件（松手确认返回）。 */
+    fun dispatchBackCompleted() {
         directInput.backCompleted()
     }
 

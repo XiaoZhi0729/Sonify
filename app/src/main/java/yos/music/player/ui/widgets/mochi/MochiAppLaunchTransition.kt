@@ -1,6 +1,9 @@
 package yos.music.player.ui.widgets.mochi
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
+import android.os.Build
+import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
@@ -80,6 +83,7 @@ import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
@@ -94,6 +98,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import yos.music.player.data.objects.MvPlayerState
+import yos.music.player.data.repositories.KugouMvItem
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.LocalHouseScrimTransition
 import yos.music.player.ui.navigation.PageScrimTransition
@@ -115,6 +121,29 @@ data class MochiZoneLaunchTarget(
 
 internal fun zoneSourceKey(zoneId: Long): String = "zone:$zoneId"
 
+internal fun mvSourceKey(mvHash: String): String = "mv:${mvHash.trim().uppercase()}"
+
+internal enum class MochiLaunchSourceChannel {
+    Zone,
+    Mv
+}
+
+internal interface MochiLaunchSourceOwner {
+    var underContentCoords: LayoutCoordinates?
+    var underPlacementVersion: Int
+    val launchEntries: List<MochiLaunchEntryBase>
+    val canPop: Boolean
+    val isTransitioning: Boolean
+
+    fun registerSource(h: ZoneSourceHandle)
+    fun unregisterSource(h: ZoneSourceHandle)
+    fun source(key: String): ZoneSourceHandle?
+    fun activeEntryForSource(key: String): MochiLaunchEntryBase?
+    fun close(): Boolean
+    fun reopenEntry(entry: MochiLaunchEntryBase)
+    fun removeEntry(entry: MochiLaunchEntryBase)
+}
+
 /**
  * 源自 `mochi-compose`（`MochiNavigator` + `MochiNavHost` + `NavGeometry`）的应用式容器变形协调器：
  * - 支持背景页面景深缩小（`0.94f` + 屏幕物理圆角 + 压暗 scrim + 黑色底幕）；
@@ -130,7 +159,38 @@ class MochiZoneLaunchState {
     val isTransitioning: Boolean get() = entries.any { it.inTransition }
 
     internal var underContentCoords: LayoutCoordinates? by mutableStateOf(null)
+    internal var underPlacementVersion: Int = 0
     private val sources = HashMap<String, ZoneSourceHandle>()
+
+    internal val launchOwner: MochiLaunchSourceOwner = object : MochiLaunchSourceOwner {
+        override var underContentCoords: LayoutCoordinates?
+            get() = this@MochiZoneLaunchState.underContentCoords
+            set(value) {
+                this@MochiZoneLaunchState.underContentCoords = value
+            }
+        override var underPlacementVersion: Int
+            get() = this@MochiZoneLaunchState.underPlacementVersion
+            set(value) {
+                this@MochiZoneLaunchState.underPlacementVersion = value
+            }
+        override val launchEntries: List<MochiLaunchEntryBase> get() = entries
+        override val canPop: Boolean get() = this@MochiZoneLaunchState.canPop
+        override val isTransitioning: Boolean get() = this@MochiZoneLaunchState.isTransitioning
+        override fun registerSource(h: ZoneSourceHandle) = this@MochiZoneLaunchState.registerSource(h)
+        override fun unregisterSource(h: ZoneSourceHandle) = this@MochiZoneLaunchState.unregisterSource(h)
+        override fun source(key: String): ZoneSourceHandle? = this@MochiZoneLaunchState.source(key)
+        override fun activeEntryForSource(key: String): MochiLaunchEntryBase? =
+            this@MochiZoneLaunchState.activeEntryForSource(key)
+        override fun close(): Boolean = this@MochiZoneLaunchState.close()
+        override fun reopenEntry(entry: MochiLaunchEntryBase) {
+            val zoneEntry = entry as? MochiZoneLaunchEntry ?: return
+            open(zoneEntry.target)
+        }
+        override fun removeEntry(entry: MochiLaunchEntryBase) {
+            val zoneEntry = entry as? MochiZoneLaunchEntry ?: return
+            remove(zoneEntry)
+        }
+    }
 
     internal fun registerSource(h: ZoneSourceHandle) {
         sources[h.key] = h
@@ -198,7 +258,140 @@ class MochiZoneLaunchState {
     }
 }
 
+/**
+ * 音乐视频（MV）全屏播放器的 Mochi「打开应用式」容器变形协调器：
+ * 与搜索页下方编辑精选板块 [MochiZoneLaunchState] 共用同一套弹簧、景深、圆角与跟手返回引擎，
+ * 并在打开/关闭/切集时与 [MvPlayerState] 保持严格同步。
+ */
+@Stable
+class MochiMvLaunchState {
+    internal val entries = mutableStateListOf<MochiMvLaunchEntry>()
+    private var nextId = 1
+    internal var handledOpenNonce: Int = 0
+
+    val canPop: Boolean get() = entries.any { !it.closing }
+    val isTransitioning: Boolean get() = entries.any { it.inTransition }
+    val isFullyCovered: Boolean get() = entries.any { !it.closing && !it.inTransition }
+
+    internal var underContentCoords: LayoutCoordinates? by mutableStateOf(null)
+    internal var underPlacementVersion: Int = 0
+    private val sources = HashMap<String, ZoneSourceHandle>()
+
+    internal val launchOwner: MochiLaunchSourceOwner = object : MochiLaunchSourceOwner {
+        override var underContentCoords: LayoutCoordinates?
+            get() = this@MochiMvLaunchState.underContentCoords
+            set(value) {
+                this@MochiMvLaunchState.underContentCoords = value
+            }
+        override var underPlacementVersion: Int
+            get() = this@MochiMvLaunchState.underPlacementVersion
+            set(value) {
+                this@MochiMvLaunchState.underPlacementVersion = value
+            }
+        override val launchEntries: List<MochiLaunchEntryBase> get() = entries
+        override val canPop: Boolean get() = this@MochiMvLaunchState.canPop
+        override val isTransitioning: Boolean get() = this@MochiMvLaunchState.isTransitioning
+        override fun registerSource(h: ZoneSourceHandle) = this@MochiMvLaunchState.registerSource(h)
+        override fun unregisterSource(h: ZoneSourceHandle) = this@MochiMvLaunchState.unregisterSource(h)
+        override fun source(key: String): ZoneSourceHandle? = this@MochiMvLaunchState.source(key)
+        override fun activeEntryForSource(key: String): MochiLaunchEntryBase? =
+            this@MochiMvLaunchState.activeEntryForSource(key)
+        override fun close(): Boolean = this@MochiMvLaunchState.close()
+        override fun reopenEntry(entry: MochiLaunchEntryBase) = this@MochiMvLaunchState.reopenEntry(entry)
+        override fun removeEntry(entry: MochiLaunchEntryBase) = this@MochiMvLaunchState.removeEntry(entry)
+    }
+
+    internal fun registerSource(h: ZoneSourceHandle) {
+        sources[h.key] = h
+    }
+
+    internal fun unregisterSource(h: ZoneSourceHandle) {
+        if (sources[h.key] === h) sources.remove(h.key)
+    }
+
+    internal fun source(key: String): ZoneSourceHandle? = sources[key]
+
+    internal fun activeEntryForSource(key: String): MochiMvLaunchEntry? {
+        for (i in entries.lastIndex downTo 0) {
+            val e = entries[i]
+            if (e.sourceKey == key) return e
+        }
+        return null
+    }
+
+    /**
+     * 打开音乐视频：同步更新 [MvPlayerState] 队列，并以 Mochi 容器变形从来源卡片展开。
+     * 若同一卡片正在缩回，直接原地掉头长回整屏（保留播放与弹簧速度）。
+     */
+    fun open(item: KugouMvItem, items: List<KugouMvItem> = listOf(item)) {
+        MvPlayerState.open(item, items)
+        handledOpenNonce = MvPlayerState.openNonce.intValue
+        openEntryForItem(item)
+    }
+
+    internal fun syncExternalOpen(item: KugouMvItem) {
+        openEntryForItem(item)
+    }
+
+    private fun openEntryForItem(item: KugouMvItem) {
+        val key = mvSourceKey(item.mvHash)
+        val leaving = entries.asReversed().takeWhile { it.closing }.firstOrNull { it.sourceKey == key }
+        if (leaving != null) {
+            leaving.item = item
+            leaving.closing = false
+            return
+        }
+        entries.removeAll { it.closing }
+        val existingOpen = entries.lastOrNull { !it.closing }
+        if (existingOpen != null && existingOpen.sourceKey == key) {
+            existingOpen.item = item
+            return
+        }
+        entries.clear()
+        entries += MochiMvLaunchEntry(
+            id = nextId++,
+            initialItem = item,
+            sourceKey = key,
+            opened = false
+        )
+    }
+
+    /**
+     * 播放器内切换上一首/下一首 MV 时，同步更新当前展开条目的目标与回落来源卡片键。
+     */
+    internal fun updateActiveItem(item: KugouMvItem) {
+        val open = entries.lastOrNull { !it.closing } ?: return
+        val newKey = mvSourceKey(item.mvHash)
+        if (open.sourceKey != newKey) {
+            open.sourceKey = newKey
+        }
+        if (open.item != item) {
+            open.item = item
+        }
+    }
+
+    fun close(): Boolean {
+        val open = entries.lastOrNull { !it.closing } ?: return false
+        open.closing = true
+        return true
+    }
+
+    internal fun reopenEntry(entry: MochiLaunchEntryBase) {
+        val mvEntry = entry as? MochiMvLaunchEntry ?: return
+        openEntryForItem(mvEntry.item)
+    }
+
+    internal fun removeEntry(entry: MochiLaunchEntryBase) {
+        val mvEntry = entry as? MochiMvLaunchEntry ?: return
+        entries.remove(mvEntry)
+        if (entries.isEmpty()) {
+            MvPlayerState.close()
+        }
+    }
+}
+
 val LocalMochiZoneLaunchState = staticCompositionLocalOf<MochiZoneLaunchState?> { null }
+val LocalMochiMvLaunchState = staticCompositionLocalOf<MochiMvLaunchState?> { null }
 internal val LocalMochiZoneEntry = staticCompositionLocalOf<MochiZoneLaunchEntry?> { null }
 
 /**
@@ -254,19 +447,23 @@ fun rememberZoneUnderScrimTransition(
 
 internal class ZoneSourceHandle(var key: String) {
     var coords: LayoutCoordinates? = null
-    var layer: GraphicsLayer? = null
+    var placementVersion: Int = 0
+    var layer: GraphicsLayer? by mutableStateOf(null)
     var size: Size = Size.Zero
     var radius: Float = 0f
+    var topRadius: Float = 0f
+    var bottomRadius: Float = 0f
     var color: Color = Color.Transparent
 }
 
 @Stable
-internal class MochiZoneLaunchEntry(
+internal open class MochiLaunchEntryBase(
     val id: Int,
-    val target: MochiZoneLaunchTarget,
-    val sourceKey: String,
+    initialSourceKey: String,
     opened: Boolean
 ) {
+    var sourceKey by mutableStateOf(initialSourceKey)
+
     val progress = Animatable(if (opened) 1f else 0f)
     val move = Animatable(if (opened) 1f else 0f)
     val back = Animatable(0f)
@@ -301,13 +498,31 @@ internal class MochiZoneLaunchEntry(
         closing || backActive || progress.isRunning || progress.value != 1f || back.value != 0f ||
             move.isRunning || move.value != 1f
     }
+}
 
+@Stable
+internal class MochiZoneLaunchEntry(
+    id: Int,
+    val target: MochiZoneLaunchTarget,
+    sourceKey: String,
+    opened: Boolean
+) : MochiLaunchEntryBase(id, sourceKey, opened) {
     private val retainedStates = HashMap<Any, Any>()
 
     @Suppress("UNCHECKED_CAST")
     internal fun <T : Any> getOrPutRetainedState(key: Any, factory: () -> T): T {
         return retainedStates.getOrPut(key, factory) as T
     }
+}
+
+@Stable
+internal class MochiMvLaunchEntry(
+    id: Int,
+    initialItem: KugouMvItem,
+    sourceKey: String,
+    opened: Boolean
+) : MochiLaunchEntryBase(id, sourceKey, opened) {
+    var item by mutableStateOf(initialItem)
 }
 
 /**
@@ -318,30 +533,58 @@ fun Modifier.mochiZoneSource(
     zoneId: Long,
     cornerRadius: Dp,
     color: Color
-): Modifier = this then ZoneSourceElement(zoneSourceKey(zoneId), cornerRadius, color)
+): Modifier = this then ZoneSourceElement(
+    channel = MochiLaunchSourceChannel.Zone,
+    key = zoneSourceKey(zoneId),
+    topRadius = cornerRadius,
+    bottomRadius = cornerRadius,
+    color = color
+)
+
+/**
+ * 标记可作为 Mochi 容器变形来源的音乐视频卡片，与 [mochiZoneSource] 共用同一套硬件录制与隐藏机制，
+ * 并支持分组卡片上下不对称圆角（如首项 20dp/5dp、中项 5dp/5dp、末项 5dp/20dp）。
+ */
+fun Modifier.mochiMvSource(
+    mvHash: String,
+    topCornerRadius: Dp,
+    bottomCornerRadius: Dp,
+    color: Color
+): Modifier = this then ZoneSourceElement(
+    channel = MochiLaunchSourceChannel.Mv,
+    key = mvSourceKey(mvHash),
+    topRadius = topCornerRadius,
+    bottomRadius = bottomCornerRadius,
+    color = color
+)
 
 private data class ZoneSourceElement(
+    val channel: MochiLaunchSourceChannel,
     val key: String,
-    val radius: Dp,
+    val topRadius: Dp,
+    val bottomRadius: Dp,
     val color: Color
 ) : ModifierNodeElement<ZoneSourceNode>() {
-    override fun create(): ZoneSourceNode = ZoneSourceNode(key, radius, color)
+    override fun create(): ZoneSourceNode = ZoneSourceNode(channel, key, topRadius, bottomRadius, color)
 
     override fun update(node: ZoneSourceNode) {
-        node.update(key, radius, color)
+        node.update(channel, key, topRadius, bottomRadius, color)
     }
 
     override fun InspectorInfo.inspectableProperties() {
-        name = "mochiZoneSource"
+        name = if (channel == MochiLaunchSourceChannel.Mv) "mochiMvSource" else "mochiZoneSource"
         properties["key"] = key
-        properties["cornerRadius"] = radius
+        properties["topCornerRadius"] = topRadius
+        properties["bottomCornerRadius"] = bottomRadius
         properties["color"] = color
     }
 }
 
 private class ZoneSourceNode(
+    private var channel: MochiLaunchSourceChannel,
     key: String,
-    private var radius: Dp,
+    private var topRadius: Dp,
+    private var bottomRadius: Dp,
     private var color: Color
 ) : Modifier.Node(),
     CompositionLocalConsumerModifierNode,
@@ -349,15 +592,21 @@ private class ZoneSourceNode(
     DrawModifierNode {
 
     private val handle = ZoneSourceHandle(key)
-    private var state: MochiZoneLaunchState? = null
+    private var state: MochiLaunchSourceOwner? = null
     private var recorded = false
     private var recordedSize = Size.Unspecified
     private var recordedEntryId = -1
     private var recordedPhase = -1
 
     @SuppressLint("SuspiciousCompositionLocalModifierRead")
+    private fun resolveOwner(): MochiLaunchSourceOwner? = when (channel) {
+        MochiLaunchSourceChannel.Zone -> currentValueOf(LocalMochiZoneLaunchState)?.launchOwner
+        MochiLaunchSourceChannel.Mv -> currentValueOf(LocalMochiMvLaunchState)?.launchOwner
+    }
+
+    @SuppressLint("SuspiciousCompositionLocalModifierRead")
     override fun onAttach() {
-        state = currentValueOf(LocalMochiZoneLaunchState)
+        state = resolveOwner()
         sync()
         state?.registerSource(handle)
     }
@@ -371,11 +620,31 @@ private class ZoneSourceNode(
         resetRecording()
     }
 
-    fun update(key: String, radius: Dp, color: Color) {
-        val changed = key != handle.key || this.radius != radius || this.color != color
-        this.radius = radius
+    fun update(
+        channel: MochiLaunchSourceChannel,
+        key: String,
+        topRadius: Dp,
+        bottomRadius: Dp,
+        color: Color
+    ) {
+        val channelChanged = this.channel != channel
+        val changed = channelChanged ||
+            key != handle.key ||
+            this.topRadius != topRadius ||
+            this.bottomRadius != bottomRadius ||
+            this.color != color
+        this.topRadius = topRadius
+        this.bottomRadius = bottomRadius
         this.color = color
-        if (key != handle.key) {
+        if (channelChanged) {
+            state?.unregisterSource(handle)
+            this.channel = channel
+            handle.key = key
+            if (isAttached) {
+                state = resolveOwner()
+                state?.registerSource(handle)
+            }
+        } else if (key != handle.key) {
             state?.unregisterSource(handle)
             handle.key = key
             state?.registerSource(handle)
@@ -392,12 +661,18 @@ private class ZoneSourceNode(
     }
 
     private fun sync() {
-        handle.radius = with(requireDensity()) { radius.toPx() }
+        val density = requireDensity()
+        val topPx = with(density) { topRadius.toPx() }
+        val bottomPx = with(density) { bottomRadius.toPx() }
+        handle.topRadius = topPx
+        handle.bottomRadius = bottomPx
+        handle.radius = (topPx + bottomPx) * 0.5f
         handle.color = color
     }
 
     override fun onPlaced(coordinates: LayoutCoordinates) {
         handle.coords = coordinates
+        handle.placementVersion++
     }
 
     override fun ContentDrawScope.draw() {
@@ -444,6 +719,7 @@ private class ZoneSourceNode(
 internal object MochiAppLaunchMath {
     const val UnderScale: Float = 0.94f
     const val BackScale: Float = 0.86f
+    const val BackEdgeDown: Int = -2
     const val SourceScrimLightAlpha: Float = 0.36f
     const val SourceScrimDarkAlpha: Float = 0.60f
 
@@ -466,7 +742,9 @@ internal object MochiAppLaunchMath {
         val underScale: Float,
         val underDim: Float,
         val scrimAlpha: Float,
-        val hasSource: Boolean
+        val hasSource: Boolean,
+        val topCornerPx: Float = cornerPx,
+        val bottomCornerPx: Float = cornerPx
     )
 
     fun openUnderScale(
@@ -526,10 +804,16 @@ internal object MochiAppLaunchMath {
     ): Rect {
         if (back == 0f) return base
         val sc = lerp(1f, backScale, back)
-        val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-        val maxDy = hostSize.height * 0.04f
-        val dy = (backDy * 0.1f).coerceIn(-maxDy, maxDy) * (back * 4f).coerceAtMost(1f)
-        val c = base.center + Offset(dir * hostSize.width * 0.03f * back, dy)
+        val c = if (backEdge == BackEdgeDown) {
+            val maxDy = hostSize.height * 0.08f
+            val dy = (backDy * 0.16f).coerceIn(0f, maxDy)
+            base.center + Offset(0f, dy)
+        } else {
+            val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+            val maxDy = hostSize.height * 0.04f
+            val dy = (backDy * 0.1f).coerceIn(-maxDy, maxDy) * (back * 4f).coerceAtMost(1f)
+            base.center + Offset(dir * hostSize.width * 0.03f * back, dy)
+        }
         val half = Offset(base.width * sc / 2f, base.height * sc / 2f)
         return Rect(c - half, c + half)
     }
@@ -575,7 +859,9 @@ internal object MochiAppLaunchMath {
         fadeFromCard: Float = 0f,
         fadeFromCover: Float = 0f,
         isDark: Boolean = false,
-        targetUnderScale: Float = UnderScale
+        targetUnderScale: Float = UnderScale,
+        sourceTopCornerPx: Float = sourceCornerPx,
+        sourceBottomCornerPx: Float = sourceCornerPx
     ): LaunchFrame {
         val u = openUnderScale(sizeProgress, backProgress, targetUnderScale)
         val dim = navUnderDim(sizeProgress, backProgress)
@@ -593,13 +879,17 @@ internal object MochiAppLaunchMath {
                 underScale = u,
                 underDim = dim,
                 scrimAlpha = scrimAlpha,
-                hasSource = false
+                hasSource = false,
+                topCornerPx = screenCornerPx,
+                bottomCornerPx = screenCornerPx
             )
         }
 
         val full = Rect(Offset.Zero, hostSize)
         val mappedSrc = rawSourceRect?.let { mapUnder(it, full, u) }
         val mappedCorner = sourceCornerPx * u
+        val mappedTopCorner = sourceTopCornerPx * u
+        val mappedBottomCorner = sourceBottomCornerPx * u
 
         val contentAlpha: Float
         val base: Rect
@@ -630,13 +920,13 @@ internal object MochiAppLaunchMath {
             0f
         }
         val wCorner = if (mappedSrc != null) {
-            val kSrc = (mappedSrc.width / hostSize.width).coerceIn(0.01f, 0.999f)
-            val k = (rect.width / hostSize.width).coerceIn(0.001f, 1.5f)
-            smoothstep(0f, 0.5f, ((k - kSrc) / (1f - kSrc).coerceAtLeast(1e-3f)).coerceIn(0f, 1f))
+            smoothstep(0f, 0.5f, sizeProgress.coerceIn(0f, 1f))
         } else {
             1f
         }
         val cornerPx = lerp(mappedCorner, screenCornerPx, wCorner)
+        val topCornerPx = lerp(mappedTopCorner, screenCornerPx, wCorner)
+        val bottomCornerPx = lerp(mappedBottomCorner, screenCornerPx, wCorner)
 
         return LaunchFrame(
             rect = rect,
@@ -648,7 +938,9 @@ internal object MochiAppLaunchMath {
             underScale = u,
             underDim = dim,
             scrimAlpha = scrimAlpha,
-            hasSource = mappedSrc != null
+            hasSource = mappedSrc != null,
+            topCornerPx = topCornerPx,
+            bottomCornerPx = bottomCornerPx
         )
     }
 }
@@ -656,10 +948,11 @@ internal object MochiAppLaunchMath {
 private class ZoneNavPageClip {
     private val path = Path()
     private var prevRect: Rect = Rect.Zero
-    private var prevCorner: Float = Float.NaN
+    private var prevTopCorner: Float = Float.NaN
+    private var prevBottomCorner: Float = Float.NaN
 
-    fun draw(scope: ContentDrawScope, rect: Rect, cornerPx: Float) {
-        if (cornerPx <= 0.5f) {
+    fun draw(scope: ContentDrawScope, rect: Rect, topCornerPx: Float, bottomCornerPx: Float = topCornerPx) {
+        if (topCornerPx <= 0.5f && bottomCornerPx <= 0.5f) {
             if (rect.left <= 0f && rect.top <= 0f &&
                 rect.right >= scope.size.width && rect.bottom >= scope.size.height
             ) {
@@ -669,57 +962,188 @@ private class ZoneNavPageClip {
             }
             return
         }
-        if (rect != prevRect || cornerPx != prevCorner) {
+        if (rect != prevRect || topCornerPx != prevTopCorner || bottomCornerPx != prevBottomCorner) {
             prevRect = rect
-            prevCorner = cornerPx
+            prevTopCorner = topCornerPx
+            prevBottomCorner = bottomCornerPx
             path.rewind()
-            path.addRoundRect(RoundRect(rect, CornerRadius(cornerPx)))
+            val topR = CornerRadius(topCornerPx)
+            val bottomR = CornerRadius(bottomCornerPx)
+            path.addRoundRect(
+                RoundRect(
+                    rect = rect,
+                    topLeft = topR,
+                    topRight = topR,
+                    bottomRight = bottomR,
+                    bottomLeft = bottomR
+                )
+            )
         }
         scope.clipPath(path) { scope.drawContent() }
     }
 }
 
 @Stable
-private class ZoneNavGeometry(val state: MochiZoneLaunchState) {
+private class ZoneNavGeometry(val state: MochiLaunchSourceOwner) {
     var size by mutableStateOf(Size.Zero)
     var screenCornerPx by mutableFloatStateOf(0f)
     var isDark by mutableStateOf(false)
 
     private val full get() = Rect(Offset.Zero, size)
 
-    fun underScale(e: MochiZoneLaunchEntry): Float =
+    // 同帧多消费点（clip / applyLayer / coverOverlay / cardAlpha / cardOverlay / visibleHeight）
+    // 共享单次 localBoundingBoxOf 与 computeFrame 计算结果，100% 无损消除每帧 5 次重复布局树回溯。
+    private var cachedEntryId = -1
+    private var cachedSourceKey = ""
+    private var cachedSize = Size.Unspecified
+    private var cachedScreenCornerPx = Float.NaN
+    private var cachedIsDark = false
+    private var cachedProgress = Float.NaN
+    private var cachedMove = Float.NaN
+    private var cachedBack = Float.NaN
+    private var cachedBackDy = Float.NaN
+    private var cachedBackEdge = Int.MIN_VALUE
+    private var cachedFade = Float.NaN
+    private var cachedFadeClosing = false
+    private var cachedFadeFromCard = Float.NaN
+    private var cachedFadeFromCover = Float.NaN
+    private var cachedRootCoords: LayoutCoordinates? = null
+    private var cachedSrcCoords: LayoutCoordinates? = null
+    private var cachedSrcHandle: ZoneSourceHandle? = null
+    private var cachedFrame: MochiAppLaunchMath.LaunchFrame? = null
+
+    // localBoundingBoxOf 布局树回溯缓存：仅当宿主/来源卡片 placement 或尺寸变化时重算一次，
+    // 消除 120Hz 转场 36 帧逐帧沿 25+ NodeCoordinator 向上乘矩阵的开销。
+    private var cachedLocalRectEntryId = -1
+    private var cachedLocalRectSourceKey = ""
+    private var cachedLocalRectSize = Size.Unspecified
+    private var cachedLocalRectRoot: LayoutCoordinates? = null
+    private var cachedLocalRectSrc: LayoutCoordinates? = null
+    private var cachedLocalRectHandle: ZoneSourceHandle? = null
+    private var cachedLocalRectUnderVer = -1
+    private var cachedLocalRectSrcVer = -1
+    private var cachedLocalRect: Rect? = null
+
+    fun underScale(e: MochiLaunchEntryBase): Float =
         MochiAppLaunchMath.openUnderScale(e.progress.value, e.back.value)
 
-    private fun rawSource(e: MochiZoneLaunchEntry): Pair<Rect, ZoneSourceHandle>? {
-        val h = state.source(e.sourceKey) ?: return null
-        val root = state.underContentCoords?.takeIf { it.isAttached } ?: return null
-        val c = h.coords?.takeIf { it.isAttached } ?: return null
-        val local = root.localBoundingBoxOf(c, clipBounds = false)
-        if (local.width <= 0f || !local.overlaps(full)) return null
-        return local to h
-    }
+    fun frame(e: MochiLaunchEntryBase): MochiAppLaunchMath.LaunchFrame {
+        val h = state.source(e.sourceKey)
+        val root = state.underContentCoords?.takeIf { it.isAttached }
+        val c = h?.coords?.takeIf { it.isAttached }
 
-    fun frame(e: MochiZoneLaunchEntry): MochiAppLaunchMath.LaunchFrame {
-        val src = rawSource(e)
-        return MochiAppLaunchMath.computeFrame(
-            hostSize = size,
-            rawSourceRect = src?.first,
-            sourceCornerPx = src?.second?.radius ?: 0f,
-            screenCornerPx = screenCornerPx,
-            sizeProgress = e.progress.value,
-            moveProgress = e.move.value,
-            backProgress = e.back.value,
-            backDy = e.backDy,
-            backEdge = e.backEdge,
-            fadeClock = e.fade.value,
-            fadeClosing = e.fadeClosing,
-            fadeFromCard = e.fadeFromCard,
-            fadeFromCover = e.fadeFromCover,
-            isDark = isDark
+        val p = e.progress.value
+        val m = e.move.value
+        val bk = e.back.value
+        val bDy = e.backDy
+        val bEdge = e.backEdge
+        val fc = e.fade.value
+        val fClosing = e.fadeClosing
+        val fCard = e.fadeFromCard
+        val fCover = e.fadeFromCover
+        val curSize = size
+        val curCorner = screenCornerPx
+        val curDark = isDark
+        val underVer = state.underPlacementVersion
+        val srcVer = h?.placementVersion ?: -1
+
+        val prev = cachedFrame
+        if (prev != null &&
+            cachedEntryId == e.id &&
+            cachedSourceKey == e.sourceKey &&
+            cachedSize == curSize &&
+            cachedScreenCornerPx == curCorner &&
+            cachedIsDark == curDark &&
+            cachedProgress == p &&
+            cachedMove == m &&
+            cachedBack == bk &&
+            cachedBackDy == bDy &&
+            cachedBackEdge == bEdge &&
+            cachedFade == fc &&
+            cachedFadeClosing == fClosing &&
+            cachedFadeFromCard == fCard &&
+            cachedFadeFromCover == fCover &&
+            cachedRootCoords === root &&
+            cachedSrcCoords === c &&
+            cachedSrcHandle === h &&
+            cachedLocalRectUnderVer == underVer &&
+            cachedLocalRectSrcVer == srcVer
+        ) {
+            return prev
+        }
+
+        val localRect = if (
+            cachedLocalRectEntryId == e.id &&
+            cachedLocalRectSourceKey == e.sourceKey &&
+            cachedLocalRectSize == curSize &&
+            cachedLocalRectRoot === root &&
+            cachedLocalRectSrc === c &&
+            cachedLocalRectHandle === h &&
+            cachedLocalRectUnderVer == underVer &&
+            cachedLocalRectSrcVer == srcVer
+        ) {
+            cachedLocalRect
+        } else {
+            val computedRect = if (h != null && root != null && c != null) {
+                root.localBoundingBoxOf(c, clipBounds = false)
+                    .takeIf { it.width > 0f && it.overlaps(full) }
+            } else {
+                null
+            }
+            cachedLocalRectEntryId = e.id
+            cachedLocalRectSourceKey = e.sourceKey
+            cachedLocalRectSize = curSize
+            cachedLocalRectRoot = root
+            cachedLocalRectSrc = c
+            cachedLocalRectHandle = h
+            cachedLocalRectUnderVer = underVer
+            cachedLocalRectSrcVer = srcVer
+            cachedLocalRect = computedRect
+            computedRect
+        }
+        val activeHandle = if (localRect != null) h else null
+
+        val computed = MochiAppLaunchMath.computeFrame(
+            hostSize = curSize,
+            rawSourceRect = localRect,
+            sourceCornerPx = activeHandle?.radius ?: 0f,
+            screenCornerPx = curCorner,
+            sizeProgress = p,
+            moveProgress = m,
+            backProgress = bk,
+            backDy = bDy,
+            backEdge = bEdge,
+            fadeClock = fc,
+            fadeClosing = fClosing,
+            fadeFromCard = fCard,
+            fadeFromCover = fCover,
+            isDark = curDark,
+            sourceTopCornerPx = activeHandle?.topRadius ?: 0f,
+            sourceBottomCornerPx = activeHandle?.bottomRadius ?: 0f
         )
+
+        cachedEntryId = e.id
+        cachedSourceKey = e.sourceKey
+        cachedSize = curSize
+        cachedScreenCornerPx = curCorner
+        cachedIsDark = curDark
+        cachedProgress = p
+        cachedMove = m
+        cachedBack = bk
+        cachedBackDy = bDy
+        cachedBackEdge = bEdge
+        cachedFade = fc
+        cachedFadeClosing = fClosing
+        cachedFadeFromCard = fCard
+        cachedFadeFromCover = fCover
+        cachedRootCoords = root
+        cachedSrcCoords = c
+        cachedSrcHandle = h
+        cachedFrame = computed
+        return computed
     }
 
-    fun applyLayer(e: MochiZoneLaunchEntry, layer: androidx.compose.ui.graphics.GraphicsLayerScope) {
+    fun applyLayer(e: MochiLaunchEntryBase, layer: androidx.compose.ui.graphics.GraphicsLayerScope) {
         if (!e.inTransition || size.width <= 0f) {
             layer.scaleX = 1f
             layer.scaleY = 1f
@@ -737,13 +1161,13 @@ private class ZoneNavGeometry(val state: MochiZoneLaunchState) {
         layer.alpha = f.contentAlpha
     }
 
-    fun visibleHeight(e: MochiZoneLaunchEntry): Float {
+    fun visibleHeight(e: MochiLaunchEntryBase): Float {
         if (size.width <= 0f) return size.height
         val r = frame(e).rect
         return r.height * size.width / r.width.coerceAtLeast(1e-3f)
     }
 
-    fun turnFade(e: MochiZoneLaunchEntry, closing: Boolean) {
+    fun turnFade(e: MochiLaunchEntryBase, closing: Boolean) {
         val p = e.progress.value
         val fc = e.fade.value
         val curClosing = e.fadeClosing
@@ -752,23 +1176,13 @@ private class ZoneNavGeometry(val state: MochiZoneLaunchState) {
         e.fadeClosing = closing
     }
 
-    fun drawCoverOverlay(e: MochiZoneLaunchEntry, scope: DrawScope) {
-        if (!e.inTransition || size.width <= 0f) return
-        val src = rawSource(e) ?: return
-        val f = frame(e)
-        val coverColor = src.second.color
-        if (f.coverAlpha > 0.001f && coverColor.alpha > 0f) {
-            scope.drawRect(coverColor.copy(alpha = coverColor.alpha * f.coverAlpha))
-        }
-    }
+    fun sourceCoverColor(e: MochiLaunchEntryBase): Color =
+        state.source(e.sourceKey)?.color ?: Color.Transparent
 
-    fun drawCardOverlay(e: MochiZoneLaunchEntry, scope: DrawScope) {
-        if (!e.inTransition || size.width <= 0f) return
-        val src = rawSource(e) ?: return
-        val f = frame(e)
-        val h = src.second
+    fun drawCardOverlay(e: MochiLaunchEntryBase, scope: DrawScope) {
+        val h = state.source(e.sourceKey) ?: return
         val layer = h.layer ?: return
-        if (f.hasSource && h.size.width > 0f && f.cardAlpha > 0.001f) {
+        if (h.size.width > 0f && scope.size.width > 0f) {
             val k = scope.size.width / h.size.width
             scope.scale(k, pivot = Offset.Zero) { drawLayer(layer) }
         }
@@ -777,7 +1191,7 @@ private class ZoneNavGeometry(val state: MochiZoneLaunchState) {
 
 /** 只把可见高度报给命中区域，防止关闭中卡片下方多出的部分拦截下层卡片点击 */
 private fun Modifier.visibleZoneHitArea(
-    e: MochiZoneLaunchEntry,
+    e: MochiLaunchEntryBase,
     geo: ZoneNavGeometry
 ): Modifier = layout { measurable, constraints ->
     val p = measurable.measure(constraints)
@@ -786,16 +1200,18 @@ private fun Modifier.visibleZoneHitArea(
 }
 
 private const val FullSwipeSourceSpan = 0.7f
+private const val FullSwipeVerticalSpan = 0.45f
 private val FullSwipeCancelVelocity = 150.dp
 
 /**
- * 全屏任意位置右滑返回：手指在详情页任意位置向右滑动，页面实时跟手缩小、背景同步回弹提亮；
- * 松手时未明显向左甩则滑回卡片，否则弹性弹回整屏。
+ * 全屏任意位置右滑返回（及可选竖屏下滑返回）：手指拖动时页面实时跟手缩小、背景同步回弹提亮；
+ * 松手时未明显反向甩回则按同款 Mochi 弹簧滑回来源卡片，否则弹性弹回整屏。
  */
 private suspend fun PointerInputScope.fullZoneSwipeBack(
-    e: MochiZoneLaunchEntry,
-    state: MochiZoneLaunchState,
-    scope: CoroutineScope
+    e: MochiLaunchEntryBase,
+    state: MochiLaunchSourceOwner,
+    scope: CoroutineScope,
+    allowVerticalSwipeDown: Boolean = false
 ) {
     val tracker = VelocityTracker()
     var pendingBack = Float.NaN
@@ -813,23 +1229,28 @@ private suspend fun PointerInputScope.fullZoneSwipeBack(
     try {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val top = state.entries.lastOrNull { !it.closing }
+            val top = state.launchEntries.lastOrNull { !it.closing }
             if (top !== e || e.closing || e.backActive) return@awaitEachGesture
             val slop = viewConfiguration.touchSlop
             val w = size.width.toFloat().coerceAtLeast(1f)
+            val h = size.height.toFloat().coerceAtLeast(1f)
             tracker.resetTracking()
             tracker.addPosition(down.uptimeMillis, down.position)
             var dx = 0f
             var dy = 0f
             var claimed = false
+            var verticalMode = false
             var abortedByClose = false
             var baseBack = 0f
             try {
                 while (true) {
                     val ev = awaitPointerEvent()
+                    if (!claimed && ev.changes.count { it.pressed } >= 2) {
+                        return@awaitEachGesture
+                    }
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (!ch.pressed) break
-                    if (e.closing || e !in state.entries) {
+                    if (e.closing || e !in state.launchEntries) {
                         abortedByClose = true
                         break
                     }
@@ -837,13 +1258,24 @@ private suspend fun PointerInputScope.fullZoneSwipeBack(
                         if (ch.isConsumed) return@awaitEachGesture
                         dx += ch.position.x - ch.previousPosition.x
                         dy += ch.position.y - ch.previousPosition.y
-                        if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
-                            return@awaitEachGesture
-                        }
-                        if (dx < -slop) return@awaitEachGesture
-                        if (dx > slop && dx > kotlin.math.abs(dy) * 1.2f) {
+                        if (allowVerticalSwipeDown && dy > slop && dy > kotlin.math.abs(dx) * 1.2f) {
                             ch.consume()
                             claimed = true
+                            verticalMode = true
+                            e.started = true
+                            baseBack = e.back.value.coerceIn(0f, 1f)
+                            e.backActive = true
+                            e.backEdge = MochiAppLaunchMath.BackEdgeDown
+                            dx = 0f
+                            dy = 0f
+                        } else if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
+                            return@awaitEachGesture
+                        } else if (dx < -slop) {
+                            return@awaitEachGesture
+                        } else if (dx > slop && dx > kotlin.math.abs(dy) * 1.2f) {
+                            ch.consume()
+                            claimed = true
+                            verticalMode = false
                             e.started = true
                             baseBack = e.back.value.coerceIn(0f, 1f)
                             e.backActive = true
@@ -856,18 +1288,26 @@ private suspend fun PointerInputScope.fullZoneSwipeBack(
                         ch.consume()
                         dx += ch.position.x - ch.previousPosition.x
                         dy += ch.position.y - ch.previousPosition.y
-                        val x = dx.coerceAtLeast(0f)
-                        e.backDy = dy
-                        pendingBack = (baseBack + x / (w * FullSwipeSourceSpan)).coerceIn(0f, 1f)
+                        if (verticalMode) {
+                            val y = dy.coerceAtLeast(0f)
+                            e.backDy = y
+                            pendingBack = (baseBack + y / (h * FullSwipeVerticalSpan)).coerceIn(0f, 1f)
+                        } else {
+                            val x = dx.coerceAtLeast(0f)
+                            e.backDy = dy
+                            pendingBack = (baseBack + x / (w * FullSwipeSourceSpan)).coerceIn(0f, 1f)
+                        }
                         dragSignal.trySend(Unit)
                     }
                 }
                 val finalBack = pendingBack
                 pendingBack = Float.NaN
-                if (!claimed || abortedByClose || e.closing || e !in state.entries) return@awaitEachGesture
-                val v = tracker.calculateVelocity().x
-                val isTop = state.entries.lastOrNull { !it.closing } === e
-                val commit = isTop && (dx > 0f || baseBack > 0f) && v > -FullSwipeCancelVelocity.toPx()
+                if (!claimed || abortedByClose || e.closing || e !in state.launchEntries) return@awaitEachGesture
+                val vel = tracker.calculateVelocity()
+                val v = if (verticalMode) vel.y else vel.x
+                val delta = if (verticalMode) dy else dx
+                val isTop = state.launchEntries.lastOrNull { !it.closing } === e
+                val commit = isTop && (delta > 0f || baseBack > 0f) && v > -FullSwipeCancelVelocity.toPx()
                 e.backActive = false
                 if (commit) {
                     if (!finalBack.isNaN()) {
@@ -882,7 +1322,7 @@ private suspend fun PointerInputScope.fullZoneSwipeBack(
                 }
             } catch (c: CancellationException) {
                 pendingBack = Float.NaN
-                if (claimed && !e.closing && e in state.entries) {
+                if (claimed && !e.closing && e in state.launchEntries) {
                     e.backActive = false
                     scope.launch { e.back.animateTo(0f, cancelSpec) }
                 }
@@ -901,14 +1341,18 @@ private const val ZoneMinFrames = 1
 private const val ZoneMaxSettleNanos = 40_000_000L
 private const val ZoneMaxStepFrames = 2L
 
+// 单帧推进上限的时间下限（约 60Hz 两帧）：高刷屏上偶发一帧稍慢时不再「冻结」动画时钟，
+// 保证较重的页面（如全屏 MV）与专区页按同样的真实时长走完弹簧，而不是被拉慢。
+private const val ZoneMinStepCapNanos = 34_000_000L
+
 private val zoneSteadyMutexes = WeakHashMap<Animatable<*, *>, MutatorMutex>()
 
 private fun zoneSteadyMutex(animatable: Animatable<*, *>): MutatorMutex = synchronized(zoneSteadyMutexes) {
     zoneSteadyMutexes.getOrPut(animatable) { MutatorMutex() }
 }
 
-private suspend fun awaitZoneFrameSettle(framePeriodNanos: Long) {
-    if ((currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f) return
+private suspend fun awaitZoneFrameSettle(framePeriodNanos: Long): Long {
+    if ((currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f) return Long.MIN_VALUE
     val steady = maxOf(framePeriodNanos * 2, 24_000_000L)
     val start = withFrameNanos { it }
     var last = start
@@ -918,64 +1362,141 @@ private suspend fun awaitZoneFrameSettle(framePeriodNanos: Long) {
         frames++
         val dt = t - last
         last = t
-        if (frames >= ZoneMinFrames && (dt <= steady || t - start >= ZoneMaxSettleNanos)) return
+        if (frames >= ZoneMinFrames && (dt <= steady || t - start >= ZoneMaxSettleNanos)) return last
     }
 }
 
-private suspend fun Animatable<Float, AnimationVector1D>.animateToZoneSteady(
+/**
+ * 单 VSync 时钟同步驱动 size([progress]) 与位移([move]) 两条弹簧：
+ * - 直接承接 [awaitZoneFrameSettle] 的落稳帧戳 [initialFrameNanos]，消除起跳前多余空等的一帧；
+ * - 同帧同 `play` 推进，零相位差，同时将每帧协程唤醒与状态提交开销减半。
+ */
+private suspend fun animatePairZoneSteady(
+    progress: Animatable<Float, AnimationVector1D>,
+    move: Animatable<Float, AnimationVector1D>,
     target: Float,
-    spec: AnimationSpec<Float>,
-    initialVelocity: Float,
+    progressSpec: AnimationSpec<Float>,
+    moveSpec: AnimationSpec<Float>,
+    initialProgressVelocity: Float,
+    initialMoveVelocity: Float,
     framePeriodNanos: Long,
-    onVelocity: (Float) -> Unit
+    initialFrameNanos: Long = Long.MIN_VALUE,
+    onProgressVelocity: (Float) -> Unit,
+    onMoveVelocity: (Float) -> Unit
 ) {
-    zoneSteadyMutex(this).mutate {
-        if (!value.isFinite() || !target.isFinite()) {
-            if (target.isFinite()) snapTo(target)
-            onVelocity(0f)
-            return@mutate
-        }
-        val safeVelocity = if (initialVelocity.isFinite()) initialVelocity else 0f
-        val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
-        if (scale <= 0f || (value == target && safeVelocity == 0f)) {
-            snapTo(target)
-            onVelocity(0f)
-            return@mutate
-        }
-        val anim = TargetBasedAnimation(spec, Float.VectorConverter, value, target, safeVelocity)
-        val maxStep = framePeriodNanos * ZoneMaxStepFrames
-        var play = 0L
-        var lastWritten = value
-        var last = withFrameNanos { it }
-        if (value != lastWritten) throw CancellationException("Animatable mutated externally")
-        while (true) {
-            val curScale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
-            if (curScale <= 0f) {
-                if (value != lastWritten) throw CancellationException("Animatable mutated externally")
-                snapTo(target)
-                onVelocity(0f)
+    zoneSteadyMutex(progress).mutate {
+        zoneSteadyMutex(move).mutate {
+            val safeTarget = if (target.isFinite()) target else return@mutate
+            val safePV = if (initialProgressVelocity.isFinite()) initialProgressVelocity else 0f
+            val safeMV = if (initialMoveVelocity.isFinite()) initialMoveVelocity else 0f
+            val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+
+            var pDone = !progress.value.isFinite() || (progress.value == safeTarget && safePV == 0f)
+            var mDone = !move.value.isFinite() || (move.value == safeTarget && safeMV == 0f)
+            if (scale <= 0f || (pDone && mDone)) {
+                progress.snapTo(safeTarget)
+                move.snapTo(safeTarget)
+                onProgressVelocity(0f)
+                onMoveVelocity(0f)
                 return@mutate
             }
-            val t = withFrameNanos { it }
-            if (value != lastWritten) throw CancellationException("Animatable mutated externally")
-            val step = (t - last).coerceIn(0L, maxStep)
-            play += if (curScale == 1f) step else (step / curScale).toLong()
-            last = t
-            if (anim.isFinishedFromNanos(play)) {
-                snapTo(target)
-                onVelocity(0f)
-                return@mutate
+            if (pDone) {
+                progress.snapTo(safeTarget)
+                onProgressVelocity(0f)
             }
-            val next = anim.getValueFromNanos(play)
-            if (!next.isFinite()) {
-                snapTo(target)
-                onVelocity(0f)
-                return@mutate
+            if (mDone) {
+                move.snapTo(safeTarget)
+                onMoveVelocity(0f)
             }
-            snapTo(next)
-            lastWritten = value
-            val vel = anim.getVelocityVectorFromNanos(play).value
-            onVelocity(if (vel.isFinite()) vel else 0f)
+
+            val pAnim = if (!pDone) {
+                TargetBasedAnimation(progressSpec, Float.VectorConverter, progress.value, safeTarget, safePV)
+            } else {
+                null
+            }
+            val mAnim = if (!mDone) {
+                TargetBasedAnimation(moveSpec, Float.VectorConverter, move.value, safeTarget, safeMV)
+            } else {
+                null
+            }
+
+            val maxStep = maxOf(framePeriodNanos * ZoneMaxStepFrames, ZoneMinStepCapNanos)
+            var play = 0L
+            var lastWrittenP = progress.value
+            var lastWrittenM = move.value
+            var last = if (initialFrameNanos != Long.MIN_VALUE) initialFrameNanos else withFrameNanos { it }
+            if (progress.value != lastWrittenP || move.value != lastWrittenM) {
+                throw CancellationException("Animatable mutated externally")
+            }
+
+            while (!pDone || !mDone) {
+                val curScale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+                if (curScale <= 0f) {
+                    if (progress.value != lastWrittenP || move.value != lastWrittenM) {
+                        throw CancellationException("Animatable mutated externally")
+                    }
+                    if (!pDone) {
+                        progress.snapTo(safeTarget)
+                        onProgressVelocity(0f)
+                    }
+                    if (!mDone) {
+                        move.snapTo(safeTarget)
+                        onMoveVelocity(0f)
+                    }
+                    return@mutate
+                }
+                val t = withFrameNanos { it }
+                if (progress.value != lastWrittenP || move.value != lastWrittenM) {
+                    throw CancellationException("Animatable mutated externally")
+                }
+                val step = (t - last).coerceIn(0L, maxStep)
+                play += if (curScale == 1f) step else (step / curScale).toLong()
+                last = t
+
+                if (!pDone && pAnim != null) {
+                    if (pAnim.isFinishedFromNanos(play)) {
+                        progress.snapTo(safeTarget)
+                        lastWrittenP = progress.value
+                        onProgressVelocity(0f)
+                        pDone = true
+                    } else {
+                        val nextP = pAnim.getValueFromNanos(play)
+                        if (!nextP.isFinite()) {
+                            progress.snapTo(safeTarget)
+                            lastWrittenP = progress.value
+                            onProgressVelocity(0f)
+                            pDone = true
+                        } else {
+                            progress.snapTo(nextP)
+                            lastWrittenP = progress.value
+                            val velP = pAnim.getVelocityVectorFromNanos(play).value
+                            onProgressVelocity(if (velP.isFinite()) velP else 0f)
+                        }
+                    }
+                }
+
+                if (!mDone && mAnim != null) {
+                    if (mAnim.isFinishedFromNanos(play)) {
+                        move.snapTo(safeTarget)
+                        lastWrittenM = move.value
+                        onMoveVelocity(0f)
+                        mDone = true
+                    } else {
+                        val nextM = mAnim.getValueFromNanos(play)
+                        if (!nextM.isFinite()) {
+                            move.snapTo(safeTarget)
+                            lastWrittenM = move.value
+                            onMoveVelocity(0f)
+                            mDone = true
+                        } else {
+                            move.snapTo(nextM)
+                            lastWrittenM = move.value
+                            val velM = mAnim.getVelocityVectorFromNanos(play).value
+                            onMoveVelocity(if (velM.isFinite()) velM else 0f)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -984,9 +1505,10 @@ private suspend fun Animatable<Float, AnimationVector1D>.animateToZoneSteady(
 private fun rememberZoneFramePeriodNanos(): Long {
     val view = LocalView.current
     return remember(view) {
-        @Suppress("DEPRECATION")
-        val hz = view.display?.refreshRate ?: 60f
-        (1_000_000_000.0 / hz.coerceIn(30f, 240f)).toLong()
+        val display = view.display
+        val peakHz = display?.supportedModes?.maxOfOrNull { it.refreshRate }
+            ?: @Suppress("DEPRECATION") (display?.refreshRate ?: 60f)
+        (1_000_000_000.0 / peakHz.coerceIn(30f, 240f)).toLong()
     }
 }
 
@@ -1004,44 +1526,6 @@ fun MochiZoneLaunchHost(
     underContent: @Composable () -> Unit,
     detailContent: @Composable (target: MochiZoneLaunchTarget, onBack: () -> Unit) -> Unit
 ) {
-    val density = LocalDensity.current
-    val isDark = isFlamingoInDarkMode()
-    val screenCornerDp = rememberScreenCornerRadius()
-    val screenCornerPx = with(density) { screenCornerDp.toPx() }
-    val underClipShape = remember(screenCornerDp) { RoundedCornerShape(screenCornerDp) }
-    val bgColor = MaterialTheme.colorScheme.background
-    val framePeriod = rememberZoneFramePeriodNanos()
-    val scope = rememberCoroutineScope()
-    val reduceMotion by rememberUpdatedState(
-        LocalView.current.context.let {
-            @Suppress("DEPRECATION")
-            android.provider.Settings.Global.getFloat(
-                it.contentResolver,
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) <= 0f
-        }
-    )
-
-    val geo = remember(state) { ZoneNavGeometry(state) }
-    geo.screenCornerPx = screenCornerPx
-    geo.isDark = isDark
-
-    val showUnderScrim by remember(state) {
-        derivedStateOf { state.entries.lastOrNull()?.inTransition == true }
-    }
-    val underIsHidden by remember(state) {
-        derivedStateOf {
-            val top = state.entries.lastOrNull()
-            top != null && !top.inTransition
-        }
-    }
-
-    val openSpec = remember { MochiSprings.smooth<Float>(300, visibilityThreshold = 0.0005f) }
-    val closeSpec = remember { MochiSprings.smooth<Float>(300, visibilityThreshold = 0.0005f) }
-    val openMoveSpec = remember { MochiSprings.snappy<Float>(300, visibilityThreshold = 0.0005f) }
-    val closeMoveSpec = remember { MochiSprings.snappy<Float>(300, visibilityThreshold = 0.0005f) }
-    val cancelSpec = remember { MochiMotions.responseSpring(0.35f, 1f) }
     val houseScrim = LocalHouseScrimTransition.current
     val scrimAlphaState = remember(state, houseScrim) {
         derivedStateOf {
@@ -1062,258 +1546,482 @@ fun MochiZoneLaunchHost(
         }
     }
 
+    // 专区展开期间向所在 house 的返回派发器声明「需要跟手预测性返回进度」，
+    // 让 AppTabsShell 的 bridge 逐帧转发系统预测性返回，而不是只在松手后转发一次。
+    val houseBackOwner = androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner.current
+        as? yos.music.player.ui.navigation.HouseBackDispatcherOwner
+    if (houseBackOwner != null && state.canPop) {
+        DisposableEffect(houseBackOwner) {
+            houseBackOwner.predictiveClaims += 1
+            onDispose { houseBackOwner.predictiveClaims -= 1 }
+        }
+    }
+
     CompositionLocalProvider(LocalMochiZoneLaunchState provides state) {
+        MochiAppLaunchHostCore(
+            owner = state.launchOwner,
+            modifier = modifier,
+            underOffscreen = true,
+            detailOffscreen = true,
+            allowVerticalSwipeDown = false,
+            underContent = underContent,
+            detailContent = { entry, onBack ->
+                val zoneEntry = entry as MochiZoneLaunchEntry
+                CompositionLocalProvider(LocalMochiZoneEntry provides zoneEntry) {
+                    detailContent(zoneEntry.target, onBack)
+                }
+            }
+        )
+    }
+}
+
+/**
+ * 音乐视频（MV）全屏播放器的 Mochi「打开应用式」容器变形宿主：
+ * 挂载于 MainActivity 顶层，将搜索页及底栏/迷你条作为统一景深背景缩放到 0.94f 并裁切物理圆角，
+ * 同时让全屏 MV 影院从点击的音乐视频卡片按同款 Mochi 弹簧展开与缩回。
+ */
+@Composable
+private fun MvExternalStateBridge(state: MochiMvLaunchState) {
+    val activeMvItem = MvPlayerState.activeItem
+    val mvOpenNonce = MvPlayerState.openNonce.intValue
+
+    LaunchedEffect(mvOpenNonce) {
+        if (mvOpenNonce != state.handledOpenNonce) {
+            state.handledOpenNonce = mvOpenNonce
+            val current = MvPlayerState.activeItem
+            if (current != null) {
+                state.syncExternalOpen(current)
+            }
+        }
+    }
+
+    LaunchedEffect(activeMvItem) {
+        if (activeMvItem != null) {
+            state.updateActiveItem(activeMvItem)
+        } else if (state.canPop) {
+            state.close()
+        }
+    }
+}
+
+@Composable
+fun MochiMvLaunchHost(
+    state: MochiMvLaunchState,
+    modifier: Modifier = Modifier,
+    underContent: @Composable () -> Unit,
+    detailContent: @Composable (
+        item: KugouMvItem,
+        isClosing: Boolean,
+        isBackActive: Boolean,
+        isSettled: Boolean,
+        onRequestClose: () -> Unit
+    ) -> Unit
+) {
+    MvExternalStateBridge(state)
+
+    CompositionLocalProvider(LocalMochiMvLaunchState provides state) {
+        MochiAppLaunchHostCore(
+            owner = state.launchOwner,
+            modifier = modifier,
+            // 与 MochiZoneLaunchHost 保持一致：转场期把静止的下层整屏（含玻璃底栏与迷你条）
+            // 一次性缓存进内层离屏纹理，外层 RenderNode 逐帧只做 0.94f 缩放与物理圆角裁切，
+            // 彻底免去每帧重跑模糊/折射着色器与搜索列表绘制。
+            underOffscreen = true,
+            // MV 剧场使用 TextureView 硬件纹理层，Auto 模式避免预测性返回播视频时每帧额外拷贝离屏缓冲。
+            detailOffscreen = false,
+            allowVerticalSwipeDown = false,
+            enableInAppSwipeBack = false,
+            underContent = underContent,
+            detailContent = { entry, onBack ->
+                val mvEntry = entry as MochiMvLaunchEntry
+                val settled by remember(mvEntry) {
+                    derivedStateOf { !mvEntry.inTransition && !mvEntry.closing }
+                }
+                detailContent(mvEntry.item, mvEntry.closing, mvEntry.backActive, settled, onBack)
+            }
+        )
+    }
+}
+
+@Composable
+private fun MochiAppLaunchHostCore(
+    owner: MochiLaunchSourceOwner,
+    modifier: Modifier = Modifier,
+    underOffscreen: Boolean,
+    detailOffscreen: Boolean,
+    allowVerticalSwipeDown: Boolean,
+    enableInAppSwipeBack: Boolean = true,
+    underContent: @Composable () -> Unit,
+    detailContent: @Composable (entry: MochiLaunchEntryBase, onBack: () -> Unit) -> Unit
+) {
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val isDark = isFlamingoInDarkMode()
+    val screenCornerDp = rememberScreenCornerRadius()
+    val screenCornerPx = with(density) { screenCornerDp.toPx() }
+    val underClipShape = remember(screenCornerDp) { RoundedCornerShape(screenCornerDp) }
+    val bgColor = MaterialTheme.colorScheme.background
+    val framePeriod = rememberZoneFramePeriodNanos()
+    val scope = rememberCoroutineScope()
+    val reduceMotion by rememberUpdatedState(
+        view.context.let {
+            @Suppress("DEPRECATION")
+            android.provider.Settings.Global.getFloat(
+                it.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) <= 0f
+        }
+    )
+
+    val geo = remember(owner) { ZoneNavGeometry(owner) }
+    geo.screenCornerPx = screenCornerPx
+    geo.isDark = isDark
+
+    val showUnderScrim by remember(owner) {
+        derivedStateOf { owner.launchEntries.lastOrNull()?.inTransition == true }
+    }
+    val underIsHidden by remember(owner) {
+        derivedStateOf {
+            val top = owner.launchEntries.lastOrNull()
+            top != null && !top.inTransition
+        }
+    }
+
+    // Android 15+ LTPO 刷新率投票：转场期间显式请求高刷（120Hz），
+    // 防止刚播完 24/30/60fps 视频触发关闭缩回时 LTPO 屏幕仍锁在低刷。
+    if (Build.VERSION.SDK_INT >= 35) {
+        DisposableEffect(view, showUnderScrim) {
+            runCatching {
+                view.requestedFrameRate = if (showUnderScrim) {
+                    View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                } else {
+                    View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+                }
+            }
+            onDispose {
+                if (showUnderScrim) {
+                    runCatching {
+                        view.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+                    }
+                }
+            }
+        }
+    }
+
+    val openSpec = remember { MochiSprings.smooth<Float>(300, visibilityThreshold = 0.0005f) }
+    val closeSpec = remember { MochiSprings.smooth<Float>(300, visibilityThreshold = 0.0005f) }
+    val openMoveSpec = remember { MochiSprings.snappy<Float>(300, visibilityThreshold = 0.0005f) }
+    val closeMoveSpec = remember { MochiSprings.snappy<Float>(300, visibilityThreshold = 0.0005f) }
+    val cancelSpec = remember { MochiMotions.responseSpring(0.35f, 1f) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { geo.size = it.toSize() }
+            .drawBehind {
+                if (owner.isTransitioning) drawRect(Color.Black)
+            }
+    ) {
+        // 下层页：转场时按 1f -> 0.94f 居中缩小，用硬件圆角裁住内部渐变与内容并压暗；详情页静止后跳过绘制
         Box(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { geo.size = it.toSize() }
-                .drawBehind {
-                    if (state.isTransitioning) drawRect(Color.Black)
+                .graphicsLayer {
+                    val top = owner.launchEntries.lastOrNull()
+                    val u = if (top != null) geo.underScale(top) else 1f
+                    scaleX = u
+                    scaleY = u
+                    transformOrigin = TransformOrigin.Center
+                    if (top != null && top.inTransition && u < 0.999f) {
+                        shape = underClipShape
+                        clip = true
+                    } else {
+                        clip = false
+                    }
+                }
+                .drawWithContent {
+                    if (!underIsHidden) drawContent()
                 }
         ) {
-            // 下层页：转场时按 1f -> 0.94f 居中缩小，用硬件圆角裁住内部渐变与内容并压暗；详情页静止后跳过绘制
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
+                    .drawBehind {
+                        if (owner.isTransitioning) drawRect(bgColor)
+                    }
                     .graphicsLayer {
-                        val top = state.entries.lastOrNull()
-                        val u = if (top != null) geo.underScale(top) else 1f
-                        scaleX = u
-                        scaleY = u
-                        transformOrigin = TransformOrigin.Center
-                        if (top != null && top.inTransition && u < 0.999f) {
-                            shape = underClipShape
-                            clip = true
+                        compositingStrategy = if (underOffscreen && owner.isTransitioning) {
+                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                         } else {
-                            clip = false
+                            androidx.compose.ui.graphics.CompositingStrategy.Auto
                         }
                     }
-                    .drawWithContent {
-                        if (!underIsHidden) drawContent()
+                    .onPlaced {
+                        owner.underContentCoords = it
+                        owner.underPlacementVersion++
                     }
             ) {
+                underContent()
+            }
+            if (showUnderScrim) {
+                val sourceScrim = Color.Black.copy(
+                    alpha = if (isDark) MochiAppLaunchMath.SourceScrimDarkAlpha else MochiAppLaunchMath.SourceScrimLightAlpha
+                )
+                Spacer(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val top = owner.launchEntries.lastOrNull()
+                            alpha = if (top != null) {
+                                MochiAppLaunchMath.navUnderDim(top.progress.value, top.back.value)
+                            } else {
+                                0f
+                            }
+                        }
+                        .drawBehind { drawRect(sourceScrim) }
+                )
+            }
+        }
+
+        // 置于下层页之后、详情页之前：保证下层页不会抢走系统返回，且详情页内子组件可按需覆盖
+        PredictiveBackHandler(enabled = owner.canPop) { events ->
+            val e = owner.launchEntries.lastOrNull { !it.closing }
+            if (e == null) {
+                events.collect { }
+                return@PredictiveBackHandler
+            }
+            var startY = Float.NaN
+            e.backActive = true
+            try {
+                events.collect { ev ->
+                    if (startY.isNaN()) startY = ev.touchY
+                    e.backEdge = ev.swipeEdge
+                    e.backDy = ev.touchY - startY
+                    e.back.snapTo(ev.progress)
+                }
+                if (e in owner.launchEntries && !e.closing) {
+                    if (owner.launchEntries.lastOrNull { !it.closing } === e) {
+                        owner.close()
+                    } else {
+                        scope.launch { e.back.animateTo(0f, cancelSpec) }
+                    }
+                }
+            } catch (c: CancellationException) {
+                scope.launch { e.back.animateTo(0f, cancelSpec) }
+                throw c
+            } finally {
+                e.backActive = false
+            }
+        }
+
+        // 上层变形详情页列表：隔离进独立子 Composable，条目增删绝不重入下层 underContent 作用域
+        MochiLaunchOverlayEntries(
+            owner = owner,
+            geo = geo,
+            detailOffscreen = detailOffscreen,
+            allowVerticalSwipeDown = allowVerticalSwipeDown,
+            enableInAppSwipeBack = enableInAppSwipeBack,
+            framePeriod = framePeriod,
+            scope = scope,
+            reduceMotion = { reduceMotion },
+            openSpec = openSpec,
+            closeSpec = closeSpec,
+            openMoveSpec = openMoveSpec,
+            closeMoveSpec = closeMoveSpec,
+            detailContent = detailContent
+        )
+    }
+}
+
+@Composable
+private fun MochiLaunchOverlayEntries(
+    owner: MochiLaunchSourceOwner,
+    geo: ZoneNavGeometry,
+    detailOffscreen: Boolean,
+    allowVerticalSwipeDown: Boolean,
+    enableInAppSwipeBack: Boolean,
+    framePeriod: Long,
+    scope: CoroutineScope,
+    reduceMotion: () -> Boolean,
+    openSpec: AnimationSpec<Float>,
+    closeSpec: AnimationSpec<Float>,
+    openMoveSpec: AnimationSpec<Float>,
+    closeMoveSpec: AnimationSpec<Float>,
+    detailContent: @Composable (entry: MochiLaunchEntryBase, onBack: () -> Unit) -> Unit
+) {
+    for (i in 0 until owner.launchEntries.size) {
+        val e = owner.launchEntries[i]
+        key(e.id) {
+            val steadyVel = remember { FloatArray(2) }
+            val sourceClip = remember { ZoneNavPageClip() }
+
+            LaunchedEffect(e, e.closing) {
+                if (e.snapOnResume && !e.closing) {
+                    e.snapOnResume = false
+                    steadyVel[0] = 0f
+                    steadyVel[1] = 0f
+                    e.fadeClosing = false
+                    e.fade.snapTo(1f)
+                    e.back.snapTo(0f)
+                    e.move.snapTo(1f)
+                    e.progress.snapTo(1f)
+                    e.started = true
+                    return@LaunchedEffect
+                }
+                val turnV = if (e.turnVelocity != 0f) e.turnVelocity else steadyVel[0]
+                val turnMoveV = if (e.turnMoveVelocity != 0f) e.turnMoveVelocity else steadyVel[1]
+                e.turnVelocity = 0f
+                e.turnMoveVelocity = 0f
+
+                if (!e.closing) {
+                    var settledNanos = Long.MIN_VALUE
+                    if (e.progress.value == 0f && !e.started && !reduceMotion()) {
+                        settledNanos = awaitZoneFrameSettle(framePeriod)
+                    }
+                    if (e.closing) return@LaunchedEffect
+                    e.started = true
+                    if (reduceMotion()) {
+                        steadyVel[0] = 0f
+                        steadyVel[1] = 0f
+                        e.fadeClosing = false
+                        e.fade.snapTo(1f)
+                        e.move.snapTo(1f)
+                        e.progress.snapTo(1f)
+                        return@LaunchedEffect
+                    }
+                    coroutineScope {
+                        if (e.fadeClosing) {
+                            geo.turnFade(e, closing = false)
+                            e.fade.snapTo(0f)
+                            launch { e.fade.animateTo(1f, ZoneReopenFadeSpec) }
+                        }
+                        if (e.progress.value != 1f || turnV != 0f || e.move.value != 1f || turnMoveV != 0f) {
+                            animatePairZoneSteady(
+                                progress = e.progress,
+                                move = e.move,
+                                target = 1f,
+                                progressSpec = openSpec,
+                                moveSpec = openMoveSpec,
+                                initialProgressVelocity = turnV,
+                                initialMoveVelocity = turnMoveV,
+                                framePeriodNanos = framePeriod,
+                                initialFrameNanos = settledNanos,
+                                onProgressVelocity = { steadyVel[0] = it },
+                                onMoveVelocity = { steadyVel[1] = it }
+                            )
+                        }
+                    }
+                    return@LaunchedEffect
+                }
+
+                if (reduceMotion()) {
+                    steadyVel[0] = 0f
+                    steadyVel[1] = 0f
+                    e.progress.snapTo(0f)
+                    e.move.snapTo(0f)
+                    e.back.snapTo(0f)
+                    if (!e.closing) return@LaunchedEffect
+                    owner.removeEntry(e)
+                    return@LaunchedEffect
+                }
+
+                geo.turnFade(e, closing = true)
+                e.fade.snapTo(0f)
+                coroutineScope {
+                    launch { e.fade.animateTo(1f, ZoneCloseFadeSpec) }
+                    launch { e.back.animateTo(0f, closeSpec) }
+                    animatePairZoneSteady(
+                        progress = e.progress,
+                        move = e.move,
+                        target = 0f,
+                        progressSpec = closeSpec,
+                        moveSpec = closeMoveSpec,
+                        initialProgressVelocity = turnV,
+                        initialMoveVelocity = turnMoveV,
+                        framePeriodNanos = framePeriod,
+                        onProgressVelocity = { steadyVel[0] = it },
+                        onMoveVelocity = { steadyVel[1] = it }
+                    )
+                }
+                if (!e.closing) return@LaunchedEffect
+                owner.removeEntry(e)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (e.inTransition && size.width > 0f && size.height > 0f) {
+                            val f = geo.frame(e)
+                            sourceClip.draw(this, f.rect, f.topCornerPx, f.bottomCornerPx)
+                        } else {
+                            drawContent()
+                        }
+                    }
+                    .graphicsLayer { geo.applyLayer(e, this) }
+            ) {
+                val hit = if (e.closing) Modifier.visibleZoneHitArea(e, geo) else Modifier
                 Box(
-                    modifier = Modifier
+                    modifier = hit
                         .fillMaxSize()
                         .clipToBounds()
-                        .drawBehind {
-                            if (state.isTransitioning) drawRect(bgColor)
-                        }
                         .graphicsLayer {
-                            compositingStrategy = if (state.isTransitioning) {
+                            compositingStrategy = if (detailOffscreen && e.inTransition) {
                                 androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                             } else {
                                 androidx.compose.ui.graphics.CompositingStrategy.Auto
                             }
                         }
-                        .onPlaced { state.underContentCoords = it }
+                        .then(
+                            if (enableInAppSwipeBack) {
+                                Modifier.pointerInput(e, allowVerticalSwipeDown) {
+                                    fullZoneSwipeBack(e, owner, scope, allowVerticalSwipeDown)
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                 ) {
-                    underContent()
+                    detailContent(e) { owner.close() }
                 }
-                if (showUnderScrim) {
-                    val sourceScrim = Color.Black.copy(
-                        alpha = if (isDark) MochiAppLaunchMath.SourceScrimDarkAlpha else MochiAppLaunchMath.SourceScrimLightAlpha
+
+                if (e.closing) {
+                    Spacer(
+                        hit
+                            .fillMaxSize()
+                            .pointerInput(e) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        for (ch in ev.changes) ch.consume()
+                                        if (e.closing && ev.changes.any { it.changedToDown() }) {
+                                            owner.reopenEntry(e)
+                                        }
+                                    }
+                                }
+                            }
+                    )
+                }
+
+                if (e.inTransition) {
+                    Spacer(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = geo.frame(e).coverAlpha }
+                            .drawBehind {
+                                val coverColor = geo.sourceCoverColor(e)
+                                if (coverColor.alpha > 0f) drawRect(coverColor)
+                            }
                     )
                     Spacer(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer {}
-                            .drawBehind {
-                                val top = state.entries.lastOrNull() ?: return@drawBehind
-                                val k = MochiAppLaunchMath.navUnderDim(top.progress.value, top.back.value)
-                                if (k > 0.001f) drawRect(sourceScrim.copy(alpha = sourceScrim.alpha * k))
-                            }
+                            .graphicsLayer { alpha = geo.frame(e).cardAlpha }
+                            .drawBehind { geo.drawCardOverlay(e, this) }
                     )
-                }
-            }
-
-            // 置于下层页之后、详情页之前：保证下层页不会抢走系统返回，且详情页内子组件可按需覆盖
-            PredictiveBackHandler(enabled = state.canPop) { events ->
-                val e = state.entries.lastOrNull { !it.closing }
-                if (e == null) {
-                    events.collect { }
-                    return@PredictiveBackHandler
-                }
-                var startY = Float.NaN
-                e.backActive = true
-                try {
-                    events.collect { ev ->
-                        if (startY.isNaN()) startY = ev.touchY
-                        e.backEdge = ev.swipeEdge
-                        e.backDy = ev.touchY - startY
-                        e.back.snapTo(ev.progress)
-                    }
-                    if (e in state.entries && !e.closing) {
-                        if (state.entries.lastOrNull { !it.closing } === e) {
-                            state.close()
-                        } else {
-                            scope.launch { e.back.animateTo(0f, cancelSpec) }
-                        }
-                    }
-                } catch (c: CancellationException) {
-                    scope.launch { e.back.animateTo(0f, cancelSpec) }
-                    throw c
-                } finally {
-                    e.backActive = false
-                }
-            }
-
-            // 上层变形详情页列表
-            for (i in 0 until state.entries.size) {
-                val e = state.entries[i]
-                key(e.id) {
-                    val steadyVel = remember { FloatArray(2) }
-                    val sourceClip = remember { ZoneNavPageClip() }
-
-                    LaunchedEffect(e, e.closing) {
-                        if (e.snapOnResume && !e.closing) {
-                            e.snapOnResume = false
-                            steadyVel[0] = 0f
-                            steadyVel[1] = 0f
-                            e.fadeClosing = false
-                            e.fade.snapTo(1f)
-                            e.back.snapTo(0f)
-                            e.move.snapTo(1f)
-                            e.progress.snapTo(1f)
-                            e.started = true
-                            return@LaunchedEffect
-                        }
-                        val turnV = if (e.turnVelocity != 0f) e.turnVelocity else steadyVel[0]
-                        val turnMoveV = if (e.turnMoveVelocity != 0f) e.turnMoveVelocity else steadyVel[1]
-                        e.turnVelocity = 0f
-                        e.turnMoveVelocity = 0f
-
-                        if (!e.closing) {
-                            if (e.progress.value == 0f && !e.started && !reduceMotion) {
-                                awaitZoneFrameSettle(framePeriod)
-                            }
-                            if (e.closing) return@LaunchedEffect
-                            e.started = true
-                            if (reduceMotion) {
-                                steadyVel[0] = 0f
-                                steadyVel[1] = 0f
-                                e.fadeClosing = false
-                                e.fade.snapTo(1f)
-                                e.move.snapTo(1f)
-                                e.progress.snapTo(1f)
-                                return@LaunchedEffect
-                            }
-                            coroutineScope {
-                                if (e.fadeClosing) {
-                                    geo.turnFade(e, closing = false)
-                                    e.fade.snapTo(0f)
-                                    launch { e.fade.animateTo(1f, ZoneReopenFadeSpec) }
-                                }
-                                if (e.move.value != 1f || turnMoveV != 0f) {
-                                    launch {
-                                        e.move.animateToZoneSteady(1f, openMoveSpec, turnMoveV, framePeriod) {
-                                            steadyVel[1] = it
-                                        }
-                                    }
-                                }
-                                if (e.progress.value != 1f || turnV != 0f) {
-                                    e.progress.animateToZoneSteady(1f, openSpec, turnV, framePeriod) {
-                                        steadyVel[0] = it
-                                    }
-                                }
-                            }
-                            return@LaunchedEffect
-                        }
-
-                        if (reduceMotion) {
-                            steadyVel[0] = 0f
-                            steadyVel[1] = 0f
-                            e.progress.snapTo(0f)
-                            e.move.snapTo(0f)
-                            e.back.snapTo(0f)
-                            if (!e.closing) return@LaunchedEffect
-                            state.remove(e)
-                            return@LaunchedEffect
-                        }
-
-                        geo.turnFade(e, closing = true)
-                        e.fade.snapTo(0f)
-                        coroutineScope {
-                            launch { e.fade.animateTo(1f, ZoneCloseFadeSpec) }
-                            launch { e.back.animateTo(0f, closeSpec) }
-                            launch {
-                                e.move.animateToZoneSteady(0f, closeMoveSpec, turnMoveV, framePeriod) {
-                                    steadyVel[1] = it
-                                }
-                            }
-                            e.progress.animateToZoneSteady(0f, closeSpec, turnV, framePeriod) {
-                                steadyVel[0] = it
-                            }
-                        }
-                        if (!e.closing) return@LaunchedEffect
-                        state.remove(e)
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawWithContent {
-                                if (e.inTransition && size.width > 0f && size.height > 0f) {
-                                    val f = geo.frame(e)
-                                    sourceClip.draw(this, f.rect, f.cornerPx)
-                                } else {
-                                    drawContent()
-                                }
-                            }
-                            .graphicsLayer { geo.applyLayer(e, this) }
-                    ) {
-                        val hit = if (e.closing) Modifier.visibleZoneHitArea(e, geo) else Modifier
-                        Box(
-                            modifier = hit
-                                .fillMaxSize()
-                                .clipToBounds()
-                                .graphicsLayer {
-                                    compositingStrategy = if (e.inTransition) {
-                                        androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                                    } else {
-                                        androidx.compose.ui.graphics.CompositingStrategy.Auto
-                                    }
-                                }
-                                .pointerInput(e) { fullZoneSwipeBack(e, state, scope) }
-                                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-                        ) {
-                            CompositionLocalProvider(LocalMochiZoneEntry provides e) {
-                                detailContent(e.target) { state.close() }
-                            }
-                        }
-
-                        if (e.closing) {
-                            Spacer(
-                                hit
-                                    .fillMaxSize()
-                                    .pointerInput(e) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                val ev = awaitPointerEvent()
-                                                for (ch in ev.changes) ch.consume()
-                                                if (e.closing && ev.changes.any { it.changedToDown() }) {
-                                                    state.open(e.target)
-                                                }
-                                            }
-                                        }
-                                    }
-                            )
-                        }
-
-                        if (e.inTransition) {
-                            Spacer(
-                                Modifier
-                                    .fillMaxSize()
-                                    .drawBehind { geo.drawCoverOverlay(e, this) }
-                            )
-                            Spacer(
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = geo.frame(e).cardAlpha }
-                                    .drawBehind { geo.drawCardOverlay(e, this) }
-                            )
-                        }
-                    }
                 }
             }
         }

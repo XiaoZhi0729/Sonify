@@ -104,7 +104,8 @@ fun Modifier.drawBackdrop(
     onDrawBehind: (DrawScope.() -> Unit)? = null,
     onDrawBackdrop: DrawScope.(drawBackdrop: DrawScope.() -> Unit) -> Unit = DefaultOnDrawBackdrop,
     onDrawSurface: (DrawScope.() -> Unit)? = null,
-    onDrawFront: (DrawScope.() -> Unit)? = null
+    onDrawFront: (DrawScope.() -> Unit)? = null,
+    freezeSample: (() -> Boolean)? = null
 ): Modifier {
     val shapeProvider = ShapeProvider(shape)
     return this
@@ -155,7 +156,8 @@ fun Modifier.drawBackdrop(
                 onDrawBehind = onDrawBehind,
                 onDrawBackdrop = onDrawBackdrop,
                 onDrawSurface = onDrawSurface,
-                onDrawFront = onDrawFront
+                onDrawFront = onDrawFront,
+                freezeSample = freezeSample
             )
         )
 }
@@ -169,7 +171,8 @@ private class DrawBackdropElement(
     val onDrawBehind: (DrawScope.() -> Unit)?,
     val onDrawBackdrop: DrawScope.(drawBackdrop: DrawScope.() -> Unit) -> Unit,
     val onDrawSurface: (DrawScope.() -> Unit)?,
-    val onDrawFront: (DrawScope.() -> Unit)?
+    val onDrawFront: (DrawScope.() -> Unit)?,
+    val freezeSample: (() -> Boolean)? = null
 ) : ModifierNodeElement<DrawBackdropNode>() {
 
     override fun create(): DrawBackdropNode {
@@ -182,11 +185,15 @@ private class DrawBackdropElement(
             onDrawBehind = onDrawBehind,
             onDrawBackdrop = onDrawBackdrop,
             onDrawSurface = onDrawSurface,
-            onDrawFront = onDrawFront
+            onDrawFront = onDrawFront,
+            freezeSample = freezeSample
         )
     }
 
     override fun update(node: DrawBackdropNode) {
+        if (node.backdrop != backdrop) {
+            node.resetCachedLayer()
+        }
         node.backdrop = backdrop
         node.shapeProvider = shapeProvider
         node.effects = effects
@@ -199,6 +206,7 @@ private class DrawBackdropElement(
         node.onDrawBackdrop = onDrawBackdrop
         node.onDrawSurface = onDrawSurface
         node.onDrawFront = onDrawFront
+        node.freezeSample = freezeSample
         node.invalidateDrawCache()
     }
 
@@ -212,6 +220,7 @@ private class DrawBackdropElement(
         properties["onDrawBehind"] = onDrawBehind
         properties["onDrawSurface"] = onDrawSurface
         properties["onDrawFront"] = onDrawFront
+        properties["freezeSample"] = freezeSample
     }
 
     override fun equals(other: Any?): Boolean {
@@ -227,6 +236,7 @@ private class DrawBackdropElement(
         if (onDrawBackdrop != other.onDrawBackdrop) return false
         if (onDrawSurface != other.onDrawSurface) return false
         if (onDrawFront != other.onDrawFront) return false
+        if (freezeSample != other.freezeSample) return false
 
         return true
     }
@@ -241,6 +251,7 @@ private class DrawBackdropElement(
         result = 31 * result + onDrawBackdrop.hashCode()
         result = 31 * result + (onDrawSurface?.hashCode() ?: 0)
         result = 31 * result + (onDrawFront?.hashCode() ?: 0)
+        result = 31 * result + (freezeSample?.hashCode() ?: 0)
         return result
     }
 }
@@ -254,7 +265,8 @@ private class DrawBackdropNode(
     var onDrawBehind: (DrawScope.() -> Unit)?,
     var onDrawBackdrop: DrawScope.(drawBackdrop: DrawScope.() -> Unit) -> Unit,
     var onDrawSurface: (DrawScope.() -> Unit)?,
-    var onDrawFront: (DrawScope.() -> Unit)?
+    var onDrawFront: (DrawScope.() -> Unit)?,
+    var freezeSample: (() -> Boolean)? = null
 ) : LayoutModifierNode, DrawModifierNode, GlobalPositionAwareModifierNode, ObserverModifierNode, Modifier.Node() {
 
     private val effectScope =
@@ -281,8 +293,13 @@ private class DrawBackdropNode(
     private var cachedLayerH = -1f
     private var cachedLayerPadding = Float.NaN
     private var cachedEffectVersion = -1
-    private var cachedWindowPos = androidx.compose.ui.geometry.Offset.Unspecified
+    private var cachedSampleTopLeft = androidx.compose.ui.geometry.Offset.Unspecified
+    private var cachedSampleBottomRight = androidx.compose.ui.geometry.Offset.Unspecified
     private var hasCachedLayer = false
+
+    fun resetCachedLayer() {
+        hasCachedLayer = false
+    }
 
     private val recordBackdropBlock: (DrawScope.() -> Unit) = {
         val canvas = drawContext.canvas
@@ -356,13 +373,16 @@ private class DrawBackdropNode(
             return@drawBackdropLayer
         }
 
-        val version = backdrop.contentVersion
-        val pos = if (backdrop.isCoordinatesDependent) {
-            layoutCoordinates?.takeIf { it.isAttached }?.positionInWindow()
-                ?: androidx.compose.ui.geometry.Offset.Unspecified
-        } else {
-            androidx.compose.ui.geometry.Offset.Zero
+        val frozen = freezeSample?.invoke() == true
+        if (frozen && hasCachedLayer) {
+            drawDownsampledLayer(layer, padding, scale)
+            return@drawBackdropLayer
         }
+
+        val version = backdrop.contentVersion
+        val coords = layoutCoordinates
+        val topLeft = backdrop.sampleBoundsTopLeft(coords)
+        val bottomRight = backdrop.sampleBoundsBottomRight(coords, size)
         val canReuse = hasCachedLayer &&
             layerBlock == null &&
             cachedBackdropVersion == version &&
@@ -370,7 +390,8 @@ private class DrawBackdropNode(
             cachedLayerH == size.height &&
             cachedLayerPadding == padding &&
             cachedEffectVersion == effectVersion &&
-            cachedWindowPos == pos
+            cachedSampleTopLeft == topLeft &&
+            cachedSampleBottomRight == bottomRight
 
         if (!canReuse) {
             val fullW = size.width + padding * 2f
@@ -389,7 +410,8 @@ private class DrawBackdropNode(
                 cachedLayerH = size.height
                 cachedLayerPadding = padding
                 cachedEffectVersion = effectVersion
-                cachedWindowPos = pos
+                cachedSampleTopLeft = topLeft
+                cachedSampleBottomRight = bottomRight
                 hasCachedLayer = true
             }
         }
@@ -480,6 +502,9 @@ private class DrawBackdropNode(
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
             if (backdrop.isCoordinatesDependent) {
+                if (freezeSample?.invoke() == true && hasCachedLayer) {
+                    return
+                }
                 layoutCoordinates = coordinates
             } else {
                 if (layoutCoordinates != null) {

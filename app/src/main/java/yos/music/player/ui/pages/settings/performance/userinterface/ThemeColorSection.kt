@@ -22,7 +22,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import yos.music.player.R
@@ -97,16 +99,24 @@ fun ThemeColorCard(
                 .fillMaxWidth()
                 .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp),
         ) {
-            val swatchSize = 44.dp
-            val minGap = 6.dp
-            val rawCols = ((maxWidth + minGap) / (swatchSize + minGap)).toInt().coerceIn(1, 6)
-            val columns = if (rawCols == 5) 4 else rawCols
-            val gap = if (columns > 1) (maxWidth - swatchSize * columns) / (columns - 1) else 0.dp
-            val vGap = min(gap, 14.dp).coerceAtLeast(10.dp)
+            val layout = resolveThemeColorGridLayout(
+                availableWidth = maxWidth,
+                totalCount = totalCount,
+            )
 
-            Column(verticalArrangement = Arrangement.spacedBy(vGap)) {
-                (0 until totalCount).chunked(columns).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(layout.verticalGap),
+            ) {
+                (0 until totalCount).chunked(layout.columns).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = when {
+                            layout.columns <= 1 -> Arrangement.Start
+                            row.size == layout.columns -> Arrangement.SpaceBetween
+                            else -> Arrangement.spacedBy(layout.horizontalGap)
+                        },
+                    ) {
                         row.forEach { i ->
                             if (i < AppAccentColors.Presets.size) {
                                 val preset = AppAccentColors.Presets[i]
@@ -122,7 +132,7 @@ fun ThemeColorCard(
                                         }
                                     },
                                     contentDescription = stringResource(preset.nameRes),
-                                    modifier = Modifier.size(swatchSize),
+                                    modifier = Modifier.size(layout.swatchSize),
                                 )
                             } else {
                                 MochiAccentSwatch(
@@ -134,7 +144,7 @@ fun ThemeColorCard(
                                         sheetState.show()
                                     },
                                     contentDescription = customLabel,
-                                    modifier = Modifier.size(swatchSize),
+                                    modifier = Modifier.size(layout.swatchSize),
                                     rainbow = true,
                                 )
                             }
@@ -162,5 +172,69 @@ fun ThemeColorCard(
                 dirty = false
             }
         },
+    )
+}
+
+internal data class ThemeColorGridLayout(
+    val columns: Int,
+    val swatchSize: Dp,
+    val horizontalGap: Dp,
+    val verticalGap: Dp,
+)
+
+/**
+ * 计算主题色块的自适应行列、色块尺寸与间距：
+ * - 从左到右铺满可用宽度，避免宽屏下两侧留出大块空白；
+ * - 宽度足够单行容纳时（允许色块在 [minSingleRowSwatchSize]..[maxSwatchSize] 间自适应）优先单行展示；
+ * - 宽屏下先适度放大色块直径（上限 [maxSwatchSize]），再将剩余空间均分为色块间距，避免小色块之间出现过大空隙；
+ * - 无法单行容纳时按最少行数均分列数，保持各行长度均衡。
+ */
+internal fun resolveThemeColorGridLayout(
+    availableWidth: Dp,
+    totalCount: Int,
+    baseSwatchSize: Dp = 44.dp,
+    minSingleRowSwatchSize: Dp = 38.dp,
+    maxSwatchSize: Dp = 60.dp,
+    minGap: Dp = 6.dp,
+): ThemeColorGridLayout {
+    if (totalCount <= 0) {
+        return ThemeColorGridLayout(
+            columns = 1,
+            swatchSize = baseSwatchSize,
+            horizontalGap = 0.dp,
+            verticalGap = 10.dp,
+        )
+    }
+    val singleRowRequired = minSingleRowSwatchSize * totalCount + minGap * (totalCount - 1)
+    val columns = if (availableWidth >= singleRowRequired) {
+        totalCount
+    } else {
+        val maxFit = ((availableWidth + minGap) / (baseSwatchSize + minGap))
+            .toInt()
+            .coerceIn(1, totalCount)
+        val rows = (totalCount + maxFit - 1) / maxFit
+        (totalCount + rows - 1) / rows
+    }
+    val swatchSize = if (columns <= 1) {
+        min(baseSwatchSize, availableWidth).coerceAtLeast(minSingleRowSwatchSize.coerceAtMost(availableWidth))
+    } else {
+        val maxFitSwatch = ((availableWidth - minGap * (columns - 1)) / columns).coerceAtLeast(1.dp)
+        // 当间隔即将超过色块直径的一半时适度放大色块，让宽屏排布饱满且不至于留白过大
+        val desiredSwatch = availableWidth / (columns + (columns - 1) * 0.5f)
+        val grown = max(baseSwatchSize, desiredSwatch).coerceAtMost(maxSwatchSize)
+        val minAllowed = min(minSingleRowSwatchSize, maxFitSwatch)
+        min(grown, maxFitSwatch).coerceAtLeast(minAllowed)
+    }
+    val horizontalGap = if (columns > 1) {
+        ((availableWidth - swatchSize * columns) / (columns - 1)).coerceAtLeast(0.dp)
+    } else {
+        0.dp
+    }
+    val verticalGap = min(horizontalGap, 14.dp).coerceAtLeast(10.dp)
+    return ThemeColorGridLayout(
+        columns = columns,
+        swatchSize = swatchSize,
+        horizontalGap = horizontalGap,
+        verticalGap = verticalGap,
     )
 }

@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -148,6 +149,26 @@ private class Ios27GlassEdgeNode(
     private var prevLayoutDirection: LayoutDirection? = null
     private var hasRecorded = false
 
+    // 几何、渐变与着色器绑定缓存：固定尺寸按钮在转场/重绘时零分配、零重复 uniform 上传
+    private var cachedShape: Shape? = null
+    private var cachedGeomSize: Size = Size.Unspecified
+    private var cachedGeomDensity = Float.NaN
+    private var cachedGeomLayoutDirection: LayoutDirection? = null
+    private var cachedOutline: Outline? = null
+    private var cachedCornerRadii: FloatArray? = null
+    private var geomVersion = 0
+
+    private var cachedSurfaceBrushHeight = Float.NaN
+    private var cachedSurfaceBrush: Brush? = null
+    private var cachedDarkFallbackHeight = Float.NaN
+    private var cachedDarkFallbackDepth = Float.NaN
+    private var cachedDarkFallbackBrush: Brush? = null
+
+    private var darkInnerShaderGeomVersion = -1
+    private var darkInnerShaderDepth = Float.NaN
+    private var rimShaderGeomVersion = -1
+    private var rimShaderEnabled = false
+
     private fun isDarkTheme(): Boolean = when (SettingsLibrary.CustomTheme) {
         "Dark" -> true
         "Light" -> false
@@ -162,15 +183,34 @@ private class Ios27GlassEdgeNode(
         }
 
         val currentShape = shapeProvider()
-        val outline = currentShape.createOutline(size, layoutDirection, this)
+        val useShader = isRuntimeShaderSupported()
+        val outline: Outline
+        val cornerRadii: FloatArray?
+        if (cachedOutline != null &&
+            cachedShape == currentShape &&
+            cachedGeomSize == size &&
+            cachedGeomDensity == density &&
+            cachedGeomLayoutDirection == layoutDirection
+        ) {
+            outline = cachedOutline!!
+            cornerRadii = if (useShader) cachedCornerRadii else null
+        } else {
+            outline = currentShape.createOutline(size, layoutDirection, this)
+            cornerRadii = if (useShader) getEdgeCornerRadii(currentShape) else null
+            cachedShape = currentShape
+            cachedGeomSize = size
+            cachedGeomDensity = density
+            cachedGeomLayoutDirection = layoutDirection
+            cachedOutline = outline
+            cachedCornerRadii = cornerRadii
+            geomVersion++
+        }
         val localClipPath = if (outline is Outline.Rounded) {
             clipPath ?: Path().also { clipPath = it }
         } else {
             null
         }
         val isDark = isDarkTheme()
-        val useShader = isRuntimeShaderSupported()
-        val cornerRadii = if (useShader) getEdgeCornerRadii(currentShape) else null
 
         // 先铺上轻薄的纵向立体明暗面，以及深色模式下的上下两侧白色内阴影，再画子内容（图标/文字），避免压暗或冲白前景内容
         if (drawSurfaceShading || isDark) {
@@ -178,42 +218,63 @@ private class Ios27GlassEdgeNode(
             canvas.save()
             canvas.clipOutline(outline, localClipPath)
             if (drawSurfaceShading) {
-                drawRect(
-                    brush = Brush.verticalGradient(
+                val surfaceBrush = if (cachedSurfaceBrush != null && cachedSurfaceBrushHeight == size.height) {
+                    cachedSurfaceBrush!!
+                } else {
+                    Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0.040f),
                         1f to Color.Black.copy(alpha = 0.015f),
                         startY = 0f,
                         endY = size.height,
-                    )
-                )
+                    ).also {
+                        cachedSurfaceBrush = it
+                        cachedSurfaceBrushHeight = size.height
+                    }
+                }
+                drawRect(brush = surfaceBrush)
             }
             if (isDark) {
                 val shadowDepth = min(10.dp.toPx(), size.height * 0.30f)
                 if (useShader && cornerRadii != null) {
-                    val innerShadowShader = runtimeShaderCache.obtainRuntimeShader(
-                        "Ios27DarkInnerShadow",
-                        Ios27DarkInnerShadowShaderString,
-                    ).apply {
-                        setFloatUniform("size", size.width, size.height)
-                        setFloatUniform("cornerRadii", cornerRadii)
-                        setFloatUniform("shadowDepth", shadowDepth)
-                        setFloatUniform("maxAlpha", 0.055f)
+                    if (darkInnerShaderGeomVersion != geomVersion || darkInnerShaderDepth != shadowDepth) {
+                        val innerShadowShader = runtimeShaderCache.obtainRuntimeShader(
+                            "Ios27DarkInnerShadow",
+                            Ios27DarkInnerShadowShaderString,
+                        ).apply {
+                            setFloatUniform("size", size.width, size.height)
+                            setFloatUniform("cornerRadii", cornerRadii)
+                            setFloatUniform("shadowDepth", shadowDepth)
+                            setFloatUniform("maxAlpha", 0.055f)
+                        }
+                        darkInnerShadowPaint.color = Color.White
+                        darkInnerShadowPaint.setRuntimeShader(innerShadowShader)
+                        darkInnerShaderGeomVersion = geomVersion
+                        darkInnerShaderDepth = shadowDepth
                     }
-                    darkInnerShadowPaint.color = Color.White
-                    darkInnerShadowPaint.setRuntimeShader(innerShadowShader)
                     canvas.drawRect(0f, 0f, size.width, size.height, darkInnerShadowPaint)
                 } else {
-                    val depthFraction = (shadowDepth / size.height).coerceIn(0.01f, 0.48f)
-                    drawRect(
-                        brush = Brush.verticalGradient(
+                    val fallbackBrush = if (
+                        cachedDarkFallbackBrush != null &&
+                        cachedDarkFallbackHeight == size.height &&
+                        cachedDarkFallbackDepth == shadowDepth
+                    ) {
+                        cachedDarkFallbackBrush!!
+                    } else {
+                        val depthFraction = (shadowDepth / size.height).coerceIn(0.01f, 0.48f)
+                        Brush.verticalGradient(
                             0f to Color.White.copy(alpha = 0.035f),
                             depthFraction to Color.Transparent,
                             1f - depthFraction to Color.Transparent,
                             1f to Color.White.copy(alpha = 0.035f),
                             startY = 0f,
                             endY = size.height,
-                        )
-                    )
+                        ).also {
+                            cachedDarkFallbackBrush = it
+                            cachedDarkFallbackHeight = size.height
+                            cachedDarkFallbackDepth = shadowDepth
+                        }
+                    }
+                    drawRect(brush = fallbackBrush)
                 }
             }
             canvas.restore()
@@ -305,38 +366,40 @@ private class Ios27GlassEdgeNode(
 
         // 第 2 层：最外圈 plusDarker 暗环（SrcOver 黑 0.18 + ColorBurn 灰 0.70 @ 0.95）
         rimSrcOverPaint.strokeWidth = rimHalfPx * 2f
-        rimSrcOverPaint.color = Color.Black.copy(alpha = 0.18f)
-        if (useShader && cornerRadii != null) {
-            val srcOverShader = runtimeShaderCache.obtainRuntimeShader(
-                "Ios27RimSrcOver",
-                Ios27RimShaderString,
-            ).apply {
-                setFloatUniform("size", size.width, size.height)
-                setFloatUniform("cornerRadii", cornerRadii)
-                setColorUniform("color", Color.Black)
-                setFloatUniform("baseline", 0.40f)
-            }
-            rimSrcOverPaint.setRuntimeShader(srcOverShader)
-        } else {
-            rimSrcOverPaint.setRuntimeShader(null)
-        }
-
         rimColorBurnPaint.strokeWidth = rimHalfPx * 2f
-        if (useShader && cornerRadii != null) {
-            rimColorBurnPaint.color = Color(0.70f, 0.70f, 0.70f, 0.95f)
-            val colorBurnShader = runtimeShaderCache.obtainRuntimeShader(
-                "Ios27RimColorBurn",
-                Ios27RimShaderString,
-            ).apply {
-                setFloatUniform("size", size.width, size.height)
-                setFloatUniform("cornerRadii", cornerRadii)
-                setColorUniform("color", Color(0.70f, 0.70f, 0.70f, 1.0f))
-                setFloatUniform("baseline", 0.40f)
+        val wantRimShader = useShader && cornerRadii != null
+        if (rimShaderGeomVersion != geomVersion || rimShaderEnabled != wantRimShader) {
+            rimSrcOverPaint.color = Color.Black.copy(alpha = 0.18f)
+            if (wantRimShader) {
+                val srcOverShader = runtimeShaderCache.obtainRuntimeShader(
+                    "Ios27RimSrcOver",
+                    Ios27RimShaderString,
+                ).apply {
+                    setFloatUniform("size", size.width, size.height)
+                    setFloatUniform("cornerRadii", cornerRadii)
+                    setColorUniform("color", Color.Black)
+                    setFloatUniform("baseline", 0.40f)
+                }
+                rimSrcOverPaint.setRuntimeShader(srcOverShader)
+
+                rimColorBurnPaint.color = Color(0.70f, 0.70f, 0.70f, 0.95f)
+                val colorBurnShader = runtimeShaderCache.obtainRuntimeShader(
+                    "Ios27RimColorBurn",
+                    Ios27RimShaderString,
+                ).apply {
+                    setFloatUniform("size", size.width, size.height)
+                    setFloatUniform("cornerRadii", cornerRadii)
+                    setColorUniform("color", Color(0.70f, 0.70f, 0.70f, 1.0f))
+                    setFloatUniform("baseline", 0.40f)
+                }
+                rimColorBurnPaint.setRuntimeShader(colorBurnShader)
+            } else {
+                rimSrcOverPaint.setRuntimeShader(null)
+                rimColorBurnPaint.color = Color(0.70f, 0.70f, 0.70f, 0.65f)
+                rimColorBurnPaint.setRuntimeShader(null)
             }
-            rimColorBurnPaint.setRuntimeShader(colorBurnShader)
-        } else {
-            rimColorBurnPaint.color = Color(0.70f, 0.70f, 0.70f, 0.65f)
-            rimColorBurnPaint.setRuntimeShader(null)
+            rimShaderGeomVersion = geomVersion
+            rimShaderEnabled = wantRimShader
         }
 
         val canvas = drawContext.canvas
@@ -362,6 +425,14 @@ private class Ios27GlassEdgeNode(
         runtimeShaderCache.clear()
         prevOutline = null
         hasRecorded = false
+        cachedShape = null
+        cachedGeomSize = Size.Unspecified
+        cachedOutline = null
+        cachedCornerRadii = null
+        cachedSurfaceBrush = null
+        cachedDarkFallbackBrush = null
+        darkInnerShaderGeomVersion = -1
+        rimShaderGeomVersion = -1
     }
 }
 

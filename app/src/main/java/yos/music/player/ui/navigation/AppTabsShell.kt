@@ -17,6 +17,11 @@ import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
+import androidx.compose.runtime.getValue
+import androidx.navigationevent.NavigationEvent
+import kotlinx.coroutines.CancellationException
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.LocalContext
@@ -79,7 +84,35 @@ fun AppTabsShell(
     // （已在根且无弹层）→ owner 的 onBackCompletedFallback 兜底退出 Activity。
     // 常开不影响优先级更靠后的 activity 级回调（展开播放器、根 NavHost）——它们注册
     // 在本 bridge 之后，系统派发先于本 bridge。
-    BackHandler(enabled = true) { activeBackOwner.dispatchBack() }
+    // 预测性返回：house 内有宿主声明需要跟手进度（predictiveClaims > 0，如 Mochi 专区展开页）时，
+    // 逐帧转发 started/progress/cancelled；否则只在松手确认时转发 completed，其它页面行为不变。
+    val currentBackOwner by rememberUpdatedState(activeBackOwner)
+    PredictiveBackHandler(enabled = true) { events ->
+        val owner = currentBackOwner
+        val forward = owner.predictiveClaims > 0
+        var started = false
+        try {
+            events.collect { ev ->
+                if (!forward) return@collect
+                val edge = when (ev.swipeEdge) {
+                    BackEventCompat.EDGE_LEFT -> NavigationEvent.EDGE_LEFT
+                    BackEventCompat.EDGE_RIGHT -> NavigationEvent.EDGE_RIGHT
+                    else -> NavigationEvent.EDGE_NONE
+                }
+                val ne = NavigationEvent(edge, ev.progress, ev.touchX, ev.touchY)
+                if (!started) {
+                    started = true
+                    owner.dispatchBackStarted(ne)
+                } else {
+                    owner.dispatchBackProgressed(ne)
+                }
+            }
+            if (started) owner.dispatchBackCompleted() else owner.dispatchBack()
+        } catch (c: CancellationException) {
+            if (started) owner.dispatchBackCancelled()
+            throw c
+        }
+    }
 
     Box(modifier) {
         CompositionLocalProvider(LocalTrackGradientSource provides trackGradient) {

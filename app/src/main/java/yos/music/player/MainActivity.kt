@@ -889,10 +889,15 @@ class MainActivity : BaseActivity() {
                                     }
                                     target.navigate(UI.Settings.Main)
                                 },
-                                openLibrarySongsAction = {
+                                openLibrarySongsAction = { folderPath, folderName ->
                                     rootNavController.popBackStack("shared_empty", false)
                                     selectedHouse.value = HouseId.Library
-                                    libraryNavController.navigate(UI.NormalMusic)
+                                    val route = if (!folderPath.isNullOrEmpty() || !folderName.isNullOrEmpty()) {
+                                        UI.localFolderSongsRoute(folderPath.orEmpty(), folderName.orEmpty())
+                                    } else {
+                                        UI.NormalMusic
+                                    }
+                                    libraryNavController.navigate(route)
                                 }
                             )
                         }
@@ -1496,11 +1501,15 @@ class MainActivity : BaseActivity() {
                             "nav_backdrop",
                             "instance=${System.identityHashCode(navBackdrop)} producerAlways=${glassProbe.producerAlwaysMounted}"
                         )
+                        val mvLaunchState = remember("MainActivity_mvLaunchState") {
+                            yos.music.player.ui.widgets.mochi.MochiMvLaunchState()
+                        }
                         YosWrapper {
                             val isNight = isFlamingoInDarkMode()
+                            val mvPlayerOpen = mvLaunchState.canPop
                             val systemUiController = rememberSystemUiController()
-                            LaunchedEffect(showNowPlaying.value, isNight, hideAppChrome) {
-                                if (hideAppChrome) {
+                            LaunchedEffect(showNowPlaying.value, isNight, hideAppChrome, mvPlayerOpen) {
+                                if (hideAppChrome || mvPlayerOpen) {
                                     // 全屏沉浸页（音乐画廊）：无论主题深浅，状态栏/导航栏图标一律纯白。
                                     // 画廊背景是深色/彩色封面糊图，深色图标（isNight=false 时的
                                     // darkIcons=true）在其上几乎不可见。
@@ -1561,8 +1570,11 @@ class MainActivity : BaseActivity() {
 
                         // 以下为实际显示
 
-                        // 主界面
-                        // 主界面
+                        // 主界面与全屏 MV 影院的 Mochi 容器变形宿主（未打开 MV 时零组合开销）
+                        yos.music.player.ui.widgets.mochi.MochiMvLaunchHost(
+                            state = mvLaunchState,
+                            modifier = Modifier.fillMaxSize(),
+                            underContent = {
                         YosWrapper {
                             Surface(
                                 modifier = Modifier.fillMaxSize(),
@@ -1588,9 +1600,15 @@ class MainActivity : BaseActivity() {
                                 val playerFullyCoversScreen = remember("MainActivity_playerFullyCoversScreen") {
                                     {
                                         val cfg = bottomSheetConfigState.value
-                                        cfg.progress >= 0.99f &&
+                                        val nowPlayingCovers = cfg.progress >= 0.99f &&
                                             !dragActive.value &&
                                             playerMotionJob.value == null
+                                        nowPlayingCovers || mvLaunchState.isFullyCovered
+                                    }
+                                }
+                                val mvBackdropRecordFrozen = remember("MainActivity_mvBackdropRecordFrozen") {
+                                    {
+                                        mvLaunchState.isTransitioning && navBackdrop.contentVersion > 0
                                     }
                                 }
                                 CompositionLocalProvider(
@@ -1606,7 +1624,8 @@ class MainActivity : BaseActivity() {
                                     // 渐隐段 = 迷你条自身高度：屏幕底到迷你条底边是
                                     // 纯 65% 不透明，再在迷你条高度内渐隐到顶边为 0。
                                     bottomScrimFadeHeight = miniPlayerHeight,
-                                    backdropSuppressed = playerFullyCoversScreen
+                                    backdropSuppressed = playerFullyCoversScreen,
+                                    backdropRecordFrozen = mvBackdropRecordFrozen
                                 ) {
                                     // 下拉的定位/高度上限要避开迷你条 + 底栏：把实测的底部
                                     // 遮罩高度传给房子内的所有 LiquidDropdown。
@@ -2774,6 +2793,17 @@ class MainActivity : BaseActivity() {
                             }
 
                         }
+                            },
+                            detailContent = { item, isClosing, isBackActive, isSettled, onRequestClose ->
+                                yos.music.player.ui.pages.mv.MvPlayerOverlayHost(
+                                    activeItem = item,
+                                    isClosing = isClosing,
+                                    isBackActive = isBackActive,
+                                    isSettled = isSettled,
+                                    onRequestClose = onRequestClose
+                                )
+                            }
+                        )
 
                         // 启动幕布：整屏页面底色 + 正中品牌红 Logo，压在所有内容之上
                         // （含底栏、迷你条、全屏播放页）。
@@ -2841,13 +2871,14 @@ class MainActivity : BaseActivity() {
         bottomScrimHeight: Dp,
         bottomScrimFadeHeight: Dp,
         backdropSuppressed: () -> Boolean = { false },
+        backdropRecordFrozen: () -> Boolean = { false },
         content: @Composable () -> Unit
     ) {
         // This host remains in full-screen coordinates; scaling belongs to its child.
         // 生产者的 LayoutCoordinates 决定玻璃消费端（底栏/迷你条）的采样映射，
         // 因此它必须留在全屏坐标系里；缩放只作用于其子节点。
-        val navBackdropEnabled = remember(bottomScrimHeight, backdropSuppressed) {
-            { !backdropSuppressed() && bottomScrimHeight > 0.dp }
+        val navBackdropEnabled = remember(bottomScrimHeight, backdropSuppressed, backdropRecordFrozen) {
+            { !backdropSuppressed() && !backdropRecordFrozen() && bottomScrimHeight > 0.dp }
         }
         val navBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
             bottomScrimHeight

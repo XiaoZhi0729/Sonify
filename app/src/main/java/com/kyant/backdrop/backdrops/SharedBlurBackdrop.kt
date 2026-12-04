@@ -82,6 +82,15 @@ class SharedBlurBackdrop(
 
     private var inverseLayerScope: InverseLayerScope? = null
 
+    override fun sampleBoundsTopLeft(coordinates: LayoutCoordinates?): androidx.compose.ui.geometry.Offset =
+        source.sampleBoundsTopLeft(coordinates)
+
+    override fun sampleBoundsBottomRight(
+        coordinates: LayoutCoordinates?,
+        size: androidx.compose.ui.geometry.Size
+    ): androidx.compose.ui.geometry.Offset =
+        source.sampleBoundsBottomRight(coordinates, size)
+
     fun release() {
         // GraphicsLayer cleanup is handled by SharedBlurRecorderNode.onDetach()
         blurredLayer = null

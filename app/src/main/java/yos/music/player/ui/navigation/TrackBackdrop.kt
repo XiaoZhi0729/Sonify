@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -12,6 +16,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
@@ -22,6 +27,7 @@ import kotlinx.coroutines.withContext
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import kotlin.math.roundToInt
 
 /**
@@ -290,20 +296,22 @@ fun PageGradientRoot(
     val gradient = LocalTrackGradientSource.current
     val enabled = SettingsLibrary.TrackBackdropGradient
     val isDark = isFlamingoInDarkMode()
+    // 四大主页面（主页 / 喜爱 / 资料库 / 搜索）与设置页统一使用分组底色（#F2F1F6 / #000002），
+    // 同步注入 LocalTitlePageColor 与底栏遮罩注册表，确保顶栏模糊种子、页面画布和底栏渐隐无缝同色。
+    val pageBaseColor = MaterialTheme.colorScheme.secondary
 
     // holder 只创建一次，引用恒定；写 value 不换 CompositionLocal 的值
     val holder = remember { mutableStateOf<TrackBackdropGradient?>(gradient) }
     holder.value = gradient
     val page = remember { PageGradient(holder) }
 
-    DisposableEffect(enabled, isDark, entryId, scrimTransition) {
-        if (!enabled || entryId == null || scrimTransition == null) {
+    DisposableEffect(enabled, isDark, pageBaseColor, entryId, scrimTransition) {
+        if (entryId == null || scrimTransition == null) {
             return@DisposableEffect onDispose { }
         }
-        // 取色未完成（holder 为 null）时兜底用主题色，与 blendedScrimColor 的
-        // default 一致，遮罩不会因为一帧空窗而闪透明。
-        val themeColor = if (isDark) Color.Black else Color.White
-        val scrimColor = derivedStateOf { holder.value?.bottom ?: themeColor }
+        val scrimColor = derivedStateOf {
+            if (enabled) holder.value?.bottom ?: pageBaseColor else pageBaseColor
+        }
         val registration = ArtistPageAppearance.register(
             entryId,
             scrimColor,
@@ -314,5 +322,16 @@ fun PageGradientRoot(
         onDispose { ArtistPageAppearance.unregister(entryId, registration) }
     }
 
-    CompositionLocalProvider(LocalPageGradient provides page, content = content)
+    CompositionLocalProvider(
+        LocalPageGradient provides page,
+        LocalTitlePageColor provides pageBaseColor
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(pageBaseColor)
+        ) {
+            content()
+        }
+    }
 }

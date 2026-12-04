@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -59,9 +59,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.promeg.pinyinhelper.Pinyin
 import java.text.Normalizer
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.mochi.lerp as mochiLerp
 
@@ -75,6 +77,39 @@ internal object IndexBarGeometry {
     /** 第 i 个字母的中心 */
     fun centerOf(i: Int, height: Float, count: Int): Float =
         if (count <= 0) 0f else (i + 0.5f) * height / count
+}
+
+internal enum class IndexBarMoveDecision {
+    PENDING,
+    ACTIVATE_VERTICAL,
+    IGNORE_HORIZONTAL,
+}
+
+/**
+ * 索引条手势仲裁：不阻塞系统侧滑返回，同时避免在边缘横划返回前误触跳转列表。
+ */
+internal object IndexBarGesturePolicy {
+    const val HoldTimeoutMs: Long = 110L
+
+    fun classifyMove(dx: Float, dy: Float, touchSlop: Float): IndexBarMoveDecision {
+        val absDx = abs(dx)
+        val absDy = abs(dy)
+        if (absDx > touchSlop && absDx > absDy) return IndexBarMoveDecision.IGNORE_HORIZONTAL
+        if (absDy > touchSlop && absDy >= absDx) return IndexBarMoveDecision.ACTIVATE_VERTICAL
+        return IndexBarMoveDecision.PENDING
+    }
+
+    fun shouldActivateOnHold(dx: Float, dy: Float, touchSlop: Float): Boolean {
+        val absDx = abs(dx)
+        val absDy = abs(dy)
+        return !(absDx > absDy && absDx > touchSlop * 0.25f)
+    }
+
+    fun shouldTreatReleaseAsTap(dx: Float, dy: Float, touchSlop: Float): Boolean {
+        val absDx = abs(dx)
+        val absDy = abs(dy)
+        return !(absDx > absDy && absDx > touchSlop * 0.35f)
+    }
 }
 
 /**
@@ -127,13 +162,17 @@ fun MochiIndexBar(
             Modifier
                 .fillMaxWidth()
                 .align(Alignment.Center)
-                .systemGestureExclusion()
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        val down = awaitFirstDown()
-                        down.consume()
-                        dragActiveChange?.invoke(true)
-                        fun track(y: Float) {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val touchSlop = viewConfiguration.touchSlop
+                        var activated = false
+                        var holdChecked = false
+                        var lastPos = down.position
+                        var elapsed = 0L
+                        var lastTime = down.uptimeMillis
+
+                        fun selectAt(y: Float) {
                             val activeLabels = currentLabels
                             if (activeLabels.isEmpty()) return
                             fingerY = y.coerceIn(0f, size.height.toFloat())
@@ -144,19 +183,90 @@ fun MochiIndexBar(
                                 select(i)
                             }
                         }
+
+                        fun activateAt(y: Float) {
+                            if (!activated) {
+                                activated = true
+                                dragActiveChange?.invoke(true)
+                                scope.launch {
+                                    bubble.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 600f))
+                                }
+                            }
+                            selectAt(y)
+                        }
+
+                        fun tryActivateOnHold() {
+                            holdChecked = true
+                            val dx = lastPos.x - down.position.x
+                            val dy = lastPos.y - down.position.y
+                            if (IndexBarGesturePolicy.shouldActivateOnHold(dx, dy, touchSlop)) {
+                                activateAt(lastPos.y)
+                            }
+                        }
+
                         try {
-                            scope.launch { bubble.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 600f)) }
-                            track(down.position.y)
                             while (true) {
-                                val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                if (!c.pressed) break
-                                c.consume()
-                                track(c.position.y)
+                                val event = if (!activated && !holdChecked) {
+                                    val remaining = IndexBarGesturePolicy.HoldTimeoutMs - elapsed
+                                    if (remaining <= 0L) {
+                                        tryActivateOnHold()
+                                        awaitPointerEvent()
+                                    } else {
+                                        withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                                    }
+                                } else {
+                                    awaitPointerEvent()
+                                }
+
+                                if (event == null) {
+                                    tryActivateOnHold()
+                                    continue
+                                }
+
+                                val c = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) {
+                                    if (!activated && c.changedToUpIgnoreConsumed()) {
+                                        val dx = c.position.x - down.position.x
+                                        val dy = c.position.y - down.position.y
+                                        if (IndexBarGesturePolicy.shouldTreatReleaseAsTap(dx, dy, touchSlop)) {
+                                            selectAt(c.position.y)
+                                        }
+                                    }
+                                    break
+                                }
+
+                                lastPos = c.position
+                                if (c.uptimeMillis > lastTime) {
+                                    elapsed += c.uptimeMillis - lastTime
+                                    lastTime = c.uptimeMillis
+                                }
+
+                                if (activated) {
+                                    c.consume()
+                                    selectAt(c.position.y)
+                                    continue
+                                }
+
+                                if (c.isConsumed) break
+                                val dx = c.position.x - down.position.x
+                                val dy = c.position.y - down.position.y
+                                when (IndexBarGesturePolicy.classifyMove(dx, dy, touchSlop)) {
+                                    IndexBarMoveDecision.IGNORE_HORIZONTAL -> break
+                                    IndexBarMoveDecision.ACTIVATE_VERTICAL -> {
+                                        c.consume()
+                                        activateAt(c.position.y)
+                                    }
+                                    IndexBarMoveDecision.PENDING -> Unit
+                                }
                             }
                         } finally {
                             current = -1
-                            dragActiveChange?.invoke(false)
-                            scope.launch { bubble.animateTo(0f, spring(dampingRatio = 1f, stiffness = 700f)) }
+                            if (activated) {
+                                dragActiveChange?.invoke(false)
+                                scope.launch {
+                                    bubble.animateTo(0f, spring(dampingRatio = 1f, stiffness = 700f))
+                                }
+                            }
                         }
                     }
                 }
