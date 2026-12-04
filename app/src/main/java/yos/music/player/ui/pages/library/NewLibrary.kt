@@ -1,5 +1,6 @@
 package yos.music.player.ui.pages.library
 
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,7 +69,6 @@ import yos.music.player.data.objects.KugouCollectedAlbum
 import yos.music.player.data.objects.KugouProfileState
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.KugouVipState
-import yos.music.player.data.objects.LibraryObject
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.objects.PersonalFmObject
@@ -180,6 +181,7 @@ fun NewLibrary(
 
     val accountUserid = KugouAccountState.userid
     val isLoggedIn = KugouAccountState.isLoggedIn
+    val authVersion = KugouAccountState.authVersion
     val vipDetail = KugouVipState.vipDetail
     val isVip = KugouAccountState.hasVipToken || (vipDetail?.isVip == true)
     // 用户资料（头像/昵称）：来自 /user/detail，冷启动先读 MMKV 缓存（不闪字母）
@@ -192,7 +194,7 @@ fun NewLibrary(
     // 记录当前从本页触发播放的集合 key（配合全局 isPlaying 状态同步网格右下角的播放/暂停图标）
     var activeCollectionPlayKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isLoggedIn, accountUserid) {
+    LaunchedEffect(isLoggedIn, accountUserid, authVersion) {
         DiscoveryObject.ensureFresh()
         PersonalFmObject.ensureLoaded()
         if (isLoggedIn) {
@@ -226,18 +228,42 @@ fun NewLibrary(
     }
 
     val dailySongs = DiscoveryObject.everydayRecommendSongs.value
+    val dailyStatus = DiscoveryObject.everydayRecommendSongsStatus.value
     val fmSongs = PersonalFmObject.songs.value
     var fmFocusIndex by remember { mutableIntStateOf(PersonalFmObject.homeFocusIndex) }
-    LaunchedEffect(fmSongs) {
+    var pendingFmSwitchHash by remember { mutableStateOf<String?>(null) }
+    var pendingFmSwitchDeadlineMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
         snapshotFlow {
-            MediaController.isFmQueue.value to MediaController.musicPlaying.value?.mediaId
-        }
-            .distinctUntilChanged()
-            .collect { (isFm, playingId) ->
-                if (!isFm || playingId.isNullOrBlank()) return@collect
-                val idx = fmSongs.indexOfFirst { song ->
+            val isFm = MediaController.isFmQueue.value
+            val playingId = MediaController.musicPlaying.value?.mediaId
+            val currentSongs = PersonalFmObject.songs.value
+            val idx = if (isFm && !playingId.isNullOrBlank()) {
+                currentSongs.indexOfFirst { song ->
                     playingId.equals(song.hash, ignoreCase = true) ||
                         playingId.endsWith(song.hash, ignoreCase = true)
+                }
+            } else -1
+            Triple(isFm, playingId, idx)
+        }
+            .distinctUntilChanged()
+            .collect { (isFm, playingId, idx) ->
+                if (!isFm || playingId.isNullOrBlank()) {
+                    pendingFmSwitchHash = null
+                    return@collect
+                }
+                val pendingHash = pendingFmSwitchHash
+                if (pendingHash != null) {
+                    val matchesTarget = playingId.equals(pendingHash, ignoreCase = true) ||
+                        playingId.endsWith(pendingHash, ignoreCase = true)
+                    if (matchesTarget) {
+                        pendingFmSwitchHash = null
+                    } else if (SystemClock.uptimeMillis() < pendingFmSwitchDeadlineMs) {
+                        // 本地刚发起切歌，播放器仍在异步切曲，忽略旧曲目的回声，防止拉回旧焦点
+                        return@collect
+                    } else {
+                        pendingFmSwitchHash = null
+                    }
                 }
                 if (idx >= 0 && idx != fmFocusIndex) {
                     fmFocusIndex = idx
@@ -579,13 +605,11 @@ fun NewLibrary(
 
             if (selectedTab == LibrarySourceTab.Local && showLocal) {
                 item("local_nav_rows", contentType = "local_nav_rows") {
-                    val songsTitle = stringResource(id = R.string.page_library_songs)
                     LibraryLocalNavRows(
                         songCount = localSongs.size,
                         albumCount = MusicLibrary.albums.size,
                         artistCount = MusicLibrary.artists.size,
                         onSongsClick = {
-                            LibraryObject.setTargetListWithTitle(songsTitle, localSongs)
                             navController.toUI(UI.NormalMusic)
                         },
                         onAlbumsClick = { navController.toUI(UI.LocalAlbums) },
@@ -661,10 +685,12 @@ fun NewLibrary(
                                         containerWidth = containerWidth,
                                         pagerState = heroPagerState,
                                         dailySongs = dailySongs,
+                                        dailyStatus = dailyStatus,
                                         fmSongs = fmSongs,
                                         fmIndex = fmFocusIndex,
                                         nowPlayingMediaIdProvider = { MediaController.musicPlaying.value?.mediaId },
                                         isGlobalPlayingProvider = { MediaViewModelObject.isPlaying.value },
+                                        onRetryDaily = { DiscoveryObject.loadEverydayRecommendSongs() },
                                         onPlayDailyToggle = {
                                             if (dailySongs.isNotEmpty()) {
                                                 val currentMediaId = MediaController.musicPlaying.value?.mediaId
@@ -706,23 +732,28 @@ fun NewLibrary(
                                         onOpenDailyDetail = { navController.toUI(UI.EverydayRecommendDetail) },
                                         onSwitchFm = { nextIdx ->
                                             activeCollectionPlayKey = null
-                                            fmFocusIndex = nextIdx
-                                            PersonalFmObject.homeFocusIndex = nextIdx
-                                            PersonalFmObject.ensureAhead(nextIdx)
-                                            if (nextIdx in fmSongs.indices) {
-                                                val queue = fmSongs.map { KugouRepository.toQueueMediaItem(it) }
+                                            val latestSongs = PersonalFmObject.songs.value
+                                            if (nextIdx in latestSongs.indices) {
+                                                val targetSong = latestSongs[nextIdx]
+                                                fmFocusIndex = nextIdx
+                                                PersonalFmObject.homeFocusIndex = nextIdx
+                                                pendingFmSwitchHash = targetSong.hash
+                                                pendingFmSwitchDeadlineMs = SystemClock.uptimeMillis() + 2500L
+                                                PersonalFmObject.ensureAhead(nextIdx)
+                                                val queue = latestSongs.map { KugouRepository.toQueueMediaItem(it) }
                                                 scope.launch(Dispatchers.IO) {
                                                     MediaController.prepare(queue[nextIdx], queue, fmQueue = true)
                                                 }
                                             }
                                         },
                                         onPlayCurrentFmToggle = {
-                                            if (fmSongs.isEmpty()) {
+                                            val latestSongs = PersonalFmObject.songs.value
+                                            if (latestSongs.isEmpty()) {
                                                 navController.toUI(UI.MusicGallery)
                                             } else {
                                                 activeCollectionPlayKey = null
-                                                val idx = fmFocusIndex.coerceIn(0, fmSongs.lastIndex)
-                                                val song = fmSongs[idx]
+                                                val idx = fmFocusIndex.coerceIn(0, latestSongs.lastIndex)
+                                                val song = latestSongs[idx]
                                                 val currentMediaId = MediaController.musicPlaying.value?.mediaId
                                                 val isSame = !currentMediaId.isNullOrBlank() &&
                                                     (currentMediaId.equals(song.hash, ignoreCase = true) ||
@@ -731,7 +762,9 @@ fun NewLibrary(
                                                     if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
                                                     else MediaController.mediaControl?.fadePlay()
                                                 } else {
-                                                    val queue = fmSongs.map { KugouRepository.toQueueMediaItem(it) }
+                                                    pendingFmSwitchHash = song.hash
+                                                    pendingFmSwitchDeadlineMs = SystemClock.uptimeMillis() + 2500L
+                                                    val queue = latestSongs.map { KugouRepository.toQueueMediaItem(it) }
                                                     scope.launch(Dispatchers.IO) {
                                                         MediaController.prepare(queue[idx], queue, fmQueue = true)
                                                     }

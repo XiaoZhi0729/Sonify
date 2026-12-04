@@ -337,6 +337,46 @@ internal fun parseKmrSongFields(
 }
 
 /**
+ * `/recommend/songs` 响应解析（纯函数、JVM 可测）：
+ * 校验 `status` / `error_code`，避免上游把业务失败包在 HTTP 200 里时被静默当成「今日推荐为空」。
+ */
+internal fun parseEverydayRecommendResult(
+    root: Map<String, Any?>,
+    artworkResolver: (String?) -> String? = ::normalizeKugouImageUrl,
+    onIdentity: (hash: String, albumId: Long, mixsongId: Long, performers: List<KugouPerformer>) -> Unit = { _, _, _, _ -> }
+): Result<List<KugouNewSong>> {
+    val status = parseOptionalInt(root, "status")
+    val errorCode = parseOptionalInt(root, "error_code", "errcode") ?: 0
+    if (status == 0 || errorCode != 0) {
+        val msg = listOf("error_msg", "errmsg", "error", "msg")
+            .firstNotNullOfOrNull { key -> root.fieldText(key).takeIf { it.isNotBlank() } }
+        val detail = buildString {
+            append("/recommend/songs upstream failed")
+            if (status == 0) append(" status=0")
+            if (errorCode != 0) append(" error_code=").append(errorCode)
+            if (!msg.isNullOrBlank()) append(": ").append(msg.take(160))
+        }
+        return Result.failure(IOException(detail))
+    }
+
+    val rawData = root["data"]
+    val dataMap = rawData.asStringMap()
+    val rawItems: Any? = when {
+        rawData is JSONArray || rawData is Iterable<*> -> rawData
+        dataMap != null -> dataMap["song_list"]
+            ?: dataMap["songs"]
+            ?: dataMap["list"]
+            ?: dataMap["info"]
+        else -> null
+    } ?: (root["song_list"] ?: root["songs"] ?: root["list"] ?: root["info"])
+
+    val songs = rawItems.asObjectList().mapNotNull { item ->
+        runCatching { parseKmrSongFields(item, artworkResolver, onIdentity) }.getOrNull()
+    }
+    return Result.success(songs)
+}
+
+/**
  * 酷狗图片 URL（封面 / 头像 / 艺人图）归一化，对齐 Dart `_resolveArtworkUri`：
  *  - 空串视为无图（返回 null）
  *  - `{size}` 占位符替换为 400
@@ -2057,7 +2097,15 @@ object KugouRepository {
     suspend fun getEverydayRecommendSongs(): Result<List<KugouNewSong>> = withContext(Dispatchers.IO) {
         try {
             KugouApiService.getInstance().getRecommendDailySongs().fold(
-                onSuccess = { json -> Result.success(parseSongDetailList(json)) },
+                onSuccess = { json ->
+                    parseEverydayRecommendResult(
+                        root = json.toFieldMap(),
+                        artworkResolver = ::resolveArtworkUrl
+                    ) { hash, albumId, mixsongId, performers ->
+                        registerSongIdentity(hash, albumId, mixsongId, 0)
+                        registerPerformers(hash, performers)
+                    }
+                },
                 onFailure = { e -> Result.failure(e) }
             )
         } catch (e: Exception) {

@@ -177,6 +177,7 @@ class KugouApiService private constructor() {
             OnlineSkipState.onAccountChanged()
             // 换账号/退出登录：上一次拦截的上下文（说明框、胶囊）一并作废
             yos.music.player.data.objects.PlaybackBlockState.clear()
+            yos.music.player.data.objects.DiscoveryObject.onAuthChanged(snapshot.version)
             YosDiagnostics.log("AUTH_APPLY", "version" to snapshot.version,
                 "loggedIn" to snapshot.isLoggedIn, "hasVipToken" to snapshot.hasVipToken)
             Log.d(TAG, "Auth generation committed: version=${snapshot.version}")
@@ -252,6 +253,15 @@ class KugouApiService private constructor() {
             .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .proxy(java.net.Proxy.NO_PROXY)
+            .build()
+    }
+
+    /** 直连公网 client（代理异常时跳过系统代理兜底，用于 MV 搜索）。 */
+    private val directPublicClient by lazy {
+        client.newBuilder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
             .proxy(java.net.Proxy.NO_PROXY)
             .build()
     }
@@ -1131,15 +1141,51 @@ class KugouApiService private constructor() {
      * 每日推荐歌曲（对齐 Dart getRecommendDaily，kugou_api_client.dart:2180；Rust everyday.rs:43）。
      *   GET /recommend/songs（Rust → POST everydayrec.service /everyday_song_recommend）
      * userid 由 authHeader() 经 cookie 带入（Rust 侧缺省回退 "0"，未登录返回通用推荐）。
+     *
+     * 必须带 x-apicache-bypass：Rust apicache key 不含 token/userid，不绕开会把冷启动
+     * 未登录/瞬时失败的 200 响应缓存 2 分钟，导致登录或重试后依然拿到空列表。
+     * 上游把业务错误（如 20028）包在 HTTP 502 或 status=0 里时自动重试并保留错误信息。
      */
     suspend fun getRecommendDailySongs(): Result<JSONObject> = withContext(Dispatchers.IO) {
         try {
             if (!ensureServer()) return@withContext Result.failure(Exception("Server not running"))
-            val (code, body) = httpGetWithRetry("/recommend/songs", emptyMap())
-            Log.d(TAG, "/recommend/songs -> HTTP $code, body length=${body.length}")
-            if (code !in 200..299) return@withContext Result.failure(IOException("/recommend/songs HTTP $code: ${body.take(200)}"))
-            if (body.isEmpty()) return@withContext Result.failure(IOException("Empty response body"))
-            Result.success(JSONObject(body))
+            retryResult(maxRetries = 3) {
+                try {
+                    val (code, body) = httpGetOnce("/recommend/songs", emptyMap(), VIP_NO_CACHE_HEADERS)
+                    Log.d(TAG, "/recommend/songs -> HTTP $code, body length=${body.length}")
+                    if (body.isEmpty()) {
+                        return@retryResult Result.failure(IOException("/recommend/songs empty response body (HTTP $code)"))
+                    }
+                    val json = runCatching { JSONObject(body) }.getOrNull()
+                    if (json == null) {
+                        return@retryResult Result.failure(IOException("/recommend/songs HTTP $code: ${body.take(200)}"))
+                    }
+                    val errorCode = listOf("error_code", "errcode")
+                        .firstNotNullOfOrNull { key -> json.optInt(key, 0).takeIf { it != 0 } } ?: 0
+                    val status = if (json.has("status")) json.optInt("status", 1) else 1
+                    if (code !in 200..299 || status == 0 || errorCode != 0) {
+                        if (errorCode == KugouUpstreamError.NEED_VERIFY_CODE && !hasPersistedDeviceIdentity()) {
+                            runCatching { registerDevice() }
+                        }
+                        val msg = listOf("error_msg", "errmsg", "error", "msg")
+                            .firstNotNullOfOrNull { key -> json.optString(key, "").takeIf { it.isNotBlank() } }
+                        val detail = buildString {
+                            append("/recommend/songs HTTP ").append(code)
+                            if (status == 0) append(" status=0")
+                            if (errorCode != 0) append(" error_code=").append(errorCode)
+                            if (!msg.isNullOrBlank()) append(": ").append(msg.take(160))
+                        }
+                        return@retryResult Result.failure(IOException(detail))
+                    }
+                    Result.success(json)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
         } catch (e: Exception) {
             Log.e(TAG, "getRecommendDailySongs exception", e)
             Result.failure(e)
@@ -2112,6 +2158,141 @@ class KugouApiService private constructor() {
             )
         } catch (e: Exception) {
             Log.e(TAG, "loginByCellphone exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 搜索 MV 列表（支持分页）。
+     *
+     * 当前打包版 `libkugou_server.so` 的 `/search?type=mv` 会静默回退到单曲搜索，
+     * 因此直连酷狗官方 `mvsearch.kugou.com/mv_search`（含 `MvID`/`MvHash`/`Pic`/`Duration`），
+     * 失败时自动回退到 `mobilecdn.kugou.com/api/v3/search/mv`。
+     *
+     * @return Pair(响应 JSON, 是否来自 mobilecdn 兜底通道)
+     */
+    suspend fun searchMvs(
+        keyword: String,
+        page: Int = 1,
+        pageSize: Int = 20
+    ): Result<Pair<JSONObject, Boolean>> = withContext(Dispatchers.IO) {
+        val primaryUrl = "https://mvsearch.kugou.com/mv_search".toHttpUrl().newBuilder()
+            .addQueryParameter("keyword", keyword)
+            .addQueryParameter("page", page.toString())
+            .addQueryParameter("pagesize", pageSize.toString())
+            .addQueryParameter("clientver", "")
+            .addQueryParameter("platform", "WebFilter")
+            .addQueryParameter("iscorrection", "1")
+            .addQueryParameter("privilege_filter", "0")
+            .build()
+
+        val primaryResult = fetchPublicJsonWithDirectFallback(primaryUrl)
+        if (primaryResult.isSuccess) {
+            val json = primaryResult.getOrThrow()
+            val lists = json.optJSONObject("data")?.optJSONArray("lists")
+            if (json.optInt("status") == 1 && lists != null) {
+                return@withContext Result.success(json to false)
+            }
+        }
+
+        val fallbackUrl = "http://mobilecdn.kugou.com/api/v3/search/mv".toHttpUrl().newBuilder()
+            .addQueryParameter("format", "json")
+            .addQueryParameter("keyword", keyword)
+            .addQueryParameter("page", page.toString())
+            .addQueryParameter("pagesize", pageSize.toString())
+            .build()
+
+        fetchPublicJsonWithDirectFallback(fallbackUrl)
+            .map { it to true }
+            .recoverCatching { fallbackErr ->
+                throw primaryResult.exceptionOrNull() ?: fallbackErr
+            }
+    }
+
+    private suspend fun fetchPublicJsonWithDirectFallback(url: okhttp3.HttpUrl): Result<JSONObject> {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            .get()
+            .build()
+
+        val preferDirect = yos.music.player.code.OnlineProxyHealth.isBypassed()
+        val firstClient = if (preferDirect) directPublicClient else client
+        val firstAttempt = runCatching {
+            val (code, body) = firstClient.newCall(request).awaitResponseBody()
+            if (code !in 200..299 || body.isEmpty()) {
+                throw IOException("HTTP $code from ${url.host}")
+            }
+            JSONObject(body)
+        }
+        if (firstAttempt.isSuccess) return firstAttempt
+
+        if (!preferDirect) {
+            val uri = android.net.Uri.parse(url.toString())
+            if (yos.music.player.code.OnlineProxyHealth.usesSystemProxy(uri)) {
+                val directAttempt = runCatching {
+                    val (code, body) = directPublicClient.newCall(request).awaitResponseBody()
+                    if (code !in 200..299 || body.isEmpty()) {
+                        throw IOException("HTTP $code from ${url.host}")
+                    }
+                    JSONObject(body)
+                }
+                if (directAttempt.isSuccess) {
+                    yos.music.player.code.OnlineProxyHealth.markProxyFailed()
+                    return directAttempt
+                }
+            }
+        }
+        return firstAttempt
+    }
+
+    /** 获取视频详情（多档清晰度 hash + 高清封面），走本地 Rust 服务 `/video/detail`。 */
+    suspend fun getVideoDetail(videoId: Long): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(IOException("Failed to start server"))
+            val (code, body) = httpGetWithRetry("/video/detail", mapOf("id" to videoId.toString()))
+            if (code !in 200..299 || body.isEmpty()) {
+                return@withContext Result.failure(IOException("/video/detail HTTP $code"))
+            }
+            Result.success(JSONObject(body))
+        } catch (e: Exception) {
+            Log.e(TAG, "getVideoDetail exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /** 获取歌曲关联 MV（`/kmr/audio/mv`），用于无 videoId 时补齐清晰度及后续单曲看 MV。 */
+    suspend fun getSongMv(albumAudioId: String): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(IOException("Failed to start server"))
+            val (code, body) = httpGetWithRetry(
+                "/kmr/audio/mv",
+                mapOf(
+                    "album_audio_id" to albumAudioId,
+                    "fields" to "mkv,tags,h264,h265,authors"
+                )
+            )
+            if (code !in 200..299 || body.isEmpty()) {
+                return@withContext Result.failure(IOException("/kmr/audio/mv HTTP $code"))
+            }
+            Result.success(JSONObject(body))
+        } catch (e: Exception) {
+            Log.e(TAG, "getSongMv exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /** 获取 MV 播放直链（主链 + 备链 `.mp4`），走本地 Rust 服务 `/video/url`。 */
+    suspend fun getVideoUrl(hash: String): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(IOException("Failed to start server"))
+            val (code, body) = httpGetWithRetry("/video/url", mapOf("hash" to hash))
+            if (code !in 200..299 || body.isEmpty()) {
+                return@withContext Result.failure(IOException("/video/url HTTP $code"))
+            }
+            Result.success(JSONObject(body))
+        } catch (e: Exception) {
+            Log.e(TAG, "getVideoUrl exception", e)
             Result.failure(e)
         }
     }

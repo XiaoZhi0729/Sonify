@@ -221,15 +221,16 @@ fun Discovery(
     // 冷启动时 Application 已经在拉五个板块，页面只需在「用户重选 Home Tab /
     // 回前台 / 操作完成」时补一次强制刷新。
     val discoveryRevision = KugouSyncCoordinator.discoveryRevision.value
+    val authVersion = KugouAccountState.authVersion
     val refreshing = remember("Discovery_refreshing") { mutableStateOf(false) }
     val lastRevision = remember("Discovery_lastRevision") { mutableStateOf(discoveryRevision) }
 
     fun refreshAll() = DiscoveryObject.refreshAll()
 
-    LaunchedEffect(discoveryRevision) {
+    LaunchedEffect(discoveryRevision, authVersion) {
         if (discoveryRevision == lastRevision.value) {
-            // 首次组合：Application 可能还没发请求（或已发完在防抖窗口内），
-            // ensureFresh 自己会判断，重复调用不会重复打接口。
+            // 首次组合或登录态变更：Application 可能还没发请求（或仅部分板块失败/鉴权已切换），
+            // ensureFresh 按板块独立判断，已成功的板块不会重复打接口。
             DiscoveryObject.ensureFresh()
             // 私人电台的首拉也必须在这里触发。
             // 不能写在 PersonalFmHomeSection 里：那个 Composable 只在
@@ -388,13 +389,15 @@ fun Discovery(
             }
         }
 
-        // ③ 每日推荐（样式与「新歌精选」一致：横向分页多列歌曲行；无数据则整段隐藏）
+        // ③ 每日推荐（样式与「新歌精选」一致：横向分页多列歌曲行；空态/报错不再静默消失）
                             HomeSectionId.EverydayRecommend -> item("EverydayRecommendSection") {
             DiscoverySectionSlot(
                 hasData = everySongs.value.isNotEmpty(),
                 status = everyStatus.value,
                 shimmer = shimmer,
                 revealIndex = revealIndex,
+                emptyText = stringResource(id = R.string.everyday_recommend_empty),
+                onRetry = { DiscoveryObject.loadEverydayRecommendSongs() },
                 skeleton = { HomeSkeletonSongColumn(shimmer) }
             ) {
                 Column(
@@ -726,6 +729,7 @@ private fun DiscoverySectionSlot(
     emptyText: String? = null,
     // 启动浮现的第几块（null = 不参与，用于非主页调用点）
     revealIndex: Int? = null,
+    onRetry: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val failed = status.startsWith("error:")
@@ -770,12 +774,14 @@ private fun DiscoverySectionSlot(
                 failed -> OnlineStatusItem(
                     status = status,
                     loadingText = stringResource(id = R.string.online_playlists_loading),
-                    emptyText = emptyText.orEmpty()
+                    emptyText = emptyText.orEmpty(),
+                    modifier = if (onRetry != null) Modifier.clickable(onClick = onRetry) else Modifier
                 )
                 empty && emptyText != null -> OnlineStatusItem(
                     status = status,
                     loadingText = stringResource(id = R.string.online_playlists_loading),
-                    emptyText = emptyText
+                    emptyText = emptyText,
+                    modifier = if (onRetry != null) Modifier.clickable(onClick = onRetry) else Modifier
                 )
             }
         }

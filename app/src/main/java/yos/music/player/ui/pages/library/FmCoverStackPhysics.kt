@@ -85,6 +85,21 @@ internal object FmCoverStackPhysics {
     }
 
     /**
+     * 当队列从 [oldSize] 扩容到 [newSize]（如漫游电台每批 5 首补货到达）时，
+     * 若当前 [currentScroll] 落在循环溢出区导致 `wrapIndex(round, oldSize) != wrapIndex(round, newSize)`，
+     * 返回能保持同一首当前焦点曲目及小数偏移的无感重锚坐标；未发生映射漂移则返回 `null`。
+     */
+    fun reanchorScrollOnGrow(currentScroll: Float, oldSize: Int, newSize: Int): Float? {
+        if (oldSize <= 0 || newSize <= oldSize) return null
+        val anchorAbs = currentScroll.roundToInt()
+        val oldWrapped = wrapIndex(anchorAbs, oldSize)
+        val newWrapped = wrapIndex(anchorAbs, newSize)
+        if (oldWrapped == newWrapped) return null
+        val frac = currentScroll - anchorAbs
+        return oldWrapped.toFloat() + frac
+    }
+
+    /**
      * Apple *Designing Fluid Interfaces* 渐进阻尼橡皮筋函数：
      * 越过边界或偏离中心越远，阻力越大，且永远平滑收敛于 `±dimension`。
      */

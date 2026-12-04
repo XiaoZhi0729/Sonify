@@ -197,4 +197,23 @@ class FmCoverStackPhysicsTest {
             assertEquals("inverse mismatch for raw=$raw", raw, recovered, 0.01f)
         }
     }
+
+    @Test
+    fun `reanchorScrollOnGrow preserves wrapped song on list expansion without drift`() {
+        // 仍在旧列表 [0, oldSize) 内时映射未漂移，返回 null
+        assertEquals(null, FmCoverStackPhysics.reanchorScrollOnGrow(1.25f, oldSize = 5, newSize = 10))
+        assertEquals(null, FmCoverStackPhysics.reanchorScrollOnGrow(4.0f, oldSize = 5, newSize = 10))
+
+        // 循环绕到 6（5 首时映射为 1）扩容到 10 首时，应无感重锚到 1 并保留小数偏移
+        val reanchoredForward = FmCoverStackPhysics.reanchorScrollOnGrow(6.18f, oldSize = 5, newSize = 10)
+        assertEquals(1.18f, reanchoredForward!!, 0.001f)
+
+        // 向左跨过 0 绕到 -1（5 首时映射为 4）扩容到 10 首时，应无感重锚到 4 并保留小数偏移
+        val reanchoredBackward = FmCoverStackPhysics.reanchorScrollOnGrow(-1.12f, oldSize = 5, newSize = 10)
+        assertEquals(3.88f, reanchoredBackward!!, 0.001f)
+
+        // 列表未增长或无效旧长度返回 null
+        assertEquals(null, FmCoverStackPhysics.reanchorScrollOnGrow(6.0f, oldSize = 0, newSize = 5))
+        assertEquals(null, FmCoverStackPhysics.reanchorScrollOnGrow(6.0f, oldSize = 10, newSize = 10))
+    }
 }

@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.data.objects.DiscoveryObject
 import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.KugouRepository
@@ -67,7 +68,10 @@ fun EverydayRecommendDetail(navController: NavController) {
         loadError.value = null
         scope.launch {
             KugouRepository.getEverydayRecommendSongs()
-                .onSuccess { songs.value = it }
+                .onSuccess { list ->
+                    songs.value = list
+                    DiscoveryObject.syncEverydayRecommendFromDetail(list)
+                }
                 .onFailure { e -> loadError.value = e.message ?: e.javaClass.simpleName }
             inFlight.value = false
             loading.value = false

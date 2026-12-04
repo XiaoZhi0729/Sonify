@@ -121,6 +121,7 @@ import coil.size.Precision
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.tatarka.google.material.palettes.TonalPalette
 import yos.music.player.ui.widgets.basic.AvatarSharpeningTransformation
@@ -139,6 +140,7 @@ import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
 import yos.music.player.ui.widgets.liquid.claimHorizontalDragGestures
+import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
 import yos.music.player.ui.widgets.mochi.MochiButton
 import yos.music.player.ui.widgets.mochi.MochiButtonDefaults
 import yos.music.player.ui.widgets.mochi.MochiButtonStyle
@@ -169,13 +171,15 @@ fun BarePlayButton(
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
     glyphSize: Dp = 35.dp,
+    enabled: Boolean = true,
 ) {
     BarePlayButton(
         isPlayingProvider = { isPlaying },
         onClick = onClick,
         contentDescription = contentDescription,
         modifier = modifier,
-        glyphSize = glyphSize
+        glyphSize = glyphSize,
+        enabled = enabled
     )
 }
 
@@ -186,6 +190,7 @@ fun BarePlayButton(
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
     glyphSize: Dp = 35.dp,
+    enabled: Boolean = true,
 ) {
     val playing = isPlayingProvider()
     val progress by animateFloatAsState(
@@ -196,11 +201,15 @@ fun BarePlayButton(
     Box(
         modifier = modifier
             .size(48.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClickLabel = contentDescription,
-                onClick = onClick
+            .then(
+                if (enabled) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = contentDescription,
+                        onClick = onClick
+                    )
+                } else Modifier
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -523,10 +532,12 @@ fun LibraryHeroWidgetRail(
     containerWidth: Dp,
     pagerState: PagerState,
     dailySongs: List<KugouNewSong>,
+    dailyStatus: String = "ok",
     fmSongs: List<KugouNewSong>,
     fmIndex: Int,
     nowPlayingMediaIdProvider: () -> String?,
     isGlobalPlayingProvider: () -> Boolean,
+    onRetryDaily: (() -> Unit)? = null,
     onPlayDailyToggle: () -> Unit,
     onPlayDailySongAt: (Int) -> Unit,
     onOpenDailyDetail: () -> Unit,
@@ -549,8 +560,10 @@ fun LibraryHeroWidgetRail(
                 modifier = Modifier.weight(1f),
                 isCompactPhone = false,
                 dailySongs = dailySongs,
+                dailyStatus = dailyStatus,
                 nowPlayingMediaIdProvider = nowPlayingMediaIdProvider,
                 isGlobalPlayingProvider = isGlobalPlayingProvider,
+                onRetry = onRetryDaily,
                 onPlayToggle = onPlayDailyToggle,
                 onPlaySongAt = onPlayDailySongAt,
                 onOpenDetail = onOpenDailyDetail
@@ -583,8 +596,10 @@ fun LibraryHeroWidgetRail(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             dailySongs = dailySongs,
+                            dailyStatus = dailyStatus,
                             nowPlayingMediaIdProvider = nowPlayingMediaIdProvider,
                             isGlobalPlayingProvider = isGlobalPlayingProvider,
+                            onRetry = onRetryDaily,
                             onPlayToggle = onPlayDailyToggle,
                             onPlaySongAt = onPlayDailySongAt,
                             onOpenDetail = onOpenDailyDetail
@@ -759,8 +774,10 @@ private fun DailyRecommendWidgetCard(
     modifier: Modifier = Modifier,
     isCompactPhone: Boolean,
     dailySongs: List<KugouNewSong>,
+    dailyStatus: String = "ok",
     nowPlayingMediaIdProvider: () -> String?,
     isGlobalPlayingProvider: () -> Boolean,
+    onRetry: (() -> Unit)? = null,
     onPlayToggle: () -> Unit,
     onPlaySongAt: (Int) -> Unit,
     onOpenDetail: () -> Unit,
@@ -899,19 +916,47 @@ private fun DailyRecommendWidgetCard(
 
         // 右侧：支持纵向滑动翻页 + MOCHI 同层级切换 + 上下渐变遮罩的 3 首微缩歌曲列表
         if (dailySongs.isEmpty()) {
+            val isLoading = dailyStatus == "loading" || dailyStatus == "idle"
+            val isError = dailyStatus.startsWith("error:")
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .then(
+                        if (isError && onRetry != null) Modifier.clickable(onClick = onRetry)
+                        else Modifier
+                    )
                     .padding(start = 10.dp, top = 13.dp, bottom = 12.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                Text(
-                    text = stringResource(id = R.string.library_daily_empty),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                when {
+                    isLoading -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        MochiActivityIndicator(size = 14.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(id = R.string.online_playlists_loading),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                    }
+
+                    isError -> Text(
+                        text = stringResource(id = R.string.nowplaying_comments_load_more_failed),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+
+                    else -> Text(
+                        text = stringResource(id = R.string.library_daily_empty),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
             }
         } else {
             val pages = remember(pageCount) { (0 until pageCount).toList() }
@@ -1103,16 +1148,21 @@ private fun PersonalFmGalleryWidgetCard(
     val isDark = isFlamingoInDarkMode()
     val safeIndex = if (fmSongs.isEmpty()) 0 else fmIndex.coerceIn(0, fmSongs.lastIndex)
 
+    val latestSongs = rememberUpdatedState(fmSongs)
+    val latestOnSwitchFm = rememberUpdatedState(onSwitchFm)
+
     // 连续浮点进度：整个 5 卡扇形窗口、左侧歌名、触觉刻度共用同一个物理源
     val scrollAnim = remember { Animatable(safeIndex.toFloat()) }
     val dragYAnim = remember { Animatable(0f) }
     val pressScaleAnim = remember { Animatable(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    var commitJob by remember { mutableStateOf<Job?>(null) }
     var activeTarget by remember { mutableStateOf<Int?>(null) }
     var pendingCommitTarget by remember { mutableStateOf<Int?>(null) }
     var lastCommittedWrapped by remember { mutableIntStateOf(safeIndex) }
     var lastHapticAbsIndex by remember { mutableIntStateOf(safeIndex) }
+    var prevSongCount by remember { mutableIntStateOf(fmSongs.size) }
 
     val displayAbsIndex by remember {
         derivedStateOf { scrollAnim.value.roundToInt() }
@@ -1156,21 +1206,6 @@ private fun PersonalFmGalleryWidgetCard(
         }
     }
 
-    // 外部 fmIndex 变更（如从画廊页或播放控制切歌回来）时临界阻尼平滑对齐至最近等效位置
-    LaunchedEffect(safeIndex, fmSongs.size) {
-        if (fmSongs.isEmpty() || isDragging || settleJob != null) return@LaunchedEffect
-        val currentWrapped = FmCoverStackPhysics.wrapIndex(scrollAnim.value.roundToInt(), fmSongs.size)
-        if (currentWrapped != safeIndex) {
-            val eqTarget = FmCoverStackPhysics.nearestEquivalentScroll(scrollAnim.value, safeIndex, fmSongs.size)
-            lastHapticAbsIndex = eqTarget.roundToInt()
-            lastCommittedWrapped = safeIndex
-            scrollAnim.animateTo(
-                targetValue = eqTarget,
-                animationSpec = spring(dampingRatio = 1.0f, stiffness = 240f, visibilityThreshold = 0.001f)
-            )
-        }
-    }
-
     fun settleTo(
         targetAbs: Int,
         initialVelocityCardsPerSec: Float,
@@ -1179,14 +1214,31 @@ private fun PersonalFmGalleryWidgetCard(
         isTap: Boolean = false,
     ) {
         settleJob?.cancel()
+        commitJob?.cancel()
         activeTarget = targetAbs
         val (damping, stiffness) = when {
             isTap -> 1.0f to 225f
             hasMomentum -> 1.0f to 240f
             else -> 1.0f to 280f
         }
-        val targetWrapped = if (fmSongs.isEmpty()) 0 else FmCoverStackPhysics.wrapIndex(targetAbs, fmSongs.size)
-        pendingCommitTarget = if (commitPlayback) targetWrapped else null
+        val initialWrapped = if (latestSongs.value.isEmpty()) 0 else FmCoverStackPhysics.wrapIndex(targetAbs, latestSongs.value.size)
+        pendingCommitTarget = if (commitPlayback) initialWrapped else null
+
+        if (commitPlayback) {
+            commitJob = scope.launch {
+                // 短防抖后立即提交切歌意图（不必苦等弹簧收敛至 0.001f），兼顾连点合并与响应速度
+                delay(110L)
+                val songs = latestSongs.value
+                if (songs.isEmpty()) return@launch
+                val targetWrapped = FmCoverStackPhysics.wrapIndex(targetAbs, songs.size)
+                if (targetWrapped != lastCommittedWrapped) {
+                    lastCommittedWrapped = targetWrapped
+                    latestOnSwitchFm.value(targetWrapped)
+                }
+            }
+        } else {
+            commitJob = null
+        }
 
         settleJob = scope.launch {
             try {
@@ -1199,16 +1251,69 @@ private fun PersonalFmGalleryWidgetCard(
                         visibilityThreshold = 0.001f
                     )
                 )
-                if (commitPlayback && pendingCommitTarget == targetWrapped && targetWrapped != lastCommittedWrapped) {
-                    lastCommittedWrapped = targetWrapped
-                    onSwitchFm(targetWrapped)
-                }
             } finally {
                 if (activeTarget == targetAbs) {
                     activeTarget = null
                     settleJob = null
                 }
             }
+        }
+    }
+
+    // 队列扩容（如漫游电台每批 5 首补货到达）时，若当前焦点在循环溢出槽位，原地无感重锚，避免取余跳变与倒车洗牌
+    LaunchedEffect(fmSongs.size) {
+        val oldSize = prevSongCount
+        val newSize = fmSongs.size
+        prevSongCount = newSize
+        if (oldSize > 0 && newSize > oldSize) {
+            val reanchored = FmCoverStackPhysics.reanchorScrollOnGrow(
+                currentScroll = scrollAnim.value,
+                oldSize = oldSize,
+                newSize = newSize
+            )
+            if (reanchored != null) {
+                if (!isDragging && settleJob == null) {
+                    lastHapticAbsIndex = reanchored.roundToInt()
+                    scrollAnim.snapTo(reanchored)
+                } else if (!isDragging && activeTarget != null) {
+                    val curTarget = activeTarget ?: return@LaunchedEffect
+                    val newTarget = FmCoverStackPhysics.reanchorScrollOnGrow(
+                        currentScroll = curTarget.toFloat(),
+                        oldSize = oldSize,
+                        newSize = newSize
+                    )?.roundToInt()
+                    if (newTarget != null && newTarget != curTarget) {
+                        val carryVelocity = scrollAnim.velocity
+                        val shouldCommit = pendingCommitTarget != null
+                        lastHapticAbsIndex = reanchored.roundToInt()
+                        scrollAnim.snapTo(reanchored)
+                        settleTo(
+                            targetAbs = newTarget,
+                            initialVelocityCardsPerSec = carryVelocity,
+                            hasMomentum = false,
+                            commitPlayback = shouldCommit
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 外部 fmIndex 变更（如从画廊页或播放控制切歌回来）时临界阻尼平滑对齐至最近等效位置
+    LaunchedEffect(safeIndex) {
+        val songs = latestSongs.value
+        if (songs.isEmpty() || isDragging || settleJob != null) return@LaunchedEffect
+        val currentWrapped = FmCoverStackPhysics.wrapIndex(scrollAnim.value.roundToInt(), songs.size)
+        if (currentWrapped != safeIndex) {
+            val eqTarget = FmCoverStackPhysics.nearestEquivalentScroll(scrollAnim.value, safeIndex, songs.size)
+            lastHapticAbsIndex = eqTarget.roundToInt()
+            lastCommittedWrapped = safeIndex
+            scrollAnim.animateTo(
+                targetValue = eqTarget,
+                animationSpec = spring(dampingRatio = 1.0f, stiffness = 240f, visibilityThreshold = 0.001f)
+            )
+        } else {
+            lastCommittedWrapped = safeIndex
         }
     }
 
@@ -1289,6 +1394,8 @@ private fun PersonalFmGalleryWidgetCard(
                     onInterruptAnimation = {
                         settleJob?.cancel()
                         settleJob = null
+                        commitJob?.cancel()
+                        commitJob = null
                         activeTarget = null
                         pendingCommitTarget = null
                         isDragging = true
@@ -1378,7 +1485,8 @@ private fun FmCardInfoColumn(
             Spacer(Modifier.height(8.dp))
             if (currentSong != null) {
                 AnimatedContent(
-                    targetState = currentSong.hash,
+                    targetState = currentSong,
+                    contentKey = { it.hash },
                     transitionSpec = {
                         val enterSpec = tween<Float>(260, easing = FastOutSlowInEasing)
                         val exitSpec = tween<Float>(200, easing = FastOutSlowInEasing)
@@ -1388,10 +1496,10 @@ private fun FmCardInfoColumn(
                             (fadeOut(exitSpec) + slideOutVertically(exitSlideSpec) { -it / 6 })
                     },
                     label = "fm_card_song_meta"
-                ) { _ ->
+                ) { song ->
                     Column {
                         Text(
-                            text = currentSong.name,
+                            text = song.name,
                             color = primaryTextState.value,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1400,7 +1508,7 @@ private fun FmCardInfoColumn(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = currentSong.author,
+                            text = song.author,
                             color = secondaryTextState.value,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -1483,6 +1591,8 @@ private fun FmFannedCoverStack(
     val latestSongs = rememberUpdatedState(fmSongs)
     val latestInterrupt = rememberUpdatedState(onInterruptAnimation)
     val latestDragFinish = rememberUpdatedState(onDragFinish)
+    val latestCardTap = rememberUpdatedState(onCardTap)
+    val latestPlayToggle = rememberUpdatedState(onPlayCurrentFmToggle)
 
     val stageWidth = if (isCompactPhone) 130.dp else 150.dp
     val stageHeight = if (isCompactPhone) 138.dp else 150.dp
@@ -1635,11 +1745,15 @@ private fun FmFannedCoverStack(
                                         )
                                     }
                                 }
-                                .clickable(
-                                    enabled = slotOffset == 0,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onCardTap
+                                // 仅当前焦点槽位挂接点击，避免左侧退场隐藏槽位（slotOffset == -1）在未裁剪容器外拦截左侧按钮点击
+                                .then(
+                                    if (slotOffset == 0) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { latestCardTap.value() }
+                                        )
+                                    } else Modifier
                                 )
                         ) {
                             AsyncImage(
@@ -1666,30 +1780,33 @@ private fun FmFannedCoverStack(
                                     )
                             )
                             if (slotOffset in -1..1) {
-                                BarePlayButton(
-                                    isPlayingProvider = {
-                                        val mediaId = nowPlayingMediaIdProvider()
-                                        isGlobalPlayingProvider() && !mediaId.isNullOrBlank() &&
-                                            (mediaId.equals(song.hash, ignoreCase = true) ||
-                                                mediaId.endsWith(song.hash, ignoreCase = true))
-                                    },
-                                    onClick = {
-                                        if (FmCoverStackPhysics.focusOverlayProgress(absIdx - scrollAnim.value) > 0.35f) {
-                                            onPlayCurrentFmToggle()
-                                        }
-                                    },
-                                    contentDescription = song.name,
-                                    glyphSize = 30.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .graphicsLayer {
-                                            val p = FmCoverStackPhysics.focusOverlayProgress(absIdx - scrollAnim.value)
-                                            alpha = p
-                                            val s = 0.84f + 0.16f * p
-                                            scaleX = s
-                                            scaleY = s
-                                        }
-                                )
+                                key(song.hash) {
+                                    BarePlayButton(
+                                        isPlayingProvider = {
+                                            val mediaId = nowPlayingMediaIdProvider()
+                                            isGlobalPlayingProvider() && !mediaId.isNullOrBlank() &&
+                                                (mediaId.equals(song.hash, ignoreCase = true) ||
+                                                    mediaId.endsWith(song.hash, ignoreCase = true))
+                                        },
+                                        onClick = {
+                                            if (FmCoverStackPhysics.focusOverlayProgress(absIdx - scrollAnim.value) > 0.35f) {
+                                                latestPlayToggle.value()
+                                            }
+                                        },
+                                        contentDescription = song.name,
+                                        glyphSize = 30.dp,
+                                        enabled = slotOffset == 0,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .graphicsLayer {
+                                                val p = FmCoverStackPhysics.focusOverlayProgress(absIdx - scrollAnim.value)
+                                                alpha = p
+                                                val s = 0.84f + 0.16f * p
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                    )
+                                }
                             }
                         }
                     }

@@ -160,6 +160,9 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         // 刻意不做磁盘快照：每次启动都从空态开始，让骨架如实反映"这次真的在联网"。
         // 拿上次的内容顶上来会让用户误以为数据是新的，还得手动刷新才知道有没有更新。
         CoroutineScope(Dispatchers.IO).launch {
+            if (!yos.music.player.native.KugouApiService.hasPersistedDeviceIdentity()) {
+                runCatching { yos.music.player.native.KugouApiService.getInstance().registerDevice() }
+            }
             runCatching { yos.music.player.data.objects.DiscoveryObject.ensureFresh() }
         }
 
