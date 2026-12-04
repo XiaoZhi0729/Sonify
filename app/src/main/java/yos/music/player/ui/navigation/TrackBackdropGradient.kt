@@ -23,7 +23,8 @@ import me.tatarka.google.material.score.Score
 @Immutable
 class TrackBackdropGradient(
     val stops: List<Color>,
-    val positions: List<Float>
+    val positions: List<Float>,
+    val cardSurface: Color? = null
 ) {
     val brush: Brush = Brush.verticalGradient(
         *Array(stops.size) { positions[it] to stops[it] }
@@ -69,19 +70,32 @@ class TrackBackdropGradient(
         }
 
     override fun equals(other: Any?): Boolean =
-        other is TrackBackdropGradient && other.stops == stops && other.positions == positions
+        other is TrackBackdropGradient &&
+            other.stops == stops &&
+            other.positions == positions &&
+            other.cardSurface == cardSurface
 
-    override fun hashCode(): Int = 31 * stops.hashCode() + positions.hashCode()
+    override fun hashCode(): Int {
+        var result = stops.hashCode()
+        result = 31 * result + positions.hashCode()
+        result = 31 * result + (cardSurface?.hashCode() ?: 0)
+        return result
+    }
 
     companion object {
-        /** 切歌交叉淡化：把旧渐变的每个色标逐点 lerp 到新渐变。 */
+        /** 切歌交叉淡化：把旧渐变的每个色标与胶囊底色逐点 lerp 到新渐变。 */
         fun lerp(
             from: TrackBackdropGradient,
             to: TrackBackdropGradient,
             fraction: Float
         ): TrackBackdropGradient = TrackBackdropGradient(
             stops = from.stops.indices.map { lerp(from.stops[it], to.stops[it], fraction) },
-            positions = from.positions
+            positions = from.positions,
+            cardSurface = when {
+                from.cardSurface != null && to.cardSurface != null ->
+                    lerp(from.cardSurface, to.cardSurface, fraction)
+                else -> to.cardSurface ?: from.cardSurface
+            }
         )
     }
 }
@@ -139,6 +153,16 @@ internal object TrackGradientPalette {
     /** 深色模式 tone 斜坡：16 → 8，等距 2 个 tone。 */
     private val DARK_TONES = intArrayOf(16, 14, 12, 10, 8)
 
+    /**
+     * MD3 分组胶囊容器色度与明度档位（用于搜索页 MV 卡片等表面容器）：
+     * - 色度 15 略高于页面底色（10），保持高级柔和质感的同时在表面呈现清晰的封面色相；
+     * - 浅色 Tone 90 落在背景（97→93）下方一档，作为柔和粉彩容器且黑字对比度 > 15:1；
+     * - 深色 Tone 22 抬升至背景（16→8）上方一档，对应 MD3 surfaceContainerHigh 且白字对比度 > 12:1。
+     */
+    private const val CARD_SURFACE_CHROMA = 15.0
+    private const val LIGHT_CARD_TONE = 90
+    private const val DARK_CARD_TONE = 22
+
     /** 量化聚类的颜色簇上限。128 是官方推荐值，再高收益递减。 */
     private const val QUANTIZE_MAX_COLORS = 128
 
@@ -166,7 +190,14 @@ internal object TrackGradientPalette {
         val palette = TonalPalette.fromHueAndChroma(seed.hue, NEUTRAL_CHROMA)
         val tones = if (isDark) DARK_TONES else LIGHT_TONES
         val stops = tones.map { Color(palette.tone(it)) }
-        return TrackBackdropGradient(stops, POSITIONS)
+        val cardSurface = sampleCardSurface(seed.hue, isDark)
+        return TrackBackdropGradient(stops, POSITIONS, cardSurface)
+    }
+
+    /** 从种子色相派生 MD3 风格的柔和表面容器色，用于自适应胶囊背景。 */
+    internal fun sampleCardSurface(hue: Double, isDark: Boolean): Color {
+        val palette = TonalPalette.fromHueAndChroma(hue, CARD_SURFACE_CHROMA)
+        return Color(palette.tone(if (isDark) DARK_CARD_TONE else LIGHT_CARD_TONE))
     }
 
     /**

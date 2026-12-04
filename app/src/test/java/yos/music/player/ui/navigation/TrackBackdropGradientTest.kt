@@ -1,6 +1,7 @@
 package yos.music.player.ui.navigation
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import me.tatarka.google.material.hct.Hct
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -248,6 +249,51 @@ class TrackBackdropGradientTest {
             val mapped = (1f + position) / 3f
             assertTrue("映射越界 $mapped", mapped in 0.333f..0.667f)
         }
+    }
+
+    @Test
+    fun cardSurfaceProvidesMd3TonalSeparationAndContrast() {
+        for ((top, bottom) in covers) {
+            val (px, w, h) = gradientImage(32, 32, top, bottom)
+            val light = TrackGradientPalette.sample(px, w, h, isDark = false)!!
+            val lightCard = light.cardSurface
+            assertNotNull("浅色模式应产出胶囊容器色", lightCard)
+            val lightCardTone = toneOf(lightCard!!)
+            assertTrue(
+                "浅色胶囊 tone 越界 $lightCardTone（应落在 90 附近以与 93..97 背景分层）",
+                lightCardTone in (90.0 - toneEps)..(90.0 + toneEps)
+            )
+            assertTrue("浅色胶囊色度过高", chromaOf(lightCard) <= 16.0)
+            // 黑字（#000000）对比度至少 ≥ 7.0（WCAG AAA）
+            val lightContrast = (lightCard.luminance() + 0.05f) / 0.05f
+            assertTrue("浅色胶囊黑字对比度不足 $lightContrast", lightContrast >= 7.0f)
+
+            val dark = TrackGradientPalette.sample(px, w, h, isDark = true)!!
+            val darkCard = dark.cardSurface
+            assertNotNull("深色模式应产出胶囊容器色", darkCard)
+            val darkCardTone = toneOf(darkCard!!)
+            assertTrue(
+                "深色胶囊 tone 越界 $darkCardTone（应落在 22 附近以高于 8..16 背景）",
+                darkCardTone in (22.0 - toneEps)..(22.0 + toneEps)
+            )
+            assertTrue("深色胶囊色度过高", chromaOf(darkCard) <= 16.0)
+            // 白字（#FFFFFF）对比度至少 ≥ 7.0（WCAG AAA）
+            val darkContrast = 1.05f / (darkCard.luminance() + 0.05f)
+            assertTrue("深色胶囊白字对比度不足 $darkContrast", darkContrast >= 7.0f)
+        }
+    }
+
+    @Test
+    fun cardSurfaceLerpEndpointsAreExact() {
+        val (pxA, wA, hA) = gradientImage(16, 16, 0xFFE8452F.toInt(), 0xFF2B1A4A.toInt())
+        val a = TrackGradientPalette.sample(pxA, wA, hA, isDark = false)!!
+        val (pxB, wB, hB) = gradientImage(16, 16, 0xFF1DB954.toInt(), 0xFF0A2E1A.toInt())
+        val b = TrackGradientPalette.sample(pxB, wB, hB, isDark = false)!!
+        assertEquals(a.cardSurface, TrackBackdropGradient.lerp(a, b, 0f).cardSurface)
+        assertEquals(b.cardSurface, TrackBackdropGradient.lerp(a, b, 1f).cardSurface)
+        val mid = TrackBackdropGradient.lerp(a, b, 0.5f)
+        assertNotNull(mid.cardSurface)
+        assertEquals(mid.cardSurface, TrackBackdropGradient.lerp(a, b, 0.5f).cardSurface)
     }
 }
 
