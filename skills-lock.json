@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "skills": {
+    "apple-design": {
+      "source": "emilkowalski/skills",
+      "commit": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
+      "sourceType": "github",
+      "skillPath": "skills/apple-design/SKILL.md",
+      "computedHash": "163ba8b42c7d9d5ccb08674266d4727c9ec610b9d876c906b1f29ce5e0d933da"
+    },
+    "code-skeleton": {
+      "source": "daoif/tokless",
+      "commit": "dd0ffca05a103e2863d501389b27a202f24937d7",
+      "sourceType": "github",
+      "skillPath": "skills/code-skeleton/SKILL.md",
+      "computedHash": "f4b735201d7efc5efad2fbed172098c190e271827904e7fea216ba56bc14f976"
+    },
+    "design-taste-frontend": {
+      "source": "Leonxlnx/taste-skill",
+      "commit": "6c0b5c78f5d31776e2210305abaa210cdc0030bf",
+      "sourceType": "github",
+      "skillPath": "skills/taste-skill/SKILL.md",
+      "computedHash": "b10eab0a9684cd09cf34c31ef04a3bf530a5f4404422f9c520d42372d670c7fc"
+    },
+    "frontend-design": {
+      "source": "anthropics/skills",
+      "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "sourceType": "github",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c"
+    },
+    "review-animations": {
+      "source": "emilkowalski/skills",
+      "commit": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
+      "sourceType": "github",
+      "skillPath": "skills/review-animations/SKILL.md",
+      "computedHash": "50f1de2394b88bb3433eca1e30da6866a4e310963d872a66af20ca77fd77f07d"
+    },
+    "token-audit": {
+      "source": "daoif/tokless",
+      "commit": "dd0ffca05a103e2863d501389b27a202f24937d7",
+      "sourceType": "github",
+      "skillPath": "skills/token-audit/SKILL.md",
+      "computedHash": "2aacc18a59e22c2891e7ce38634b41f9589b857547f6cffd6b59adbfdc71f87f"
+    }
+  }
+}
