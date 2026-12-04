@@ -60,6 +60,7 @@ import yos.music.player.ui.widgets.basic.preloadRawCover
 import yos.music.player.ui.widgets.basic.rememberIndexScrollOffsetPx
 import yos.music.player.ui.widgets.basic.scrollToIndexedItem
 import yos.music.player.ui.navigation.popBackStackSafely
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 
 /**
  * 资料库›专辑：酷狗账号下**收藏的在线专辑**。
@@ -322,9 +323,9 @@ private fun LazyGridItemScope.CollectedAlbumCard(
             Text(
                 text = stringResource(id = R.string.page_library_album_desc, album.songCount),
                 fontSize = 13.sp,
+                color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alpha(0.6f),
                 lineHeight = 17.sp
             )
         }

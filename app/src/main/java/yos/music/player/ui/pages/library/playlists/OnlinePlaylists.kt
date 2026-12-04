@@ -55,6 +55,7 @@ import yos.music.player.ui.pages.library.sortAndIndexLibraryItems
 import yos.music.player.ui.navigation.rememberPageData
 import yos.music.player.ui.navigation.PlaylistSelection
 import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.SharedCoverStyle
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
@@ -531,6 +532,15 @@ fun OnlinePlaylists(
                         fontSize = 16.sp,
                         lineHeight = 16.sp
                     )
+                    val subtitleColor = when {
+                        pendingEntry?.failed == true -> MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                        pendingEntry != null -> rememberBackdropSecondaryTextStyle(
+                            defaultColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        ).color
+                        else -> rememberBackdropSecondaryTextStyle(
+                            defaultColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        ).color
+                    }
                     Text(
                         text = when {
                             pendingEntry != null && pendingEntry.failed ->
@@ -539,8 +549,7 @@ fun OnlinePlaylists(
                                 stringResource(id = R.string.online_playlists_pending_creating)
                             else -> "${pl.songCount} " + stringResource(id = R.string.online_playlists_song_unit)
                         },
-                        color = if (pendingEntry?.failed == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        modifier = if (pendingEntry != null) Modifier.alpha(0.7f) else Modifier.alpha(0.5f),
+                        color = subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontSize = 13.sp,

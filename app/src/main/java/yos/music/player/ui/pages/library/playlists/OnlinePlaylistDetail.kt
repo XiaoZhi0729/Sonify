@@ -122,10 +122,14 @@ import yos.music.player.data.repositories.KugouSearchSong
 import yos.music.player.data.repositories.PendingPlaylistStore
 import yos.music.player.ui.navigation.ArtistArtworkColors
 import yos.music.player.ui.navigation.ArtistPageAppearance
+import yos.music.player.ui.navigation.LocalBackdropSecondaryText
 import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.PageScrimTransition
+import yos.music.player.ui.navigation.artistSecondaryTextStyle
 import yos.music.player.ui.navigation.artworkContentColor
 import yos.music.player.ui.navigation.accentTintOf
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.navigation.rememberPlaylistBackdropColors
 import yos.music.player.ui.pages.library.DetailIntro
 import yos.music.player.ui.pages.library.DetailPageHeader
@@ -860,6 +864,10 @@ fun OnlinePlaylistDetail(
     // 页面级弹层宿主：右上「更多」的 LiquidDropdown 注册进它就能**同窗口**渲染，
     // 跨窗口 Popup 采不到本页的 layerBackdrop，玻璃材质会退化成实色面板。
     val overlayHost = remember { TitleOverlayHost() }
+    val secondaryTextSource = rememberBackdropSecondaryTextSource(
+        metaProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 16.0, onCardSurface = false) },
+        bodyProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 12.0, onCardSurface = false) }
+    )
     val menuOpen = remember("OnlinePlaylistDetail_menu") { mutableStateOf(false) }
     LaunchedEffect(accountUserid) { menuOpen.value = false }
 
@@ -870,7 +878,8 @@ fun OnlinePlaylistDetail(
         // 顶栏玻璃圆钮的表面 tint：与底栏胶囊同一套（固定表面色 + 当前动画底色 tint），
         // 跟随 backdrop 逐帧同步过渡；从未有过提取色时为 null，钮回退到纯固定色。
         LocalTitleBarAccentTint provides if (!useTrackGradient && useAnimatedTransition) accentTintOf(backdrop, isDark) else null,
-        LocalTitleOverlayHost provides overlayHost
+        LocalTitleOverlayHost provides overlayHost,
+        LocalBackdropSecondaryText provides if (useTrackGradient) null else secondaryTextSource
     ) {
         Box(
             Modifier
@@ -1247,6 +1256,9 @@ fun OnlinePlaylistDetail(
                     // 搜索时统计的是命中的曲目，跟列表同步。
                     if (visibleTracks.isNotEmpty()) {
                         item("PlaylistOthers") {
+                            val footerColor = rememberBackdropSecondaryTextStyle(
+                                defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                            ).color
                             Text(
                                 text = stringResource(
                                     id = R.string.page_library_album_info_others,
@@ -1254,8 +1266,8 @@ fun OnlinePlaylistDetail(
                                     (visibleTracks.sumOf { it.second.second.durationMs } / 60000).toInt()
                                 ),
                                 fontSize = 15.sp,
+                                color = footerColor,
                                 modifier = Modifier
-                                    .alpha(0.4f)
                                     .padding(horizontal = 18.dp)
                                     .padding(top = 18.dp)
                             )
@@ -1623,17 +1635,19 @@ private fun PlaylistHeaderCompact(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // 数量 / 类型合并成一行（对齐专辑页 meta 行）：12.5sp / α0.6
+        // 数量 / 类型合并成一行（对齐专辑页 meta 行）：12.5sp
+        val metaColor = rememberBackdropSecondaryTextStyle(
+            defaultColor = LocalContentColor.current.copy(alpha = 0.6f)
+        ).color
         Text(
             text = "$displayCount " +
                 stringResource(id = R.string.online_playlists_song_unit) +
                 " · PLAYLIST",
             fontSize = 12.5.sp,
             lineHeight = 16.sp,
+            color = metaColor,
             textAlign = TextAlign.Center,
-            modifier = Modifier
-                .alpha(0.6f)
-                .padding(top = 4.dp)
+            modifier = Modifier.padding(top = 4.dp)
         )
         } // 标题区淡出层结束：以下的操作行与简介常驻，不参与淡出
 

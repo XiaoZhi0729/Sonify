@@ -91,12 +91,15 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.navigation.ArtistArtworkColors
 import yos.music.player.ui.navigation.ArtistPageAppearance
+import yos.music.player.ui.navigation.LocalBackdropSecondaryText
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PageScrimTransition
+import yos.music.player.ui.navigation.artistSecondaryTextStyle
 import yos.music.player.ui.navigation.artworkContentColor
 import yos.music.player.ui.navigation.accentTintOf
 import yos.music.player.ui.navigation.rememberAlbumBackdropColors
 import yos.music.player.ui.navigation.rememberArtistBackdropColors
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.pages.library.AlbumTrackRow
@@ -437,6 +440,11 @@ fun OnlineAlbumDetail(
     // 右上角「更多」：占位菜单（分享按钮按要求不复刻）
     var menuOpen by remember { mutableStateOf(false) }
 
+    val secondaryTextSource = rememberBackdropSecondaryTextSource(
+        metaProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 16.0, onCardSurface = false) },
+        bodyProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 12.0, onCardSurface = false) }
+    )
+
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
         LocalTitlePageColor provides backdrop,
@@ -444,7 +452,8 @@ fun OnlineAlbumDetail(
         // 顶栏玻璃圆钮的表面 tint：与底栏胶囊同一套（固定表面色 + 当前动画底色 tint），
         // 无提取色时为 null，钮回退到纯固定色。
         LocalTitleBarAccentTint provides if (resolvedAccent != null) accentTintOf(backdrop, isDark) else null,
-        LocalTitleOverlayHost provides overlayHost
+        LocalTitleOverlayHost provides overlayHost,
+        LocalBackdropSecondaryText provides secondaryTextSource
     ) {
         Box(
             Modifier
@@ -499,12 +508,14 @@ fun OnlineAlbumDetail(
 
                             // 发行日期（在线专辑额外展示，本地 AlbumInfo 无此字段）
                             detail.value?.publishDate?.let { date ->
+                                val dateColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
+                                    defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                                ).color
                                 Text(
                                     text = date,
                                     fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .alpha(0.4f)
-                                        .padding(top = 2.dp)
+                                    color = dateColor,
+                                    modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
                         },
@@ -643,14 +654,16 @@ fun OnlineAlbumDetail(
                         publishYear?.let(::add)
                         add("ALBUM")
                     }.joinToString(" · ")
+                    val metaColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
+                        defaultColor = LocalContentColor.current.copy(alpha = 0.6f)
+                    ).color
                     Text(
                         text = metaLine,
                         fontSize = 12.5.sp,
                         lineHeight = 16.sp,
+                        color = metaColor,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .alpha(0.6f)
-                            .padding(top = 4.dp)
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                     } // 标题区淡出层结束：以下的操作行与简介常驻，不参与淡出
 
@@ -808,6 +821,9 @@ fun OnlineAlbumDetail(
             // 搜索时统计命中的曲目，跟列表同步。
             if (visibleTracks.isNotEmpty()) {
                 item("AlbumOthers") {
+                    val footerColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
+                        defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                    ).color
                     Text(
                         text = stringResource(
                             id = R.string.page_library_album_info_others,
@@ -815,8 +831,8 @@ fun OnlineAlbumDetail(
                             (visibleTracks.sumOf { it.second.second.durationMs } / 60000).toInt()
                         ),
                         fontSize = 15.sp,
+                        color = footerColor,
                         modifier = Modifier
-                            .alpha(0.4f)
                             .padding(horizontal = 18.dp)
                             .padding(top = 18.dp)
                     )
@@ -986,25 +1002,30 @@ private fun AlbumArtistLinks(
     modifier: Modifier = Modifier,
     onClick: (AlbumArtist) -> Unit
 ) {
-    FlowRow(
-        modifier = modifier.alpha(0.6f),
-        horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start
-    ) {
-        artists.forEachIndexed { index, artist ->
-            if (index > 0) {
-                Text(" · ", fontSize = 14.sp, lineHeight = 20.sp)
-            }
-            Text(
-                text = artist.name,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                textAlign = textAlign,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable {
-                    NavGuard.run { onClick(artist) }
+    val linkColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
+        defaultColor = LocalContentColor.current.copy(alpha = 0.6f)
+    ).color
+    CompositionLocalProvider(LocalContentColor provides linkColor) {
+        FlowRow(
+            modifier = modifier,
+            horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start
+        ) {
+            artists.forEachIndexed { index, artist ->
+                if (index > 0) {
+                    Text(" · ", fontSize = 14.sp, lineHeight = 20.sp)
                 }
-            )
+                Text(
+                    text = artist.name,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    textAlign = textAlign,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable {
+                        NavGuard.run { onClick(artist) }
+                    }
+                )
+            }
         }
     }
 }

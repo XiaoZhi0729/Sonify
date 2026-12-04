@@ -22,6 +22,7 @@ import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
@@ -153,11 +154,14 @@ LaunchedEffect(Unit) {
                     lineHeight = 16.sp,
                 )
 
+                val artistColor = rememberBackdropSecondaryTextStyle(
+                    defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
+                ).color
                 Text(
                     text = music.artistsName ?: defaultArtistsName,
                     // 用颜色 alpha 代替 Modifier.alpha(0.5f)：后者会给每行文字套一个离屏图层，
                     // 逐帧重绘时每行多一次 saveLayer（trace: "alpha caused saveLayer *x57"）。
-                    color = LocalContentColor.current.copy(alpha = 0.5f),
+                    color = artistColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 13.sp,

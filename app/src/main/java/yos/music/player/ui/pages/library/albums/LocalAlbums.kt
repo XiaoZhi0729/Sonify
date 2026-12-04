@@ -51,6 +51,7 @@ import yos.music.player.ui.widgets.basic.preloadRawCover
 import yos.music.player.ui.widgets.basic.rememberIndexScrollOffsetPx
 import yos.music.player.ui.widgets.basic.scrollToIndexedItem
 import yos.music.player.ui.navigation.popBackStackSafely
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -255,9 +256,9 @@ private fun LazyGridItemScope.AlbumItems(
         Text(
             text = stringResource(id = R.string.page_library_album_desc, songs.size),
             fontSize = 13.sp,
+            color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(0.6f),
             lineHeight = 17.sp
         )
     }

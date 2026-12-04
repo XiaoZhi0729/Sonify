@@ -107,6 +107,7 @@ import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PlaylistSelection
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.navigation.rememberZoneCardTintColor
 import yos.music.player.ui.pages.library.MusicList
 import yos.music.player.ui.pages.library.OnlineListItemDivider
@@ -1258,12 +1259,15 @@ private fun TopResultCard(song: KugouSearchSong, onClick: () -> Unit) {
             matchDisplaySize = true
         )
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            val secondaryColor = rememberBackdropSecondaryTextStyle(
+                defaultColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+            ).color
             Text(
                 text = stringResource(id = R.string.search_top_result),
                 fontSize = 11.5.sp,
                 // 标签降一档：让下方 18sp Bold 的歌名成为唯一视觉重心
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                color = secondaryColor
             )
             Text(
                 text = song.name,
@@ -1277,7 +1281,7 @@ private fun TopResultCard(song: KugouSearchSong, onClick: () -> Unit) {
                 text = song.author,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                color = secondaryColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp)
@@ -1380,11 +1384,10 @@ internal fun SearchMediaGridCard(
         Text(
             text = subtitle,
             fontSize = 12.sp,
+            color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.5f).color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .alpha(0.5f)
+            modifier = Modifier.padding(top = 2.dp)
         )
     }
 }
@@ -1516,11 +1519,10 @@ private fun LyricResultRow(item: KugouLyricSearchResult, onClick: () -> Unit) {
                 ).joinToString(" · "),
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
+                color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.5f).color,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(top = 1.dp)
-                    .alpha(0.5f)
+                modifier = Modifier.padding(top = 1.dp)
             )
         }
     }

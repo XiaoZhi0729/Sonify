@@ -24,7 +24,11 @@ import me.tatarka.google.material.score.Score
 class TrackBackdropGradient(
     val stops: List<Color>,
     val positions: List<Float>,
-    val cardSurface: Color? = null
+    val cardSurface: Color? = null,
+    val cardSecondaryText: Color? = null,
+    val cardSecondaryBodyText: Color? = null,
+    val backdropSecondaryText: Color? = null,
+    val backdropSecondaryBodyText: Color? = null
 ) {
     val brush: Brush = Brush.verticalGradient(
         *Array(stops.size) { positions[it] to stops[it] }
@@ -73,17 +77,25 @@ class TrackBackdropGradient(
         other is TrackBackdropGradient &&
             other.stops == stops &&
             other.positions == positions &&
-            other.cardSurface == cardSurface
+            other.cardSurface == cardSurface &&
+            other.cardSecondaryText == cardSecondaryText &&
+            other.cardSecondaryBodyText == cardSecondaryBodyText &&
+            other.backdropSecondaryText == backdropSecondaryText &&
+            other.backdropSecondaryBodyText == backdropSecondaryBodyText
 
     override fun hashCode(): Int {
         var result = stops.hashCode()
         result = 31 * result + positions.hashCode()
         result = 31 * result + (cardSurface?.hashCode() ?: 0)
+        result = 31 * result + (cardSecondaryText?.hashCode() ?: 0)
+        result = 31 * result + (cardSecondaryBodyText?.hashCode() ?: 0)
+        result = 31 * result + (backdropSecondaryText?.hashCode() ?: 0)
+        result = 31 * result + (backdropSecondaryBodyText?.hashCode() ?: 0)
         return result
     }
 
     companion object {
-        /** 切歌交叉淡化：把旧渐变的每个色标与胶囊底色逐点 lerp 到新渐变。 */
+        /** 切歌交叉淡化：把旧渐变的每个色标、胶囊底色与次级文字色逐点 lerp 到新渐变。 */
         fun lerp(
             from: TrackBackdropGradient,
             to: TrackBackdropGradient,
@@ -91,12 +103,17 @@ class TrackBackdropGradient(
         ): TrackBackdropGradient = TrackBackdropGradient(
             stops = from.stops.indices.map { lerp(from.stops[it], to.stops[it], fraction) },
             positions = from.positions,
-            cardSurface = when {
-                from.cardSurface != null && to.cardSurface != null ->
-                    lerp(from.cardSurface, to.cardSurface, fraction)
-                else -> to.cardSurface ?: from.cardSurface
-            }
+            cardSurface = lerpNullableColor(from.cardSurface, to.cardSurface, fraction),
+            cardSecondaryText = lerpNullableColor(from.cardSecondaryText, to.cardSecondaryText, fraction),
+            cardSecondaryBodyText = lerpNullableColor(from.cardSecondaryBodyText, to.cardSecondaryBodyText, fraction),
+            backdropSecondaryText = lerpNullableColor(from.backdropSecondaryText, to.backdropSecondaryText, fraction),
+            backdropSecondaryBodyText = lerpNullableColor(from.backdropSecondaryBodyText, to.backdropSecondaryBodyText, fraction)
         )
+
+        private fun lerpNullableColor(from: Color?, to: Color?, fraction: Float): Color? = when {
+            from != null && to != null -> lerp(from, to, fraction)
+            else -> to ?: from
+        }
     }
 }
 
@@ -163,6 +180,28 @@ internal object TrackGradientPalette {
     private const val LIGHT_CARD_TONE = 90
     private const val DARK_CARD_TONE = 22
 
+    /**
+     * 胶囊内次级文字色（如 MV 卡片的「作者 · 时长」）：
+     * 直接由封面种子色相按 HCT 派生，避免在浅色粉彩胶囊底上叠中性半透明黑字发灰：
+     * - 色度 30 在保持和谐的同时呈现清晰的同色系染色质感（如薰衣草紫 / 珊瑚棕）；
+     * - 浅色 Tone 40 对比 Tone 90 胶囊底对比度 ≥ 4.5:1（WCAG AA）；
+     * - 深色 Tone 75 对比 Tone 22 胶囊底对比度 ≥ 6.0:1，柔和不刺眼。
+     */
+    private const val CARD_SECONDARY_CHROMA = 30.0
+    private const val CARD_SECONDARY_BODY_CHROMA = 20.0
+    private const val LIGHT_CARD_SECONDARY_TONE = 40
+    private const val DARK_CARD_SECONDARY_TONE = 75
+
+    /**
+     * 无胶囊裸底次级文字色（直接铺在 Chroma=10、Tone 97→93 / 16→8 的整页渐变底上）：
+     * 无卡片底衬做颜色台阶过渡，因此把色度大幅收轻到 15（正文 11），明度略向中性收敛，
+     * 浅底 Tone 45 对最暗底部色标 Tone 93 仍满足 ≥ 4.5:1，深底 Tone 66 柔和不抢主标题。
+     */
+    private const val BACKDROP_SECONDARY_CHROMA = 15.0
+    private const val BACKDROP_SECONDARY_BODY_CHROMA = 11.0
+    private const val LIGHT_BACKDROP_SECONDARY_TONE = 45
+    private const val DARK_BACKDROP_SECONDARY_TONE = 66
+
     /** 量化聚类的颜色簇上限。128 是官方推荐值，再高收益递减。 */
     private const val QUANTIZE_MAX_COLORS = 128
 
@@ -191,13 +230,52 @@ internal object TrackGradientPalette {
         val tones = if (isDark) DARK_TONES else LIGHT_TONES
         val stops = tones.map { Color(palette.tone(it)) }
         val cardSurface = sampleCardSurface(seed.hue, isDark)
-        return TrackBackdropGradient(stops, POSITIONS, cardSurface)
+        val cardSecondaryText = sampleCardSecondaryText(seed.hue, isDark)
+        val cardSecondaryBodyText = sampleCardSecondaryBodyText(seed.hue, isDark)
+        val backdropSecondaryText = sampleBackdropSecondaryText(seed.hue, isDark)
+        val backdropSecondaryBodyText = sampleBackdropSecondaryBodyText(seed.hue, isDark)
+        return TrackBackdropGradient(
+            stops,
+            POSITIONS,
+            cardSurface,
+            cardSecondaryText,
+            cardSecondaryBodyText,
+            backdropSecondaryText,
+            backdropSecondaryBodyText
+        )
     }
 
     /** 从种子色相派生 MD3 风格的柔和表面容器色，用于自适应胶囊背景。 */
     internal fun sampleCardSurface(hue: Double, isDark: Boolean): Color {
         val palette = TonalPalette.fromHueAndChroma(hue, CARD_SURFACE_CHROMA)
         return Color(palette.tone(if (isDark) DARK_CARD_TONE else LIGHT_CARD_TONE))
+    }
+
+    /** 从种子色相派生胶囊内次级文字色，在保持可读性的同时呈现同色系染色而非中性灰。 */
+    internal fun sampleCardSecondaryText(hue: Double, isDark: Boolean): Color =
+        sampleTintedText(hue, CARD_SECONDARY_CHROMA, isDark, LIGHT_CARD_SECONDARY_TONE, DARK_CARD_SECONDARY_TONE)
+
+    /** 从种子色相派生胶囊内简介用柔和次级文字色（色度收敛于短标签，兼顾多行可读性）。 */
+    internal fun sampleCardSecondaryBodyText(hue: Double, isDark: Boolean): Color =
+        sampleTintedText(hue, CARD_SECONDARY_BODY_CHROMA, isDark, LIGHT_CARD_SECONDARY_TONE, DARK_CARD_SECONDARY_TONE)
+
+    /** 从种子色相派生无胶囊裸底的温和次级文字色（列表歌手名、页面元数据）。 */
+    internal fun sampleBackdropSecondaryText(hue: Double, isDark: Boolean): Color =
+        sampleTintedText(hue, BACKDROP_SECONDARY_CHROMA, isDark, LIGHT_BACKDROP_SECONDARY_TONE, DARK_BACKDROP_SECONDARY_TONE)
+
+    /** 从种子色相派生无胶囊裸底的温和正文/简介文字色。 */
+    internal fun sampleBackdropSecondaryBodyText(hue: Double, isDark: Boolean): Color =
+        sampleTintedText(hue, BACKDROP_SECONDARY_BODY_CHROMA, isDark, LIGHT_BACKDROP_SECONDARY_TONE, DARK_BACKDROP_SECONDARY_TONE)
+
+    private fun sampleTintedText(
+        hue: Double,
+        chroma: Double,
+        isDark: Boolean,
+        lightTone: Int,
+        darkTone: Int
+    ): Color {
+        val palette = TonalPalette.fromHueAndChroma(hue, chroma)
+        return Color(palette.tone(if (isDark) darkTone else lightTone))
     }
 
     /**

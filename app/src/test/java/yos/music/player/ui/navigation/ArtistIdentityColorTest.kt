@@ -1,7 +1,11 @@
 package yos.music.player.ui.navigation
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import me.tatarka.google.material.hct.Hct
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,5 +97,59 @@ class ArtistIdentityColorTest {
         assertEquals(Color(light), colors.accent)
         // 派生色为实色，content 与 accent 必然有别（文字不会与底色同色隐形）
         assertNotEquals(colors.accent, colors.content)
+    }
+
+    @Test
+    fun secondaryTextTintsColoredSurfacesWithReadableContrast() {
+        val surfaces = listOf(
+            Color(0xFFEAE2FF), // 浅紫卡片
+            Color(0xFFFFE3E0), // 浅珊瑚粉卡片
+            Color(0xFF452C63), // 深紫底
+            Color(0xFF7B2822), // 深红底
+            Color(0xFF4A6FA5)  // 中明度蓝底
+        )
+        for (surface in surfaces) {
+            for (onCard in listOf(true, false)) {
+                val style = artistSecondaryTextStyle(
+                    surfaceColor = surface,
+                    maxChroma = if (onCard) 28.0 else 16.0,
+                    onCardSurface = onCard
+                )
+                assertFalse("有色底不应走中性 Plus 叠加", style.useOverlayEffect)
+                val textHct = Hct.fromInt(style.color.toArgb())
+                assertTrue("有色底文字应保留染色色度 actual=${textHct.chroma}", textHct.chroma >= 8.0)
+                val lBg = surface.luminance()
+                val lText = style.color.luminance()
+                val contrast = (max(lBg, lText) + 0.05f) / (min(lBg, lText) + 0.05f)
+                assertTrue("对比度不足 $contrast on $surface (onCard=$onCard)", contrast >= 4.4f)
+            }
+        }
+    }
+
+    @Test
+    fun secondaryTextKeepsNeutralFallbackOnGrayscaleSurfaces() {
+        val lightGray = artistSecondaryTextStyle(Color(0xFFF2F2F4))
+        assertFalse(lightGray.useOverlayEffect)
+        assertEquals(Color(0xFF161616).copy(alpha = 0.55f), lightGray.color)
+
+        val darkGray = artistSecondaryTextStyle(Color(0xFF1B1B1D))
+        assertTrue(darkGray.useOverlayEffect)
+        assertEquals(Color.White.copy(alpha = 0.45f), darkGray.color)
+    }
+
+    @Test
+    fun introBodyAndOpenBackdropUseGentlerChromaThanCardTier() {
+        val surface = Color(0xFFEAE2FF)
+        val cardChroma = Hct.fromInt(
+            artistSecondaryTextStyle(surface, maxChroma = 28.0, onCardSurface = true).color.toArgb()
+        ).chroma
+        val openMetaChroma = Hct.fromInt(
+            artistSecondaryTextStyle(surface, maxChroma = 16.0, onCardSurface = false).color.toArgb()
+        ).chroma
+        val introChroma = Hct.fromInt(
+            artistSecondaryTextStyle(surface, maxChroma = 12.0, onCardSurface = false).color.toArgb()
+        ).chroma
+        assertTrue("裸底应轻于胶囊档 card=$cardChroma open=$openMetaChroma", openMetaChroma < cardChroma)
+        assertTrue("简介应比短标签更素净 meta=$openMetaChroma intro=$introChroma", introChroma < openMetaChroma)
     }
 }

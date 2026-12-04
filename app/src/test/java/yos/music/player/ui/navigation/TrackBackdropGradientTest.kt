@@ -291,9 +291,79 @@ class TrackBackdropGradientTest {
         val b = TrackGradientPalette.sample(pxB, wB, hB, isDark = false)!!
         assertEquals(a.cardSurface, TrackBackdropGradient.lerp(a, b, 0f).cardSurface)
         assertEquals(b.cardSurface, TrackBackdropGradient.lerp(a, b, 1f).cardSurface)
+        assertEquals(a.cardSecondaryText, TrackBackdropGradient.lerp(a, b, 0f).cardSecondaryText)
+        assertEquals(b.cardSecondaryText, TrackBackdropGradient.lerp(a, b, 1f).cardSecondaryText)
+        assertEquals(a.cardSecondaryBodyText, TrackBackdropGradient.lerp(a, b, 0f).cardSecondaryBodyText)
+        assertEquals(b.cardSecondaryBodyText, TrackBackdropGradient.lerp(a, b, 1f).cardSecondaryBodyText)
+        assertEquals(a.backdropSecondaryText, TrackBackdropGradient.lerp(a, b, 0f).backdropSecondaryText)
+        assertEquals(b.backdropSecondaryText, TrackBackdropGradient.lerp(a, b, 1f).backdropSecondaryText)
+        assertEquals(a.backdropSecondaryBodyText, TrackBackdropGradient.lerp(a, b, 0f).backdropSecondaryBodyText)
+        assertEquals(b.backdropSecondaryBodyText, TrackBackdropGradient.lerp(a, b, 1f).backdropSecondaryBodyText)
         val mid = TrackBackdropGradient.lerp(a, b, 0.5f)
         assertNotNull(mid.cardSurface)
+        assertNotNull(mid.cardSecondaryText)
+        assertNotNull(mid.cardSecondaryBodyText)
+        assertNotNull(mid.backdropSecondaryText)
+        assertNotNull(mid.backdropSecondaryBodyText)
         assertEquals(mid.cardSurface, TrackBackdropGradient.lerp(a, b, 0.5f).cardSurface)
+        assertEquals(mid.cardSecondaryText, TrackBackdropGradient.lerp(a, b, 0.5f).cardSecondaryText)
+        assertEquals(mid.cardSecondaryBodyText, TrackBackdropGradient.lerp(a, b, 0.5f).cardSecondaryBodyText)
+        assertEquals(mid.backdropSecondaryText, TrackBackdropGradient.lerp(a, b, 0.5f).backdropSecondaryText)
+        assertEquals(mid.backdropSecondaryBodyText, TrackBackdropGradient.lerp(a, b, 0.5f).backdropSecondaryBodyText)
+    }
+
+    @Test
+    fun cardSecondaryTextIsTintedAndReadableOnCardSurface() {
+        for ((top, bottom) in covers) {
+            val (px, w, h) = gradientImage(32, 32, top, bottom)
+            val light = TrackGradientPalette.sample(px, w, h, isDark = false)!!
+            val lightCard = light.cardSurface!!
+            val lightText = light.cardSecondaryText!!
+            val lightTone = toneOf(lightText)
+            assertTrue("浅色次级文字 tone 越界 $lightTone", lightTone in (40.0 - toneEps)..(40.0 + toneEps))
+            val lightContrast = (lightCard.luminance() + 0.05f) / (lightText.luminance() + 0.05f)
+            assertTrue("浅色次级文字对比度不足 $lightContrast", lightContrast >= 4.5f)
+
+            val dark = TrackGradientPalette.sample(px, w, h, isDark = true)!!
+            val darkCard = dark.cardSurface!!
+            val darkText = dark.cardSecondaryText!!
+            val darkTone = toneOf(darkText)
+            assertTrue("深色次级文字 tone 越界 $darkTone", darkTone in (75.0 - toneEps)..(75.0 + toneEps))
+            val darkContrast = (darkText.luminance() + 0.05f) / (darkCard.luminance() + 0.05f)
+            assertTrue("深色次级文字对比度不足 $darkContrast", darkContrast >= 4.5f)
+        }
+    }
+
+    @Test
+    fun backdropSecondaryTextIsGentlerThanCardTierAndReadableOnStops() {
+        for ((top, bottom) in covers) {
+            val (px, w, h) = gradientImage(32, 32, top, bottom)
+            val light = TrackGradientPalette.sample(px, w, h, isDark = false)!!
+            val lightOpenText = light.backdropSecondaryText!!
+            val lightCardText = light.cardSecondaryText!!
+            val lightTone = toneOf(lightOpenText)
+            assertTrue("浅色裸底次级文字 tone 越界 $lightTone", lightTone in (45.0 - toneEps)..(45.0 + toneEps))
+            assertTrue(
+                "浅色裸底次级文字色度应轻于胶囊档 open=${chromaOf(lightOpenText)} card=${chromaOf(lightCardText)}",
+                chromaOf(lightOpenText) <= chromaOf(lightCardText)
+            )
+            // 最暗的浅底色标是 bottom（Tone 93），对其仍须满足 ≥ 4.45:1 可读性
+            val lightContrast = (light.bottom.luminance() + 0.05f) / (lightOpenText.luminance() + 0.05f)
+            assertTrue("浅色裸底次级文字对比度不足 $lightContrast", lightContrast >= 4.45f)
+
+            val dark = TrackGradientPalette.sample(px, w, h, isDark = true)!!
+            val darkOpenText = dark.backdropSecondaryText!!
+            val darkCardText = dark.cardSecondaryText!!
+            val darkTone = toneOf(darkOpenText)
+            assertTrue("深色裸底次级文字 tone 越界 $darkTone", darkTone in (66.0 - toneEps)..(66.0 + toneEps))
+            assertTrue(
+                "深色裸底次级文字色度应轻于胶囊档 open=${chromaOf(darkOpenText)} card=${chromaOf(darkCardText)}",
+                chromaOf(darkOpenText) <= chromaOf(darkCardText)
+            )
+            // 最亮的深底色标是 top（Tone 16），对其仍须满足 ≥ 4.5:1 可读性
+            val darkContrast = (darkOpenText.luminance() + 0.05f) / (dark.top.luminance() + 0.05f)
+            assertTrue("深色裸底次级文字对比度不足 $darkContrast", darkContrast >= 4.5f)
+        }
     }
 }
 

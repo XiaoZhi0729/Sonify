@@ -44,7 +44,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,6 +61,7 @@ import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.KugouRepository
+import yos.music.player.ui.navigation.artistSecondaryTextStyle
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.pages.discovery.DiscoveryRailSnapDistance
 import yos.music.player.ui.pages.discovery.NewAlbumCard
@@ -528,15 +529,18 @@ private fun ArtistLatestAlbumMetaColumn(
     albumName: String,
     titleMaxLines: Int,
     songCount: Int,
-    underlayColor: Color,
+    surfaceColor: Color,
+    onCardSurface: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // 次级文字色（日期/歌曲数）：随取色明暗分流——暗卡 = 白 + Plus 加色微光
-    // （播放页歌手名同款质感），亮卡 = 深色弱化；阈值与 ArtistArtworkColors.content 的明暗判定一致（0.179）。
-    val lightCard = underlayColor.luminance() > 0.179f
-    val secondaryText = if (lightCard) Color(0xFF161616).copy(alpha = 0.55f)
-                        else Color.White.copy(alpha = 0.45f)
-    val secondaryGlow = Modifier.then(if (lightCard) Modifier else Modifier.overlayEffect())
+    // 次级文字色（日期/歌曲数）：带胶囊卡片时走高质感卡片档（28.0），无胶囊横屏版走温和裸底档（16.0）。
+    val metaStyle = artistSecondaryTextStyle(
+        surfaceColor = surfaceColor,
+        maxChroma = if (onCardSurface) 28.0 else 16.0,
+        onCardSurface = onCardSurface
+    )
+    val secondaryText = metaStyle.color
+    val secondaryGlow = if (metaStyle.useOverlayEffect) Modifier.overlayEffect() else Modifier
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         dateText?.let {
             Text(it, fontSize = 12.5.sp, lineHeight = 16.sp, color = secondaryText, modifier = secondaryGlow)
@@ -620,12 +624,15 @@ internal fun ArtistLatestAlbumCard(
     ) {
         ArtistLatestAlbumCover(album, 92.dp, sharedTransitionScope, animatedVisibilityScope)
         Spacer(Modifier.width(16.dp))
+        val cardOverlay = Color.White.copy(alpha = if (isDark) 0.12f else 0.22f)
+        val cardSurfaceColor = cardOverlay.compositeOver(underlayColor)
         ArtistLatestAlbumMetaColumn(
             dateText = dateText,
             albumName = album.name,
             titleMaxLines = titleMaxLines,
             songCount = songCount,
-            underlayColor = underlayColor,
+            surfaceColor = cardSurfaceColor,
+            onCardSurface = true,
             modifier = Modifier.weight(1f)
         )
     }
@@ -688,7 +695,8 @@ internal fun ArtistLandscapeFeaturedAlbum(
                 albumName = album.name,
                 titleMaxLines = 2,
                 songCount = songCount,
-                underlayColor = underlayColor,
+                surfaceColor = underlayColor,
+                onCardSurface = false,
                 modifier = Modifier.weight(1f)
             )
         }

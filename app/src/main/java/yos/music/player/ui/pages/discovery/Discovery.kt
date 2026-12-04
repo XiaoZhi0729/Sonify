@@ -107,6 +107,7 @@ import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PlaylistSelection
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImage
@@ -980,9 +981,9 @@ internal fun RankCardItem(
                 text = "${rank.songCount} " + stringResource(id = R.string.online_playlists_song_unit),
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
+                color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alpha(0.6f)
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1100,9 +1101,9 @@ internal fun NewAlbumCard(
             text = album.singerName,
             fontSize = 13.sp,
             lineHeight = 17.sp,
+            color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(0.6f)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1216,9 +1217,9 @@ internal fun RecommendPlaylistCard(
                 text = "$count " + stringResource(id = R.string.online_playlists_song_unit),
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
+                color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alpha(0.6f)
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

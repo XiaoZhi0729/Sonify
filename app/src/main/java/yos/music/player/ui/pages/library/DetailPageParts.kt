@@ -21,6 +21,7 @@ import yos.music.player.ui.widgets.basic.statusBarsPadding
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
 import yos.music.player.ui.widgets.basic.SongSwipeableWrapper
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultArtists
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.pages.library.albums.NormalButton
 import yos.music.player.ui.pages.library.artists.ArtistCollectButton
 import yos.music.player.ui.pages.library.artists.ArtistRoundActionButton
@@ -182,12 +184,14 @@ fun DetailPageHeader(
                         )
                     }
 
+                    val tagColor = rememberBackdropSecondaryTextStyle(
+                        defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                    ).color
                     Text(
                         text = tag,
                         fontSize = 11.5.sp,
-                        modifier = Modifier
-                            .alpha(0.4f)
-                            .padding(top = 2.dp)
+                        color = tagColor,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
 
                     // 弹性空隙：把简介与按钮推到头部底部（与封面下缘对齐）
@@ -195,11 +199,16 @@ fun DetailPageHeader(
 
                     // 歌单/专辑简介：紧贴播放按钮上方；无简介不显示
                     if (!intro.isNullOrBlank()) {
+                        val introStyle = rememberBackdropSecondaryTextStyle(
+                            defaultColor = LocalContentColor.current.copy(alpha = 0.5f),
+                            useBodyChroma = true
+                        )
                         Text(
                             text = intro,
+                            color = introStyle.color,
                             modifier = Modifier
-                                .alpha(0.5f)
-                                .padding(bottom = 10.dp),
+                                .padding(bottom = 10.dp)
+                                .then(if (introStyle.useOverlayEffect) Modifier.overlayEffect() else Modifier),
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis,
                             fontSize = 13.sp,
@@ -326,11 +335,15 @@ fun DetailSongRowWide(
                 )
             }
 
+            val secondaryColor = rememberBackdropSecondaryTextStyle(
+                defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
+            ).color
+
             // 歌手列：自屏幕正中央起左对齐
             Box(Modifier.weight(1f)) {
                 Text(
                     text = music.artistsName ?: defaultArtistsName,
-                    modifier = Modifier.alpha(0.5f),
+                    color = secondaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 13.sp,
@@ -342,9 +355,8 @@ fun DetailSongRowWide(
             if (music.duration > 0) {
                 Text(
                     text = formatDurationMs(music.duration),
-                    modifier = Modifier
-                        .alpha(0.5f)
-                        .padding(start = 12.dp),
+                    color = secondaryColor,
+                    modifier = Modifier.padding(start = 12.dp),
                     fontSize = 13.sp,
                     lineHeight = 13.sp
                 )
@@ -404,6 +416,9 @@ fun AlbumTrackRow(
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val trackSecondaryColor = rememberBackdropSecondaryTextStyle(
+                defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+            ).color
             Box(
                 contentAlignment = Alignment.TopCenter, modifier = Modifier
                     .width(24.dp)
@@ -412,7 +427,7 @@ fun AlbumTrackRow(
                 Text(
                     text = "${trackNumber ?: "-"}",
                     fontSize = 16.sp,
-                    modifier = Modifier.alpha(0.4f),
+                    color = trackSecondaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -444,7 +459,7 @@ fun AlbumTrackRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             lineHeight = 16.sp,
-                            modifier = Modifier.alpha(0.4f)
+                            color = trackSecondaryColor
                         )
                     }
                 }
@@ -484,6 +499,9 @@ fun AlbumTrackRowWide(
                 .padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val trackNumberColor = rememberBackdropSecondaryTextStyle(
+                defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+            ).color
             // 左半：序号 + 歌名
             Row(
                 modifier = Modifier.fillMaxWidth(0.5f),
@@ -496,7 +514,7 @@ fun AlbumTrackRowWide(
                     Text(
                         text = "${trackNumber ?: "-"}",
                         fontSize = 16.sp,
-                        modifier = Modifier.alpha(0.4f),
+                        color = trackNumberColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -512,11 +530,15 @@ fun AlbumTrackRowWide(
                 )
             }
 
+            val secondaryColor = rememberBackdropSecondaryTextStyle(
+                defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
+            ).color
+
             // 歌手列：自屏幕正中央起左对齐
             Box(Modifier.weight(1f)) {
                 Text(
                     text = music.artistsName ?: defaultArtistsName,
-                    modifier = Modifier.alpha(0.5f),
+                    color = secondaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 13.sp,
@@ -528,9 +550,8 @@ fun AlbumTrackRowWide(
             if (music.duration > 0) {
                 Text(
                     text = formatDurationMs(music.duration),
-                    modifier = Modifier
-                        .alpha(0.5f)
-                        .padding(start = 12.dp),
+                    color = secondaryColor,
+                    modifier = Modifier.padding(start = 12.dp),
                     fontSize = 13.sp,
                     lineHeight = 13.sp
                 )
@@ -561,8 +582,13 @@ fun DetailIntro(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember(text) { mutableStateOf(false) }
-    val bodyColor = if (lightBackdrop) Color(0xFF161616).copy(alpha = 0.55f)
-                    else Color.White.copy(alpha = 0.45f)
+    val fallbackBody = if (lightBackdrop) Color(0xFF161616).copy(alpha = 0.55f)
+    else Color.White.copy(alpha = 0.45f)
+    val bodyStyle = rememberBackdropSecondaryTextStyle(
+        defaultColor = fallbackBody,
+        useBodyChroma = true
+    )
+    val bodyColor = bodyStyle.color
     val moreColor = if (lightBackdrop) Color(0xFF161616) else Color.White
     val style = remember(bodyColor) {
         TextStyle(fontSize = 14.sp, lineHeight = 22.sp, color = bodyColor)
@@ -607,7 +633,7 @@ fun DetailIntro(
             onTextLayout = { layout = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (lightBackdrop) Modifier else Modifier.overlayEffect())
+                .then(if (!bodyStyle.useOverlayEffect && lightBackdrop) Modifier else if (bodyStyle.useOverlayEffect) Modifier.overlayEffect() else Modifier)
                 .then(tailTap)
         )
     }

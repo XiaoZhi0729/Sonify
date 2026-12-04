@@ -106,6 +106,7 @@ import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.PageGradient
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
@@ -1495,9 +1496,8 @@ private fun TitleItem(
             if (subTitle != null) {
                 Text(
                     text = subTitle,
-                    modifier = Modifier
-                        .alpha(0.5f)
-                        .padding(horizontal = 2.5.dp)
+                    color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.5f).color,
+                    modifier = Modifier.padding(horizontal = 2.5.dp)
                 )
             }
         }

@@ -84,7 +84,6 @@ import yos.music.player.ui.widgets.effects.overlayEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import yos.music.player.code.utils.artist.HeroBakeCache
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -146,7 +145,10 @@ import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.repositories.KugouArtistDetailData
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.navigation.ArtistArtworkColors
+import yos.music.player.ui.navigation.LocalBackdropSecondaryText
 import yos.music.player.ui.navigation.artistIdentityRgb
+import yos.music.player.ui.navigation.artistSecondaryTextStyle
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
 import yos.music.player.ui.navigation.accentTintOf
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.PageScrimTransition
@@ -659,6 +661,10 @@ fun ArtistDetail(
     }
 
     val overlayHost = remember { TitleOverlayHost() }
+    val secondaryTextSource = rememberBackdropSecondaryTextSource(
+        metaProvider = { artistSecondaryTextStyle(bgColorState.value, maxChroma = 16.0, onCardSurface = false) },
+        bodyProvider = { artistSecondaryTextStyle(bgColorState.value, maxChroma = 12.0, onCardSurface = false) }
+    )
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
         LocalTitlePageBackdrop provides pageBackdrop,
@@ -667,6 +673,7 @@ fun ArtistDetail(
         // 那会让整页在 600ms 底色渐变期间逐帧重组（见上方注释）。
         LocalTitleBarAccentTint provides accentTintOf(artworkColors.accent, isDark),
         LocalTitleOverlayHost provides overlayHost,
+        LocalBackdropSecondaryText provides secondaryTextSource,
     ) {
     val bgDrawHolder = remember { longArrayOf(Long.MIN_VALUE) }
     BoxWithConstraints(
@@ -1146,24 +1153,20 @@ fun ArtistDetail(
                             skeleton = { ArtistHeaderSkeleton(skeletonShimmer) }
                         ) {
                             detail.value?.let { info ->
-                                // 次级信息"微光"分流：暗取色底 = 白 + Plus 加色（播放页歌手名
-                                // 同款质感：加色混合把白当光加进背景）；亮取色底 = 深色弱化
-                                // （亮底上白字无论普通混合还是加色都必然发淡融底）。阈值与
-                                // ArtistArtworkColors.content 的明暗判定一致（0.179）。
-                                val lightBackdrop = bgColorState.value.luminance() > 0.179f
+                                // 次级信息随背景色相自适应染色（有色底走温和低色度档，黑白灰底保持中性灰白）。
+                                val metaStyle = artistSecondaryTextStyle(bgColorState.value, maxChroma = 16.0, onCardSurface = false)
                                 Text(
                                     text = stringResource(R.string.artist_detail_songs, info.songCount) +
                                         " · " + stringResource(R.string.artist_detail_albums, info.albumCount),
                                     fontSize = 14.sp,
-                                    color = if (lightBackdrop) Color(0xFF161616).copy(alpha = 0.55f)
-                                            else Color.White.copy(alpha = 0.45f),
+                                    color = metaStyle.color,
                                     // FadeInContent 内部是 Box，父级不再是 Column：
                                     // ColumnScope.align 写在里面能编译但测量期被丢弃（静默左对齐）。
                                     // 改由自身铺满 + textAlign 居中，与父级布局类型无关。
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth()
                                         .padding(bottom = 8.dp)
-                                        .then(if (lightBackdrop) Modifier else Modifier.overlayEffect())
+                                        .then(if (metaStyle.useOverlayEffect) Modifier.overlayEffect() else Modifier)
                                 )
                             }
                         }
@@ -1184,21 +1187,18 @@ fun ArtistDetail(
                         if (!intro.isNullOrBlank()) {
                             Column(Modifier.fillMaxWidth()) {
                                 ArtistSectionHeader(stringResource(R.string.artist_detail_intro_title))
-                                // 正文材质 = 最新专辑卡片「发行日期 / 歌曲数量」同款：
-                                // 取色底明暗分流（暗 = 白 + Plus 加色微光；亮 = 深色弱化），
-                                // 阈值 0.179 与 ArtistArtworkColors.content 一致。
-                                val lightBackdrop = bgColorState.value.luminance() > 0.179f
+                                // 简介正文色度收敛（maxChroma=12，无胶囊裸底档），保留背景色相的同时兼顾多行阅读舒适度。
+                                val introStyle = artistSecondaryTextStyle(bgColorState.value, maxChroma = 12.0, onCardSurface = false)
                                 Text(
                                     text = intro,
                                     fontSize = 14.sp,
                                     lineHeight = 22.sp,
-                                    color = if (lightBackdrop) Color(0xFF161616).copy(alpha = 0.55f)
-                                            else Color.White.copy(alpha = 0.45f),
+                                    color = introStyle.color,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 20.dp)
                                         .padding(bottom = 6.dp)
-                                        .then(if (lightBackdrop) Modifier else Modifier.overlayEffect())
+                                        .then(if (introStyle.useOverlayEffect) Modifier.overlayEffect() else Modifier)
                                 )
                             }
                         }

@@ -129,6 +129,7 @@ import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.objects.KugouFollowedArtist
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.ui.pages.discovery.rememberFmHue
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
@@ -2008,9 +2009,9 @@ private fun LibraryGridCard(
                 text = item.subtitle,
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
+                color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alpha(0.6f)
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -2082,7 +2083,9 @@ private fun LocalNavRow(
         Text(
             text = count.toString(),
             fontSize = 16.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+            color = rememberBackdropSecondaryTextStyle(
+                defaultColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+            ).color,
             modifier = Modifier.padding(end = 8.dp)
         )
         Icon(
