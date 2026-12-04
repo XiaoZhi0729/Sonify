@@ -1,0 +1,1174 @@
+@font-face {
+  font-family: "SonifyDisplay";
+  src: url("assets/fonts/SonifyDisplay.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("assets/fonts/NotoSansSC-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("assets/fonts/NotoSansSC-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --canvas: #ffffff;
+  --studio: #f5f5f7;
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #c7c7cc;
+  --hairline: rgba(0, 0, 0, 0.12);
+  --red: #fa243c;
+  --indigo: #5856d6;
+  --display: "SonifyDisplay", "Noto Sans SC", sans-serif;
+  --body: "Noto Sans SC", sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--studio);
+  font-family: var(--body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+#root {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+}
+
+/* ---------------- ambient studio background --------------------------- */
+#ambient {
+  position: absolute;
+  inset: 0;
+  background: var(--studio);
+  z-index: 0;
+}
+
+.blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(120px);
+  opacity: 0.5;
+}
+
+#blob1 {
+  width: 900px;
+  height: 900px;
+  left: -180px;
+  top: -260px;
+  background: radial-gradient(circle, rgba(250, 36, 60, 0.3) 0%, rgba(250, 36, 60, 0) 68%);
+}
+
+#blob2 {
+  width: 1000px;
+  height: 1000px;
+  right: -240px;
+  bottom: -340px;
+  background: radial-gradient(circle, rgba(90, 200, 250, 0.28) 0%, rgba(90, 200, 250, 0) 68%);
+}
+
+#blob3 {
+  width: 760px;
+  height: 760px;
+  left: 620px;
+  top: 420px;
+  background: radial-gradient(circle, rgba(255, 122, 138, 0.22) 0%, rgba(255, 122, 138, 0) 70%);
+}
+
+#grain {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 62%);
+  z-index: 1;
+}
+
+/* ---------------- scenes ---------------------------------------------- */
+.scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  z-index: 2;
+}
+
+#scene1 {
+  opacity: 1;
+}
+
+#scene2,
+#scene3,
+#scene4,
+#scene6,
+#scene7,
+#scene8,
+#scene9 {
+  opacity: 0;
+}
+
+/* scene 4 needs an opaque field so the iris can wipe scene 3 away */
+#scene4 {
+  background: var(--studio);
+}
+
+/* scene 5 sits above the indigo morph overlay */
+#scene5 {
+  opacity: 0;
+  z-index: 42;
+  background: var(--indigo);
+}
+
+/* ---------------- full-screen colour overlays (clip-path driven) ------- */
+#redov,
+#indigoov {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+}
+
+#redov {
+  background: var(--red);
+  z-index: 45;
+  clip-path: circle(1260px at 960px 540px);
+}
+
+#indigoov {
+  background: var(--indigo);
+  opacity: 0;
+  clip-path: circle(0px at 1520px 800px);
+}
+
+/* ---------------- shared type ------------------------------------------ */
+.cam {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+}
+
+.ch {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.mask {
+  display: inline-block;
+  padding: 0.12em 0 0.16em;
+  margin: -0.12em 0 -0.16em;
+  clip-path: inset(0 -0.6em 0 -0.6em);
+}
+
+.kicker {
+  font-family: var(--body);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--red);
+  white-space: nowrap;
+}
+
+.sub {
+  font-family: var(--body);
+  font-size: 38px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rdot {
+  display: inline-block;
+  width: 0.18em;
+  height: 0.18em;
+  border-radius: 50%;
+  background: var(--red);
+  vertical-align: baseline;
+  margin-left: 0.05em;
+}
+
+.label {
+  font-family: var(--body);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* ---------------- scene 1 : the dot becomes the brand ------------------ */
+#s1-word {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 352px;
+  text-align: center;
+  font-family: var(--display);
+  font-size: 400px;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+#s1-kicker {
+  position: absolute;
+  left: 120px;
+  top: 108px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+#s1-meta {
+  position: absolute;
+  right: 120px;
+  bottom: 108px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+#s1-rule {
+  position: absolute;
+  left: 120px;
+  right: 120px;
+  bottom: 190px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.55);
+  transform-origin: 0 50%;
+}
+
+/* ---------------- scene 2 : slogan, giant type ------------------------- */
+#s2-l1,
+#s2-l2 {
+  position: absolute;
+  right: 200px;
+  font-family: var(--display);
+  font-size: 300px;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s2-l1 {
+  top: 200px;
+}
+
+#s2-l2 {
+  top: 520px;
+}
+
+#s2-sub {
+  position: absolute;
+  left: 200px;
+  top: 900px;
+  font-size: 40px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+#s2-hl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  height: 26px;
+  background: var(--red);
+  opacity: 0.18;
+  transform-origin: 0 50%;
+  z-index: 0;
+}
+
+.s2-em {
+  position: relative;
+  display: inline-block;
+  z-index: 1;
+}
+
+/* ---------------- scene 3 : three phones, 3D fan ----------------------- */
+#s3-bgword {
+  position: absolute;
+  left: 700px;
+  top: -120px;
+  font-family: var(--display);
+  font-size: 760px;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  color: #e9e9ee;
+  white-space: nowrap;
+}
+
+#s3-title {
+  position: absolute;
+  left: 130px;
+  top: 130px;
+  font-family: var(--display);
+  font-size: 168px;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s3-sub {
+  position: absolute;
+  left: 134px;
+  top: 520px;
+}
+
+#s3-calls {
+  position: absolute;
+  left: 134px;
+  top: 650px;
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+}
+
+.call {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.call i {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--red);
+  flex: none;
+}
+
+.call b {
+  display: block;
+  width: 150px;
+  height: 2px;
+  background: var(--ink);
+  transform-origin: 0 50%;
+  flex: none;
+}
+
+.call span {
+  font-family: var(--body);
+  font-size: 34px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s3-fan {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  perspective: 2400px;
+  perspective-origin: 62% 30%;
+}
+
+.fan-phone {
+  position: absolute;
+  top: 250px;
+  width: 400px;
+}
+
+#s3-p1 {
+  left: 810px;
+}
+
+#s3-p2 {
+  left: 1180px;
+}
+
+#s3-p3 {
+  left: 1550px;
+}
+
+/* ---------------- scene 4 : eleven theme colours ----------------------- */
+.band {
+  position: absolute;
+  top: 0;
+  width: 174.55px;
+  height: 1080px;
+  border-radius: 0%;
+  transform-origin: 50% 100%;
+}
+
+#s4-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 230px;
+  text-align: center;
+  font-family: var(--display);
+  font-size: 196px;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s4-sub {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 520px;
+  text-align: center;
+  font-size: 40px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#s4-count {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 900px;
+  text-align: center;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---------------- scene 5 : lyrics as typography ------------------------ */
+#s5-kicker {
+  position: absolute;
+  left: 134px;
+  top: 110px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.lyr {
+  position: absolute;
+  left: 130px;
+  font-family: var(--display);
+  font-size: 150px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+#s5-l1 {
+  top: 230px;
+}
+
+#s5-l2 {
+  top: 430px;
+}
+
+#s5-l3 {
+  top: 630px;
+}
+
+#s5-sub {
+  position: absolute;
+  left: 134px;
+  top: 880px;
+  font-size: 36px;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+}
+
+#s5-phone {
+  position: absolute;
+  left: 1520px;
+  top: 330px;
+  width: 320px;
+}
+
+/* ---------------- scene 6 : tablet, bleeding off frame ----------------- */
+#s6-l1,
+#s6-l2 {
+  position: absolute;
+  left: 130px;
+  font-family: var(--display);
+  font-size: 150px;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s6-l1 {
+  top: 140px;
+}
+
+#s6-l2 {
+  top: 300px;
+}
+
+#s6-sub {
+  position: absolute;
+  left: 134px;
+  top: 520px;
+}
+
+#s6-kicker {
+  position: absolute;
+  left: 134px;
+  top: 620px;
+}
+
+#s6-tablet {
+  position: absolute;
+  left: 900px;
+  top: 150px;
+  width: 1300px;
+}
+
+#s6-call {
+  position: absolute;
+  left: 134px;
+  top: 760px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+#s6-call i {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--red);
+  flex: none;
+}
+
+#s6-call b {
+  display: block;
+  width: 190px;
+  height: 2px;
+  background: var(--ink);
+  transform-origin: 0 50%;
+  flex: none;
+}
+
+#s6-call span {
+  font-family: var(--body);
+  font-size: 34px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* ---------------- scene 7 : exploded glass layers ---------------------- */
+#s7-l1,
+#s7-l2 {
+  position: absolute;
+  left: 130px;
+  font-family: var(--display);
+  font-size: 168px;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s7-l1 {
+  top: 130px;
+}
+
+#s7-l2 {
+  top: 310px;
+}
+
+#s7-sub {
+  position: absolute;
+  left: 134px;
+  top: 540px;
+}
+
+#s7-call {
+  position: absolute;
+  left: 134px;
+  top: 700px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+#s7-call i {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--red);
+  flex: none;
+}
+
+#s7-call b {
+  display: block;
+  width: 190px;
+  height: 2px;
+  background: var(--ink);
+  transform-origin: 0 50%;
+  flex: none;
+}
+
+#s7-call span {
+  font-family: var(--body);
+  font-size: 34px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s7-stack {
+  position: absolute;
+  left: 1000px;
+  top: 130px;
+  width: 700px;
+  height: 830px;
+  perspective: 2200px;
+}
+
+#s7-rig {
+  position: absolute;
+  left: 160px;
+  top: 0;
+  width: 380px;
+  height: 830px;
+  transform-style: preserve-3d;
+}
+
+.layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 380px;
+  height: 830px;
+  border-radius: 44px;
+}
+
+#s7-base {
+  background: #000;
+  overflow: hidden;
+}
+
+#s7-base img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+#s7-glass {
+  top: 250px;
+  height: 330px;
+  border-radius: 36px;
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.46) 0%, rgba(255, 255, 255, 0.18) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 2px 0 rgba(255, 255, 255, 0.6) inset,
+    0 40px 80px -30px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(170%);
+}
+
+#s7-card {
+  top: 300px;
+  left: 30px;
+  width: 320px;
+  height: 230px;
+  border-radius: 30px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 50px 90px -30px rgba(0, 0, 0, 0.5);
+  padding: 30px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+}
+
+#s7-card em {
+  font-style: normal;
+  font-family: var(--body);
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--red);
+}
+
+#s7-card strong {
+  font-family: var(--display);
+  font-size: 42px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-weight: 400;
+}
+
+/* ---------------- scene 8 : auto check-in ------------------------------- */
+#s8-title {
+  position: absolute;
+  left: 130px;
+  top: 280px;
+  font-family: var(--display);
+  font-size: 190px;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s8-sub {
+  position: absolute;
+  left: 134px;
+  top: 540px;
+}
+
+#s8-meta {
+  position: absolute;
+  left: 134px;
+  top: 700px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#s8-grid {
+  position: absolute;
+  left: 1010px;
+  top: 296px;
+  width: 866px;
+  height: 488px;
+  display: grid;
+  grid-template-columns: repeat(7, 110px);
+  grid-template-rows: repeat(4, 110px);
+  gap: 16px;
+}
+
+.cell {
+  border-radius: 24px;
+  background: rgba(0, 0, 0, 0.055);
+}
+
+.cell.on {
+  background: var(--red);
+}
+
+#s8-today {
+  box-shadow: 0 0 0 5px rgba(250, 36, 60, 0.22);
+}
+
+/* ---------------- scene 9 : outro -------------------------------------- */
+#scene9 {
+  background: #ffffff;
+}
+
+#s9-badge {
+  position: absolute;
+  left: 130px;
+  top: 210px;
+  width: 200px;
+  height: 200px;
+  border-radius: 46px;
+  background: linear-gradient(160deg, #ff4d5f 0%, #fa243c 46%, #d8142c 100%);
+  box-shadow:
+    0 2px 0 rgba(255, 255, 255, 0.35) inset,
+    0 40px 80px -28px rgba(250, 36, 60, 0.55),
+    0 12px 28px -12px rgba(0, 0, 0, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#s9-badge img {
+  width: 120px;
+  height: 120px;
+  display: block;
+}
+
+#s9-word {
+  position: absolute;
+  left: 370px;
+  top: 218px;
+  font-family: var(--display);
+  font-size: 190px;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s9-slogan {
+  position: absolute;
+  left: 134px;
+  top: 500px;
+  font-family: var(--display);
+  font-size: 96px;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+#s9-dl {
+  position: absolute;
+  left: 136px;
+  top: 660px;
+  font-size: 38px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#s9-note {
+  position: absolute;
+  left: 130px;
+  right: 130px;
+  bottom: 72px;
+  text-align: center;
+  font-size: 28px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* ---------------- white burn overlay (lives inside scene 8) ------------- */
+#s8-flash {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  z-index: 20;
+}
+
+/* ---------------- hardware frames (ported from website/styles.css) ----- */
+.hw-phone,
+.hw-tablet {
+  position: relative;
+  container-type: inline-size;
+}
+
+.hw-phone {
+  width: 100%;
+}
+
+.hw-chassis {
+  position: relative;
+  z-index: 1;
+}
+
+.hw-phone .hw-chassis {
+  padding: 1.55cqi;
+  border-radius: 13.8cqi;
+  background: linear-gradient(
+    142deg,
+    #9a9ea8 0%,
+    #4e515b 14%,
+    #747882 32%,
+    #2c2e35 58%,
+    #575b66 80%,
+    #24262c 100%
+  );
+  box-shadow:
+    0 0 0 0.35cqi rgba(18, 19, 24, 0.72),
+    inset 0 0.45cqi 0.5cqi rgba(255, 255, 255, 0.58),
+    inset 0.35cqi 0 0.45cqi rgba(255, 255, 255, 0.28),
+    inset 0 -0.45cqi 0.55cqi rgba(0, 0, 0, 0.58),
+    inset -0.35cqi 0 0.45cqi rgba(0, 0, 0, 0.38),
+    0 4px 12px -2px rgba(0, 0, 0, 0.22),
+    0 28px 60px -18px rgba(0, 0, 0, 0.36);
+}
+
+.hw-bezel {
+  position: relative;
+  background: #050507;
+}
+
+.hw-phone .hw-bezel {
+  padding: 2.15cqi;
+  border-radius: 12.25cqi;
+  box-shadow:
+    0 0 0 0.32cqi #000000,
+    inset 0 0 0 0.28cqi rgba(255, 255, 255, 0.12);
+}
+
+.hw-speaker {
+  position: absolute;
+  top: 0.72cqi;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 16cqi;
+  height: 0.68cqi;
+  border-radius: 999px;
+  background: #141519;
+  box-shadow:
+    inset 0 0.2cqi 0.25cqi rgba(0, 0, 0, 0.9),
+    0 0.18cqi 0 rgba(255, 255, 255, 0.14);
+  z-index: 3;
+}
+
+.hw-screen {
+  position: relative;
+  overflow: hidden;
+  background: #000000;
+}
+
+.hw-phone .hw-screen {
+  border-radius: 10.1cqi;
+  aspect-ratio: 1280 / 2772;
+  box-shadow: 0 0 0 0.25cqi rgba(255, 255, 255, 0.08);
+}
+
+.hw-screen img,
+.hw-screen video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hw-btn {
+  position: absolute;
+  z-index: 0;
+  width: 0.95cqi;
+  background: linear-gradient(180deg, #8b8f9a 0%, #565a64 35%, #2d2f36 72%, #686c76 100%);
+  box-shadow:
+    inset 0 0.25cqi 0.2cqi rgba(255, 255, 255, 0.45),
+    inset 0 -0.25cqi 0.2cqi rgba(0, 0, 0, 0.5),
+    0 0 0 0.2cqi rgba(16, 17, 22, 0.55);
+}
+
+.hw-btn-action {
+  left: -0.68cqi;
+  top: 15.5%;
+  height: 3.4%;
+  border-radius: 0.45cqi 0 0 0.45cqi;
+}
+
+.hw-btn-vol-up {
+  left: -0.68cqi;
+  top: 22%;
+  height: 7.4%;
+  border-radius: 0.45cqi 0 0 0.45cqi;
+}
+
+.hw-btn-vol-down {
+  left: -0.68cqi;
+  top: 31.2%;
+  height: 7.4%;
+  border-radius: 0.45cqi 0 0 0.45cqi;
+}
+
+.hw-btn-power {
+  right: -0.68cqi;
+  top: 24.5%;
+  height: 10.8%;
+  border-radius: 0 0.45cqi 0.45cqi 0;
+}
+
+.hw-antenna {
+  position: absolute;
+  z-index: 2;
+  width: 1.55cqi;
+  height: 0.85cqi;
+  background: rgba(20, 21, 26, 0.55);
+}
+
+.hw-antenna-tl {
+  left: 0;
+  top: 10.5%;
+}
+
+.hw-antenna-tr {
+  right: 0;
+  top: 10.5%;
+}
+
+.hw-antenna-bl {
+  left: 0;
+  bottom: 10.5%;
+}
+
+.hw-antenna-br {
+  right: 0;
+  bottom: 10.5%;
+}
+
+.hw-specular {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.hw-phone .hw-specular {
+  inset: 1.55cqi;
+  border-radius: 12.25cqi;
+  background: linear-gradient(
+    128deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 17%,
+    transparent 36%,
+    transparent 74%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+}
+
+.hw-tablet .hw-chassis {
+  padding: 0.56cqi;
+  border-radius: 3.35cqi;
+  background: linear-gradient(
+    148deg,
+    #888c96 0%,
+    #464952 16%,
+    #686c76 34%,
+    #282a31 60%,
+    #50545e 82%,
+    #202127 100%
+  );
+  box-shadow:
+    0 0 0 0.14cqi rgba(18, 19, 24, 0.72),
+    inset 0 0.18cqi 0.22cqi rgba(255, 255, 255, 0.54),
+    inset 0.16cqi 0 0.22cqi rgba(255, 255, 255, 0.26),
+    inset 0 -0.18cqi 0.25cqi rgba(0, 0, 0, 0.56),
+    inset -0.16cqi 0 0.22cqi rgba(0, 0, 0, 0.36),
+    0 8px 20px -4px rgba(0, 0, 0, 0.18),
+    0 42px 92px -28px rgba(0, 0, 0, 0.34);
+}
+
+.hw-tablet .hw-bezel {
+  padding: 1.65cqi;
+  border-radius: 2.79cqi;
+  box-shadow:
+    0 0 0 0.14cqi #000000,
+    inset 0 0 0 0.14cqi rgba(255, 255, 255, 0.11);
+}
+
+.hw-camera {
+  position: absolute;
+  top: 0.42cqi;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0.82cqi;
+  height: 0.82cqi;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 36%, #3b5278 0%, #141b2d 42%, #090a0f 74%, #1a1c22 100%);
+  box-shadow: 0 0 0 0.12cqi rgba(255, 255, 255, 0.12);
+  z-index: 3;
+}
+
+.hw-sensor {
+  position: absolute;
+  top: 0.56cqi;
+  left: calc(50% + 1.55cqi);
+  width: 0.5cqi;
+  height: 0.5cqi;
+  border-radius: 50%;
+  background: #14151b;
+  box-shadow: 0 0 0 0.08cqi rgba(255, 255, 255, 0.07);
+  z-index: 3;
+}
+
+.hw-tablet .hw-screen {
+  border-radius: 1.14cqi;
+  aspect-ratio: 1512 / 1080;
+  box-shadow: 0 0 0 0.12cqi rgba(255, 255, 255, 0.08);
+}
+
+.hw-tbtn {
+  position: absolute;
+  z-index: 0;
+  top: -0.34cqi;
+  height: 0.36cqi;
+  border-radius: 0.3cqi 0.3cqi 0 0;
+  background: linear-gradient(90deg, #8b8f9a 0%, #585c66 50%, #34373f 100%);
+  box-shadow:
+    inset 0 0.1cqi 0.1cqi rgba(255, 255, 255, 0.5),
+    0 0 0 0.08cqi rgba(16, 17, 22, 0.55);
+}
+
+.hw-tbtn-power {
+  left: 5.5%;
+  width: 3.4%;
+}
+
+.hw-tbtn-vol-up {
+  right: 9.8%;
+  width: 3.2%;
+}
+
+.hw-tbtn-vol-down {
+  right: 5.8%;
+  width: 3.2%;
+}
+
+.hw-tantenna {
+  position: absolute;
+  z-index: 2;
+  top: 12%;
+  width: 0.56cqi;
+  height: 0.55cqi;
+  background: rgba(20, 21, 26, 0.55);
+}
+
+.hw-tantenna-l {
+  left: 0;
+}
+
+.hw-tantenna-r {
+  right: 0;
+}
+
+.hw-tablet .hw-specular {
+  inset: 0.56cqi;
+  border-radius: 2.79cqi;
+  background: linear-gradient(
+    124deg,
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(255, 255, 255, 0.03) 18%,
+    transparent 38%,
+    transparent 76%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+}
+
+/* the tablet screen recording is a timed clip; neutralise the shared .clip box */
+#padvideo.clip {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+

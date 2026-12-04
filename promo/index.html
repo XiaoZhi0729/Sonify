@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Sonify — 声声入耳，帧帧好看。</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="74"
+      data-width="1920"
+      data-height="1080"
+    >
+      <!-- ambient studio background: persists through every scene -->
+      <div id="ambient" data-layout-ignore>
+        <div id="blob1" class="blob" data-layout-ignore></div>
+        <div id="blob2" class="blob" data-layout-ignore></div>
+        <div id="blob3" class="blob" data-layout-ignore></div>
+      </div>
+      <div id="grain" data-layout-ignore></div>
+
+      <!-- ============ 1. THE DOT  0-6s ============ -->
+      <div id="scene1" class="scene"></div>
+
+      <!-- indigo morph overlay for the 4 -> 5 transition (kept under #redov) -->
+      <div id="indigoov" data-layout-ignore></div>
+
+      <!-- the red dot: grows into a full field, carries the wordmark, then
+           collapses into the full stop of the slogan -->
+      <div id="redov" data-layout-allow-overflow>
+        <div id="s1-kicker">开源音乐播放器</div>
+        <div id="s1-word" class="msplit">Sonify</div>
+        <div id="s1-rule"></div>
+        <div id="s1-meta">ANDROID · GPL-3.0</div>
+      </div>
+
+      <!-- ============ 2. SLOGAN  6-14s ============ -->
+      <div id="scene2" class="scene">
+        <div class="cam" id="cam2" data-layout-allow-overflow>
+          <div id="s2-l1"><span class="msplit">声声入耳，</span></div>
+          <div id="s2-l2">
+            <span class="msplit"><span class="s2-em"><span id="s2-hl"></span>帧帧好看</span></span><i class="rdot" id="s2-dot"></i>
+          </div>
+          <div id="s2-sub" class="sub">在线曲库 · 开源 · 自动签到</div>
+        </div>
+      </div>
+
+      <!-- ============ 3. LIBRARY  14-24s ============ -->
+      <div id="scene3" class="scene">
+        <div class="cam" id="cam3" data-layout-allow-overflow>
+          <div id="s3-bgword" data-layout-ignore>好听</div>
+          <div id="s3-title">
+            <div><span class="msplit">搜一下，</span></div>
+            <div><span class="msplit">就在。</span></div>
+          </div>
+          <div id="s3-sub" class="sub">搜索 · 歌单 · 每日推荐 · 私人 FM</div>
+          <div id="s3-calls">
+            <div class="call" id="s3-c1"><i></i><b></b><span>搜索</span></div>
+            <div class="call" id="s3-c2"><i></i><b></b><span>歌单</span></div>
+            <div class="call" id="s3-c3"><i></i><b></b><span>每日推荐</span></div>
+          </div>
+          <div id="s3-fan" data-layout-allow-overflow>
+            <div class="fan-phone" id="s3-p1">
+              <div class="hw-phone">
+                <span class="hw-btn hw-btn-action"></span>
+                <span class="hw-btn hw-btn-vol-up"></span>
+                <span class="hw-btn hw-btn-vol-down"></span>
+                <span class="hw-btn hw-btn-power"></span>
+                <div class="hw-chassis">
+                  <span class="hw-antenna hw-antenna-tl"></span>
+                  <span class="hw-antenna hw-antenna-tr"></span>
+                  <span class="hw-antenna hw-antenna-bl"></span>
+                  <span class="hw-antenna hw-antenna-br"></span>
+                  <div class="hw-bezel">
+                    <span class="hw-speaker"></span>
+                    <div class="hw-screen"><img src="assets/img/search_input.png" alt="" /></div>
+                  </div>
+                  <div class="hw-specular"></div>
+                </div>
+              </div>
+            </div>
+            <div class="fan-phone" id="s3-p2">
+              <div class="hw-phone">
+                <span class="hw-btn hw-btn-action"></span>
+                <span class="hw-btn hw-btn-vol-up"></span>
+                <span class="hw-btn hw-btn-vol-down"></span>
+                <span class="hw-btn hw-btn-power"></span>
+                <div class="hw-chassis">
+                  <span class="hw-antenna hw-antenna-tl"></span>
+                  <span class="hw-antenna hw-antenna-tr"></span>
+                  <span class="hw-antenna hw-antenna-bl"></span>
+                  <span class="hw-antenna hw-antenna-br"></span>
+                  <div class="hw-bezel">
+                    <span class="hw-speaker"></span>
+                    <div class="hw-screen"><img src="assets/img/playlist_detail.png" alt="" /></div>
+                  </div>
+                  <div class="hw-specular"></div>
+                </div>
+              </div>
+            </div>
+            <div class="fan-phone" id="s3-p3">
+              <div class="hw-phone">
+                <span class="hw-btn hw-btn-action"></span>
+                <span class="hw-btn hw-btn-vol-up"></span>
+                <span class="hw-btn hw-btn-vol-down"></span>
+                <span class="hw-btn hw-btn-power"></span>
+                <div class="hw-chassis">
+                  <span class="hw-antenna hw-antenna-tl"></span>
+                  <span class="hw-antenna hw-antenna-tr"></span>
+                  <span class="hw-antenna hw-antenna-bl"></span>
+                  <span class="hw-antenna hw-antenna-br"></span>
+                  <div class="hw-bezel">
+                    <span class="hw-speaker"></span>
+                    <div class="hw-screen"><img src="assets/img/home_phone.jpg" alt="" /></div>
+                  </div>
+                  <div class="hw-specular"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 4. THEME COLOURS  24-34s ============ -->
+      <div id="scene4" class="scene">
+        <div class="cam" id="cam4" data-layout-allow-overflow>
+          <div id="s4-bands" data-layout-allow-overflow>
+            <span class="band" style="left: 0px; background: #ff3b30"></span>
+            <span class="band" style="left: 174.55px; background: #ff2d55"></span>
+            <span class="band" style="left: 349.1px; background: #ff9500"></span>
+            <span class="band" style="left: 523.65px; background: #ffcc00"></span>
+            <span class="band" style="left: 698.2px; background: #34c759"></span>
+            <span class="band" style="left: 872.75px; background: #00c7be"></span>
+            <span class="band" style="left: 1047.3px; background: #30b0c7"></span>
+            <span class="band" style="left: 1221.85px; background: #32ade6"></span>
+            <span class="band" style="left: 1396.4px; background: #007aff"></span>
+            <span class="band" id="s4-indigo" style="left: 1570.95px; background: #5856d6"></span>
+            <span class="band" style="left: 1745.5px; background: #af52de"></span>
+          </div>
+          <div id="s4-title"><span class="msplit">11 种主题色</span><i class="rdot"></i></div>
+          <div id="s4-sub" class="sub">想换就换 · 还能自定义颜色</div>
+          <div id="s4-count">THEME · ACCENT</div>
+        </div>
+      </div>
+
+      <!-- ============ 5. LYRICS  34-44s ============ -->
+      <div id="scene5" class="scene">
+        <div class="cam" id="cam5" data-layout-allow-overflow>
+          <div id="s5-kicker">歌词</div>
+          <div class="lyr" id="s5-l1"><span class="msplit">把喜欢的歌</span></div>
+          <div class="lyr" id="s5-l2"><span class="msplit">唱给喜欢的人</span></div>
+          <div class="lyr" id="s5-l3"><span class="msplit">一句一句 都跟着你</span></div>
+          <div id="s5-sub">逐字歌词 · 翻译 · 字号可调 · 模糊可调</div>
+          <div id="s5-phone">
+            <div class="hw-phone">
+              <span class="hw-btn hw-btn-action"></span>
+              <span class="hw-btn hw-btn-vol-up"></span>
+              <span class="hw-btn hw-btn-vol-down"></span>
+              <span class="hw-btn hw-btn-power"></span>
+              <div class="hw-chassis">
+                <span class="hw-antenna hw-antenna-tl"></span>
+                <span class="hw-antenna hw-antenna-tr"></span>
+                <span class="hw-antenna hw-antenna-bl"></span>
+                <span class="hw-antenna hw-antenna-br"></span>
+                <div class="hw-bezel">
+                  <span class="hw-speaker"></span>
+                  <div class="hw-screen"><img src="assets/img/player_lyrics.jpg" alt="" /></div>
+                </div>
+                <div class="hw-specular"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 6. TABLET  44-52s ============ -->
+      <div id="scene6" class="scene">
+        <div class="cam" id="cam6" data-layout-allow-overflow>
+          <div id="s6-l1"><span class="msplit">横屏，</span></div>
+          <div id="s6-l2"><span class="msplit">歌词铺满。</span></div>
+          <div id="s6-sub" class="sub">平板上，歌词就是主角。</div>
+          <div id="s6-kicker" class="kicker">多设备</div>
+          <div id="s6-call"><i></i><b></b><span>逐字歌词</span></div>
+          <div id="s6-tablet" data-layout-allow-overflow>
+            <div class="hw-tablet">
+              <span class="hw-tbtn hw-tbtn-power"></span>
+              <span class="hw-tbtn hw-tbtn-vol-up"></span>
+              <span class="hw-tbtn hw-tbtn-vol-down"></span>
+              <div class="hw-chassis">
+                <span class="hw-tantenna hw-tantenna-l"></span>
+                <span class="hw-tantenna hw-tantenna-r"></span>
+                <div class="hw-bezel">
+                  <span class="hw-camera"></span>
+                  <span class="hw-sensor"></span>
+                  <div class="hw-screen">
+                    <video
+                      id="padvideo"
+                      class="clip"
+                      data-start="44"
+                      data-duration="8"
+                      data-track-index="2"
+                      data-media-start="7.4"
+                      src="assets/img/pad_geci.mp4"
+                      muted
+                      playsinline
+                    ></video>
+                  </div>
+                </div>
+                <div class="hw-specular"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 7. LIQUID GLASS  52-60s ============ -->
+      <div id="scene7" class="scene">
+        <div class="cam" id="cam7" data-layout-allow-overflow>
+          <div id="s7-l1"><span class="msplit">每一屏，</span></div>
+          <div id="s7-l2"><span class="msplit">都在流动。</span></div>
+          <div id="s7-sub" class="sub">液态玻璃 · 混色模糊 · 模糊强度可调</div>
+          <div id="s7-call"><i></i><b></b><span>折射背景</span></div>
+          <div id="s7-stack" data-layout-allow-overflow>
+            <div id="s7-rig">
+              <div class="layer" id="s7-base">
+                <img src="assets/img/player_cover_fullscreen.jpg" alt="" />
+              </div>
+              <div class="layer" id="s7-glass"></div>
+              <div class="layer" id="s7-card">
+                <em>正在播放</em>
+                <strong>液态玻璃</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 8. AUTO CHECK-IN  60-66s ============ -->
+      <div id="scene8" class="scene">
+        <div class="cam" id="cam8" data-layout-allow-overflow>
+          <div id="s8-title"><span class="msplit">自动签到</span><i class="rdot"></i></div>
+          <div id="s8-sub" class="sub">每天打开，签到自己完成。</div>
+          <div id="s8-meta">GPL-3.0 · GITHUB · GITEE</div>
+          <div id="s8-grid" data-layout-allow-overflow></div>
+          <div id="s8-flash" data-layout-ignore></div>
+        </div>
+      </div>
+
+      <!-- ============ 9. OUTRO  66-72s ============ -->
+      <div id="scene9" class="scene">
+        <div class="cam" id="cam9" data-layout-allow-overflow>
+          <div id="s9-badge"><img src="assets/img/logo.png" alt="" /></div>
+          <div id="s9-word"><span class="msplit">Sonify</span><i class="rdot"></i></div>
+          <div id="s9-slogan"><span class="msplit">声声入耳，帧帧好看。</span></div>
+          <div id="s9-dl">GitHub / Gitee 搜索 Sonify · Android 6.0+</div>
+          <div id="s9-note">
+            Sonify 是第三方开源播放器，与任何音乐平台无关联；在线音源基于公开接口，仅供学习交流。请支持正版音乐。
+          </div>
+        </div>
+      </div>
+
+      <audio
+        id="bgm"
+        data-start="0"
+        data-duration="72"
+        data-track-index="1"
+        src="assets/audio/soundtrack.wav"
+        data-volume="1"
+      ></audio>
+
+      <script src="timeline.js"></script>
+    </div>
+  </body>
+</html>
