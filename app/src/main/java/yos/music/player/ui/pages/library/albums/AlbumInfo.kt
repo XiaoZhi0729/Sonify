@@ -138,8 +138,9 @@ fun AlbumInfo(
                 }
             }
         } else {
-            val rawSongs = remember(albumName.value) {
-                MusicLibrary.Album[albumName.value].sortedWith(compareBy<YosMediaItem> { it.trackNumber ?: 0 }.thenBy { it.title })
+            val albumSongs = MusicLibrary.Album[albumName.value]
+            val rawSongs = remember(albumSongs) {
+                albumSongs.sortedWith(compareBy<YosMediaItem> { it.trackNumber ?: 0 }.thenBy { it.title })
             }
             val sortOrdinal = SettingsLibrary.AlbumDetailSort
             val descending = SettingsLibrary.AlbumDetailDescending

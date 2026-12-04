@@ -25,6 +25,15 @@ interface UI {
         const val Favorites = "Favorites"
 
         const val NormalMusic = "NormalMusic"
+        const val LocalFolderSongs = "LocalFolderSongs"
+        const val LocalFolderPathArg = "folderPath"
+        const val LocalFolderNameArg = "folderName"
+        const val LocalFolderSongsPattern =
+            "$LocalFolderSongs?$LocalFolderPathArg={$LocalFolderPathArg}&$LocalFolderNameArg={$LocalFolderNameArg}"
+
+        fun localFolderSongsRoute(folderPath: String, folderName: String): String =
+            "$LocalFolderSongs?$LocalFolderPathArg=${routeEncode(folderPath)}&$LocalFolderNameArg=${routeEncode(folderName)}"
+
         const val LocalArtistSongs = "LocalArtistSongs"
         const val LocalArtistSongsArg = "artistName"
         const val LocalArtistSongsPattern =

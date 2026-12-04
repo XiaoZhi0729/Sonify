@@ -84,9 +84,10 @@ fun NormalMusic(
             .fillMaxSize()
         /*.statusBarsPadding()*/
     ) {
+        val defaultSongsTitle = stringResource(id = R.string.page_library_songs)
         val pageInfo = LibraryObject.getTargetListWithTitle()
-        val pageTitle = overrideTitle ?: pageInfo.first
-        val musicList = overrideList ?: pageInfo.second
+        val pageTitle = overrideTitle ?: pageInfo.first.ifEmpty { defaultSongsTitle }
+        val musicList = overrideList ?: pageInfo.second.ifEmpty { songs }
         val searchText = remember("NormalMusic_searchText") {
             mutableStateOf("")
         }

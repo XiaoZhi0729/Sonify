@@ -65,20 +65,13 @@ fun LocalAlbums(
             .fillMaxSize()
         /*.statusBarsPadding()*/
     ) {
-        val albumsList = remember("LocalAlbums_albumsList") {
-            MusicLibrary.albums
-        }
+        val albumsList = MusicLibrary.albums
 
         val searchText = remember("LocalAlbums_searchText") {
             mutableStateOf("")
         }
 
-        val hideMusic = remember("LocalAlbums_showMusic") {
-            derivedStateOf {
-                albumsList.isEmpty()
-            }
-        }
-        if (hideMusic.value) {
+        if (albumsList.isEmpty()) {
             val message =
                 stringResource(
                     id = R.string.tip_no_song

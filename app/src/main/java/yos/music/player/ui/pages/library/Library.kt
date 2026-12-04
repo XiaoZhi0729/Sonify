@@ -19,12 +19,10 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import io.github.alexzhirkevich.cupertino.icons.CupertinoIcons
 import io.github.alexzhirkevich.cupertino.icons.outlined.PersonCropCircle
 import yos.music.player.R
-import yos.music.player.data.libraries.MusicLibrary.songs
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.objects.KugouProfileState
 import yos.music.player.data.objects.KugouVipState
-import yos.music.player.data.objects.LibraryObject
 import yos.music.player.data.repositories.KugouProfileRepository
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.settings.GroupSpacer
@@ -123,18 +121,11 @@ private fun ClassicLibrary(
                             horizontalPadding = 20.dp
                         )
 
-                        YosWrapper {
-                            val targetTitle = stringResource(
-                                id = R.string.page_library_songs
-                            )
-                            val targetList = songs
-                            SmallLabelItem(
-                                icon = painterResource(id = R.drawable.ic_library_link_icon_songs),
-                                label = targetTitle
-                            ) {
-                                LibraryObject.setTargetListWithTitle(targetTitle, targetList)
-                                navController.toUI(UI.NormalMusic)
-                            }
+                        SmallLabelItem(
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_songs),
+                            label = stringResource(id = R.string.page_library_songs)
+                        ) {
+                            navController.toUI(UI.NormalMusic)
                         }
 
                         LibraryDivider()

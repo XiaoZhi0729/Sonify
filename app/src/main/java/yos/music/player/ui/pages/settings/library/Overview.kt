@@ -46,7 +46,6 @@ import yos.music.player.data.libraries.Folder
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.MusicLibrary.folders
 import yos.music.player.data.libraries.MusicLibrary.hideFolders
-import yos.music.player.data.objects.LibraryObject
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.theme.YosRoundedCornerShape
@@ -61,9 +60,16 @@ import yos.music.player.ui.navigation.popBackStackSafely
 @Composable
 fun LibraryOverview(
     navController: NavController,
-    onOpenLibrarySongs: (() -> Unit)? = null
+    onOpenLibrarySongs: ((folderPath: String?, folderName: String?) -> Unit)? = null
 ) {
-    val openLibrarySongs = onOpenLibrarySongs ?: { navController.toUI(UI.NormalMusic) }
+    val openLibrarySongs = onOpenLibrarySongs ?: { folderPath, folderName ->
+        val route = if (!folderPath.isNullOrEmpty() || !folderName.isNullOrEmpty()) {
+            UI.localFolderSongsRoute(folderPath.orEmpty(), folderName.orEmpty())
+        } else {
+            UI.NormalMusic
+        }
+        navController.toUI(route)
+    }
     SettingBackground {
         val folders = remember(folders) { folders.sortedBy { it.name } }
     Title(title = stringResource(id = R.string.settings_library_overview),
@@ -79,10 +85,7 @@ fun LibraryOverview(
                     contentType = { _, _ -> "library_folder_item" }
                 ) { index, folder ->
                     FolderItem(folder = folder) {
-                        val targetTitle = folder.name
-                        val targetList = folder.songs
-                        LibraryObject.setTargetListWithTitle(targetTitle, targetList)
-                        openLibrarySongs()
+                        openLibrarySongs(folder.path, folder.name)
                     }
                     key(index) {
                         val needDivider = index < folders.size - 1

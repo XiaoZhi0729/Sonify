@@ -31,7 +31,7 @@ import yos.music.player.ui.pages.settings.storage.DataStorage
 
 fun NavGraphBuilder.settingsGraph(
     navController: NavHostController,
-    onOpenLibrarySongs: () -> Unit
+    onOpenLibrarySongs: (folderPath: String?, folderName: String?) -> Unit
 ) {
     composable(UI.Settings.Main) { Settings(navController) }
     composable(UI.Settings.LibraryOverview) {

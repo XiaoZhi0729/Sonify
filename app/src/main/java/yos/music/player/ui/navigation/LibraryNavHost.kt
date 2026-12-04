@@ -67,7 +67,38 @@ fun LibraryNavHost(
             }
         }
         composable(UI.PlayLists) { PlayLists(navController) }
-        composable(UI.NormalMusic) { NormalMusic(navController) }
+        composable(UI.NormalMusic) {
+            NormalMusic(
+                navController = navController,
+                overrideTitle = stringResource(id = R.string.page_library_songs),
+                overrideList = MusicLibrary.songs,
+            )
+        }
+        composable(
+            route = UI.LocalFolderSongsPattern,
+            arguments = listOf(
+                navArgument(UI.LocalFolderPathArg) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument(UI.LocalFolderNameArg) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { entry ->
+            val folderPath = entry.arguments?.getString(UI.LocalFolderPathArg).orEmpty()
+            val folderName = entry.arguments?.getString(UI.LocalFolderNameArg).orEmpty()
+            val folder = MusicLibrary.folders.firstOrNull {
+                it.path == folderPath && (folderName.isEmpty() || it.name == folderName)
+            } ?: MusicLibrary.folders.firstOrNull { it.path == folderPath }
+                ?: MusicLibrary.folders.firstOrNull { folderName.isNotEmpty() && it.name == folderName }
+            NormalMusic(
+                navController = navController,
+                overrideTitle = folder?.name ?: folderName.ifEmpty { folderPath.substringAfterLast('/') },
+                overrideList = folder?.songs.orEmpty(),
+            )
+        }
         composable(
             route = UI.LocalArtistSongsPattern,
             arguments = listOf(

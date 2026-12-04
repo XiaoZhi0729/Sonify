@@ -53,7 +53,6 @@ import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
-import yos.music.player.data.objects.LibraryObject
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.library.LibrarySortMenuButton
 import yos.music.player.ui.pages.library.sortAndIndexLibraryItems
@@ -166,8 +165,7 @@ fun LocalArtists(navController: NavController) {
                     // 本地艺人：只查看该歌手已存到本地的歌曲（复用 NormalMusic 通用歌曲列表页）；
                     // 酷狗歌手详情入口在「在线音乐」分区的艺人列表
                     ArtistItem(artistName = artist) {
-                        LibraryObject.setTargetListWithTitle(artist, MusicLibrary.Artist[artist])
-                        navController.toUI(UI.NormalMusic)
+                        navController.toUI(UI.localArtistSongsRoute(artist))
                     }
 
                     if (index < indexedResult.sortedItems.lastIndex) {

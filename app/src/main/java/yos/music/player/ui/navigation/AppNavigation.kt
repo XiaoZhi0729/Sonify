@@ -232,9 +232,10 @@ fun houseForRootRoute(route: String?): HouseId? =
 class AppNavigator(
     private val switchHouseAction: (HouseId) -> Unit,
     private val openSettingsAction: (HouseId) -> Unit,
-    private val openLibrarySongsAction: () -> Unit
+    private val openLibrarySongsAction: (folderPath: String?, folderName: String?) -> Unit
 ) {
     fun switchHouse(house: HouseId) = switchHouseAction(house)
     fun openSettings(house: HouseId) = openSettingsAction(house)
-    fun openLibrarySongs() = openLibrarySongsAction()
+    fun openLibrarySongs(folderPath: String? = null, folderName: String? = null) =
+        openLibrarySongsAction(folderPath, folderName)
 }
