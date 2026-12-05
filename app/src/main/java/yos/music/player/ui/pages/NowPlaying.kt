@@ -236,8 +236,13 @@ import yos.music.player.code.utils.player.FadeExo.fadePlay
 import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import yos.music.player.data.listentogether.ListenTogetherObject
+import yos.music.player.data.listentogether.toPlayableYosMediaItem
+import yos.music.player.data.listentogether.toRoomSong
 import yos.music.player.data.repositories.FavoriteRepository
 import yos.music.player.data.repositories.KugouQuality
+import yos.music.player.ui.pages.listentogether.AnimatedWaveformBars
+import yos.music.player.ui.pages.listentogether.NowPlayingListenTogetherCapsule
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.artistsName
@@ -371,7 +376,8 @@ private val PlayerControlFixedHeight = 221.dp
 private val PlayerControlTransportMinSlot = 58.5.dp
 
 internal fun playerControlBandMinHeight(): Dp =
-    PlayerControlFixedHeight + PlayerControlTransportMinSlot
+    PlayerControlFixedHeight + PlayerControlTransportMinSlot +
+        if (ListenTogetherObject.inRoom) 40.dp else 0.dp
 
 /**
  * 控件带实际高度：比例目标与"装得下控件"的最小高度取较大者，且不超过可用高度。
@@ -1893,12 +1899,23 @@ internal fun PlayingList(
     val musicList = remember("PlayingList_musicList") {
         playingMusicList
     }
+    val roomSession = ListenTogetherObject.activeSession?.takeIf { !it.closed }
+    val inRoom = roomSession != null
+    @Suppress("UNUSED_VARIABLE")
+    val roomTick = if (inRoom) ListenTogetherObject.sessionTick else 0L
+    val roomPlaylist = roomSession?.playlist.orEmpty()
 
-    // 队列编辑模式：多选删除 / 拖拽重排 / 排序（长按行也可进入编辑）
+    // 队列编辑模式：多选删除 / 拖拽重排 / 排序（长按行也可进入编辑；一起听房间内禁用一切编辑）
     var editMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateSetOf<String>() }
     var editControlsHold by remember { mutableStateOf(false) }
     var animateEditEnter by remember { mutableStateOf(false) }
+    LaunchedEffect(inRoom) {
+        if (inRoom) {
+            editMode = false
+            selectedIds.clear()
+        }
+    }
     LaunchedEffect(editMode) {
         if (editMode) {
             editControlsHold = true
@@ -1913,7 +1930,7 @@ internal fun PlayingList(
             }
         }
     }
-    val editControlsMounted = editMode || editControlsHold
+    val editControlsMounted = !inRoom && (editMode || editControlsHold)
     var showSortMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var sortScrollNonce by remember { mutableIntStateOf(0) }
@@ -1924,7 +1941,27 @@ internal fun PlayingList(
     var dragActive by remember { mutableStateOf(false) }
     var dragLatched by remember { mutableStateOf(false) }
     val itemHeightPx = remember { mutableIntStateOf(0) }
-    val queueItems = musicList.value ?: emptyList()
+    val currentPlayingForQueue = thisMusicPlayingLambda() ?: musicPlaying.value
+    val rawQueueItems = musicList.value ?: emptyList()
+    val queueItems = remember(inRoom, roomPlaylist, rawQueueItems, currentPlayingForQueue) {
+        if (inRoom && roomPlaylist.isNotEmpty()) {
+            val curRoom = currentPlayingForQueue?.toRoomSong()
+            roomPlaylist.map { song ->
+                val playable = song.toPlayableYosMediaItem()
+                if (currentPlayingForQueue != null && curRoom != null && curRoom.hash.isNotEmpty() && song.sameAs(curRoom)) {
+                    currentPlayingForQueue.copy(
+                        title = currentPlayingForQueue.title?.takeIf { it.isNotBlank() } ?: playable.title,
+                        artists = currentPlayingForQueue.artists?.takeIf { it.isNotBlank() } ?: playable.artists,
+                        thumb = currentPlayingForQueue.thumb ?: playable.thumb,
+                    )
+                } else {
+                    playable
+                }
+            }
+        } else {
+            rawQueueItems
+        }
+    }
     val queueKeys = remember(queueItems) {
         val occurrences = mutableMapOf<String, Int>()
         queueItems.mapIndexed { _, music ->
@@ -1986,9 +2023,10 @@ internal fun PlayingList(
                 .fillMaxWidth()
                 .fillMaxHeight(heightFraction),
         ) {
-            val hide = remember("PlayingList_hide") {
+            val hide = remember("PlayingList_hide", inRoom, queueItems) {
                 derivedStateOf {
-                    musicList.value.isNullOrEmpty() || shuffleModeEnabledLambda()
+                    if (inRoom) queueItems.isEmpty()
+                    else (musicList.value.isNullOrEmpty() || shuffleModeEnabledLambda())
                 }
             }
 
@@ -2051,14 +2089,14 @@ internal fun PlayingList(
                         )
                     } else {
                         PlayerPageHeaderText(
-                            title = stringResource(id = R.string.page_library_playlists),
+                            title = if (inRoom) "房间歌单" else stringResource(id = R.string.page_library_playlists),
                             subtitle = stringResource(
                                 id = R.string.page_library_playlists_music_total,
-                                musicList.value?.size ?: 0
+                                queueItems.size
                             )
                         )
 
-                        Row(
+                        if (!inRoom) Row(
                             modifier = Modifier
                                 .overlayEffect()
                                 .alpha(0.6f),
@@ -2352,7 +2390,8 @@ internal fun PlayingList(
                                 .onSizeChanged { listWidthPx = it.width }
                                 // queueKeys 必须作为 key：否则闭包固化的还是上一次顺序的映射，
                                 // 重排一次后 dragKey 与当前队列对不上，拖拽全程无视觉反馈
-                                .pointerInput(editMode, queueKeys) {
+                                .pointerInput(inRoom, editMode, queueKeys) {
+                                    if (inRoom) return@pointerInput
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         if (!editMode || listWidthPx <= 0) return@awaitEachGesture
@@ -2474,7 +2513,7 @@ internal fun PlayingList(
                                 val swipeToast = LocalMochiToast.current
                                 SongSwipeActionsRow(
                                     enableSwipeRight = false,
-                                    enableSwipeLeft = !editMode && !dragLatched,
+                                    enableSwipeLeft = !inRoom && !editMode && !dragLatched,
                                     onRemove = {
                                         val removedIndex = index
                                         val removedSong = music
@@ -2519,11 +2558,12 @@ internal fun PlayingList(
                                     SmallMusicListItem(
                                         music = music,
                                         index = index,
-                                        totalCount = musicList.value?.size ?: 0,
-                                        editMode = editMode,
+                                        totalCount = queueItems.size,
+                                        editMode = editMode && !inRoom,
                                         editControlsMounted = editControlsMounted,
                                         animateEditEnter = animateEditEnter,
                                         isPlaying = index == musicIndex && index != currentDragIndex,
+                                        showPlayingWaveform = inRoom,
                                         isSelected = { (music.mediaId ?: "index:$index") in selectedIds },
                                         dragging = index == currentDragIndex,
                                         hideWhenDragging = true,
@@ -2531,7 +2571,11 @@ internal fun PlayingList(
                                         density = density,
                                         onRowMeasured = { if (itemHeightPx.intValue == 0) itemHeightPx.intValue = it },
                                         itemClick = {
-                                            if (editMode) {
+                                            if (inRoom) {
+                                                if (roomSession != null && roomSession.isOwner) {
+                                                    roomPlaylist.getOrNull(index)?.let { roomSession.ownerSwitchSong(it) }
+                                                }
+                                            } else if (editMode) {
                                                 toggleSelect(index, music)
                                             } else {
                                                 scope.launch(Dispatchers.IO) {
@@ -2543,6 +2587,7 @@ internal fun PlayingList(
                                             }
                                         },
                                         onLongClick = {
+                                            if (inRoom) return@SmallMusicListItem
                                             if (!editMode) {
                                                 animateEditEnter = true
                                                 editControlsHold = true
@@ -2643,6 +2688,7 @@ private fun SmallMusicListItem(
     editControlsMounted: Boolean = editMode,
     animateEditEnter: Boolean = false,
     isPlaying: Boolean = false,
+    showPlayingWaveform: Boolean = false,
     isSelected: () -> Boolean = { false },
     dragging: Boolean = false,
     hideWhenDragging: Boolean = false,
@@ -2827,6 +2873,15 @@ private fun SmallMusicListItem(
             }
         }
 
+        // 右侧声纹动画（一起听当前正在播放的歌曲）
+        if (showPlayingWaveform && isPlaying && !editControlsMounted) {
+            AnimatedWaveformBars(
+                color = Color.White.copy(alpha = 0.88f),
+                active = true,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+        }
+
         // 右侧拖拽区：仅在编辑态或退出过渡期间挂载
         if (editControlsMounted) {
             val handleVisibility = remember {
@@ -2932,6 +2987,10 @@ internal fun Lyric(
             val lyricMediaEvent = remember {
                 object : YosMediaEvent {
                     override fun onSeek(position: Int) {
+                        val session = ListenTogetherObject.activeSession
+                        if (session != null && !session.closed && !session.isOwner) {
+                            return
+                        }
                         YosDiagnostics.log("SEEK_SRC", "fn" to "lyric_line", "to" to position)
                         mediaControl?.seekTo(position.toLong())
                     }
@@ -2942,9 +3001,21 @@ internal fun Lyric(
                 lyricState = lyricState,
                 lrcEntriesLambda = lrcEntries,
                 liveTimeLambda = {
-                    // 拖动进度条时用拖动位置驱动歌词（扫色 + 跟随滚动）
-                    MainViewModelObject.scrubPositionMs.value
-                        ?: (mediaControl?.currentPosition ?: 0).toInt()
+                    // 拖动进度条时用拖动位置驱动歌词（扫色 + 跟随滚动）；
+                    // 一起听听众个人暂停或恢复对齐窗内，继续沿房间实时时钟推进。
+                    val scrub = MainViewModelObject.scrubPositionMs.value
+                    if (scrub != null) {
+                        scrub
+                    } else {
+                        val rawPos = mediaControl?.currentPosition ?: 0L
+                        val dur = mediaControl?.duration?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        val roomPos = ListenTogetherObject.activeSession?.liveGuestRoomPositionMs(
+                            nowMs = System.currentTimeMillis(),
+                            maxDurationMs = dur,
+                            currentLocalPositionMs = rawPos,
+                        )
+                        (roomPos ?: rawPos).toInt()
+                    }
                 },
                 mediaEvent = lyricMediaEvent,
                 translationLambda = translationLambda,
@@ -2960,7 +3031,9 @@ internal fun Lyric(
                 endInset = endInset,
                 lastLineObstructionFraction = lastLineObstructionFraction,
                 active = active,
-                isPlaying = isPlaying,
+                isPlaying = {
+                    isPlaying() || (ListenTogetherObject.activeSession?.isGuestRoomClockRunning() == true)
+                },
                 contentSlideFraction = contentSlideFraction,
             )
         }
@@ -4665,7 +4738,13 @@ internal fun PlayerControl(
                             var lastPositionSecond = Long.MIN_VALUE
                             while (isActive) {
                                 val duration = mediaControl?.duration ?: 0L
-                                val position = mediaControl?.currentPosition ?: 0L
+                                val rawPosition = mediaControl?.currentPosition ?: 0L
+                                val roomProjected = ListenTogetherObject.activeSession?.liveGuestRoomPositionMs(
+                                    nowMs = System.currentTimeMillis(),
+                                    maxDurationMs = if (duration > 0L) duration else Long.MAX_VALUE,
+                                    currentLocalPositionMs = rawPosition,
+                                )
+                                val position = roomProjected ?: rawPosition
                                 if (duration != lastDurationMs) {
                                     playingDuration.longValue = duration
                                     lastDurationMs = duration
@@ -4676,27 +4755,29 @@ internal fun PlayerControl(
                                         playedTime.value = formatTime(totalSeconds)
                                         sliderPosition.floatValue = position.coerceAtLeast(0).toFloat()
                                         val remainingSeconds =
-                                            duration.coerceAtLeast(0) / 1000 - totalSeconds
+                                            (duration.coerceAtLeast(0) / 1000 - totalSeconds).coerceAtLeast(0L)
                                         remainingTime.value = "-${formatTime(remainingSeconds)}"
                                         lastPositionSecond = totalSeconds
                                     }
                                 }
-                                delay(700)
+                                delay(if (roomProjected != null) 450L else 700L)
                             }
                         }
                     }
                 }
 
-                // 进度条
+                // 进度条（一起听听众模式：进度始终跟随房间实时推进，禁止点击与拖动）
+                val isGuestSeekLocked = ListenTogetherObject.activeSession?.let { !it.closed && !it.isOwner } == true
                 YosWrapper {
                     //println("重组：控制区域内部 - 进度条")
                     Slider(
                         // 与音量条同一条防线：NaN 进 ProgressBarRangeInfo 就是进程级崩溃。
                         // 这里的 value 来自播放器位置，正常不会 NaN，但 seek 前后偶有脏值。
                         value = sliderPosition.floatValue.let { if (it.isFinite()) it else 0f },
+                        enabled = !isGuestSeekLocked,
                         onValueChange = { newValue ->
                             // 按下期间数值由本控件独占，忽略 M3 内建绝对拖拽的写入
-                            if (!sliderPressActive.value) {
+                            if (!isGuestSeekLocked && !sliderPressActive.value) {
                                 isSliding.value = true
 
                                 sliderPosition.floatValue = if (newValue.isFinite()) newValue else 0f
@@ -4713,10 +4794,11 @@ internal fun PlayerControl(
                         },
                         onValueChangeFinished = {
                             // 按下期间统一由 pointerInput 的 onEnd 收尾，避免重复震动/重复 seek
-                            if (!sliderPressActive.value) {
+                            if (!isGuestSeekLocked && !sliderPressActive.value) {
                                 Vibrator.longClick(context)
                                 onSeek(sliderPosition.floatValue)
                                 isSliding.value = false
+                                sliderPressActive.value = false
                                 endScrub()
                             }
                         },
@@ -4732,7 +4814,8 @@ internal fun PlayerControl(
                             .onGloballyPositioned { coords ->
                                 onProgressTopChanged?.invoke(coords)
                             }
-                            .pointerInput(Unit) {
+                            .pointerInput(isGuestSeekLocked) {
+                                if (isGuestSeekLocked) return@pointerInput
                                 // finally 保证节点在手势中途被销毁时也会归还手势，
                                 // 否则外层会永久认为控件占用中，收起手势失效。
                                 try {
@@ -4899,13 +4982,20 @@ internal fun PlayerControl(
 
 
                     // 传输键：竖屏 weight 撑满剩余空间（平板三等分 / 手机紧凑）；横屏定高五键
+                    val inlineRoomCapsuleWithTransport =
+                        transportExpands && ListenTogetherObject.inRoom && !SettingsLibrary.NowPlayingShowVolumeBar
                     if (transportExpands) {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                            Spacer(
+                                modifier = Modifier.weight(
+                                    if (inlineRoomCapsuleWithTransport) 1.05f else 1f
+                                )
+                            )
                             BoxWithConstraints(
                                 Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center
@@ -4983,18 +5073,31 @@ internal fun PlayerControl(
                                     }
                                 }
                             }
+                            if (inlineRoomCapsuleWithTransport) {
+                                Spacer(modifier = Modifier.weight(1f))
+                                NowPlayingListenTogetherCapsule(
+                                    onOpenHub = { ListenTogetherObject.openRoomHub() },
+                                )
+                                // 底部图标行自带约 6dp 顶内边距，略微收紧下权重让上下视觉间距完全居中相等
+                                Spacer(modifier = Modifier.weight(0.82f))
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     } else {
-                        // 横屏：shuffle + prev/play/next + repeat 五键均布
+                        // 横屏：一起听房间内隐藏随机/循环键，居中展示传输键；常规态五键均布
+                        val landscapeInRoom = ListenTogetherObject.inRoom
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = playButtonSize + 20.dp)
                                 .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = if (landscapeInRoom) Arrangement.Center else Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ShuffleToggleButton(shuffleModeEnabledLambda, onShuffleChanged)
+                            if (!landscapeInRoom) {
+                                ShuffleToggleButton(shuffleModeEnabledLambda, onShuffleChanged)
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TransportButton(transportButtonSize, onPrevious) {
                                     Icon(
@@ -5024,7 +5127,9 @@ internal fun PlayerControl(
                                     )
                                 }
                             }
-                            RepeatToggleButton(repeatModeLambda, onRepeatChanged)
+                            if (!landscapeInRoom) {
+                                RepeatToggleButton(repeatModeLambda, onRepeatChanged)
+                            }
                         }
                     }
                 }
@@ -5034,6 +5139,26 @@ internal fun PlayerControl(
             YosWrapper {
                 if (SettingsLibrary.NowPlayingShowVolumeBar) {
                     VolumeSlider(context = context, onSlider, onControlGesture)
+                }
+            }
+
+            // 一起听状态胶囊（开启音量条或横屏时放在此处）：
+            // 以「音量条轨道底边」为上基准（Slider 48dp 内 7dp 轨道底边距底 20.5dp + Row 底留白 2.5dp = 23.0dp），
+            // 以「底部图标顶边」为下基准（bottom 12dp + 图标盒 36dp 内顶部留白 6.5dp = 18.5dp），
+            // 向上微移 2.25dp 让上下视觉间隙同为 20.75dp，严格居中对称。
+            if (ListenTogetherObject.inRoom && (!transportExpands || SettingsLibrary.NowPlayingShowVolumeBar)) {
+                YosWrapper {
+                    NowPlayingListenTogetherCapsule(
+                        onOpenHub = { ListenTogetherObject.openRoomHub() },
+                        modifier = Modifier
+                            .padding(
+                                top = if (SettingsLibrary.NowPlayingShowVolumeBar) 0.dp else 6.dp,
+                                bottom = if (showBottomRow) 12.dp else 4.dp,
+                            )
+                            .offset(
+                                y = if (SettingsLibrary.NowPlayingShowVolumeBar && showBottomRow) (-2.25).dp else 0.dp
+                            ),
+                    )
                 }
             }
 

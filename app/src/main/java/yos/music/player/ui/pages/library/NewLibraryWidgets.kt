@@ -131,6 +131,7 @@ import yos.music.player.data.objects.KugouFollowedArtist
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.ui.pages.discovery.rememberFmHue
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
+import yos.music.player.ui.pages.listentogether.ListenTogetherWidgetCard
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
@@ -545,6 +546,9 @@ fun LibraryHeroWidgetRail(
     onPlayCurrentFmToggle: () -> Unit,
     onOpenGallery: () -> Unit,
     onOpenFmList: () -> Unit,
+    onOpenListenTogether: () -> Unit = {},
+    onQuickCreateRoom: () -> Unit = {},
+    onQuickJoinRoom: () -> Unit = {},
 ) {
     val isWide = containerWidth >= 600.dp
     val isCompactPhone = containerWidth < 370.dp
@@ -580,6 +584,13 @@ fun LibraryHeroWidgetRail(
                 onOpenGallery = onOpenGallery,
                 onOpenFmList = onOpenFmList
             )
+            ListenTogetherWidgetCard(
+                modifier = Modifier.weight(1f),
+                isCompactPhone = false,
+                onOpenSquare = onOpenListenTogether,
+                onQuickCreate = onQuickCreateRoom,
+                onQuickJoin = onQuickJoinRoom,
+            )
         }
     } else {
         Layout(
@@ -604,7 +615,7 @@ fun LibraryHeroWidgetRail(
                             onPlaySongAt = onPlayDailySongAt,
                             onOpenDetail = onOpenDailyDetail
                         )
-                        else -> PersonalFmGalleryWidgetCard(
+                        1 -> PersonalFmGalleryWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             fmSongs = fmSongs,
@@ -615,6 +626,13 @@ fun LibraryHeroWidgetRail(
                             onPlayCurrentFmToggle = onPlayCurrentFmToggle,
                             onOpenGallery = onOpenGallery,
                             onOpenFmList = onOpenFmList
+                        )
+                        else -> ListenTogetherWidgetCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            isCompactPhone = isCompactPhone,
+                            onOpenSquare = onOpenListenTogether,
+                            onQuickCreate = onQuickCreateRoom,
+                            onQuickJoin = onQuickJoinRoom,
                         )
                     }
                 }

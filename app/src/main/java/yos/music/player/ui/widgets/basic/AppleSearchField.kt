@@ -131,9 +131,12 @@ fun AppleSearchField(
         )
     )
 
-    // 放大镜随形变加深（清除钮同步使用同一透明度，保持左右图标色彩完全一致）
+    // 放大镜随形变加深；清除钮是实心圆块（视觉面积远大于细空心线条），
+    // 同透明度下肉眼会明显发深，按面积做明度补偿以与放大镜呈现一致的浅灰观感。
     val iconAlpha = 0.45f + 0.15f * clamp01(fraction)
     val iconTint = contentColor.copy(alpha = iconAlpha)
+    val clearIconAlpha = 0.32f + 0.08f * clamp01(fraction)
+    val clearIconTint = contentColor.copy(alpha = clearIconAlpha)
 
     // 宽度**不在这里算**：由外层 SearchFieldRow 统一分配（见该组件注释）。
     // 自己再算一遍会与父级约束打架，表现为宽度算错、被挤到中间。
@@ -211,7 +214,7 @@ fun AppleSearchField(
                     painter = painterResource(id = R.drawable.ic_search_clear),
                     contentDescription = clearDescription,
                     modifier = Modifier.size(19.dp),
-                    tint = iconTint
+                    tint = clearIconTint
                 )
             }
             Spacer(Modifier.width(6.dp))

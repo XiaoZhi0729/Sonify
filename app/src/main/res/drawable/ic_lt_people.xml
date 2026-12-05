@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- 前景（右侧）人物头部 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M66.0,18.2 A13.8,13.8 0 1,1 66.0,45.8 A13.8,13.8 0 1,1 66.0,18.2 Z" />
+    <!-- 前景（右侧）人物双肩 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37.5,74.5 C37.5,61.6 50.2,52.6 66.0,52.6 C81.8,52.6 94.5,61.6 94.5,74.5 C94.5,77.6 92.2,79.5 89.2,79.5 L42.8,79.5 C39.8,79.5 37.5,77.6 37.5,74.5 Z" />
+    <!-- 后景（左侧）人物头部 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M25.5,22.2 A11.8,11.8 0 1,1 25.5,45.8 A11.8,11.8 0 1,1 25.5,22.2 Z" />
+    <!-- 后景（左侧）人物双肩（右侧留出弧形负空间与前景分隔） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M5.8,79.5 C2.8,79.5 0.5,77.6 0.5,74.5 C0.5,62.4 11.6,53.6 25.5,53.6 C31.4,53.6 36.8,55.2 41.0,57.9 C34.8,62.3 31.4,68.2 31.4,74.8 C31.4,76.5 31.7,78.1 32.3,79.5 Z" />
+</vector>

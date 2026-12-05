@@ -184,6 +184,15 @@ interface UI {
         // 每日推荐（主页顶部入口卡；登录可见，未登录走通用推荐）
         const val EverydayRecommendDetail = "EverydayRecommendDetail"
 
+        // 一起听广场页（入口位于资料库顶部第 3 张大卡；房间播放由原生 NowPlaying 直接接管）
+        const val ListenTogether = "ListenTogether"
+        const val ListenTogetherActionArg = "action"
+        const val ListenTogetherPattern =
+            "$ListenTogether?$ListenTogetherActionArg={$ListenTogetherActionArg}"
+
+        fun listenTogetherRoute(action: String = ""): String =
+            "$ListenTogether?$ListenTogetherActionArg=${routeEncode(action)}"
+
         // VIP 专属推荐（主页顶部大卡；/top/card/youth?card_id=3006）
         const val VipRecommendDetail = "VipRecommendDetail"
 

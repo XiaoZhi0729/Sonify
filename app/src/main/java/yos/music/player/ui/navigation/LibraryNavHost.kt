@@ -22,6 +22,7 @@ import yos.music.player.ui.pages.discovery.EverydayRecommendDetail
 import yos.music.player.ui.pages.discovery.PersonalFmDetail
 import yos.music.player.ui.pages.discovery.RecentPlayedDetail
 import yos.music.player.ui.pages.gallery.MusicGalleryPage
+import yos.music.player.ui.pages.listentogether.ListenTogetherPage
 import yos.music.player.ui.pages.library.Library
 import yos.music.player.ui.pages.library.NormalMusic
 import yos.music.player.ui.pages.library.albums.AlbumInfo
@@ -146,6 +147,18 @@ fun LibraryNavHost(
         composable(UI.PersonalFmDetail) { PersonalFmDetail(navController) }
         composable(UI.RecentPlayedDetail) { RecentPlayedDetail(navController) }
         composable(UI.MusicGallery) { MusicGalleryPage(navController) }
+        composable(
+            route = UI.ListenTogetherPattern,
+            arguments = listOf(
+                navArgument(UI.ListenTogetherActionArg) {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { entry ->
+            val action = entry.arguments?.getString(UI.ListenTogetherActionArg).orEmpty()
+            ListenTogetherPage(navController = navController, initialAction = action)
+        }
         composable(UI.OnlinePlaylists) {
             OnlinePlaylists(
                 navController = navController,

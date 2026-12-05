@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
@@ -273,8 +274,11 @@ private class CachedBlurElement(val radius: () -> Dp, val continuous: Boolean) :
     override fun create(): CachedBlurNode = CachedBlurNode(radius, continuous)
 
     override fun update(node: CachedBlurNode) {
-        node.radius = radius
-        node.continuous = continuous
+        if (node.radius !== radius || node.continuous != continuous) {
+            node.radius = radius
+            node.continuous = continuous
+            node.invalidatePlan()
+        }
     }
 
     override fun hashCode(): Int = radius.hashCode() * 31 + continuous.hashCode()
@@ -299,6 +303,11 @@ private class CachedBlurNode(radius: () -> Dp, var continuous: Boolean) :
     private var outer: GraphicsLayer? = null
     private var effect: BlurEffect? = null
     private var effectPlan: BlurPlan? = null
+
+    fun invalidatePlan() {
+        plan = null
+        invalidateDraw()
+    }
 
     private fun planState(density: Density): State<BlurPlan?> = plan ?: derivedStateOf {
         val px = with(density) { this@CachedBlurNode.radius().toPx() }

@@ -505,6 +505,53 @@ class MainActivity : BaseActivity() {
                         yos.music.player.ui.widgets.mochi.LocalMochiToast provides mochiToastState
                     ) {
                         yos.music.player.ui.widgets.mochi.MochiToastHost(state = mochiToastState)
+                        val ltToast = yos.music.player.data.listentogether.ListenTogetherObject.toastEvent
+                        LaunchedEffect(ltToast?.first) {
+                            val msg = ltToast?.second ?: return@LaunchedEffect
+                            mochiToastState.show(msg)
+                        }
+                        yos.music.player.ui.pages.listentogether.GuestPlayConfirmSheet(
+                            request = yos.music.player.data.listentogether.ListenTogetherObject.pendingGuestPlayPrompt,
+                            onDismiss = {
+                                yos.music.player.data.listentogether.ListenTogetherObject.consumeGuestPlayPrompt()
+                            },
+                        )
+                        yos.music.player.ui.pages.listentogether.RoomHubSheet(
+                            visible = yos.music.player.data.listentogether.ListenTogetherObject.showRoomHubSheet,
+                            session = yos.music.player.data.listentogether.ListenTogetherObject.activeSession,
+                            onDismiss = {
+                                yos.music.player.data.listentogether.ListenTogetherObject.closeRoomHub()
+                            },
+                        )
+                        yos.music.player.ui.pages.listentogether.RoomPreviewSheet(
+                            targetBrief = yos.music.player.data.listentogether.ListenTogetherObject.pendingPreviewRoom,
+                            onDismiss = {
+                                yos.music.player.data.listentogether.ListenTogetherObject.dismissRoomPreview()
+                            },
+                            onEnterConfirmed = { _, _ ->
+                                yos.music.player.data.listentogether.ListenTogetherObject.requestOpenPlayer(openHub = false)
+                            },
+                        )
+                        yos.music.player.ui.pages.listentogether.CreateRoomSheet(
+                            visible = yos.music.player.data.listentogether.ListenTogetherObject.showCreateRoomSheet,
+                            onDismiss = {
+                                yos.music.player.data.listentogether.ListenTogetherObject.closeCreateRoomSheet()
+                            },
+                            onCreated = { _ ->
+                                yos.music.player.data.listentogether.ListenTogetherObject.requestOpenPlayer(openHub = false)
+                            },
+                        )
+                        yos.music.player.ui.pages.listentogether.JoinRoomSheet(
+                            visible = yos.music.player.data.listentogether.ListenTogetherObject.showJoinRoomSheet,
+                            onDismiss = {
+                                yos.music.player.data.listentogether.ListenTogetherObject.closeJoinRoomSheet()
+                            },
+                            onSubmitRoomId = { roomId ->
+                                yos.music.player.data.listentogether.ListenTogetherObject.requestRoomPreview(
+                                    yos.music.player.data.listentogether.MusicRoomBrief.byRoomId(roomId)
+                                )
+                            },
+                        )
                     // 开屏幕布：整屏页面底色 + 正中品牌红 Logo，纯淡入淡出（不缩放、不挖洞）。
                     // 放在这里是为了让整棵树（含首页板块、底栏、播放壳）都能读到
                     // LocalLaunchReveal；幕布本体在最后作为最上层兄弟节点绘制。
@@ -1203,6 +1250,15 @@ class MainActivity : BaseActivity() {
                                     )
                                 }
                                 animatePlayerTo(0f)
+                            }
+                        }
+
+                        val ltOpenPlayer = yos.music.player.data.listentogether.ListenTogetherObject.openPlayerEvent
+                        LaunchedEffect(ltOpenPlayer?.first) {
+                            val req = ltOpenPlayer ?: return@LaunchedEffect
+                            animatePlayerTo(1f)
+                            if (req.second) {
+                                yos.music.player.data.listentogether.ListenTogetherObject.openRoomHub()
                             }
                         }
 

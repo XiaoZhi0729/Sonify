@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -232,6 +233,8 @@ fun MochiSheet(
     onDismiss: () -> Unit = {},
     color: Color = if (isFlamingoInDarkMode()) Color(0xFF1C1C1E) else Color(0xFFF7F7FA),
     grabber: Boolean = true,
+    /** 叠层子面板（如二层选歌面板）的实时出现进度 0f..1f：驱动本面板同步微缩上退，退场时跟随放大归位。 */
+    nestedPresence: () -> Float = { 0f },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val currentOnDismiss by rememberUpdatedState(onDismiss)
@@ -296,6 +299,20 @@ fun MochiSheet(
             }
         }
 
+        // fitContent 面板在内容异步加载变高/变矮时，自动弹簧跟随新的 mediumTop，
+        // 避免面板停在 loading 阶段的较矮高度、把按钮裁切到屏幕外需要用户手动上滑。
+        LaunchedEffect(state) {
+            if (!state.fitContent) return@LaunchedEffect
+            snapshotFlow { state.measuredContentHeight }.collectLatest { contentH ->
+                if (contentH <= 0f || !state.requested || state.dragging || state.bottomFilled) return@collectLatest
+                if (state.top.value.isNaN() || state.height <= 0f) return@collectLatest
+                val targetTop = state.mediumTop
+                if (kotlin.math.abs(state.top.value - targetTop) > 1f) {
+                    interruptible { state.top.animateTo(targetTop, spring) }
+                }
+            }
+        }
+
         BackHandler(enabled = state.requested) {
             state.hide()
         }
@@ -323,6 +340,12 @@ fun MochiSheet(
                             .graphicsLayer {
                                 val r = radii()
                                 val fill = state.fillsBottom
+                                val stacked = nestedPresence().coerceIn(0f, 1f)
+                                val stackScale = 1f - 0.06f * stacked
+                                scaleX = stackScale
+                                scaleY = stackScale
+                                translationY = -12.dp.toPx() * stacked
+                                transformOrigin = TransformOrigin(0.5f, 0f)
                                 shape = G2RectClipShape4(
                                     Rect(Offset.Zero, size),
                                     r.topLeft,

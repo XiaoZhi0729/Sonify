@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- 6 根圆角声波竖条，严格按原图比例居中排布 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6.4"
+        android:strokeLineCap="round"
+        android:pathData="M9.2,40.2 L9.2,54.8 M24.2,22.2 L24.2,72.8 M40.2,3.4 L40.2,91.6 M55.2,27.2 L55.2,67.8 M71.2,13.2 L71.2,81.8 M86.2,36.2 L86.2,58.8" />
+</vector>

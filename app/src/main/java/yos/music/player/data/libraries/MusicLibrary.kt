@@ -27,7 +27,7 @@ import yos.music.player.UriTypeAdapter
 import yos.music.player.code.MediaController
 import yos.music.player.data.NormalSaver
 import yos.music.player.data.SongListSaver
-import yos.music.player.data.objects.RecommendMaskCache
+import yos.music.player.data.objects.RecommendBlurCache
 import yos.music.player.data.repositories.FavoriteRepository
 import yos.music.player.data.repositories.KugouRepository.withPlayableUri
 
@@ -232,14 +232,63 @@ object MusicLibrary {
         if (!SettingsLibrary.ListenHistory) return
         // mediaId 是本地/在线歌曲的稳定唯一键，uri 兜底；两者皆空无法去重，跳过
         val recordKey = item.mediaId ?: item.uri?.toString() ?: return
+        val existing = recentlyPlayed.firstOrNull { (it.mediaId ?: it.uri?.toString()) == recordKey }
+        val mergedItem = if (existing != null) {
+            item.copy(
+                title = item.title?.takeIf { it.isNotBlank() } ?: existing.title,
+                artists = item.artists?.takeIf { it.isNotBlank() } ?: existing.artists,
+                author = item.author?.takeIf { it.isNotBlank() } ?: existing.author,
+                thumb = item.thumb?.takeIf { it.toString().isNotBlank() } ?: existing.thumb,
+                duration = if (item.duration > 0L) item.duration else existing.duration,
+                artistId = item.artistId?.takeIf { it > 0L } ?: existing.artistId,
+                albumId = item.albumId?.takeIf { it > 0L } ?: existing.albumId,
+            )
+        } else {
+            item
+        }
         recentlyPlayed = buildList {
-            add(item)
+            add(mergedItem)
             addAll(recentlyPlayed.filter { (it.mediaId ?: it.uri?.toString()) != recordKey })
         }.take(RECENTLY_PLAYED_LIMIT)
         MediaController.appContext?.let { ctx ->
-            RecommendMaskCache.warmUp(ctx, listOf(item.thumb))
+            RecommendBlurCache.warmUp(ctx, listOf(mergedItem.thumb))
         }
-        println("recordRecentlyPlayed ${item.title}，历史 ${recentlyPlayed.size} 条")
+        println("recordRecentlyPlayed ${mergedItem.title}，历史 ${recentlyPlayed.size} 条")
+    }
+
+    /**
+     * 后台元数据富化完成后（如一起听房间曲目晚到封面/歌名/时长），原地回填「最近播放」对应条目，
+     * 避免最近播放卡片永久停留占位图。不改变条目排序。
+     */
+    fun patchRecentlyPlayedMetadata(item: YosMediaItem) {
+        val recordKey = item.mediaId ?: item.uri?.toString() ?: return
+        val idx = recentlyPlayed.indexOfFirst { (it.mediaId ?: it.uri?.toString()) == recordKey }
+        if (idx < 0) return
+        val existing = recentlyPlayed[idx]
+        val incomingThumb = item.thumb?.takeIf { it.toString().isNotBlank() }
+        val existingThumb = existing.thumb?.takeIf { it.toString().isNotBlank() }
+        val patched = existing.copy(
+            title = existing.title?.takeIf { it.isNotBlank() && it != "房间曲目" }
+                ?: item.title?.takeIf { it.isNotBlank() }
+                ?: existing.title,
+            artists = existing.artists?.takeIf { it.isNotBlank() && it != "未知歌手" }
+                ?: item.artists?.takeIf { it.isNotBlank() }
+                ?: existing.artists,
+            author = existing.author?.takeIf { it.isNotBlank() && it != "未知歌手" }
+                ?: item.author?.takeIf { it.isNotBlank() }
+                ?: existing.author,
+            thumb = existingThumb ?: incomingThumb,
+            duration = if (existing.duration > 0L) existing.duration else item.duration,
+            artistId = existing.artistId?.takeIf { it > 0L } ?: item.artistId,
+            albumId = existing.albumId?.takeIf { it > 0L } ?: item.albumId,
+        )
+        if (patched == existing) return
+        recentlyPlayed = recentlyPlayed.toMutableList().apply { this[idx] = patched }
+        if (patched.thumb != null) {
+            MediaController.appContext?.let { ctx ->
+                RecommendBlurCache.warmUp(ctx, listOf(patched.thumb))
+            }
+        }
     }
 
     /**

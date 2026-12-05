@@ -2298,6 +2298,63 @@ class KugouApiService private constructor() {
     }
 
     /**
+     * 一起听（众乐房）POST 通道：
+     * 路径经 Rust 本地服务器（/listen/together/room|music|study|discovery），
+     * 携带 query[operation] + query[timestamp] 防缓存时间戳 + JSON body，
+     * 返回原始 (httpCode, bodyText) 供上层按业务码（含 4xx/5xx JSON 抢救）统一判定。
+     */
+    suspend fun postListenTogether(
+        path: String,
+        operation: String,
+        timestamp: String,
+        bodyJson: String
+    ): Result<Pair<Int, String>> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) {
+                return@withContext Result.failure(IOException("本地音乐服务尚未就绪"))
+            }
+            val auth = authSnapshot()
+            val baseUrl = KugouNativeBridge.getBaseUrl()
+            val urlBuilder = baseUrl.toHttpUrl().newBuilder()
+            path.trimStart('/').split('/').filter { it.isNotEmpty() }.forEach {
+                urlBuilder.addPathSegment(it)
+            }
+            urlBuilder.addQueryParameter("operation", operation)
+            urlBuilder.addQueryParameter("timestamp", timestamp)
+            val requestBody = bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val rb = Request.Builder()
+                .url(urlBuilder.build())
+                .post(requestBody)
+                .addHeader("Cookie", "KUGOU_API_PLATFORM=$KUGOU_PLATFORM")
+            auth.header()?.let { rb.addHeader("Authorization", it) }
+            val result = mutationClient.newCall(rb.build()).awaitResponseBody()
+            Result.success(result)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "postListenTogether $path op=$operation failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 批量歌曲详情（/audio?hash=h1,h2,...）：一起听歌单元数据富化使用。
+     */
+    suspend fun getSongsDetailsByHashes(hashes: List<String>): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val cleaned = hashes.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+            if (cleaned.isEmpty()) return@withContext Result.success(JSONObject())
+            if (!ensureServer()) return@withContext Result.failure(IOException("Server not running"))
+            httpGetVipBusiness("/audio", mapOf("hash" to cleaned.joinToString(",")))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "getSongsDetailsByHashes exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Simple test connection to verify server is responding.
      */
     suspend fun testConnection(): Boolean = withContext(Dispatchers.IO) {

@@ -108,6 +108,11 @@ import yos.music.player.data.libraries.MusicLibrary.toYosMediaItem
 import yos.music.player.data.libraries.PlayListV1
 import yos.music.player.data.libraries.PlayStatus
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.data.listentogether.ListenTogetherObject
+import yos.music.player.data.listentogether.ListenTogetherPlayerAdapter
+import yos.music.player.data.listentogether.OwnerPlayRejection
+import yos.music.player.data.listentogether.shouldPromptGuestPlay
+import yos.music.player.data.listentogether.toRoomSong
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.uri
 import yos.music.player.data.objects.MainViewModelObject
@@ -715,8 +720,44 @@ object MediaController {
      * - 歌曲已在当前队列：直接跳到该曲原位置播放（不重复插入、不打乱原队列顺序）；
      * - 歌曲不在当前队列：插入到当前播放曲之后（播完后顺接原队列下一首），先同步快照再跳转起播。
      */
-    suspend fun playSingleInQueue(source: YosMediaItem) {
+    suspend fun playSingleInQueue(source: YosMediaItem, bypassRoomGuard: Boolean = false) {
         val item = source.withPlayableUri()
+        if (!bypassRoomGuard) {
+            val session = ListenTogetherObject.activeSession
+            if (session != null && !session.closed) {
+                if (session.isOwner) {
+                    when (session.ownerPlaySong(item)) {
+                        OwnerPlayRejection.HANDLED_BY_ROOM -> return
+                        OwnerPlayRejection.NOT_IN_ROOM -> {
+                            ListenTogetherObject.emitToast("一起听中，请先在房间内将歌曲加入歌单")
+                            return
+                        }
+                        OwnerPlayRejection.NO_ROOM -> Unit
+                    }
+                } else if (shouldPromptGuestPlay(
+                        inRoom = true,
+                        isOwner = false,
+                        isTakeoverTarget = session.isRoomTakeoverPlaybackActive || session.isRoomTakeoverTarget(item),
+                    )
+                ) {
+                    val roomSong = item.toRoomSong()
+                    withContext(Dispatchers.Main) {
+                        ListenTogetherObject.showGuestPlayPrompt(
+                            title = item.title.orEmpty(),
+                            artist = item.artists.orEmpty(),
+                            orderableSong = roomSong.takeIf { it.hash.isNotEmpty() },
+                            onConfirmLeaveAndPlay = {
+                                CoroutineScope(Dispatchers.Main).launch {
+                                    ListenTogetherObject.exitRoom(dismiss = false, restorePreviousPlayback = false)
+                                    playSingleInQueue(item, bypassRoomGuard = true)
+                                }
+                            },
+                        )
+                    }
+                    return
+                }
+            }
+        }
         withContext(Dispatchers.Main) {
             val controller = mediaControl ?: return@withContext
             val count = controller.mediaItemCount
@@ -949,6 +990,15 @@ object MediaController {
 
     /** media3 的 MediaController 禁止跨线程访问（verifyApplicationThread 直接抛），统一回主线程。 */
     private fun skipOnMain(fn: String, forward: Boolean) {
+        val session = ListenTogetherObject.activeSession
+        if (session != null && !session.closed) {
+            if (session.isOwner) {
+                if (session.ownerSkip(forward)) return
+            } else if (!session.playbackDetached) {
+                ListenTogetherObject.emitToast("正在跟随房主听歌，切歌由房主控制")
+                return
+            }
+        }
         val controller = mediaControl
         if (controller == null) {
             // 控制器没连上时什么都不做也要留痕：这就是“没发出”那一档
@@ -1037,6 +1087,8 @@ object MediaController {
     }
 
     fun onServiceRunning() {
+        ListenTogetherObject.attachPlayer(ListenTogetherPlayerAdapter)
+        ListenTogetherObject.tryRestoreSessionOnLaunch()
         val handler by lazy { Handler(Looper.getMainLooper()) }
         val lyricAPI by lazy { API() }
         var lastLyric: LyricEntry? = null
@@ -1207,8 +1259,54 @@ object MediaController {
         shuffleModeEnabled: Boolean = false,
         repeatMode: Int = REPEAT_MODE_ALL,
         play: Boolean = true,
-        fmQueue: Boolean = false
+        fmQueue: Boolean = false,
+        bypassRoomGuard: Boolean = false
     ) {
+        if (!bypassRoomGuard && play) {
+            val session = ListenTogetherObject.activeSession
+            if (session != null && !session.closed) {
+                if (session.isOwner) {
+                    when (session.ownerPlaySong(music)) {
+                        OwnerPlayRejection.HANDLED_BY_ROOM -> return
+                        OwnerPlayRejection.NOT_IN_ROOM -> {
+                            ListenTogetherObject.emitToast("一起听中，请先在房间内将歌曲加入歌单")
+                            return
+                        }
+                        OwnerPlayRejection.NO_ROOM -> Unit
+                    }
+                } else if (shouldPromptGuestPlay(
+                        inRoom = true,
+                        isOwner = false,
+                        isTakeoverTarget = session.isRoomTakeoverPlaybackActive || session.isRoomTakeoverTarget(music),
+                    )
+                ) {
+                    val roomSong = music.toRoomSong()
+                    withContext(Dispatchers.Main) {
+                        ListenTogetherObject.showGuestPlayPrompt(
+                            title = music.title.orEmpty(),
+                            artist = music.artists.orEmpty(),
+                            orderableSong = roomSong.takeIf { it.hash.isNotEmpty() },
+                            onConfirmLeaveAndPlay = {
+                                CoroutineScope(Dispatchers.Main).launch {
+                                    ListenTogetherObject.exitRoom(dismiss = false, restorePreviousPlayback = false)
+                                    prepare(
+                                        music = music,
+                                        thisMusicList = thisMusicList,
+                                        position = position,
+                                        shuffleModeEnabled = shuffleModeEnabled,
+                                        repeatMode = repeatMode,
+                                        play = true,
+                                        fmQueue = fmQueue,
+                                        bypassRoomGuard = true,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    return
+                }
+            }
+        }
         println("prepare $music")
         isFmQueue.value = fmQueue
         // 到点恢复/用户手动开播都走这里：记下 play 与起始进度，才能把"为什么没声音"
@@ -2664,6 +2762,11 @@ class YosPlaybackService : MediaSessionService() {
                         ListenReportService.onSongEnded(
                             yos.music.player.code.utils.player.PlaybackEndReason.COMPLETED
                         )
+                        val session = ListenTogetherObject.activeSession
+                        val endedItem = yos.music.player.code.MediaController.musicPlaying.value
+                        if (session != null && !session.closed && session.isOwner && endedItem != null) {
+                            session.ownerHandleSongCompleted(endedItem)
+                        }
                     }
                     YosDiagnostics.log(
                         "STATE",
@@ -2763,6 +2866,10 @@ class YosPlaybackService : MediaSessionService() {
                     // 循环/随机变化会让副 player 克隆的队列语义失真：过渡窗口内直接作废
                     CrossfadeExo.abort("repeat_mode")
                     MediaViewModelObject.repeatMode.intValue = repeatMode
+                    val session = ListenTogetherObject.activeSession
+                    if (session != null && !session.closed && session.isOwner && !ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                        session.ownerSetPlayMode(ListenTogetherPlayerAdapter.playModeForRoom())
+                    }
                 }
 
                 override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -2771,6 +2878,10 @@ class YosPlaybackService : MediaSessionService() {
                     // 随机关闭后手动切歌回到 Media3 原语义：旧轮次路径不再有意义
                     if (!shuffleModeEnabled) yos.music.player.code.MediaController.clearShuffleHistory()
                     MediaViewModelObject.shuffleModeEnabled.value = shuffleModeEnabled
+                    val session = ListenTogetherObject.activeSession
+                    if (session != null && !session.closed && session.isOwner && !ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                        session.ownerSetPlayMode(ListenTogetherPlayerAdapter.playModeForRoom())
+                    }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -2845,6 +2956,16 @@ class YosPlaybackService : MediaSessionService() {
                         // seek 后引擎的流式状态全部失效（carry / OLA 尾量 / 28 路状态），
                         // 必须清掉重来，否则会残留上一位置的混响尾巴。开关不动。
                         VocalSeparationController.requestResetAll()
+                        if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                            val session = ListenTogetherObject.activeSession
+                            if (session != null && !session.closed) {
+                                if (session.isOwner) {
+                                    session.ownerSeek(newPosition.positionMs)
+                                } else {
+                                    session.detachBySeek()
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -3285,6 +3406,30 @@ class YosPlaybackService : MediaSessionService() {
     private fun makeForwardingPlayer(p: ExoPlayer): ForwardingPlayer =
         object : ForwardingPlayer(p) {
             override fun play() {
+                if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                    val session = ListenTogetherObject.activeSession
+                    if (session != null && !session.closed) {
+                        if (session.isOwner) {
+                            p.fadePlay()
+                            session.ownerSetPlaying(true)
+                            return
+                        } else {
+                            val dur = p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                            val targetMs = session.computeGuestResumeTargetMs(maxDurationMs = dur)
+                            if (targetMs != null) {
+                                ListenTogetherPlayerAdapter.runWithSuppressedRoomNotify {
+                                    p.seekTo(targetMs)
+                                    p.fadePlay()
+                                }
+                                session.guestResume(alreadySeekedToMs = targetMs)
+                                return
+                            }
+                            p.fadePlay()
+                            session.guestResume()
+                            return
+                        }
+                    }
+                }
                 p.fadePlay()
             }
 
@@ -3303,8 +3448,38 @@ class YosPlaybackService : MediaSessionService() {
                 super.prepare()
             }
 
+            override fun seekTo(positionMs: Long) {
+                if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                    val session = ListenTogetherObject.activeSession
+                    if (session != null && !session.closed && !session.isOwner) {
+                        return
+                    }
+                }
+                super.seekTo(positionMs)
+            }
+
+            override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+                if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                    val session = ListenTogetherObject.activeSession
+                    if (session != null && !session.closed && !session.isOwner) {
+                        return
+                    }
+                }
+                super.seekTo(mediaItemIndex, positionMs)
+            }
+
             override fun pause() {
                 p.fadePause()
+                if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
+                    val session = ListenTogetherObject.activeSession
+                    if (session != null && !session.closed) {
+                        if (session.isOwner) {
+                            session.ownerSetPlaying(false)
+                        } else {
+                            session.guestPause()
+                        }
+                    }
+                }
             }
 
             /**

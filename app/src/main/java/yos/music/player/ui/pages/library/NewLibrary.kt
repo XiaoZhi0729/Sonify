@@ -163,7 +163,7 @@ fun NewLibrary(
 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val heroPagerState = rememberPagerState(pageCount = { 2 })
+    val heroPagerState = rememberPagerState(pageCount = { 3 })
     val recentListState = rememberLazyListState()
     val artistsListState = rememberLazyListState()
 
@@ -778,7 +778,14 @@ fun NewLibrary(
                                             }
                                         },
                                         onOpenGallery = { navController.toUI(UI.MusicGallery) },
-                                        onOpenFmList = { navController.toUI(UI.PersonalFmDetail) }
+                                        onOpenFmList = { navController.toUI(UI.PersonalFmDetail) },
+                                        onOpenListenTogether = { navController.toUI(UI.listenTogetherRoute()) },
+                                        onQuickCreateRoom = {
+                                            yos.music.player.data.listentogether.ListenTogetherObject.openCreateRoomSheet()
+                                        },
+                                        onQuickJoinRoom = {
+                                            yos.music.player.data.listentogether.ListenTogetherObject.openJoinRoomSheet()
+                                        },
                                     )
                                 }
                             }

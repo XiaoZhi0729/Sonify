@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- 顶部弧形头梁 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6.8"
+        android:strokeLineCap="round"
+        android:pathData="M6.2,64.0 C5.0,55.5 5.2,46.0 6.5,38.0 C10.0,18.2 26.2,4.4 48.0,4.4 C69.8,4.4 86.0,18.2 89.5,38.0 C90.8,46.0 91.0,55.5 89.8,64.0" />
+    <!-- 左耳罩（微内倾圆角椭圆，苹果耳机风格） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.2,56.2 C20.0,54.8 25.6,58.6 27.1,64.6 L32.2,82.6 C33.8,88.4 30.2,94.0 24.4,95.2 C18.5,96.4 12.8,92.6 11.1,86.7 L6.2,68.8 C4.6,63.0 8.3,57.5 14.2,56.2 Z" />
+    <!-- 右耳罩（镜像对称） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M81.8,56.2 C76.0,54.8 70.4,58.6 68.9,64.6 L63.8,82.6 C62.2,88.4 65.8,94.0 71.6,95.2 C77.5,96.4 83.2,92.6 84.9,86.7 L89.8,68.8 C91.4,63.0 87.7,57.5 81.8,56.2 Z" />
+</vector>
