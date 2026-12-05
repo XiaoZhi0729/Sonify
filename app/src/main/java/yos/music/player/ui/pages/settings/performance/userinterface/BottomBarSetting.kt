@@ -156,7 +156,7 @@ fun BottomBarSetting(navController: NavController) {
  * 确保排序、显隐、启动页及恢复默认都能即时刷新全部区块。
  */
 @Composable
-private fun BottomBarSettingContent() {
+internal fun BottomBarSettingContent() {
     val context = LocalContext.current
     val tabs = BottomBarLayoutStore.tabs.value
     val launchTabKey = BottomBarLayoutStore.launchTabKey.value

@@ -280,6 +280,7 @@ interface UI {
             const val LyricGetter = "LyricGetter"
             const val ExoplayerSetting = "ExoplayerSetting"
             const val OnlineQualitySetting = "OnlineQualitySetting"
+            const val PlaybackAudioSetting = "PlaybackAudioSetting"
             const val About = "About"
             const val Acknowledgements = "Acknowledgements"
             const val DonateSupport = "DonateSupport"
@@ -290,6 +291,13 @@ interface UI {
             const val HomeLayoutSetting = "HomeLayoutSetting"
             const val LibraryLayoutSetting = "LibraryLayoutSetting"
             const val BottomBarSetting = "BottomBarSetting"
+            const val LayoutCustomizationSetting = "LayoutCustomizationSetting"
+            const val LayoutCustomizationTabArg = "tab"
+            const val LayoutCustomizationPattern =
+                "$LayoutCustomizationSetting?$LayoutCustomizationTabArg={$LayoutCustomizationTabArg}"
+
+            fun layoutCustomizationRoute(tab: String = "bottom_bar"): String =
+                "$LayoutCustomizationSetting?$LayoutCustomizationTabArg=${routeEncode(tab)}"
             // 播放页专属设置的独立二级页（音量条/评论入口/高潮片段/全屏封面/背景）
             const val PlaybackSetting = "PlaybackSetting"
             const val GlassEffectSetting = "GlassEffectSetting"

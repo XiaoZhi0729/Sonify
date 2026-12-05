@@ -10,9 +10,8 @@ import yos.music.player.ui.pages.demo.ProgressiveBlurDemoPage
 import yos.music.player.ui.pages.settings.Settings
 import yos.music.player.ui.pages.settings.account.KugouLogin
 import yos.music.player.ui.pages.settings.account.KugouVipSignIn
-import yos.music.player.ui.pages.settings.audio.exoPlayer.ExoPlayerSettings
+import yos.music.player.ui.pages.settings.audio.PlaybackAudioSetting
 import yos.music.player.ui.pages.settings.audio.exoPlayer.MediaCodec
-import yos.music.player.ui.pages.settings.audio.onlineQuality.OnlineQualitySettings
 import yos.music.player.ui.pages.settings.extend.statusBarLyric.LyricGetter
 import yos.music.player.ui.pages.settings.library.LibraryOverview
 import yos.music.player.ui.pages.settings.others.About
@@ -21,10 +20,9 @@ import yos.music.player.ui.pages.settings.others.DonateSupport
 import yos.music.player.ui.pages.settings.performance.LyricSetting
 import yos.music.player.ui.pages.settings.performance.NotificationSetting
 import yos.music.player.ui.pages.settings.performance.PlaybackSetting
-import yos.music.player.ui.pages.settings.performance.userinterface.BottomBarSetting
 import yos.music.player.ui.pages.settings.performance.userinterface.GlassEffectSetting
-import yos.music.player.ui.pages.settings.performance.userinterface.HomeLayoutSetting
-import yos.music.player.ui.pages.settings.performance.userinterface.LibraryLayoutSetting
+import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomTab
+import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomizationSetting
 import yos.music.player.ui.pages.settings.performance.userinterface.UserInterfaceSetting
 import yos.music.player.ui.pages.settings.storage.CacheDetail
 import yos.music.player.ui.pages.settings.storage.DataStorage
@@ -38,17 +36,38 @@ fun NavGraphBuilder.settingsGraph(
         LibraryOverview(navController = navController, onOpenLibrarySongs = onOpenLibrarySongs)
     }
     composable(UI.Settings.LyricGetter) { LyricGetter(navController) }
-    composable(UI.Settings.ExoplayerSetting) { ExoPlayerSettings(navController) }
-    composable(UI.Settings.OnlineQualitySetting) { OnlineQualitySettings(navController) }
+    composable(UI.Settings.PlaybackAudioSetting) { PlaybackAudioSetting(navController) }
+    composable(UI.Settings.ExoplayerSetting) { PlaybackAudioSetting(navController) }
+    composable(UI.Settings.OnlineQualitySetting) { PlaybackAudioSetting(navController) }
     composable(UI.Settings.About) { About(navController) }
     composable(UI.Settings.Acknowledgements) { Acknowledgements(navController) }
     composable(UI.Settings.DonateSupport) { DonateSupport(navController) }
     composable(UI.Settings.MediaCodec) { MediaCodec(navController) }
     composable(UI.Settings.LyricSetting) { LyricSetting(navController) }
     composable(UI.Settings.UserInterfaceSetting) { UserInterfaceSetting(navController) }
-    composable(UI.Settings.HomeLayoutSetting) { HomeLayoutSetting(navController) }
-    composable(UI.Settings.LibraryLayoutSetting) { LibraryLayoutSetting(navController) }
-    composable(UI.Settings.BottomBarSetting) { BottomBarSetting(navController) }
+    composable(UI.Settings.HomeLayoutSetting) { entry ->
+        LayoutCustomizationSetting(navController, LayoutCustomTab.HOME, entryId = entry.id)
+    }
+    composable(UI.Settings.LibraryLayoutSetting) { entry ->
+        LayoutCustomizationSetting(navController, LayoutCustomTab.LIBRARY, entryId = entry.id)
+    }
+    composable(UI.Settings.BottomBarSetting) { entry ->
+        LayoutCustomizationSetting(navController, LayoutCustomTab.BOTTOM_BAR, entryId = entry.id)
+    }
+    composable(
+        route = UI.Settings.LayoutCustomizationPattern,
+        arguments = listOf(
+            navArgument(UI.Settings.LayoutCustomizationTabArg) {
+                type = NavType.StringType
+                defaultValue = LayoutCustomTab.BOTTOM_BAR.key
+            }
+        )
+    ) { entry ->
+        val tab = LayoutCustomTab.fromKey(
+            entry.arguments?.getString(UI.Settings.LayoutCustomizationTabArg)
+        )
+        LayoutCustomizationSetting(navController, tab, entryId = entry.id)
+    }
     composable(UI.Settings.PlaybackSetting) { PlaybackSetting(navController) }
     composable(UI.Settings.GlassEffectSetting) { GlassEffectSetting(navController) }
     composable(UI.Settings.NotificationSetting) { NotificationSetting(navController) }

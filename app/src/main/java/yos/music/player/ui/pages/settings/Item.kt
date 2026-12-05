@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +52,7 @@ import yos.music.player.ui.widgets.basic.LiquidDropdownRow
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.YosWrapper
 import yos.music.player.ui.widgets.liquid.YosSwitch
+import yos.music.player.ui.widgets.mochi.MochiSegmentedControl
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.LiquidOverlayDropdownPopup
 import yos.music.player.ui.widgets.dropdown.dropdownTriggerAlpha
@@ -133,7 +136,13 @@ fun SelectItem(
                         .alpha(0.4f)
                         .dropdownTriggerAlpha(trigger),
                 ) {
-                    Text(text = resolvedValue, fontSize = 15.sp)
+                    Text(
+                        text = resolvedValue,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 152.dp),
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
                     Icon(
                         painter = painterResource(id = R.drawable.arrow_up_down),
@@ -181,7 +190,13 @@ private fun DropdownValueCollapseContent(value: String) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.alpha(0.4f),
     ) {
-        Text(text = value, fontSize = 15.sp)
+        Text(
+            text = value,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 152.dp),
+        )
         Spacer(modifier = Modifier.width(8.dp))
         Icon(
             painter = painterResource(id = R.drawable.arrow_up_down),
@@ -197,6 +212,7 @@ fun LabelItem(
     enabled: Boolean = true,
     title: String,
     desc: String? = null,
+    trailingValue: (@Composable () -> String?)? = null,
     superLink: Boolean = false,
     showArrow: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
@@ -212,14 +228,89 @@ fun LabelItem(
         onClick = onClick,
         onLongClick = onLongClick
     ) {
-        if (!superLink && showArrow) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_action_next), contentDescription = title,
-                modifier = Modifier.height(11.dp),
-                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)
-            )
+        val valueText = trailingValue?.invoke()
+        if (!valueText.isNullOrEmpty() || (!superLink && showArrow)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.widthIn(max = 160.dp),
+            ) {
+                if (!valueText.isNullOrEmpty()) {
+                    Text(
+                        text = valueText,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!superLink && showArrow) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                }
+                if (!superLink && showArrow) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_action_next),
+                        contentDescription = title,
+                        modifier = Modifier.height(11.dp),
+                        tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)
+                    )
+                }
+            }
         }
     }
+
+/**
+ * 分段选择设置项：适用于 2~4 个互斥选项的直接切换（遵循 Apple HIG 控件匹配原则）。
+ *
+ * 状态通过 [selectedIndexProvider] / [enabledProvider] 在本组合项体内读取，
+ * 避免 LazyColumn item 作用域中 DataSaver 状态变更不触发局部重组。
+ */
+@Composable
+fun SegmentedItem(
+    enabled: Boolean = true,
+    enabledProvider: (() -> Boolean)? = null,
+    title: String,
+    desc: String? = null,
+    items: List<String>,
+    selectedIndexProvider: @Composable () -> Int,
+    onSelectIndex: (Int) -> Unit,
+) {
+    val resolvedEnabled = enabledProvider?.invoke() ?: enabled
+    val selectedIndex = selectedIndexProvider().coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.5.dp, vertical = 12.dp)
+            .graphicsLayer {
+                if (!resolvedEnabled) {
+                    alpha = 0.6f
+                }
+            }
+    ) {
+        Text(
+            text = title,
+            fontSize = 16.5.sp,
+            lineHeight = 20.5.sp,
+            modifier = Modifier.alpha(0.94f),
+        )
+        if (desc != null) {
+            Text(
+                text = desc,
+                fontSize = 13.2.sp,
+                lineHeight = 16.2.sp,
+                color = LocalContentColor.current.copy(alpha = 0.5f),
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        MochiSegmentedControl(
+            selectedIndex = selectedIndex,
+            onSelect = onSelectIndex,
+            items = items,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = resolvedEnabled,
+        )
+    }
+}
 
 @Composable
 fun SwitchItem(

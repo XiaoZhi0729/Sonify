@@ -1,5 +1,10 @@
 package yos.music.player.ui.pages.settings.performance
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -18,6 +23,7 @@ import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.ListHeader
+import yos.music.player.ui.pages.settings.SegmentedItem
 import yos.music.player.ui.pages.settings.SelectItem
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.pages.settings.SwitchItem
@@ -26,16 +32,15 @@ import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.effects.pearmesh.isPearMeshSupported
 
 /**
- * 「音乐播放页」设置页。
+ * 「音乐播放页」设置页（Apple 式视觉预览 + 控件分组重构）。
  *
- * 这些项原先散在「用户界面」页里，和主题色、液态玻璃、屏幕圆角混在一起。判断标准很简单：
- * **只影响播放页的东西放这里，影响四个 Tab 主页/全局外观的留在「用户界面」**。
- * 所以封面取色背景（`TrackBackdropGradient`）不在这里 —— 它涂的是四个 Tab 的底色。
+ * 顶部置放实时微缩播放页预览舞台，下方拆分为：
+ * 1. 封面（双图视觉样式选择 + 动态封面开关）；
+ * 2. 背景（三段胶囊切换 + 流体网格条件展开）；
+ * 3. 界面元素（音量条 / 评论入口 / 高潮标记 / 状态栏）。
  *
- * ## 排版约定（照 LyricSetting 的写法）
- * 同类项塞进**同一个** RoundColumn、用 Divider 分隔；只有真正需要解释的组才配一句
- * ListHeader，且放在组的下方。多数设置项的标题已经说明了一切，不再逐条加说明 ——
- * 那样会把整页切成一条一条，读起来像规格文档而不是设置页。
+ * 所有 [SettingsLibrary] 状态均在 [PlaybackSettingContent] 组合体内读取，避免
+ * LazyColumn item 作用域缓存导致的重组遗漏。
  */
 @Composable
 fun PlaybackSetting(navController: NavController) =
@@ -48,139 +53,172 @@ fun PlaybackSetting(navController: NavController) =
             titleHorizontalPadding = 34.5.dp,
             content = {
                 item("playback") {
-                    Column(Modifier.fillMaxSize()) {
-                        // 显示 + 背景合成一张卡：这五项都是"播放页上出现什么"，
-                        // 拆成两张卡再各配一个标题，等于用两条标题解释同一件事。
-                        RoundColumn {
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_volume_bar),
-                                onClick = {
-                                    SettingsLibrary.NowPlayingShowVolumeBar =
-                                        !SettingsLibrary.NowPlayingShowVolumeBar
-                                },
-                                checkedLambda = { SettingsLibrary.NowPlayingShowVolumeBar }
-                            )
-                            Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_comments_entry),
-                                onClick = {
-                                    SettingsLibrary.NowPlayingShowCommentsEntry =
-                                        !SettingsLibrary.NowPlayingShowCommentsEntry
-                                },
-                                checkedLambda = { SettingsLibrary.NowPlayingShowCommentsEntry }
-                            )
-                            Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_climax_mark),
-                                onClick = {
-                                    val next = !SettingsLibrary.NowPlayingShowClimaxMark
-                                    SettingsLibrary.NowPlayingShowClimaxMark = next
-                                    // 立刻响应开关：关掉时清标记，打开时给当前曲补一次请求，
-                                    // 否则要等下一次切歌才有数据。
-                                    if (next) {
-                                        SongClimaxState.onSettingEnabled()
-                                    } else {
-                                        SongClimaxState.onSettingDisabled()
-                                    }
-                                },
-                                checkedLambda = { SettingsLibrary.NowPlayingShowClimaxMark }
-                            )
-                            Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_static_fullscreen_album),
-                                onClick = {
-                                    SettingsLibrary.NowplayingStaticFullScreenAlbum =
-                                        !SettingsLibrary.NowplayingStaticFullScreenAlbum
-                                },
-                                checkedLambda = { SettingsLibrary.NowplayingStaticFullScreenAlbum }
-                            )
-                            Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_dynamic_cover),
-                                onClick = {
-                                    SettingsLibrary.NowPlayingDynamicCover =
-                                        !SettingsLibrary.NowPlayingDynamicCover
-                                    DynamicCoverState.onSettingChanged()
-                                },
-                                checkedLambda = { SettingsLibrary.NowPlayingDynamicCover }
-                            )
-                            if (SettingsLibrary.NowPlayingDynamicCover) {
-                                Divider()
-                                SwitchItem(
-                                    title = stringResource(id = R.string.settings_performance_ui_nowplaying_dynamic_cover_mobile),
-                                    onClick = {
-                                        SettingsLibrary.NowPlayingDynamicCoverMobile =
-                                            !SettingsLibrary.NowPlayingDynamicCoverMobile
-                                        DynamicCoverState.onSettingChanged()
-                                    },
-                                    checkedLambda = { SettingsLibrary.NowPlayingDynamicCoverMobile }
-                                )
-                            }
-                            Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_auto_hide_status_bar),
-                                onClick = {
-                                    SettingsLibrary.NowPlayingAutoHideStatusBar =
-                                        !SettingsLibrary.NowPlayingAutoHideStatusBar
-                                },
-                                checkedLambda = { SettingsLibrary.NowPlayingAutoHideStatusBar }
-                            )
-                            Divider()
-                            BackgroundModeItem()
-                        }
-
-                        GroupSpacer()
-
-                        // ---------------- 流体网格（保持内联） ----------------
-                        if (SettingsLibrary.NowplayingBackgroundEffect &&
-                            SettingsLibrary.NowplayingBackgroundMode ==
-                            SettingsLibrary.BACKGROUND_MODE_MESH
-                        ) {
-                            MeshSection()
-                        }
-                    }
+                    PlaybackSettingContent()
                 }
             }
         )
     }
 
-/** 背景模式三档：关 / 慢速漂移 / 流体网格。 */
 @Composable
-private fun BackgroundModeItem() {
-    // 后两者共用一个「开」的布尔，样式由 NowplayingBackgroundMode 决定，
-    // 所以这里必须用下拉选择而不是开关：开关表达不了两个不同的开态。
+private fun PlaybackSettingContent() {
+    val context = LocalContext.current
+    val meshSupported = isPearMeshSupported(context)
+    val dynamicCoverEnabled = SettingsLibrary.NowPlayingDynamicCover
+    val meshActive = SettingsLibrary.NowplayingBackgroundEffect &&
+        SettingsLibrary.NowplayingBackgroundMode == SettingsLibrary.BACKGROUND_MODE_MESH &&
+        meshSupported
+
+    Column(Modifier.fillMaxSize()) {
+        // 顶部实时微缩预览舞台
+        NowPlayingPreviewCard()
+
+        GroupSpacer()
+
+        // ---------------- 1. 封面 ----------------
+        ListHeader(content = stringResource(id = R.string.settings_playback_section_cover))
+        RoundColumn {
+            CoverStyleOptions(
+                isFullScreenProvider = { SettingsLibrary.NowplayingStaticFullScreenAlbum },
+                onFullScreenChange = { fullScreen ->
+                    SettingsLibrary.NowplayingStaticFullScreenAlbum = fullScreen
+                }
+            )
+
+            Divider()
+
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_nowplaying_dynamic_cover),
+                onClick = {
+                    SettingsLibrary.NowPlayingDynamicCover =
+                        !SettingsLibrary.NowPlayingDynamicCover
+                    DynamicCoverState.onSettingChanged()
+                },
+                checkedLambda = { SettingsLibrary.NowPlayingDynamicCover }
+            )
+
+            AnimatedVisibility(
+                visible = dynamicCoverEnabled,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column {
+                    Divider()
+                    SwitchItem(
+                        title = stringResource(id = R.string.settings_performance_ui_nowplaying_dynamic_cover_mobile),
+                        onClick = {
+                            SettingsLibrary.NowPlayingDynamicCoverMobile =
+                                !SettingsLibrary.NowPlayingDynamicCoverMobile
+                            DynamicCoverState.onSettingChanged()
+                        },
+                        checkedLambda = { SettingsLibrary.NowPlayingDynamicCoverMobile }
+                    )
+                }
+            }
+        }
+
+        GroupSpacer()
+
+        // ---------------- 2. 背景 ----------------
+        ListHeader(content = stringResource(id = R.string.settings_playback_section_background))
+        RoundColumn {
+            BackgroundModeSegmentedItem(meshSupported = meshSupported)
+        }
+
+        AnimatedVisibility(
+            visible = meshActive,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column {
+                GroupSpacerMedium()
+                MeshSection()
+            }
+        }
+
+        GroupSpacer()
+
+        // ---------------- 3. 界面元素 ----------------
+        ListHeader(content = stringResource(id = R.string.settings_playback_section_controls))
+        RoundColumn {
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_volume_bar),
+                onClick = {
+                    SettingsLibrary.NowPlayingShowVolumeBar =
+                        !SettingsLibrary.NowPlayingShowVolumeBar
+                },
+                checkedLambda = { SettingsLibrary.NowPlayingShowVolumeBar }
+            )
+            Divider()
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_comments_entry),
+                onClick = {
+                    SettingsLibrary.NowPlayingShowCommentsEntry =
+                        !SettingsLibrary.NowPlayingShowCommentsEntry
+                },
+                checkedLambda = { SettingsLibrary.NowPlayingShowCommentsEntry }
+            )
+            Divider()
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_climax_mark),
+                onClick = {
+                    val next = !SettingsLibrary.NowPlayingShowClimaxMark
+                    SettingsLibrary.NowPlayingShowClimaxMark = next
+                    if (next) {
+                        SongClimaxState.onSettingEnabled()
+                    } else {
+                        SongClimaxState.onSettingDisabled()
+                    }
+                },
+                checkedLambda = { SettingsLibrary.NowPlayingShowClimaxMark }
+            )
+            Divider()
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_nowplaying_auto_hide_status_bar),
+                onClick = {
+                    SettingsLibrary.NowPlayingAutoHideStatusBar =
+                        !SettingsLibrary.NowPlayingAutoHideStatusBar
+                },
+                checkedLambda = { SettingsLibrary.NowPlayingAutoHideStatusBar }
+            )
+        }
+
+        GroupSpacer()
+    }
+}
+
+/** 背景模式三档分段选择器：关闭 | 慢速漂移 | 流体网格。 */
+@Composable
+private fun BackgroundModeSegmentedItem(meshSupported: Boolean) {
     val offLabel = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_off)
     val driftLabel = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_drift)
     val meshLabel = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_mesh)
-    val meshSupported = isPearMeshSupported(LocalContext.current)
-    val options = remember(meshSupported) {
+    val options = remember(meshSupported, offLabel, driftLabel, meshLabel) {
         if (meshSupported) listOf(offLabel, driftLabel, meshLabel)
         else listOf(offLabel, driftLabel)
     }
-    SelectItem(
+
+    SegmentedItem(
         title = stringResource(id = R.string.settings_performance_ui_nowplaying_background_effect),
-        // 三档里"流体网格"对多数用户是陌生概念，只有这种时候才写一句；
-        // 原来那句"由原版 Pear Wall 壁纸移植而来"讲的是出身不是效果，已删。
         desc = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_mesh_desc),
         items = options,
-        value = {
-            if (!SettingsLibrary.NowplayingBackgroundEffect) offLabel
-            else if (SettingsLibrary.NowplayingBackgroundMode ==
-                SettingsLibrary.BACKGROUND_MODE_MESH && meshSupported
-            ) meshLabel else driftLabel
+        selectedIndexProvider = {
+            when {
+                !SettingsLibrary.NowplayingBackgroundEffect -> 0
+                SettingsLibrary.NowplayingBackgroundMode ==
+                    SettingsLibrary.BACKGROUND_MODE_MESH && meshSupported -> 2
+                else -> 1
+            }.coerceIn(0, options.lastIndex)
         },
-        onValueChange = { selected ->
-            when (selected) {
+        onSelectIndex = { index ->
+            when (options.getOrNull(index)) {
                 offLabel -> {
                     SettingsLibrary.NowplayingBackgroundEffect = false
                 }
-
                 meshLabel -> {
                     SettingsLibrary.NowplayingBackgroundEffect = true
                     SettingsLibrary.NowplayingBackgroundMode =
                         SettingsLibrary.BACKGROUND_MODE_MESH
                 }
-
                 else -> {
                     SettingsLibrary.NowplayingBackgroundEffect = true
                     SettingsLibrary.NowplayingBackgroundMode =
@@ -192,20 +230,11 @@ private fun BackgroundModeItem() {
 }
 
 /**
- * 流体网格的全部细项。
- *
- * 分三组：外观（网格样式）、动效（流动/律动）、画质（模糊/渲染）。
- * 每组一个 RoundColumn，组内用 Divider 分隔 —— 这样 11 个项只产生 3 个视觉块。
- *
- * 说明只留两条，且都是"不写就会误判"的：
- * - 律动：关掉后不再做音频分析（行为变化）
- * - 画质：省电档连模糊都跟着变糊（反直觉副作用）
- * "流体网格来自 Pear Wall 移植"这种来源说明已删 —— 用户要的是选哪个好看，
- * 不是这东西的出身。
+ * 流体网格的全部细项：外观 / 动效 / 画质。
+ * 3 档参数全部采用胶囊分段控件 [SegmentedItem] 直选，4~5 档预设保留 [SelectItem]。
  */
 @Composable
 private fun MeshSection() {
-    // ---------------- 外观 ----------------
     ListHeader(content = stringResource(id = R.string.settings_playback_section_mesh_look))
 
     val portraitLabels = listOf(
@@ -223,13 +252,10 @@ private fun MeshSection() {
     )
 
     RoundColumn {
-        // 预设内部索引不一定按形变强度递增，这里用一张映射表把「界面上的第 N 项」
-        // 对到「预设数组里的下标」，保证列表按由静到动的顺序排。
         SelectItem(
             title = stringResource(id = R.string.settings_playback_mesh_preset_portrait),
             items = portraitLabels,
             value = {
-                // 存的是预设数组下标，labels 是界面顺序 —— 必须反查，不能直接当下标用。
                 val uiIndex = MeshPresetOrder.uiIndexForPreset(
                     MeshPresetOrder.PORTRAIT,
                     SettingsLibrary.NowplayingBackgroundPortraitPreset,
@@ -276,7 +302,6 @@ private fun MeshSection() {
 
     GroupSpacerMedium()
 
-    // ---------------- 动效 ----------------
     ListHeader(content = stringResource(id = R.string.settings_playback_section_mesh_motion))
 
     val flowLabels = listOf(
@@ -284,21 +309,16 @@ private fun MeshSection() {
         stringResource(id = R.string.settings_playback_flow_standard),
         stringResource(id = R.string.settings_playback_flow_strong),
     )
+    val pulseEnabled = SettingsLibrary.NowplayingBackgroundPulse
     RoundColumn {
-        SelectItem(
+        SegmentedItem(
             title = stringResource(id = R.string.settings_playback_flow_speed),
             items = flowLabels,
-            value = {
-                flowLabels[
-                    SettingsLibrary.NowplayingBackgroundFlowSpeed
-                        .coerceIn(0, flowLabels.lastIndex)
-                ]
+            selectedIndexProvider = {
+                SettingsLibrary.NowplayingBackgroundFlowSpeed.coerceIn(0, flowLabels.lastIndex)
             },
-            onValueChange = { selected ->
-                val index = flowLabels.indexOf(selected)
-                if (index >= 0) {
-                    SettingsLibrary.NowplayingBackgroundFlowSpeed = index
-                }
+            onSelectIndex = { index ->
+                SettingsLibrary.NowplayingBackgroundFlowSpeed = index
             }
         )
         Divider()
@@ -310,18 +330,21 @@ private fun MeshSection() {
             },
             checkedLambda = { SettingsLibrary.NowplayingBackgroundPulse }
         )
-        // 律动强度只在律动开着时才有意义。必须留在**同一个** RoundColumn 内用 Divider 分隔：
-        // 另起一个 RoundColumn 会让两个 9dp 圆角面直接相贴，中间凹出两道弧线。
-        if (SettingsLibrary.NowplayingBackgroundPulse) {
-            Divider()
-            PulseStrengthItem()
+        AnimatedVisibility(
+            visible = pulseEnabled,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column {
+                Divider()
+                PulseStrengthItem()
+            }
         }
     }
 
     ListHeader(content = stringResource(id = R.string.settings_playback_pulse_desc))
     GroupSpacerMedium()
 
-    // ---------------- 画质 ----------------
     ListHeader(content = stringResource(id = R.string.settings_playback_section_mesh_quality))
 
     val blurLabels = listOf(
@@ -335,37 +358,25 @@ private fun MeshSection() {
         stringResource(id = R.string.settings_playback_quality_smooth),
     )
     RoundColumn {
-        SelectItem(
+        SegmentedItem(
             title = stringResource(id = R.string.settings_playback_blur_strength),
             items = blurLabels,
-            value = {
-                blurLabels[
-                    SettingsLibrary.NowplayingBackgroundBlurStrength
-                        .coerceIn(0, blurLabels.lastIndex)
-                ]
+            selectedIndexProvider = {
+                SettingsLibrary.NowplayingBackgroundBlurStrength.coerceIn(0, blurLabels.lastIndex)
             },
-            onValueChange = { selected ->
-                val index = blurLabels.indexOf(selected)
-                if (index >= 0) {
-                    SettingsLibrary.NowplayingBackgroundBlurStrength = index
-                }
+            onSelectIndex = { index ->
+                SettingsLibrary.NowplayingBackgroundBlurStrength = index
             }
         )
         Divider()
-        SelectItem(
+        SegmentedItem(
             title = stringResource(id = R.string.settings_playback_render_quality),
             items = qualityLabels,
-            value = {
-                qualityLabels[
-                    SettingsLibrary.NowplayingBackgroundRenderQuality
-                        .coerceIn(0, qualityLabels.lastIndex)
-                ]
+            selectedIndexProvider = {
+                SettingsLibrary.NowplayingBackgroundRenderQuality.coerceIn(0, qualityLabels.lastIndex)
             },
-            onValueChange = { selected ->
-                val index = qualityLabels.indexOf(selected)
-                if (index >= 0) {
-                    SettingsLibrary.NowplayingBackgroundRenderQuality = index
-                }
+            onSelectIndex = { index ->
+                SettingsLibrary.NowplayingBackgroundRenderQuality = index
             }
         )
     }
@@ -380,20 +391,14 @@ private fun PulseStrengthItem() {
         stringResource(id = R.string.settings_playback_tier_standard),
         stringResource(id = R.string.settings_playback_tier_strong),
     )
-    SelectItem(
+    SegmentedItem(
         title = stringResource(id = R.string.settings_performance_ui_nowplaying_background_pulse_strength),
         items = pulseLabels,
-        value = {
-            pulseLabels[
-                SettingsLibrary.NowplayingBackgroundPulseStrength
-                    .coerceIn(0, pulseLabels.lastIndex)
-            ]
+        selectedIndexProvider = {
+            SettingsLibrary.NowplayingBackgroundPulseStrength.coerceIn(0, pulseLabels.lastIndex)
         },
-        onValueChange = { selected ->
-            val index = pulseLabels.indexOf(selected)
-            if (index >= 0) {
-                SettingsLibrary.NowplayingBackgroundPulseStrength = index
-            }
+        onSelectIndex = { index ->
+            SettingsLibrary.NowplayingBackgroundPulseStrength = index
         }
     )
 }

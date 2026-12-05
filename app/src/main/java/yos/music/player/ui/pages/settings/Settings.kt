@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -18,21 +17,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
-import yos.music.player.code.utils.others.BatteryOptimization
 import yos.music.player.code.utils.others.YosDiagnostics
-import yos.music.player.code.utils.player.CrossfadeExo
-import yos.music.player.code.utils.player.CrossfadePolicy
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.KugouVipRepository
 import yos.music.player.ui.UI
 import yos.music.player.ui.toUI
@@ -57,16 +52,16 @@ fun Settings(navController: NavController) =
                 item("settings") {
                     Column(Modifier.fillMaxSize()) {
                         // 酷狗账号（在线音乐登录入口，状态读取全局 KugouAccountState）。
-                        // 单独一行、不配分组标题：它既是账号行也是登录入口，加个「在线音乐」
-                        // 标题只会让首屏多一行字而不增加任何信息。
                         RoundColumn {
                             LabelItem(
                                 title = stringResource(id = R.string.settings_online_kugou_account),
-                                desc = stringResource(
-                                    id = if (yos.music.player.data.objects.KugouAccountState.isLoggedIn)
-                                        R.string.kugou_login_status_logged_in
-                                    else R.string.kugou_login_status_not_logged_in
-                                )
+                                trailingValue = {
+                                    stringResource(
+                                        id = if (KugouAccountState.isLoggedIn)
+                                            R.string.kugou_login_status_logged_in
+                                        else R.string.kugou_login_status_not_logged_in
+                                    )
+                                }
                             ) {
                                 navController.toUI(UI.Settings.KugouLogin)
                             }
@@ -146,13 +141,39 @@ fun Settings(navController: NavController) =
                         }
 
                         GroupSpacer()
+                        // 播放设置：合并原播放行为、在线音质、ExoPlayer 为统一二级页入口
+                        RoundColumn {
+                            LabelItem(
+                                title = stringResource(id = R.string.settings_play),
+                                trailingValue = {
+                                    val tier = KugouQuality.preferenceForNetwork(context).tier
+                                    val labelRes = when (tier) {
+                                        KugouQuality.STANDARD -> R.string.quality_standard
+                                        KugouQuality.HIGH -> R.string.quality_high
+                                        KugouQuality.LOSSLESS -> R.string.quality_lossless
+                                        KugouQuality.HIRES -> R.string.quality_hires
+                                        else -> null
+                                    }
+                                    labelRes?.let { stringResource(id = it) } ?: tier
+                                }
+                            ) {
+                                navController.toUI(UI.Settings.PlaybackAudioSetting)
+                            }
+                        }
+
+                        GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_performance))
                         RoundColumn {
-                            LabelItem(title = stringResource(id = R.string.settings_performance_lyric_title)) {
-                                navController.toUI(UI.Settings.LyricSetting)
-                            }
-                            Divider()
-                            LabelItem(title = stringResource(id = R.string.settings_performance_ui_title)) {
+                            LabelItem(
+                                title = stringResource(id = R.string.settings_performance_ui_title),
+                                trailingValue = {
+                                    when (SettingsLibrary.CustomTheme) {
+                                        "Dark" -> stringResource(id = R.string.settings_performance_ui_theme_dark)
+                                        "Light" -> stringResource(id = R.string.settings_performance_ui_theme_light)
+                                        else -> stringResource(id = R.string.settings_performance_ui_theme_summary_auto)
+                                    }
+                                }
+                            ) {
                                 navController.toUI(UI.Settings.UserInterfaceSetting)
                             }
                             Divider()
@@ -160,178 +181,13 @@ fun Settings(navController: NavController) =
                                 navController.toUI(UI.Settings.PlaybackSetting)
                             }
                             Divider()
+                            LabelItem(title = stringResource(id = R.string.settings_performance_lyric_title)) {
+                                navController.toUI(UI.Settings.LyricSetting)
+                            }
+                            Divider()
                             LabelItem(title = stringResource(id = R.string.settings_performance_notification_title)) {
                                 navController.toUI(UI.Settings.NotificationSetting)
                             }
-                        }
-
-                        GroupSpacer()
-                        ListHeader(stringResource(id = R.string.settings_audio))
-                        RoundColumn {
-                            LabelItem(title = stringResource(id = R.string.settings_audio_online_quality)) {
-                                navController.toUI(UI.Settings.OnlineQualitySetting)
-                            }
-                            Divider()
-                            LabelItem(title = stringResource(id = R.string.settings_audio_exoplayer)) {
-                                navController.toUI(UI.Settings.ExoplayerSetting)
-                            }
-                        }
-
-                        GroupSpacer()
-                        ListHeader(stringResource(id = R.string.settings_play))
-                        RoundColumn {
-                            val searchPlaySingleLabel =
-                                stringResource(id = R.string.settings_play_search_click_single)
-                            val searchReplaceQueueLabel =
-                                stringResource(id = R.string.settings_play_search_click_replace_queue)
-                            val searchClickOptions = listOf(searchPlaySingleLabel, searchReplaceQueueLabel)
-                            SelectItem(
-                                title = stringResource(id = R.string.settings_play_search_click_action),
-                                desc = stringResource(id = R.string.settings_play_search_click_action_desc),
-                                items = searchClickOptions,
-                                value = {
-                                    if (SettingsLibrary.isSearchClickPlaySingle()) searchPlaySingleLabel
-                                    else searchReplaceQueueLabel
-                                },
-                                onValueChange = { selected ->
-                                    SettingsLibrary.SearchResultClickAction =
-                                        if (selected == searchReplaceQueueLabel) {
-                                            SettingsLibrary.SEARCH_CLICK_REPLACE_QUEUE
-                                        } else {
-                                            SettingsLibrary.SEARCH_CLICK_PLAY_SINGLE
-                                        }
-                                }
-                            )
-
-                            Divider()
-
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_play_history),
-                                // desc = stringResource(id = R.string.settings_play_history_desc),
-                                // 这里以前是空实现 onClick = { }：点了开关完全不动，只能靠
-                                // 「重置所有设置」去改；而 MusicLibrary.recordRecentlyPlayed
-                                // 一直在真读这个值，等于「最近播放」的记录关不掉。
-                                onClick = {
-                                    SettingsLibrary.ListenHistory =
-                                        !SettingsLibrary.ListenHistory
-                                },
-                                checkedLambda = { SettingsLibrary.ListenHistory }
-                            )
-
-                            Divider()
-
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_play_crossfade),
-                                desc = stringResource(id = R.string.settings_play_crossfade_desc),
-                                onClick = {
-                                    SettingsLibrary.CrossfadeEnabled =
-                                        !SettingsLibrary.CrossfadeEnabled
-                                },
-                                checkedLambda = { SettingsLibrary.CrossfadeEnabled }
-                            )
-
-                            Divider()
-
-                            val smoothModeLabel =
-                                stringResource(id = R.string.settings_play_crossfade_mode_smooth)
-                            val smartModeLabel =
-                                stringResource(id = R.string.settings_play_crossfade_mode_smart)
-                            val modeOptions = listOf(smoothModeLabel, smartModeLabel)
-                            SelectItem(
-                                enabledProvider = { SettingsLibrary.CrossfadeEnabled },
-                                title = stringResource(id = R.string.settings_play_crossfade_mode),
-                                desc = stringResource(id = R.string.settings_play_crossfade_mode_desc),
-                                items = modeOptions,
-                                value = {
-                                    if (SettingsLibrary.isSmartCrossfade()) smartModeLabel
-                                    else smoothModeLabel
-                                },
-                                onValueChange = { selected ->
-                                    val nextMode = if (selected == smartModeLabel) {
-                                        SettingsLibrary.CROSSFADE_MODE_SMART
-                                    } else {
-                                        SettingsLibrary.CROSSFADE_MODE_SMOOTH
-                                    }
-                                    if (SettingsLibrary.CrossfadeMode != nextMode) {
-                                        SettingsLibrary.CrossfadeMode = nextMode
-                                        CrossfadeExo.abort("mode_changed")
-                                    }
-                                }
-                            )
-
-                            if (SettingsLibrary.isSmartCrossfade()) {
-                                Divider()
-                                val fxLabels = listOf(
-                                    stringResource(id = R.string.settings_playback_tier_soft),
-                                    stringResource(id = R.string.settings_playback_tier_standard),
-                                    stringResource(id = R.string.settings_playback_blur_rich),
-                                )
-                                SelectItem(
-                                    enabledProvider = {
-                                        SettingsLibrary.CrossfadeEnabled && SettingsLibrary.isSmartCrossfade()
-                                    },
-                                    title = stringResource(id = R.string.settings_play_smart_fx_intensity),
-                                    items = fxLabels,
-                                    value = {
-                                        fxLabels[
-                                            SettingsLibrary.SmartTransitionFxIntensity
-                                                .coerceIn(0, fxLabels.lastIndex)
-                                        ]
-                                    },
-                                    onValueChange = { selected ->
-                                        val index = fxLabels.indexOf(selected)
-                                        if (index >= 0) {
-                                            SettingsLibrary.SmartTransitionFxIntensity = index
-                                        }
-                                    }
-                                )
-                            }
-
-                            Divider()
-
-                            // 时长档位表取 CrossfadePolicy 里同一张：避免"UI 能选、引擎不认"；
-                            // 开关关掉或处于智能过渡模式时整行置灰不可点，不让用户改一个当前无效的参数
-                            val crossfadeSeconds = CrossfadePolicy.DurationOptionsSec
-                            val crossfadeLabels = crossfadeSeconds.map {
-                                stringResource(id = R.string.settings_play_crossfade_sec, it)
-                            }
-                            SelectItem(
-                                enabledProvider = {
-                                    SettingsLibrary.CrossfadeEnabled && !SettingsLibrary.isSmartCrossfade()
-                                },
-                                title = stringResource(id = R.string.settings_play_crossfade_duration),
-                                items = crossfadeLabels,
-                                value = {
-                                    if (SettingsLibrary.isSmartCrossfade()) {
-                                        stringResource(id = R.string.settings_play_crossfade_duration_auto)
-                                    } else {
-                                        stringResource(
-                                            id = R.string.settings_play_crossfade_sec,
-                                            SettingsLibrary.CrossfadeDuration.toIntOrNull()
-                                                ?: CrossfadePolicy.DEFAULT_DURATION_SEC
-                                        )
-                                    }
-                                },
-                                onValueChange = { label ->
-                                    crossfadeSeconds.getOrNull(crossfadeLabels.indexOf(label))
-                                        ?.let { SettingsLibrary.CrossfadeDuration = it.toString() }
-                                }
-                            )
-
-                            // 电池优化豁免原本挂在外观组：它管的是「熄屏后能不能继续放」，
-                            // 属于播放行为，和听歌历史、平滑过渡同组才说得通。
-                            Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_play_auto_play_on_bluetooth_connect),
-                                desc = stringResource(id = R.string.settings_play_auto_play_on_bluetooth_connect_desc),
-                                onClick = {
-                                    SettingsLibrary.AutoPlayOnBluetoothConnect =
-                                        !SettingsLibrary.AutoPlayOnBluetoothConnect
-                                },
-                                checkedLambda = { SettingsLibrary.AutoPlayOnBluetoothConnect }
-                            )
-                            Divider()
-                            BatteryOptimizationItem()
                         }
 
                         GroupSpacer()
@@ -415,33 +271,6 @@ fun Settings(navController: NavController) =
             })
     }
 
-
-@Composable
-private fun BatteryOptimizationItem() {
-    val context = LocalContext.current
-    val ignoring = remember { mutableStateOf(BatteryOptimization.isIgnoringBatteryOptimization(context)) }
-    // 弹系统框回来（onResume）后刷新状态描述
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                ignoring.value = BatteryOptimization.isIgnoringBatteryOptimization(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LabelItem(
-        title = stringResource(id = R.string.settings_performance_battery_title),
-        desc = stringResource(
-            id = if (ignoring.value) R.string.settings_performance_battery_desc_on
-            else R.string.settings_performance_battery_desc_off
-        ),
-        superLink = false
-    ) {
-        BatteryOptimization.requestIgnore(context)
-    }
-}
 
 /**
  * 诊断日志落盘开关。关掉只是不再写新行，已落盘的历史仍可导出

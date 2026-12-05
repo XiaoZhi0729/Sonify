@@ -664,7 +664,13 @@ fun NewLibrary(
                 if (visibleLibrarySections.isEmpty()) {
                     item("library_empty", contentType = "empty_text") {
                         LibraryEmptyState(
-                            onEdit = { navController.toUI(UI.Settings.LibraryLayoutSetting) }
+                            onEdit = {
+                                navController.toUI(
+                                    UI.Settings.layoutCustomizationRoute(
+                                        yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomTab.LIBRARY.key
+                                    )
+                                )
+                            }
                         )
                     }
                 } else {

@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -436,6 +437,7 @@ internal fun Modifier.homeEditDragGesture(
 ): Modifier {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val latestOnCommit = rememberUpdatedState(onCommit)
     val edgeThresholdPx = with(density) { 80.dp.toPx() }
     val maxSpeedPxPerSecond = with(density) { 480.dp.toPx() }
 
@@ -518,7 +520,7 @@ internal fun Modifier.homeEditDragGesture(
                     draggedCenterPx = geom.draggedTopPx + geom.draggedHeightPx / 2f,
                     maxIndex = (allKeys.size - 1).coerceAtLeast(0)
                 )
-                if (target != geom.fromIndex) onCommit(geom.fromIndex, target)
+                if (target != geom.fromIndex) latestOnCommit.value(geom.fromIndex, target)
             }
             dragHolder.release()
         }

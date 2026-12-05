@@ -1047,4 +1047,36 @@
     <string name="swipe_action_undo">Undo</string>
     <string name="swipe_toast_restored">Restored</string>
     <string name="swipe_toast_undone">Undone</string>
+
+    <!-- Unified Playback & Audio Settings -->
+    <string name="settings_playback_audio_section_quality">Audio Quality</string>
+    <string name="settings_playback_audio_section_queue">Queue &amp; History</string>
+    <string name="settings_playback_audio_section_transition">Song Transitions</string>
+    <string name="settings_playback_audio_section_device">Devices &amp; Background</string>
+    <string name="settings_playback_audio_section_engine">Audio Engine</string>
+    <string name="settings_playback_audio_engine_hint">Some audio engine and decoder changes take effect after restarting the app.</string>
+    <string name="settings_play_search_click_single_short">Play song</string>
+    <string name="settings_play_search_click_replace_short">Replace queue</string>
+
+    <!-- User Interface & Unified Layout Customization -->
+    <string name="settings_performance_ui_customize_title">Customize Layout</string>
+    <string name="settings_performance_ui_customize_header">Customize</string>
+    <string name="settings_performance_ui_customize_desc">Adjust Bottom Bar, Home, and Library layouts</string>
+    <string name="settings_performance_ui_customize_tab_bottom_bar">Bottom Bar</string>
+    <string name="settings_performance_ui_customize_tab_home">Home</string>
+    <string name="settings_performance_ui_customize_tab_library">Library</string>
+    <string name="settings_performance_ui_customize_summary_tabs">%1$d tabs</string>
+    <string name="settings_performance_ui_customize_summary_sections">%1$d/%2$d visible</string>
+    <string name="settings_performance_ui_surface_header">Surface &amp; Backdrop</string>
+    <string name="settings_performance_ui_theme_summary_auto">Auto</string>
+
+    <!-- Now Playing Settings Preview & Sections -->
+    <string name="settings_playback_section_cover">Artwork</string>
+    <string name="settings_playback_cover_style_card">Centered Card</string>
+    <string name="settings_playback_cover_style_fullscreen">Full Screen</string>
+    <string name="settings_playback_section_background">Background</string>
+    <string name="settings_playback_section_controls">Player Elements</string>
+    <string name="settings_playback_preview_sample_title">Now Playing</string>
+    <string name="settings_playback_preview_sample_artist">Sonify Music</string>
+    <string name="settings_playback_dynamic_cover_badge">LIVE</string>
 </resources>

@@ -1046,4 +1046,36 @@
     <string name="swipe_action_undo">撤销</string>
     <string name="swipe_toast_restored">已撤销移除</string>
     <string name="swipe_toast_undone">已撤销</string>
+
+    <!-- 合并后的播放设置页 -->
+    <string name="settings_playback_audio_section_quality">音质</string>
+    <string name="settings_playback_audio_section_queue">队列与记录</string>
+    <string name="settings_playback_audio_section_transition">歌曲过渡</string>
+    <string name="settings_playback_audio_section_device">设备与后台</string>
+    <string name="settings_playback_audio_section_engine">音频引擎</string>
+    <string name="settings_playback_audio_engine_hint">音频解码器等底层引擎设置更改后，需彻底重启应用生效。</string>
+    <string name="settings_play_search_click_single_short">仅播单曲</string>
+    <string name="settings_play_search_click_replace_short">替换列表</string>
+
+    <!-- 用户界面 & 三合一自定义布局 -->
+    <string name="settings_performance_ui_customize_title">自定义布局</string>
+    <string name="settings_performance_ui_customize_header">自定义</string>
+    <string name="settings_performance_ui_customize_desc">调整底栏、主页与资料库的布局与显隐</string>
+    <string name="settings_performance_ui_customize_tab_bottom_bar">底栏</string>
+    <string name="settings_performance_ui_customize_tab_home">主页</string>
+    <string name="settings_performance_ui_customize_tab_library">资料库</string>
+    <string name="settings_performance_ui_customize_summary_tabs">%1$d 个标签</string>
+    <string name="settings_performance_ui_customize_summary_sections">显示 %1$d/%2$d 项</string>
+    <string name="settings_performance_ui_surface_header">材质与背景</string>
+    <string name="settings_performance_ui_theme_summary_auto">自动</string>
+
+    <!-- 音乐播放页预览与重构 -->
+    <string name="settings_playback_section_cover">封面</string>
+    <string name="settings_playback_cover_style_card">居中卡片</string>
+    <string name="settings_playback_cover_style_fullscreen">全屏铺满</string>
+    <string name="settings_playback_section_background">背景</string>
+    <string name="settings_playback_section_controls">界面元素</string>
+    <string name="settings_playback_preview_sample_title">正在聆听</string>
+    <string name="settings_playback_preview_sample_artist">Sonify 音乐</string>
+    <string name="settings_playback_dynamic_cover_badge">动态</string>
 </resources>

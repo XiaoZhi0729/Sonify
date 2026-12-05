@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -255,6 +257,7 @@ fun MochiSegmentedControl(
             items.forEachIndexed { i, label ->
                 Box(
                     Modifier
+                        .padding(horizontal = 6.dp)
                         .graphicsLayer {
                             translationX = state.offset.x
                             translationY = state.offset.y
@@ -275,6 +278,7 @@ fun MochiSegmentedControl(
                         style = SegmentLabelStyle,
                         color = colors.content,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.graphicsLayer {
                             this.alpha = 1f - (1f - abs(state.pos - i)).coerceIn(0f, 1f)
                         },
@@ -284,6 +288,7 @@ fun MochiSegmentedControl(
                         style = SegmentLabelStyle.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.selectedContent,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.graphicsLayer {
                             this.alpha = (1f - abs(state.pos - i)).coerceIn(0f, 1f)
                         },

@@ -224,7 +224,7 @@ import yos.music.player.ui.navigation.HouseId
 import yos.music.player.ui.navigation.resolveLaunchHouse
 import yos.music.player.ui.navigation.visibleHouses
 import yos.music.player.ui.navigation.SharedNavHost
-import yos.music.player.ui.UI.Settings.Companion.ExoplayerSetting
+import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomizationTabState
 import yos.music.player.ui.pages.Home
 import yos.music.player.ui.pages.discovery.Discovery
 import yos.music.player.ui.pages.search.SearchPage
@@ -761,8 +761,10 @@ class MainActivity : BaseActivity() {
                         }
                         // 进入「自定义底栏」页时：真实底栏向下淡出退场，迷你播放器同步平稳下移到
                         // 手势栏安全区上方（仍保持可见与可展开），避免与顶部实时预览产生双底栏干扰或误触。
-                        val hideBottomBarOnly =
-                            activeEntry.value?.destination?.route == UI.Settings.BottomBarSetting
+                        val hideBottomBarOnly = LayoutCustomizationTabState.shouldHideBottomBar(
+                            route = activeEntry.value?.destination?.route,
+                            entryId = activeEntry.value?.id,
+                        )
                         val hideBottomBarOnlyState = rememberUpdatedState(hideBottomBarOnly)
                         val bottomBarVisibilityState = animateFloatAsState(
                             targetValue = if (hideBottomBarOnly) 0f else 1f,
