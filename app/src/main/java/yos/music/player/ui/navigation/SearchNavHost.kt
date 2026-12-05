@@ -6,11 +6,13 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.discovery.EverydayRecommendDetail
 import yos.music.player.ui.pages.discovery.NewAlbumsDetail
@@ -37,6 +39,11 @@ fun SearchNavHost(
     modifier: Modifier = Modifier
 ) {
     val zoneLaunchState = remember { MochiZoneLaunchState() }
+    val houseActive = LocalHouseActive.current
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val isSearchRootVisible = houseActive.value &&
+        (currentBackStackEntry?.destination?.route ?: UI.Search) == UI.Search &&
+        !zoneLaunchState.canPop
 
     SharedTransitionLayout {
         NavHost(
@@ -66,7 +73,8 @@ fun SearchNavHost(
                                 navController = navController,
                                 onOpenSettings = { navigator.openSettings(HouseId.Search) },
                                 sharedTransitionScope = this@SharedTransitionLayout,
-                                animatedVisibilityScope = this@composable
+                                animatedVisibilityScope = this@composable,
+                                visible = isSearchRootVisible
                             )
                         }
                     },

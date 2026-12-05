@@ -1,7 +1,12 @@
 package yos.music.player.ui.pages.listentogether
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.RuntimeShader
 import android.os.Build
+import android.view.Window
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -26,13 +31,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
@@ -71,12 +79,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -90,6 +101,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -101,6 +114,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -121,7 +135,11 @@ import com.kyant.capsule.ContinuousCapsule
 import yos.music.player.ui.pages.library.libraryCoverRingColor
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.code.MediaController
 import yos.music.player.data.listentogether.GuestPlayPromptRequest
 import yos.music.player.data.listentogether.ListenTogetherApiError
@@ -140,10 +158,14 @@ import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.R
 import yos.music.player.ui.theme.AppAccentColors
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.widgets.basic.AcquireWindowSoftInputAdjustNothing
 import yos.music.player.ui.widgets.basic.AppleSearchField
 import yos.music.player.ui.widgets.basic.SearchCancelButton
 import yos.music.player.ui.widgets.basic.SearchFieldRow
 import yos.music.player.ui.widgets.basic.SearchMorphSpec
+import yos.music.player.ui.widgets.basic.rawNavigationBarsBottomPx
+import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
+import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
 import yos.music.player.ui.widgets.mochi.MochiAvatar
 import yos.music.player.ui.widgets.mochi.MochiAvatarStack
@@ -1144,7 +1166,7 @@ fun RoomHubSheet(
     var confirmOwnerExit by remember { mutableStateOf(false) }
     var exiting by remember { mutableStateOf(false) }
     val pickerSheetState = rememberMochiSheetState(
-        detents = listOf(MochiSheetDetent.Medium),
+        detents = listOf(MochiSheetDetent.Medium, MochiSheetDetent.Large),
         initial = MochiSheetDetent.Medium,
         mediumFraction = 0.74f,
     )
@@ -2596,6 +2618,33 @@ internal fun OrderSongRow(
 // 6. 选歌/点歌面板（搜索酷狗曲库 + 当前播放队列快选）
 // ===========================================================================
 
+private tailrec fun Context.findPickerHostWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> baseContext.findPickerHostWindow()
+    else -> null
+}
+
+internal data class RoomSongPickerOwnerLayout(
+    val resultsHeightPx: Int,
+    val appliedLiftPx: Int,
+)
+
+internal fun computeRoomSongPickerOwnerLayout(
+    availableHeightPx: Int,
+    ownerBarHeightPx: Int,
+    desiredClearancePx: Int,
+    minResultsHeightPx: Int,
+): RoomSongPickerOwnerLayout {
+    val maxLiftPx = (availableHeightPx - ownerBarHeightPx - minResultsHeightPx).coerceAtLeast(0)
+    val appliedLiftPx = desiredClearancePx.coerceIn(0, maxLiftPx)
+    val resultsHeightPx = (availableHeightPx - ownerBarHeightPx - appliedLiftPx).coerceAtLeast(0)
+    return RoomSongPickerOwnerLayout(
+        resultsHeightPx = resultsHeightPx,
+        appliedLiftPx = appliedLiftPx,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoomSongPickerSheet(
     visible: Boolean,
@@ -2603,32 +2652,169 @@ fun RoomSongPickerSheet(
     onDismiss: () -> Unit,
     onConfirmSongs: suspend (List<RoomSong>) -> Unit,
     sheetState: MochiSheetState = rememberMochiSheetState(
-        detents = listOf(MochiSheetDetent.Medium),
+        detents = listOf(MochiSheetDetent.Medium, MochiSheetDetent.Large),
         initial = MochiSheetDetent.Medium,
         mediumFraction = 0.76f,
     ),
 ) {
-    LaunchedEffect(visible) {
-        if (visible) sheetState.show() else sheetState.hide()
-    }
-
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    var sourceTab by remember(visible) { mutableIntStateOf(0) } // 0 = 搜索曲库, 1 = 当前队列
-    var query by remember(visible) { mutableStateOf("") }
-    var searchActive by remember(visible) { mutableStateOf(false) }
-    var searching by remember(visible) { mutableStateOf(false) }
-    var searchResults by remember(visible) { mutableStateOf<List<RoomSong>>(emptyList()) }
-    var submitting by remember(visible) { mutableStateOf(false) }
-    val selectedSongs = remember(visible) { mutableStateListOf<RoomSong>() }
+    val hostWindow = remember(context) { context.findPickerHostWindow() }
+    AcquireWindowSoftInputAdjustNothing(hostWindow, enabled = visible || sheetState.composed)
 
-    val searchMorph = remember(visible) { Animatable(0f) }
+    var sourceTab by remember { mutableIntStateOf(0) } // 0 = 搜索曲库, 1 = 当前队列
+    var query by remember { mutableStateOf("") }
+    var searchActive by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    var searching by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf<List<RoomSong>>(emptyList()) }
+    var submitting by remember { mutableStateOf(false) }
+    val selectedSongs = remember { mutableStateListOf<RoomSong>() }
+    var resetPending by remember { mutableStateOf(false) }
+
+    val searchMorph = remember { Animatable(0f) }
+    val searchMorphFraction = remember { { searchMorph.value } }
     LaunchedEffect(searchActive) {
         searchMorph.animateTo(if (searchActive) 1f else 0f, SearchMorphSpec)
     }
 
-    val queueSongs = remember(visible, MediaController.playingMusicList.value) {
+    val imeBottomPxState = rememberRawImeAnimatedBottomPxState()
+    val imeTargetVisibleState = rememberRawImeTargetVisibleState()
+    var wasImeVisible by remember { mutableStateOf(false) }
+    var imeSessionArmed by remember { mutableStateOf(false) }
+    var imeHidePending by remember { mutableStateOf(false) }
+    var reopenImeSeq by remember { mutableIntStateOf(0) }
+
+    fun resetPickerState() {
+        sourceTab = 0
+        query = ""
+        searchActive = false
+        searchFocused = false
+        searching = false
+        searchResults = emptyList()
+        submitting = false
+        selectedSongs.clear()
+        wasImeVisible = false
+        imeSessionArmed = false
+    }
+
+    fun hidePickerKeyboard() {
+        imeSessionArmed = false
+        wasImeVisible = false
+        if (imeBottomPxState.value > 0 || imeTargetVisibleState.value) {
+            imeHidePending = true
+        }
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            if (resetPending) {
+                resetPickerState()
+                searchMorph.snapTo(0f)
+                resetPending = false
+            }
+            sheetState.show()
+        } else {
+            resetPending = true
+            hidePickerKeyboard()
+            sheetState.hide()
+        }
+    }
+
+    LaunchedEffect(sheetState.composed, visible) {
+        if (!sheetState.composed && !visible && resetPending) {
+            resetPickerState()
+            searchMorph.snapTo(0f)
+            resetPending = false
+        }
+    }
+
+    LaunchedEffect(imeHidePending) {
+        if (!imeHidePending) return@LaunchedEffect
+        withTimeoutOrNull(450L) {
+            snapshotFlow { imeBottomPxState.value == 0 && !imeTargetVisibleState.value }
+                .first { it }
+        }
+        imeHidePending = false
+    }
+
+    LaunchedEffect(reopenImeSeq) {
+        if (reopenImeSeq <= 0 || !visible || !searchActive || sourceTab != 0) return@LaunchedEffect
+        imeSessionArmed = false
+        wasImeVisible = false
+        if (imeHidePending) {
+            withTimeoutOrNull(450L) {
+                snapshotFlow { imeHidePending }.first { !it }
+            }
+            imeHidePending = false
+        }
+        withFrameNanos {}
+        if (visible && searchActive && sourceTab == 0) {
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+            imeSessionArmed = true
+        }
+    }
+
+    LaunchedEffect(visible, searchActive, sourceTab) {
+        if (!visible || !searchActive || sourceTab != 0) {
+            wasImeVisible = false
+            imeSessionArmed = false
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            imeSessionArmed to (imeBottomPxState.value > 0 || imeTargetVisibleState.value)
+        }.distinctUntilChanged().collect { (armed, imeOpen) ->
+            if (!armed) return@collect
+            if (imeOpen) {
+                wasImeVisible = true
+            } else if (wasImeVisible && searchFocused) {
+                delay(50L)
+                if (
+                    imeSessionArmed &&
+                    wasImeVisible &&
+                    searchFocused &&
+                    visible &&
+                    searchActive &&
+                    sourceTab == 0 &&
+                    imeBottomPxState.value == 0 &&
+                    !imeTargetVisibleState.value
+                ) {
+                    imeSessionArmed = false
+                    wasImeVisible = false
+                    focusManager.clearFocus()
+                    if (query.isEmpty()) {
+                        searchActive = false
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(sheetState, visible) {
+        snapshotFlow {
+            visible && sheetState.isVisible && (
+                (sourceTab == 0 && searchActive) ||
+                    imeBottomPxState.value > 0 ||
+                    imeTargetVisibleState.value
+                )
+        }.distinctUntilChanged().collectLatest { expandToLarge ->
+            if (!sheetState.isVisible) return@collectLatest
+            if (expandToLarge) {
+                sheetState.animateTo(MochiSheetDetent.Large)
+            } else {
+                sheetState.animateTo(MochiSheetDetent.Medium)
+            }
+        }
+    }
+
+    val queueSongs = remember(MediaController.playingMusicList.value) {
         roomAudiosFromQueue(MediaController.playingMusicList.value.orEmpty(), limit = 50)
     }
 
@@ -2656,6 +2842,12 @@ fun RoomSongPickerSheet(
     val subtleText = onSurface.copy(alpha = 0.56f)
 
     MochiSheet(state = sheetState, onDismiss = onDismiss) {
+        BackHandler(enabled = visible && sheetState.isVisible && sourceTab == 0 && searchActive) {
+            hidePickerKeyboard()
+            query = ""
+            searchActive = false
+        }
+
         // 1. 与 RoomHubSheet 同款的 Apple 居中顶栏 + 44dp 同心圆角关闭键
         MochiSheetHeader(
             title = if (isOwner) "添加歌曲到房间" else "向房主点歌",
@@ -2680,8 +2872,7 @@ fun RoomSongPickerSheet(
                     sourceTab = idx
                     if (idx != 0) {
                         searchActive = false
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
+                        hidePickerKeyboard()
                     }
                 },
                 items = listOf("搜索曲库", "当前队列 (${queueSongs.size})"),
@@ -2689,7 +2880,7 @@ fun RoomSongPickerSheet(
             )
             if (sourceTab == 0) {
                 SearchFieldRow(
-                    fraction = searchMorph.value,
+                    fraction = searchMorphFraction,
                     modifier = Modifier.fillMaxWidth(),
                     field = {
                         AppleSearchField(
@@ -2697,16 +2888,23 @@ fun RoomSongPickerSheet(
                             placeholder = "搜索歌名或歌手",
                             onValueChange = { query = it },
                             onSearch = {
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
+                                hidePickerKeyboard()
                             },
-                            onClear = { query = "" },
                             modifier = Modifier.fillMaxSize(),
-                            fraction = searchMorph.value,
+                            fraction = searchMorphFraction,
+                            focusRequester = searchFocusRequester,
                             onFocusChanged = { focused ->
+                                searchFocused = focused
                                 if (focused) {
                                     searchActive = true
+                                    if (imeHidePending) {
+                                        reopenImeSeq += 1
+                                    } else {
+                                        imeSessionArmed = true
+                                    }
                                 } else if (query.isEmpty()) {
+                                    imeSessionArmed = false
+                                    wasImeVisible = false
                                     searchActive = false
                                 }
                             },
@@ -2714,12 +2912,26 @@ fun RoomSongPickerSheet(
                     },
                     cancel = {
                         SearchCancelButton(
-                            fraction = searchMorph.value,
+                            fraction = searchMorphFraction,
+                            hasText = query.isNotEmpty(),
                             onClick = {
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                query = ""
-                                searchActive = false
+                                if (query.isNotEmpty()) {
+                                    query = ""
+                                    imeSessionArmed = false
+                                    searchActive = true
+                                    runCatching { searchFocusRequester.requestFocus() }
+                                    if (imeHidePending) {
+                                        wasImeVisible = false
+                                        reopenImeSeq += 1
+                                    } else {
+                                        wasImeVisible = imeBottomPxState.value > 0 || imeTargetVisibleState.value
+                                        keyboardController?.show()
+                                        imeSessionArmed = true
+                                    }
+                                } else {
+                                    hidePickerKeyboard()
+                                    searchActive = false
+                                }
                             },
                         )
                     },
@@ -2729,186 +2941,248 @@ fun RoomSongPickerSheet(
 
         Spacer(Modifier.height(10.dp))
 
-        // 3. 弹性滚动列表区（同款分组连体圆角纯白卡 + 超界回弹动效）
+        // 3. 弹性滚动列表区 + 4. 房主固定贴底操作栏 + 5. 键盘/导航条让位
         val displayList = if (sourceTab == 0) searchResults else queueSongs
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            when {
-                sourceTab == 0 && searching -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        MochiActivityIndicator(size = 24.dp)
-                    }
-                }
-                displayList.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 32.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (sourceTab == 0) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.QueueMusic,
-                                contentDescription = null,
-                                tint = onSurface.copy(alpha = 0.26f),
-                                modifier = Modifier.size(28.dp),
-                            )
-                            Text(
-                                text = if (sourceTab == 0) {
-                                    if (query.isBlank()) "搜一首想和大家一起听的歌" else "没有找到相关在线歌曲"
-                                } else {
-                                    "当前播放队列里没有在线歌曲"
-                                },
-                                fontSize = 13.5.sp,
-                                color = subtleText,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-                else -> {
-                    val pickerListState = rememberLazyListState()
-                    val orderPillShape = remember { ContinuousCapsule(Continuity.Default) }
-                    LazyColumn(
-                        state = pickerListState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .overScrollVertical(),
-                        flingBehavior = rememberOverscrollFlingBehavior { pickerListState },
-                        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.5.dp),
-                    ) {
-                        itemsIndexed(displayList, key = { idx, s -> "pk_${idx}_${s.hash}_${s.mixSongId}" }) { index, song ->
-                            val isSelected = selectedSongs.any { it.sameAs(song) }
-                            val rowShape = rememberLtGroupedCardShape(
-                                isFirst = index == 0,
-                                isLast = index == displayList.lastIndex,
-                            )
-                            val rowBg by animateColorAsState(
-                                targetValue = if (isSelected) accent else cardBg,
-                                animationSpec = tween(durationMillis = 180),
-                                label = "picker_row_bg",
-                            )
-                            val titleColor by animateColorAsState(
-                                targetValue = if (isSelected) onPrimaryAccent else onSurface,
-                                animationSpec = tween(durationMillis = 180),
-                                label = "picker_row_title",
-                            )
-                            val artistColor by animateColorAsState(
-                                targetValue = if (isSelected) {
-                                    onPrimaryAccent.copy(alpha = 0.78f)
-                                } else {
-                                    onSurface.copy(alpha = 0.52f)
-                                },
-                                animationSpec = tween(durationMillis = 180),
-                                label = "picker_row_artist",
-                            )
-                            Row(
+        val mociNavBottomPx = WindowInsets.navigationBarsIgnoringVisibility.getBottom(density)
+        val rawNavBottomPx = rawNavigationBarsBottomPx()
+        val floatInsetPx = with(density) { 8.dp.roundToPx() }
+        val minResultsPx = with(density) { 84.dp.roundToPx() }
+        val desiredBottomClearancePx: () -> Int = {
+            val largeness = sheetState.largeness
+            val sheetBottomGapPx = (floatInsetPx * (1f - largeness)).roundToInt()
+            val imeRawBottom = imeBottomPxState.value
+            if (imeRawBottom > 0) {
+                (imeRawBottom - mociNavBottomPx - sheetBottomGapPx).coerceAtLeast(0)
+            } else {
+                ((rawNavBottomPx - mociNavBottomPx).coerceAtLeast(0) * largeness).roundToInt()
+            }
+        }
+
+        val resultsContent: @Composable () -> Unit = {
+            Box(modifier = Modifier.fillMaxSize()) {
+                when {
+                    sourceTab == 0 && searching -> {
+                        Column(Modifier.fillMaxSize()) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .mochiPressDeform(scale = 0.985f, follow = 1.5.dp)
-                                    .clip(rowShape)
-                                    .background(rowBg)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        if (isOwner) {
-                                            if (isSelected) {
-                                                selectedSongs.removeAll { it.sameAs(song) }
-                                            } else {
-                                                selectedSongs.add(song)
-                                            }
-                                        } else {
-                                            if (submitting) return@clickable
-                                            submitting = true
-                                            scope.launch {
-                                                runCatching { onConfirmSongs(listOf(song)) }
-                                                submitting = false
-                                                onDismiss()
-                                            }
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                ListenCoverArt(
-                                    url = song.coverUrl,
-                                    size = 48.dp,
-                                    cornerRadius = 11.dp,
-                                    borderColor = if (isSelected) {
-                                        onPrimaryAccent.copy(alpha = 0.28f)
-                                    } else {
-                                        libraryCoverRingColor()
-                                    },
-                                )
-                                Column(
+                                MochiActivityIndicator(size = 24.dp)
+                            }
+                            if (!isOwner) {
+                                Spacer(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .padding(start = 14.dp, end = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        .fillMaxWidth()
+                                        .layout { m, c ->
+                                            val h = desiredBottomClearancePx().coerceAtMost(c.maxHeight)
+                                            val p = m.measure(Constraints.fixed(c.maxWidth, h))
+                                            layout(c.maxWidth, h) { p.place(0, 0) }
+                                        },
+                                )
+                            }
+                        }
+                    }
+                    displayList.isEmpty() -> {
+                        Column(Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 32.dp),
                                 ) {
-                                    Text(
-                                        text = song.displayName,
-                                        fontSize = 16.sp,
-                                        lineHeight = 20.sp,
-                                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                                        color = titleColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Icon(
+                                        imageVector = if (sourceTab == 0) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.QueueMusic,
+                                        contentDescription = null,
+                                        tint = onSurface.copy(alpha = 0.26f),
+                                        modifier = Modifier.size(28.dp),
                                     )
                                     Text(
-                                        text = song.displaySinger,
+                                        text = if (sourceTab == 0) {
+                                            if (query.isBlank()) "搜一首想和大家一起听的歌" else "没有找到相关在线歌曲"
+                                        } else {
+                                            "当前播放队列里没有在线歌曲"
+                                        },
                                         fontSize = 13.5.sp,
-                                        lineHeight = 17.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = artistColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        color = subtleText,
+                                        textAlign = TextAlign.Center,
                                     )
                                 }
-                                if (isOwner) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) onPrimaryAccent else Color.Transparent)
-                                            .border(
-                                                width = 1.5.dp,
-                                                color = if (isSelected) {
-                                                    onPrimaryAccent
+                            }
+                            if (!isOwner) {
+                                Spacer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .layout { m, c ->
+                                            val h = desiredBottomClearancePx().coerceAtMost(c.maxHeight)
+                                            val p = m.measure(Constraints.fixed(c.maxWidth, h))
+                                            layout(c.maxWidth, h) { p.place(0, 0) }
+                                        },
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        val pickerListState = rememberLazyListState()
+                        val orderPillShape = remember { ContinuousCapsule(Continuity.Default) }
+                        LazyColumn(
+                            state = pickerListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .overScrollVertical(),
+                            flingBehavior = rememberOverscrollFlingBehavior { pickerListState },
+                            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.5.dp),
+                        ) {
+                            itemsIndexed(displayList, key = { idx, s -> "pk_${idx}_${s.hash}_${s.mixSongId}" }) { index, song ->
+                                val isSelected = selectedSongs.any { it.sameAs(song) }
+                                val rowShape = rememberLtGroupedCardShape(
+                                    isFirst = index == 0,
+                                    isLast = index == displayList.lastIndex,
+                                )
+                                val rowBg by animateColorAsState(
+                                    targetValue = if (isSelected) accent else cardBg,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "picker_row_bg",
+                                )
+                                val titleColor by animateColorAsState(
+                                    targetValue = if (isSelected) onPrimaryAccent else onSurface,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "picker_row_title",
+                                )
+                                val artistColor by animateColorAsState(
+                                    targetValue = if (isSelected) {
+                                        onPrimaryAccent.copy(alpha = 0.78f)
+                                    } else {
+                                        onSurface.copy(alpha = 0.52f)
+                                    },
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "picker_row_artist",
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .mochiPressDeform(scale = 0.985f, follow = 1.5.dp)
+                                        .clip(rowShape)
+                                        .background(rowBg)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            if (isOwner) {
+                                                if (isSelected) {
+                                                    selectedSongs.removeAll { it.sameAs(song) }
                                                 } else {
-                                                    onSurface.copy(alpha = if (isDark) 0.28f else 0.20f)
-                                                },
-                                                shape = CircleShape,
-                                            ),
-                                        contentAlignment = Alignment.Center,
+                                                    selectedSongs.add(song)
+                                                }
+                                            } else {
+                                                if (submitting) return@clickable
+                                                submitting = true
+                                                scope.launch {
+                                                    runCatching { onConfirmSongs(listOf(song)) }
+                                                    submitting = false
+                                                    onDismiss()
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ListenCoverArt(
+                                        url = song.coverUrl,
+                                        size = 48.dp,
+                                        cornerRadius = 11.dp,
+                                        borderColor = if (isSelected) {
+                                            onPrimaryAccent.copy(alpha = 0.28f)
+                                        } else {
+                                            libraryCoverRingColor()
+                                        },
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(start = 14.dp, end = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                painter = painterResource(id = R.drawable.ic_checkmark),
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier.size(13.dp),
+                                        Text(
+                                            text = song.displayName,
+                                            fontSize = 16.sp,
+                                            lineHeight = 20.sp,
+                                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                            color = titleColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = song.displaySinger,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 17.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            color = artistColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (isOwner) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) onPrimaryAccent else Color.Transparent)
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    color = if (isSelected) {
+                                                        onPrimaryAccent
+                                                    } else {
+                                                        onSurface.copy(alpha = if (isDark) 0.28f else 0.20f)
+                                                    },
+                                                    shape = CircleShape,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_checkmark),
+                                                    contentDescription = null,
+                                                    tint = accent,
+                                                    modifier = Modifier.size(13.dp),
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(orderPillShape)
+                                                .background(accent.copy(alpha = if (isDark) 0.20f else 0.12f))
+                                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                        ) {
+                                            Text(
+                                                text = "点歌",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = accent,
                                             )
                                         }
                                     }
-                                } else {
-                                    Box(
+                                }
+                            }
+                            if (!isOwner) {
+                                item(key = "picker_bottom_clearance") {
+                                    Spacer(
                                         modifier = Modifier
-                                            .clip(orderPillShape)
-                                            .background(accent.copy(alpha = if (isDark) 0.20f else 0.12f))
-                                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                                    ) {
-                                        Text(
-                                            text = "点歌",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = accent,
-                                        )
-                                    }
+                                            .fillMaxWidth()
+                                            .layout { m, c ->
+                                                val h = desiredBottomClearancePx()
+                                                val p = m.measure(Constraints.fixed(c.maxWidth, h))
+                                                layout(c.maxWidth, h) { p.place(0, 0) }
+                                            },
+                                    )
                                 }
                             }
                         }
@@ -2917,46 +3191,84 @@ fun RoomSongPickerSheet(
             }
         }
 
-        // 4. 房主固定贴底操作栏（细分隔线 + Apple 主按钮）
         if (isOwner) {
-            Box(
+            Layout(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(onSurface.copy(alpha = if (isDark) 0.10f else 0.07f)),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            ) {
-                MochiButton(
-                    onClick = {
-                        if (submitting || selectedSongs.isEmpty()) return@MochiButton
-                        submitting = true
-                        val chosen = selectedSongs.toList()
-                        scope.launch {
-                            runCatching { onConfirmSongs(chosen) }
-                            submitting = false
-                            onDismiss()
-                        }
-                    },
-                    enabled = !submitting && selectedSongs.isNotEmpty(),
-                    colors = ltApplePrimaryButtonColors(),
-                    minHeight = 46.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (submitting) {
-                        MochiActivityIndicator(size = 18.dp, color = onPrimaryAccent)
-                        Text("正在加入…", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    } else {
-                        Text(
-                            text = if (selectedSongs.isEmpty()) "请先选择歌曲" else "加入房间歌单（${selectedSongs.size} 首）",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                    .weight(1f),
+                content = {
+                    resultsContent()
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(onSurface.copy(alpha = if (isDark) 0.10f else 0.07f)),
                         )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            MochiButton(
+                                onClick = {
+                                    if (submitting || selectedSongs.isEmpty()) return@MochiButton
+                                    submitting = true
+                                    val chosen = selectedSongs.toList()
+                                    scope.launch {
+                                        runCatching { onConfirmSongs(chosen) }
+                                        submitting = false
+                                        onDismiss()
+                                    }
+                                },
+                                enabled = !submitting && selectedSongs.isNotEmpty(),
+                                colors = ltApplePrimaryButtonColors(),
+                                minHeight = 46.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (submitting) {
+                                    MochiActivityIndicator(size = 18.dp, color = onPrimaryAccent)
+                                    Text("正在加入…", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                } else {
+                                    Text(
+                                        text = if (selectedSongs.isEmpty()) "请先选择歌曲" else "加入房间歌单（${selectedSongs.size} 首）",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
                     }
+                },
+            ) { measurables, constraints ->
+                val ownerPlaceable = measurables[1].measure(
+                    constraints.copy(
+                        minWidth = constraints.maxWidth,
+                        maxWidth = constraints.maxWidth,
+                        minHeight = 0,
+                    )
+                )
+                val ownerLayout = computeRoomSongPickerOwnerLayout(
+                    availableHeightPx = constraints.maxHeight,
+                    ownerBarHeightPx = ownerPlaceable.height,
+                    desiredClearancePx = desiredBottomClearancePx(),
+                    minResultsHeightPx = minResultsPx,
+                )
+                val resultsPlaceable = measurables[0].measure(
+                    Constraints.fixed(constraints.maxWidth, ownerLayout.resultsHeightPx)
+                )
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    resultsPlaceable.place(0, 0)
+                    ownerPlaceable.place(0, ownerLayout.resultsHeightPx)
                 }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                resultsContent()
             }
         }
     }

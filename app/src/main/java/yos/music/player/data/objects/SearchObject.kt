@@ -1,5 +1,6 @@
 package yos.music.player.data.objects
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.google.gson.Gson
 import com.tencent.mmkv.MMKV
@@ -24,6 +25,18 @@ import yos.music.player.data.repositories.KugouSearchSong
  * 搜索历史走 MMKV 持久化（mutableDataSaverListStateOf，范式同 recentlyPlayed）：
  * 去重头插、上限 10 条，对齐上游 md3Music search_page.dart。
  */
+/**
+ * 搜索页三态视觉模式：
+ * - [BROWSE]：大标题「搜索」+ 右上角设置圆钮 + 随列表滚的满宽搜索框 + 编辑精选专区双列大卡
+ * - [INPUT]：大标题/设置圆钮淡出；搜索框下沉贴在键盘正上方；最近搜索/热搜/联想词在搜索框上方显示
+ * - [RESULTS]：搜索框与 6 个分类胶囊固定吸顶；结果列表在下方滚动
+ */
+enum class SearchDisplayMode {
+    BROWSE,
+    INPUT,
+    RESULTS
+}
+
 object SearchObject {
     /** 搜索类型（结果 Tab）：song / artist / album / special / lyric / mv。 */
     const val TYPE_SONG = "song"
@@ -54,6 +67,18 @@ object SearchObject {
 
     /** 各类型已搜到的总数（分页判断用；0=未知）。 */
     val songTotal = mutableStateOf(0)
+
+    /** 各分页 Tab 的滚动分页状态（放 object 内与结果列表同生命周期，切二级页回来不丢页码）。 */
+    val songNextPage = mutableIntStateOf(2)
+    val songEndReached = mutableStateOf(false)
+    val albumNextPage = mutableIntStateOf(2)
+    val albumEndReached = mutableStateOf(false)
+    val playlistNextPage = mutableIntStateOf(2)
+    val playlistEndReached = mutableStateOf(false)
+    val lyricNextPage = mutableIntStateOf(2)
+    val lyricEndReached = mutableStateOf(false)
+    val mvNextPage = mutableIntStateOf(2)
+    val mvEndReached = mutableStateOf(false)
 
     // ---------- 空态区：搜索历史（MMKV 持久化）与热搜 ----------
 
@@ -89,15 +114,42 @@ object SearchObject {
     val lastSearched = mutableStateOf<String?>(null)
 
     /**
-     * 搜索是否处于「激活」态：决定空关键词时展示浏览区（分类砖块 + 热搜榜）
-     * 还是最近搜索列表。
-     *
-     * 不用输入框的 focus 状态驱动：搜索框是 LazyColumn 的 item，滚出屏幕即被销毁、
-     * focus 随之丢失，用 focus 会让历史列表在滚动时莫名消失。
-     * 置 true：点输入框、发起搜索、点历史/热搜/联想词条。
-     * 置 false：只由「取消」按钮负责。
+     * 搜索页当前所处的三态模式（进程内缓存，切 Tab 返回可恢复结果页）。
+     */
+    val displayMode = mutableStateOf(SearchDisplayMode.BROWSE)
+
+    /** 最近一次测得的真实输入法高度（px），用于点击搜索框首帧预判下沉落点。 */
+    var lastKnownImeHeightPx: Int = 0
+    private val lastKnownImeHeightsByOrientation = HashMap<Int, Int>()
+
+    fun getLastKnownImeHeightPx(orientation: Int): Int =
+        lastKnownImeHeightsByOrientation[orientation] ?: lastKnownImeHeightPx
+
+    fun updateLastKnownImeHeightPx(orientation: Int, heightPx: Int) {
+        if (heightPx > 0) {
+            lastKnownImeHeightsByOrientation[orientation] = heightPx
+            lastKnownImeHeightPx = heightPx
+        }
+    }
+
+    fun hasCachedResultsForFallback(): Boolean =
+        results.value.isNotEmpty() ||
+            artistResults.value.isNotEmpty() ||
+            albumResults.value.isNotEmpty() ||
+            playlistResults.value.isNotEmpty() ||
+            lyricResults.value.isNotEmpty() ||
+            mvResults.value.isNotEmpty() ||
+            status.value == "empty"
+
+    /**
+     * 搜索是否处于「激活」态（与 [displayMode] 保持同步：非 [SearchDisplayMode.BROWSE] 即为 true）。
      */
     val searchActive = mutableStateOf(false)
+
+    fun setDisplayMode(mode: SearchDisplayMode) {
+        displayMode.value = mode
+        searchActive.value = mode != SearchDisplayMode.BROWSE
+    }
 
     private fun historyMmkv() = MMKV.mmkvWithID("yos_search")
 
@@ -141,7 +193,7 @@ object SearchObject {
         currentType.value = type
     }
 
-    /** 一次全新搜索：清空全部类型缓存与联想。 */
+    /** 一次全新搜索：清空全部类型缓存、分页游标与联想。 */
     fun resetForNewSearch() {
         results.value = emptyList()
         queue.value = emptyList()
@@ -151,6 +203,16 @@ object SearchObject {
         artistResults.value = emptyList()
         mvResults.value = emptyList()
         songTotal.value = 0
+        songNextPage.intValue = 2
+        songEndReached.value = false
+        albumNextPage.intValue = 2
+        albumEndReached.value = false
+        playlistNextPage.intValue = 2
+        playlistEndReached.value = false
+        lyricNextPage.intValue = 2
+        lyricEndReached.value = false
+        mvNextPage.intValue = 2
+        mvEndReached.value = false
         suggestions.value = emptyList()
         currentType.value = TYPE_SONG
     }

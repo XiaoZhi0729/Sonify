@@ -1,15 +1,19 @@
 package yos.music.player.ui.widgets.basic
 
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -18,7 +22,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /*
  * Raw window insets 提供层（替代 accompanist-insets 0.16.1）。
@@ -41,11 +48,77 @@ import androidx.core.view.WindowInsetsCompat
  */
 
 private val LocalRawWindowInsets = compositionLocalOf { androidx.core.graphics.Insets.of(0, 0, 0, 0) }
+private val LocalRawImeBottomPxState = staticCompositionLocalOf<State<Int>> { mutableIntStateOf(0) }
+private val LocalRawImeTargetVisibleState = staticCompositionLocalOf<State<Boolean>> { mutableStateOf(false) }
+private val LocalRawImeTargetBottomPxState = staticCompositionLocalOf<State<Int>> { mutableIntStateOf(0) }
+
+private object RootImeAnimationDispatcher {
+    private val listenersByRoot = WeakHashMap<View, MutableList<WindowInsetsAnimationCompat.Callback>>()
+
+    fun register(rootView: View, callback: WindowInsetsAnimationCompat.Callback) {
+        val list = listenersByRoot.getOrPut(rootView) {
+            val created = mutableListOf<WindowInsetsAnimationCompat.Callback>()
+            ViewCompat.setWindowInsetsAnimationCallback(
+                rootView,
+                object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                        created.toList().forEach { it.onPrepare(animation) }
+                    }
+
+                    override fun onStart(
+                        animation: WindowInsetsAnimationCompat,
+                        bounds: WindowInsetsAnimationCompat.BoundsCompat
+                    ): WindowInsetsAnimationCompat.BoundsCompat {
+                        var current = bounds
+                        created.toList().forEach { current = it.onStart(animation, current) }
+                        return current
+                    }
+
+                    override fun onProgress(
+                        insets: WindowInsetsCompat,
+                        runningAnimations: MutableList<WindowInsetsAnimationCompat>
+                    ): WindowInsetsCompat {
+                        var current = insets
+                        created.toList().forEach { current = it.onProgress(current, runningAnimations) }
+                        return current
+                    }
+
+                    override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                        created.toList().forEach { it.onEnd(animation) }
+                    }
+                }
+            )
+            created
+        }
+        if (callback !in list) list.add(callback)
+    }
+
+    fun unregister(rootView: View, callback: WindowInsetsAnimationCompat.Callback) {
+        val list = listenersByRoot[rootView] ?: return
+        list.remove(callback)
+        if (list.isEmpty()) {
+            listenersByRoot.remove(rootView)
+            ViewCompat.setWindowInsetsAnimationCallback(rootView, null)
+        }
+    }
+}
 
 private fun View.readRawSystemBars(): androidx.core.graphics.Insets {
     val raw = ViewCompat.getRootWindowInsets(this) ?: return androidx.core.graphics.Insets.of(0, 0, 0, 0)
     return raw.getInsets(WindowInsetsCompat.Type.systemBars())
 }
+
+private fun View.readRawImeBottom(): Int = runCatching {
+    ViewCompat.getRootWindowInsets(this)
+        ?.getInsets(WindowInsetsCompat.Type.ime())
+        ?.bottom ?: 0
+}.getOrDefault(0)
+
+private fun View.readRawImeVisible(): Boolean = runCatching {
+    ViewCompat.getRootWindowInsets(this)
+        ?.isVisible(WindowInsetsCompat.Type.ime())
+        ?: (readRawImeBottom() > 0)
+}.getOrDefault(false)
 
 /**
  * 状态栏顶 inset 的「钉住」状态（播放页自动隐藏状态栏用）。
@@ -143,10 +216,83 @@ fun releaseStatusBarTopInsetPin(view: View, attemptsLeft: Int = 6) {
 fun ProvideRawWindowInsets(content: @Composable () -> Unit) {
     val view = LocalView.current
     val insetsState = remember("RawWindowInsets_state") { mutableStateOf(view.readRawSystemBars()) }
+    // State 实例本身通过 staticCompositionLocalOf 透传，不在此处读 .value，
+    // 保证键盘逐帧动画期间根部与无关子树零重组。
+    val imeBottomPxState = remember("RawWindowInsets_imeAnimPx") { mutableIntStateOf(view.readRawImeBottom()) }
+    val imeTargetVisibleState = remember("RawWindowInsets_imeTargetVisible") { mutableStateOf(view.readRawImeVisible()) }
+    val imeTargetBottomPxState = remember("RawWindowInsets_imeTargetBottomPx") {
+        mutableIntStateOf(if (imeTargetVisibleState.value) imeBottomPxState.intValue else 0)
+    }
     DisposableEffect(view) {
         // 首次布局前先把当前读数记成基线，避免"还没发生过布局事件就第一次 pin"时
         // 没有基线可用（那种情况下钉住等于没钉，顶部会塌一次）。
         StatusBarTopPin.recordReading(insetsState.value.top)
+        val activeImeAnimations = HashSet<WindowInsetsAnimationCompat>()
+        val rootView = view.rootView ?: view
+        val animCallback = object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                    activeImeAnimations.add(animation)
+                }
+            }
+
+            override fun onStart(
+                animation: WindowInsetsAnimationCompat,
+                bounds: WindowInsetsAnimationCompat.BoundsCompat
+            ): WindowInsetsAnimationCompat.BoundsCompat {
+                if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                    activeImeAnimations.add(animation)
+                    val targetVisible = view.readRawImeVisible()
+                    if (imeTargetVisibleState.value != targetVisible) {
+                        imeTargetVisibleState.value = targetVisible
+                    }
+                    val targetBottom = if (targetVisible) {
+                        view.readRawImeBottom().takeIf { it > 0 } ?: bounds.upperBound.bottom
+                    } else {
+                        0
+                    }
+                    if (imeTargetBottomPxState.intValue != targetBottom) {
+                        imeTargetBottomPxState.intValue = targetBottom
+                    }
+                }
+                return bounds
+            }
+
+            override fun onProgress(
+                insets: WindowInsetsCompat,
+                runningAnimations: MutableList<WindowInsetsAnimationCompat>
+            ): WindowInsetsCompat {
+                if (runningAnimations.any { (it.typeMask and WindowInsetsCompat.Type.ime()) != 0 }) {
+                    val animBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                    if (imeBottomPxState.intValue != animBottom) {
+                        imeBottomPxState.intValue = animBottom
+                    }
+                }
+                return insets
+            }
+
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                    activeImeAnimations.remove(animation)
+                    if (activeImeAnimations.isEmpty()) {
+                        val settled = view.readRawImeBottom()
+                        if (imeBottomPxState.intValue != settled) {
+                            imeBottomPxState.intValue = settled
+                        }
+                        val settledVisible = view.readRawImeVisible() || settled > 0
+                        if (imeTargetVisibleState.value != settledVisible) {
+                            imeTargetVisibleState.value = settledVisible
+                        }
+                        val settledTarget = if (settledVisible) settled else 0
+                        if (imeTargetBottomPxState.intValue != settledTarget) {
+                            imeTargetBottomPxState.intValue = settledTarget
+                        }
+                    }
+                }
+            }
+        }
+        RootImeAnimationDispatcher.register(rootView, animCallback)
+
         val listener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
             val next = view.readRawSystemBars()
             // 记录真实读数作为钉住基线：隐藏状态栏期间这里是 0，不会覆盖已有值。
@@ -154,9 +300,28 @@ fun ProvideRawWindowInsets(content: @Composable () -> Unit) {
             if (next != insetsState.value) {
                 insetsState.value = next
             }
+            val rawIme = view.readRawImeBottom()
+            val rawVisible = view.readRawImeVisible()
+            if (imeTargetVisibleState.value != rawVisible) {
+                imeTargetVisibleState.value = rawVisible
+            }
+            // 仅在无活跃 IME 动画时同步落定高度，避免动画启动前跳变到终点值
+            if (activeImeAnimations.isEmpty()) {
+                val rawTargetBottom = if (rawVisible) rawIme else 0
+                if (imeTargetBottomPxState.intValue != rawTargetBottom) {
+                    imeTargetBottomPxState.intValue = rawTargetBottom
+                }
+                if (imeBottomPxState.intValue != rawIme) {
+                    imeBottomPxState.intValue = rawIme
+                }
+            }
         }
         view.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        onDispose { view.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+        onDispose {
+            activeImeAnimations.clear()
+            view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+            RootImeAnimationDispatcher.unregister(rootView, animCallback)
+        }
     }
     // 横屏时状态栏在侧边、顶 inset 本就该是 0，钉住只在竖屏生效。
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -165,6 +330,9 @@ fun ProvideRawWindowInsets(content: @Composable () -> Unit) {
     // 与历史行为逐字节相同。这里在组合期只**读**状态，不写。
     CompositionLocalProvider(
         LocalRawWindowInsets provides StatusBarTopPin.apply(insetsState.value, landscape),
+        LocalRawImeBottomPxState provides imeBottomPxState,
+        LocalRawImeTargetVisibleState provides imeTargetVisibleState,
+        LocalRawImeTargetBottomPxState provides imeTargetBottomPxState,
         content = content
     )
 }
@@ -214,6 +382,23 @@ fun rawImeBottomPx(): Int {
     }
     return state.value
 }
+
+/**
+ * 逐帧跟踪输入法底部高度（px）的 State。
+ *
+ * 优先走 [WindowInsetsAnimationCompat.Callback] 的实时帧进度，辅以
+ * `getRootWindowInsets()` 兜底；返回 [State] 本身供调用方在绘制/布局期读取。
+ */
+@Composable
+fun rememberRawImeAnimatedBottomPxState(): State<Int> = LocalRawImeBottomPxState.current
+
+/** 键盘目标可见态（在动画开始或布局更新时即刻反映最新显隐意图）。 */
+@Composable
+fun rememberRawImeTargetVisibleState(): State<Boolean> = LocalRawImeTargetVisibleState.current
+
+/** 键盘目标底部高度（px，动画开始/落定时反映最终目标高度）。 */
+@Composable
+fun rememberRawImeTargetBottomPxState(): State<Int> = LocalRawImeTargetBottomPxState.current
 
 /** 键盘是否弹起（按"IME 高度 > 0"判定）。 */
 @Composable
@@ -270,4 +455,96 @@ fun Modifier.statusBarsHeight(additional: Dp = 0.dp): Modifier {
 fun Modifier.navigationBarsHeight(additional: Dp = 0.dp): Modifier {
     val bottom = with(LocalDensity.current) { navigationBarsBottomClampedPx().toDp() }
     return this.height(bottom + additional)
+}
+
+interface SoftInputAdjustNothingLease {
+    fun release()
+}
+
+/**
+ * 引用计数的 `SOFT_INPUT_ADJUST_NOTHING` 协调器（按宿主对象隔离）。
+ *
+ * 多个同窗口页面/浮层（如搜索页、评论面板、点歌面板）可能并发或交错开关；
+ * 仅在首个租约进入 (`0 -> 1`) 时记录窗口原始 `softInputMode` 并切到 `adjustNothing`，
+ * 仅在最后一个租约释放 (`1 -> 0`) 时还原，防止早退页面剥夺仍在场浮层的 `adjustNothing`
+ * 或把 `adjustNothing` 永久泄漏给登录页等依赖系统自动让位的界面。
+ */
+internal class SoftInputAdjustNothingCoordinator<K : Any>(
+    private val readMode: (K) -> Int?,
+    private val writeMode: (K, Int) -> Unit,
+    private val targetMode: Int,
+) {
+    private data class Entry(
+        var refCount: Int,
+        val originalMode: Int?,
+    )
+
+    private val entries = WeakHashMap<K, Entry>()
+
+    fun acquire(key: K): SoftInputAdjustNothingLease {
+        synchronized(entries) {
+            val existing = entries[key]
+            if (existing == null) {
+                entries[key] = Entry(
+                    refCount = 1,
+                    originalMode = readMode(key),
+                )
+            } else {
+                existing.refCount += 1
+            }
+            writeMode(key, targetMode)
+        }
+        val keyRef = WeakReference(key)
+        return object : SoftInputAdjustNothingLease {
+            private var released = false
+
+            override fun release() {
+                synchronized(entries) {
+                    if (released) return
+                    released = true
+                    val target = keyRef.get() ?: return
+                    val entry = entries[target] ?: return
+                    if (entry.refCount > 1) {
+                        entry.refCount -= 1
+                    } else {
+                        entries.remove(target)
+                        val original = entry.originalMode
+                        if (original != null) {
+                            writeMode(target, original)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+object WindowSoftInputAdjustNothingManager {
+    private const val TARGET_MODE =
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+
+    private val coordinator = SoftInputAdjustNothingCoordinator<Window>(
+        readMode = { it.attributes?.softInputMode },
+        writeMode = { window, mode -> window.setSoftInputMode(mode) },
+        targetMode = TARGET_MODE,
+    )
+
+    fun acquire(window: Window): SoftInputAdjustNothingLease = coordinator.acquire(window)
+}
+
+@Composable
+fun AcquireWindowSoftInputAdjustNothing(
+    window: Window?,
+    enabled: Boolean = true,
+) {
+    DisposableEffect(window, enabled) {
+        if (window == null || !enabled) {
+            return@DisposableEffect onDispose { }
+        }
+        val lease = WindowSoftInputAdjustNothingManager.acquire(window)
+        onDispose {
+            lease.release()
+        }
+    }
 }

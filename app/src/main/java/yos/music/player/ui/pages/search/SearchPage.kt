@@ -1,5 +1,10 @@
 package yos.music.player.ui.pages.search
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.Window
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,15 +62,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -72,7 +84,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.BlendMode
@@ -81,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -89,6 +104,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -99,33 +116,48 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.cormor.overscroll.core.overScrollVertical
+import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.drawPlainBackdrop
+import com.kyant.backdrop.effects.blur
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.MvPlayerState
 import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.objects.ArtistPresentationCache
+import yos.music.player.data.objects.SearchDisplayMode
 import yos.music.player.data.objects.SearchObject
 import yos.music.player.data.repositories.KugouArtistBrief
 import yos.music.player.data.repositories.KugouIpZone
@@ -141,6 +173,7 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.NavGuard
+import yos.music.player.ui.navigation.PageGradient
 import yos.music.player.ui.navigation.PlaylistSelection
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
@@ -151,10 +184,14 @@ import yos.music.player.ui.pages.library.OnlineListItemDivider
 import yos.music.player.ui.pages.library.OnlineStatusItem
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
+import yos.music.player.ui.widgets.basic.AcquireWindowSoftInputAdjustNothing
 import yos.music.player.ui.widgets.basic.AppleSearchField
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
+import yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer
+import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.SearchCancelButton
+import yos.music.player.ui.widgets.basic.SearchFieldHeight
 import yos.music.player.ui.widgets.basic.SearchFieldRow
 import yos.music.player.ui.widgets.basic.SearchMorphSpec
 import yos.music.player.ui.widgets.basic.SharedCoverStyle
@@ -163,7 +200,20 @@ import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.basic.navigationBarsHeight
 import yos.music.player.ui.widgets.basic.preloadRawCover
+import yos.music.player.ui.widgets.basic.rawNavigationBarsBottomDp
+import yos.music.player.ui.widgets.basic.rawStatusBarsTopDp
+import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
+import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
+import yos.music.player.ui.widgets.basic.rememberRawImeTargetBottomPxState
+import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
+import yos.music.player.ui.widgets.basic.rememberTitleBackdrop
+import yos.music.player.ui.widgets.basic.titleBarProgressiveBlur
+import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
+import yos.music.player.ui.widgets.liquid.frostedBlurScale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 搜索一级 Tab 页。
@@ -181,39 +231,116 @@ import yos.music.player.ui.widgets.basic.preloadRawCover
  *   /search/artist 上游无分页参数，歌手 Tab 一次性全量展示）
  * 状态保持：全部关键状态存 [SearchObject]（进程级 holder），切 Tab 原样恢复不重搜。
  */
+private tailrec fun Context.findActivityWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> baseContext.findActivityWindow()
+    else -> null
+}
+
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun SearchPage(
     navController: NavController,
     onOpenSettings: (() -> Unit)? = null,
     sharedTransitionScope: androidx.compose.animation.SharedTransitionScope? = null,
-    animatedVisibilityScope: androidx.compose.animation.AnimatedVisibilityScope? = null
+    animatedVisibilityScope: androidx.compose.animation.AnimatedVisibilityScope? = null,
+    visible: Boolean = true
 ) {
     val openSettings = onOpenSettings ?: { navController.toUI(UI.Settings.Main) }
     val searchText = SearchObject.searchText
+    var searchFieldValue by remember("SearchPage_fieldValue") {
+        mutableStateOf(TextFieldValue(searchText.value, TextRange(searchText.value.length)))
+    }
     val results = SearchObject.results
     val queue = SearchObject.queue
     val status = SearchObject.status
     val busy = remember("SearchPage_busy") { mutableStateOf(false) }
     var activeTabJob by remember("SearchPage_activeTabJob") { mutableStateOf<Job?>(null) }
+    var loadMoreJob by remember("SearchPage_loadMoreJob") { mutableStateOf<Job?>(null) }
     var tabRequestSeq by remember("SearchPage_tabRequestSeq") { mutableStateOf(0) }
     // 歌曲 Tab 滚动分页：服务端翻页边界有重叠(实测 p1∩p2 有重复)，按 hash 去重后
     // 全部重复/空页才算到底；页码独立计数，不能用 size/PAGE_SIZE 推算
-    val songEndReached = remember("SearchPage_songEndReached") { mutableStateOf(false) }
-    val songNextPage = remember("SearchPage_songNextPage") { mutableStateOf(2) }
+    val songEndReached = SearchObject.songEndReached
+    val songNextPage = SearchObject.songNextPage
     // 非歌曲分页 Tab 的滚动分页状态（同歌曲 Tab：页码独立计数 + 去重判定到底）
-    val albumNextPage = remember("SearchPage_albumNextPage") { mutableStateOf(2) }
-    val albumEndReached = remember("SearchPage_albumEndReached") { mutableStateOf(false) }
-    val playlistNextPage = remember("SearchPage_playlistNextPage") { mutableStateOf(2) }
-    val playlistEndReached = remember("SearchPage_playlistEndReached") { mutableStateOf(false) }
-    val lyricNextPage = remember("SearchPage_lyricNextPage") { mutableStateOf(2) }
-    val lyricEndReached = remember("SearchPage_lyricEndReached") { mutableStateOf(false) }
-    val mvNextPage = remember("SearchPage_mvNextPage") { mutableStateOf(2) }
-    val mvEndReached = remember("SearchPage_mvEndReached") { mutableStateOf(false) }
-    val listState = rememberLazyListState(
+    val albumNextPage = SearchObject.albumNextPage
+    val albumEndReached = SearchObject.albumEndReached
+    val playlistNextPage = SearchObject.playlistNextPage
+    val playlistEndReached = SearchObject.playlistEndReached
+    val lyricNextPage = SearchObject.lyricNextPage
+    val lyricEndReached = SearchObject.lyricEndReached
+    val mvNextPage = SearchObject.mvNextPage
+    val mvEndReached = SearchObject.mvEndReached
+    val browseListState = rememberLazyListState(
         initialFirstVisibleItemIndex = SearchObject.browseScrollIndex,
         initialFirstVisibleItemScrollOffset = SearchObject.browseScrollOffset
     )
+    val inputListState = rememberLazyListState()
+    val resultsListState = rememberLazyListState()
+    val displayMode = SearchObject.displayMode.value
+    val focusRequester = remember("SearchPage_focusRequester") { FocusRequester() }
+    val imeBottomPxState = rememberRawImeAnimatedBottomPxState()
+    val imeTargetVisibleState = rememberRawImeTargetVisibleState()
+    val imeTargetBottomPxState = rememberRawImeTargetBottomPxState()
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val orientation = configuration.orientation
+    val statusBarsTopPx = rawStatusBarsTopPx()
+    val statusBarsTopDp = rawStatusBarsTopDp()
+    val navBarsBottomDp = rawNavigationBarsBottomDp()
+    val fieldHeightPx = with(density) { SearchFieldHeight.toPx() }
+    val resultsPinnedTopDp = statusBarsTopDp + 10.dp
+    val resultsPinnedTopPx = statusBarsTopPx + with(density) { 10.dp.toPx() }
+    val inputDockGapPx = with(density) { 10.dp.toPx() }
+    val defaultBrowseTopPx = statusBarsTopPx + with(density) { (54.dp + 37.dp + 60.dp + 5.dp).toPx() }
+    var containerHeightPx by remember("SearchPage_containerH") { mutableIntStateOf(0) }
+    var rootCoords by remember("SearchPage_rootCoords") { mutableStateOf<LayoutCoordinates?>(null) }
+    var browseFieldTopPx by remember("SearchPage_browseFieldTop") { mutableFloatStateOf(defaultBrowseTopPx) }
+    var pinnedHeaderHeightPx by remember("SearchPage_pinnedHeaderH") {
+        mutableIntStateOf((resultsPinnedTopPx + fieldHeightPx + with(density) { 54.dp.toPx() }).roundToInt())
+    }
+
+    fun computeInputDockY(containerH: Int, imePx: Int): Float {
+        val fallbackH = if (containerH > 0) containerH else with(density) { 800.dp.roundToPx() }
+        val storedIme = SearchObject.getLastKnownImeHeightPx(orientation)
+        val effectiveIme = when {
+            imePx > 0 -> imePx
+            storedIme > 0 -> storedIme
+            else -> with(density) { 300.dp.roundToPx() }
+        }
+        val maxY = (fallbackH - fieldHeightPx - inputDockGapPx).coerceAtLeast(resultsPinnedTopPx)
+        return (fallbackH - effectiveIme - fieldHeightPx - inputDockGapPx).coerceIn(resultsPinnedTopPx, maxY)
+    }
+
+    val initialBarY = remember {
+        when (SearchObject.displayMode.value) {
+            SearchDisplayMode.BROWSE -> defaultBrowseTopPx
+            SearchDisplayMode.RESULTS -> resultsPinnedTopPx
+            SearchDisplayMode.INPUT -> resultsPinnedTopPx
+        }
+    }
+    val barY = remember("SearchPage_barY") { Animatable(initialBarY) }
+    val morph = remember("SearchPage_morph") {
+        Animatable(if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) 0f else 1f)
+    }
+    val browseAlpha = remember("SearchPage_browseAlpha") {
+        Animatable(if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) 1f else 0f)
+    }
+    val inputAlpha = remember("SearchPage_inputAlpha") {
+        Animatable(if (SearchObject.displayMode.value == SearchDisplayMode.INPUT) 1f else 0f)
+    }
+    val resultsAlpha = remember("SearchPage_resultsAlpha") {
+        Animatable(if (SearchObject.displayMode.value == SearchDisplayMode.RESULTS) 1f else 0f)
+    }
+    var fieldInlineInBrowse by remember("SearchPage_fieldInline") {
+        mutableStateOf(SearchObject.displayMode.value == SearchDisplayMode.BROWSE)
+    }
+    var resultsBarSettled by remember("SearchPage_resultsBarSettled") {
+        mutableStateOf(SearchObject.displayMode.value == SearchDisplayMode.RESULTS)
+    }
+    var imeSeenInInputSession by remember("SearchPage_imeSeen") { mutableStateOf(false) }
+    var imeSessionArmed by remember("SearchPage_imeArmed") { mutableStateOf(false) }
+    var imeHidePending by remember("SearchPage_imeHidePending") { mutableStateOf(false) }
     // 翻页重叠已按 hash 去重，但歌词匹配等结果仍可能重复，item key 按出现序号唯一化兜底。
     // items 与 keys 必须派生自同一次状态读取：LazyColumn 内容块有独立重组作用域且
     // key lambda 延迟到测量期才执行，若两处分别读 results.value，内容块可能拿到
@@ -235,6 +362,10 @@ fun SearchPage(
     val artistKeys = remember(artistItems) { lazyItemKeys(artistItems) { it.singerId } }
     val mvItems = SearchObject.mvResults.value
     val mvKeys = remember(mvItems) { lazyItemKeys(mvItems) { it.mvHash } }
+    val suggestionItems = SearchObject.suggestions.value
+    val suggestionKeys = remember(suggestionItems) { lazyItemKeys(suggestionItems) { it } }
+    val historyWords = SearchObject.history.value
+    val historyKeys = remember(historyWords) { lazyItemKeys(historyWords) { it } }
     val zones = SearchObject.ipZones.value
     val zonesLoading = SearchObject.ipZonesLoading.value
     val zonesError = SearchObject.ipZonesError.value
@@ -244,10 +375,45 @@ fun SearchPage(
     val scope = rememberCoroutineScope()
     val zoneLaunchState = LocalMochiZoneLaunchState.current
     val mvLaunchState = LocalMochiMvLaunchState.current
+    val occludedByFullscreen = LocalOccludedByFullscreenPlayer.current
+    var isScreenOccluded by remember("SearchPage_occluded") { mutableStateOf(occludedByFullscreen()) }
+    LaunchedEffect(occludedByFullscreen) {
+        snapshotFlow { occludedByFullscreen() }
+            .distinctUntilChanged()
+            .collect { isScreenOccluded = it }
+    }
+    var isMvCovering by remember("SearchPage_mvCovering") { mutableStateOf(false) }
+    LaunchedEffect(mvLaunchState) {
+        if (mvLaunchState == null) {
+            isMvCovering = false
+            return@LaunchedEffect
+        }
+        snapshotFlow { mvLaunchState.isTransitioning || mvLaunchState.isFullyCovered }
+            .distinctUntilChanged()
+            .collect { isMvCovering = it }
+    }
+    val effectiveVisible = visible && !isScreenOccluded && !isMvCovering
     val mvPressDeformSuppressed = remember(mvLaunchState) {
         { mvLaunchState?.isTransitioning == true }
     }
     var searchFieldFocused by remember("SearchPage_searchFieldFocused") { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val hostWindow = remember(context) { context.findActivityWindow() }
+    val shouldUseAdjustNothing = effectiveVisible && (displayMode == SearchDisplayMode.INPUT || imeHidePending)
+    AcquireWindowSoftInputAdjustNothing(hostWindow, enabled = shouldUseAdjustNothing)
+
+    fun setSearchKeyword(word: String) {
+        searchText.value = word
+        searchFieldValue = TextFieldValue(word, TextRange(word.length))
+    }
+
+    LaunchedEffect(searchText.value) {
+        if (searchFieldValue.text != searchText.value) {
+            val t = searchText.value
+            searchFieldValue = TextFieldValue(t, TextRange(t.length))
+        }
+    }
 
     fun loadIpZones(force: Boolean = false) {
         if (SearchObject.ipZonesLoading.value) return
@@ -281,36 +447,54 @@ fun SearchPage(
             }
         }
         // 仅在首次无滚动记录时置顶；从专区详情返回时保留原有滚动位置，使 Mochi 缩回落点对齐
-        if (searchText.value.isEmpty() && !SearchObject.searchActive.value &&
+        if (searchText.value.isEmpty() && SearchObject.displayMode.value == SearchDisplayMode.BROWSE &&
             SearchObject.browseScrollIndex == 0 && SearchObject.browseScrollOffset == 0
         ) {
-            listState.scrollToItem(0)
+            browseListState.scrollToItem(0)
+        }
+    }
+
+    // 离开搜索页组合时若停在贴键盘输入态，安全回落，避免切回时出现悬空无键盘的输入态
+    DisposableEffect(Unit) {
+        onDispose {
+            if (SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+                val fallback = if (SearchObject.lastSearched.value != null && SearchObject.hasCachedResultsForFallback()) {
+                    SearchDisplayMode.RESULTS
+                } else {
+                    SearchDisplayMode.BROWSE
+                }
+                if (fallback == SearchDisplayMode.RESULTS && SearchObject.searchText.value.isBlank()) {
+                    SearchObject.searchText.value = SearchObject.lastSearched.value.orEmpty()
+                }
+                SearchObject.setDisplayMode(fallback)
+            }
         }
     }
 
     // 浏览态下实时记住滚动位置
-    LaunchedEffect(listState) {
+    LaunchedEffect(browseListState) {
         snapshotFlow {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            browseListState.firstVisibleItemIndex to browseListState.firstVisibleItemScrollOffset
         }.collect { (idx, offset) ->
-            if (searchText.value.isEmpty() && !SearchObject.searchActive.value) {
+            if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
                 SearchObject.browseScrollIndex = idx
                 SearchObject.browseScrollOffset = offset
             }
         }
     }
 
-    // 输入联想：每次关键词变化防抖 250ms 拉取（上游无防抖每键一请求，不抄）；
-    // 关键词为空或正是已搜词时清空联想区
-    LaunchedEffect(searchText.value) {
+    // 输入联想：仅在页面可见、输入态且关键词非空时防抖 250ms 拉取
+    LaunchedEffect(searchText.value, displayMode, effectiveVisible) {
         val keyword = searchText.value.trim()
-        if (keyword.isEmpty() || keyword == SearchObject.lastSearched.value) {
+        if (!effectiveVisible || displayMode != SearchDisplayMode.INPUT || keyword.isEmpty()) {
             SearchObject.suggestions.value = emptyList()
             return@LaunchedEffect
         }
         delay(250)
         KugouRepository.getSearchSuggest(keyword).onSuccess {
-            if (searchText.value.trim() == keyword) SearchObject.suggestions.value = it
+            if (searchText.value.trim() == keyword && SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+                SearchObject.suggestions.value = it
+            }
         }
     }
 
@@ -320,27 +504,71 @@ fun SearchPage(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    // 统一搜索流程：重置全部类型缓存 → 搜歌曲页 1 → 记录历史（随时可打断）
-    fun doSearch() {
-        val keyword = searchText.value.trim()
-        if (keyword.isEmpty()) return
+    fun enterInputMode() {
+        imeSessionArmed = false
+        imeSeenInInputSession = false
+        val current = searchText.value
+        searchFieldValue = TextFieldValue(current, TextRange(current.length))
+        SearchObject.setDisplayMode(SearchDisplayMode.INPUT)
+    }
+
+    fun exitToBrowse() {
         activeTabJob?.cancel()
+        loadMoreJob?.cancel()
+        busy.value = false
+        imeSessionArmed = false
+        imeSeenInInputSession = false
+        if (imeBottomPxState.value > 0 || imeTargetVisibleState.value) {
+            imeHidePending = true
+        }
+        SearchObject.setDisplayMode(SearchDisplayMode.BROWSE)
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        setSearchKeyword("")
+        SearchObject.suggestions.value = emptyList()
+    }
+
+    // 切 Tab / 展开全屏播放页 / 打开二级页遮挡时，若停在 INPUT 态立即收敛，避免全局 IME 串页误触
+    LaunchedEffect(effectiveVisible) {
+        if (!effectiveVisible && SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+            imeSessionArmed = false
+            imeSeenInInputSession = false
+            imeHidePending = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            val fallback = if (SearchObject.lastSearched.value != null && SearchObject.hasCachedResultsForFallback()) {
+                SearchDisplayMode.RESULTS
+            } else {
+                SearchDisplayMode.BROWSE
+            }
+            if (fallback == SearchDisplayMode.RESULTS && searchText.value.isBlank()) {
+                setSearchKeyword(SearchObject.lastSearched.value.orEmpty())
+            }
+            SearchObject.setDisplayMode(fallback)
+        }
+    }
+
+    // 统一搜索流程：重置全部类型缓存 → 切到结果态吸顶 → 搜歌曲页 1 → 记录历史（随时可打断）
+    fun doSearch(overrideKeyword: String? = null) {
+        val keyword = (overrideKeyword ?: searchText.value).trim()
+        if (keyword.isEmpty()) return
+        setSearchKeyword(keyword)
+        activeTabJob?.cancel()
+        loadMoreJob?.cancel()
         val seq = ++tabRequestSeq
-        SearchObject.searchActive.value = true
+        imeSessionArmed = false
+        imeSeenInInputSession = false
+        if (imeBottomPxState.value > 0 || imeTargetVisibleState.value) {
+            imeHidePending = true
+        }
+        SearchObject.setDisplayMode(SearchDisplayMode.RESULTS)
+        keyboardController?.hide()
+        focusManager.clearFocus()
         busy.value = true
         status.value = "loading"
-        songEndReached.value = false
-        songNextPage.value = 2
-        albumEndReached.value = false
-        albumNextPage.value = 2
-        playlistEndReached.value = false
-        playlistNextPage.value = 2
-        lyricEndReached.value = false
-        lyricNextPage.value = 2
-        mvEndReached.value = false
-        mvNextPage.value = 2
         SearchObject.resetForNewSearch()
         SearchObject.lastSearched.value = keyword
+        scope.launch { resultsListState.scrollToItem(0) }
         activeTabJob = scope.launch {
             KugouRepository.searchSongs(keyword)
                 .onSuccess { songs ->
@@ -348,6 +576,7 @@ fun SearchPage(
                     results.value = songs
                     queue.value = songs.map { KugouRepository.toQueueMediaItem(it) }
                     status.value = if (songs.isEmpty()) "empty" else "ok"
+                    if (songs.isEmpty()) songEndReached.value = true
                     SearchObject.recordHistory(keyword)
                 }
                 .onFailure { e ->
@@ -360,12 +589,212 @@ fun SearchPage(
         }
     }
 
+    // 仅在输入法全高落定且可见时记录真实高度，防止收起/起跳中间帧污染预测高度（按屏幕方向隔离）
+    LaunchedEffect(effectiveVisible, displayMode, orientation, containerHeightPx) {
+        if (!effectiveVisible || displayMode != SearchDisplayMode.INPUT) return@LaunchedEffect
+        snapshotFlow {
+            Triple(imeBottomPxState.value, imeTargetBottomPxState.value, imeTargetVisibleState.value)
+        }.distinctUntilChanged().collect { (animIme, targetIme, targetVisible) ->
+            if (targetVisible && targetIme > 0 && animIme == targetIme) {
+                val maxReasonable = if (containerHeightPx > 0) (containerHeightPx * 0.65f).roundToInt() else targetIme
+                val minReasonable = with(density) { 100.dp.roundToPx() }
+                if (targetIme in minReasonable..maxReasonable) {
+                    SearchObject.updateLastKnownImeHeightPx(orientation, targetIme)
+                }
+            }
+        }
+    }
+
+    // 三态切换主编排：收缩形变、三层透明度与非 INPUT 态的搜索框纵坐标（与 INPUT 态驱动彻底解耦）
+    LaunchedEffect(displayMode) {
+        if (displayMode != SearchDisplayMode.RESULTS) {
+            resultsBarSettled = false
+        }
+        if (displayMode != SearchDisplayMode.BROWSE && fieldInlineInBrowse) {
+            barY.snapTo(browseFieldTopPx)
+            fieldInlineInBrowse = false
+        }
+        coroutineScope {
+            launch {
+                morph.animateTo(
+                    if (displayMode == SearchDisplayMode.BROWSE) 0f else 1f,
+                    SearchMorphSpec
+                )
+            }
+            launch {
+                browseAlpha.animateTo(
+                    if (displayMode == SearchDisplayMode.BROWSE) 1f else 0f,
+                    tween(if (displayMode == SearchDisplayMode.BROWSE) 220 else 170)
+                )
+            }
+            launch {
+                inputAlpha.animateTo(
+                    if (displayMode == SearchDisplayMode.INPUT) 1f else 0f,
+                    tween(if (displayMode == SearchDisplayMode.INPUT) 210 else 160)
+                )
+            }
+            launch {
+                resultsAlpha.animateTo(
+                    if (displayMode == SearchDisplayMode.RESULTS) 1f else 0f,
+                    tween(if (displayMode == SearchDisplayMode.RESULTS) 220 else 160)
+                )
+            }
+            if (displayMode != SearchDisplayMode.INPUT) {
+                val targetY = if (displayMode == SearchDisplayMode.BROWSE) browseFieldTopPx else resultsPinnedTopPx
+                launch {
+                    barY.animateTo(targetY, SearchMorphSpec)
+                }
+            }
+        }
+        if (displayMode == SearchDisplayMode.BROWSE) {
+            fieldInlineInBrowse = true
+        } else if (displayMode == SearchDisplayMode.RESULTS) {
+            resultsBarSettled = true
+        }
+    }
+
+    // 落定态 inset 变化校正（例如状态栏高度首帧补齐或浏览列表初始位校准）
+    LaunchedEffect(resultsPinnedTopPx, displayMode, resultsBarSettled) {
+        if (displayMode == SearchDisplayMode.RESULTS && resultsBarSettled && !barY.isRunning && abs(barY.value - resultsPinnedTopPx) > 0.5f) {
+            barY.snapTo(resultsPinnedTopPx)
+        }
+    }
+    LaunchedEffect(browseFieldTopPx, displayMode, fieldInlineInBrowse) {
+        if (displayMode == SearchDisplayMode.BROWSE && fieldInlineInBrowse && !barY.isRunning && abs(barY.value - browseFieldTopPx) > 0.5f) {
+            barY.snapTo(browseFieldTopPx)
+        }
+    }
+
+    // 输入态唯一 barY 驱动器：入场直奔目标/预测键盘顶缘（不追起跳小高度下坠），落定后无缝跟手面板切换
+    LaunchedEffect(displayMode, effectiveVisible, containerHeightPx, orientation) {
+        if (displayMode != SearchDisplayMode.INPUT || !effectiveVisible || containerHeightPx <= 0) return@LaunchedEffect
+        var settledOpen = imeTargetVisibleState.value &&
+            imeBottomPxState.value > 0 &&
+            imeBottomPxState.value == imeTargetBottomPxState.value &&
+            abs(barY.value - computeInputDockY(containerHeightPx, imeBottomPxState.value)) <= 1.5f
+        var morphTargetY = Float.NaN
+        var morphJob: Job? = null
+
+        snapshotFlow {
+            Triple(imeBottomPxState.value, imeTargetBottomPxState.value, imeTargetVisibleState.value)
+        }.distinctUntilChanged().collect { (animIme, targetIme, targetVisible) ->
+            if (!settledOpen) {
+                val aimIme = if (targetVisible && targetIme > 0) maxOf(animIme, targetIme) else 0
+                val desiredY = computeInputDockY(containerHeightPx, aimIme)
+                if (morphTargetY.isNaN() || abs(morphTargetY - desiredY) > 1f) {
+                    morphTargetY = desiredY
+                    morphJob?.cancel()
+                    morphJob = launch {
+                        barY.animateTo(desiredY, SearchMorphSpec)
+                        if (
+                            imeTargetVisibleState.value &&
+                            imeBottomPxState.value > 0 &&
+                            imeBottomPxState.value == imeTargetBottomPxState.value &&
+                            abs(barY.value - desiredY) <= 1.5f
+                        ) {
+                            settledOpen = true
+                        }
+                    }
+                } else if (
+                    targetVisible &&
+                    targetIme > 0 &&
+                    animIme == targetIme &&
+                    morphJob?.isCompleted == true &&
+                    abs(barY.value - desiredY) <= 1.5f
+                ) {
+                    settledOpen = true
+                }
+            } else if (targetVisible && animIme > 0) {
+                val desiredY = computeInputDockY(containerHeightPx, animIme)
+                if (abs(barY.value - desiredY) > 0.5f) {
+                    morphJob?.cancel()
+                    barY.snapTo(desiredY)
+                }
+            }
+        }
+    }
+
+    // 追踪键盘收起完成，避免快速重入 INPUT 时被上一轮 hide() 动画误判退出
+    LaunchedEffect(imeHidePending) {
+        if (!imeHidePending) return@LaunchedEffect
+        withTimeoutOrNull(450L) {
+            snapshotFlow { imeBottomPxState.value == 0 && !imeTargetVisibleState.value }
+                .first { it }
+        }
+        imeHidePending = false
+    }
+
+    // 输入态焦点与软键盘联动：等待搜索栏真正迁入 Layer 3 且上一轮 hide 收束后再聚焦弹键盘
+    LaunchedEffect(displayMode, effectiveVisible, fieldInlineInBrowse) {
+        if (effectiveVisible && displayMode == SearchDisplayMode.INPUT && !fieldInlineInBrowse) {
+            imeSessionArmed = false
+            imeSeenInInputSession = false
+            if (imeHidePending) {
+                withTimeoutOrNull(450L) {
+                    snapshotFlow { imeHidePending }.first { !it }
+                }
+                imeHidePending = false
+            }
+            withFrameNanos {}
+            if (
+                effectiveVisible &&
+                SearchObject.displayMode.value == SearchDisplayMode.INPUT &&
+                !fieldInlineInBrowse
+            ) {
+                runCatching { focusRequester.requestFocus() }
+                keyboardController?.show()
+                imeSessionArmed = true
+            }
+        } else if (effectiveVisible && displayMode != SearchDisplayMode.INPUT) {
+            imeSessionArmed = false
+            imeSeenInInputSession = false
+            if (imeBottomPxState.value > 0 || imeTargetVisibleState.value) {
+                imeHidePending = true
+            }
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+
+    // 输入态手动收起键盘 → 立即平滑退回浏览态（仅在本次会话真实弹出过键盘且目标可见性转假时触发）
+    LaunchedEffect(displayMode, effectiveVisible) {
+        if (!effectiveVisible || displayMode != SearchDisplayMode.INPUT) return@LaunchedEffect
+        snapshotFlow {
+            Triple(imeSessionArmed, imeBottomPxState.value, imeTargetVisibleState.value)
+        }.distinctUntilChanged().collect { (armed, imePx, targetVisible) ->
+            if (!armed) return@collect
+            if (imePx > 0 && targetVisible) {
+                imeSeenInInputSession = true
+            } else if (imeSeenInInputSession && !targetVisible) {
+                delay(50L)
+                if (
+                    imeSessionArmed &&
+                    imeSeenInInputSession &&
+                    !imeTargetVisibleState.value &&
+                    SearchObject.displayMode.value == SearchDisplayMode.INPUT &&
+                    effectiveVisible
+                ) {
+                    exitToBrowse()
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = effectiveVisible && displayMode != SearchDisplayMode.BROWSE) {
+        exitToBrowse()
+    }
+
     /** 切换结果 Tab：随时可打断当前请求，有缓存秒切展示，无缓存立即补拉第一页。 */
     fun ensureTypeLoaded(type: String) {
-        if (SearchObject.currentType.value == type && status.value != "error:$requestFailedText") return
+        val typeChanged = SearchObject.currentType.value != type
+        if (!typeChanged && status.value != "error:$requestFailedText") return
         activeTabJob?.cancel()
+        loadMoreJob?.cancel()
         val seq = ++tabRequestSeq
         SearchObject.switchType(type)
+        if (typeChanged) {
+            scope.launch { resultsListState.scrollToItem(0) }
+        }
         val keyword = SearchObject.lastSearched.value ?: return
         val hasCache = when (type) {
             SearchObject.TYPE_SONG -> results.value.isNotEmpty()
@@ -451,10 +880,15 @@ fun SearchPage(
         if (results.value.isEmpty()) return
         val keyword = SearchObject.lastSearched.value ?: return
         busy.value = true
-        val page = songNextPage.value
-        scope.launch {
+        val seq = tabRequestSeq
+        val page = songNextPage.intValue
+        loadMoreJob?.cancel()
+        loadMoreJob = scope.launch {
             KugouRepository.searchSongs(keyword, page, PAGE_SIZE)
                 .onSuccess { more ->
+                    if (tabRequestSeq != seq || SearchObject.lastSearched.value != keyword ||
+                        SearchObject.currentType.value != SearchObject.TYPE_SONG
+                    ) return@onSuccess
                     val existing = results.value.map { it.hash }.toHashSet()
                     val fresh = more.filter { it.hash !in existing }
                     if (fresh.isEmpty()) {
@@ -464,10 +898,10 @@ fun SearchPage(
                         queue.value = queue.value + fresh.map {
                             KugouRepository.toQueueMediaItem(it)
                         }
-                        songNextPage.value = page + 1
+                        songNextPage.intValue = page + 1
                     }
                 }
-            busy.value = false
+            if (tabRequestSeq == seq) busy.value = false
         }
     }
 
@@ -477,6 +911,7 @@ fun SearchPage(
      */
     fun <T> loadMorePage(
         keyword: String,
+        expectedType: String,
         fetch: suspend (Int, Int) -> Result<List<T>>,
         listState: MutableState<List<T>>,
         nextPage: MutableState<Int>,
@@ -485,10 +920,15 @@ fun SearchPage(
     ) {
         if (busy.value || endReached.value || listState.value.isEmpty()) return
         busy.value = true
+        val seq = tabRequestSeq
         val page = nextPage.value
-        scope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = scope.launch {
             fetch(page, PAGE_SIZE)
                 .onSuccess { more ->
+                    if (tabRequestSeq != seq || SearchObject.lastSearched.value != keyword ||
+                        SearchObject.currentType.value != expectedType
+                    ) return@onSuccess
                     val existing = listState.value.mapTo(HashSet()) { keyOf(it) }
                     val fresh = more.filter { keyOf(it) !in existing }
                     if (fresh.isEmpty()) {
@@ -498,7 +938,7 @@ fun SearchPage(
                         nextPage.value = page + 1
                     }
                 }
-            busy.value = false
+            if (tabRequestSeq == seq) busy.value = false
         }
     }
 
@@ -509,24 +949,28 @@ fun SearchPage(
             SearchObject.TYPE_SONG -> loadMoreSongs()
             SearchObject.TYPE_ALBUM -> loadMorePage(
                 keyword,
+                SearchObject.TYPE_ALBUM,
                 { page, size -> KugouRepository.searchAlbums(keyword, page, size) },
                 SearchObject.albumResults, albumNextPage, albumEndReached
             ) { it.albumId }
 
             SearchObject.TYPE_SPECIAL -> loadMorePage(
                 keyword,
+                SearchObject.TYPE_SPECIAL,
                 { page, size -> KugouRepository.searchSpecials(keyword, page, size) },
                 SearchObject.playlistResults, playlistNextPage, playlistEndReached
             ) { it.globalCollectionId ?: it.specialId.toString() }
 
             SearchObject.TYPE_LYRIC -> loadMorePage(
                 keyword,
+                SearchObject.TYPE_LYRIC,
                 { page, size -> KugouRepository.searchLyricSongs(keyword, page, size) },
                 SearchObject.lyricResults, lyricNextPage, lyricEndReached
             ) { it.song.hash }
 
             SearchObject.TYPE_MV -> loadMorePage(
                 keyword,
+                SearchObject.TYPE_MV,
                 { page, size -> KugouMvRepository.searchMvs(keyword, page, size) },
                 SearchObject.mvResults, mvNextPage, mvEndReached
             ) { it.mvHash }
@@ -534,9 +978,10 @@ fun SearchPage(
     }
 
     // 滚动到底自动加载（距底部 ≤6 项触发），同 NewAlbumsDetail/RecommendPlaylistsDetail 模式
-    LaunchedEffect(listState) {
+    LaunchedEffect(resultsListState, displayMode, effectiveVisible) {
+        if (!effectiveVisible || displayMode != SearchDisplayMode.RESULTS) return@LaunchedEffect
         snapshotFlow {
-            val info = listState.layoutInfo
+            val info = resultsListState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
         }.distinctUntilChanged().collect { nearBottom ->
@@ -574,86 +1019,177 @@ fun SearchPage(
         }
     }
 
-    Title(
-        title = stringResource(id = R.string.page_search_title),
-        topRightIcon = null,
-        onTopRightIcon = null,
-        rightBarIcon = {
-            TitleBarIcon(
-                icon = Icons.Filled.MoreVert,
-                onBack = openSettings
-            )
-        },
-        extraTopPadding = 37.dp,
-        listState = listState
-    ) {
-        item("SearchField") {
-            // 形变进度：0 = 浏览态，1 = 搜索激活态。单一动画时钟驱动整行，
-            // 曲线与在线歌单页同一套 spring(1.2/800)，观感是"推出去后自然停住"
-            val morph = remember("SearchPage_morph") { Animatable(0f) }
-            val active = SearchObject.searchActive.value
-            LaunchedEffect(active) {
-                morph.animateTo(if (active) 1f else 0f, SearchMorphSpec)
-            }
+    val pageGradient = LocalPageGradient.current
+    val fallbackPageColor = LocalTitlePageColor.current ?: (Color.White withNight Color.Black)
+    val currentEffectiveVisible by rememberUpdatedState(effectiveVisible)
 
-            // 搜索行：搜索框与「取消」的宽度由 SearchFieldRow 在同一次布局里手工分配。
-            // 不用 Row + weight/fillMaxWidth —— 那会让两个兄弟节点争抢约束，
-            // 表现为搜索框宽度算错被挤到中间、取消按钮分到 0 宽却仍可点击。
+    // 单一可迁移搜索栏：在浏览列表内与浮层定位（贴键盘 / 吸顶）之间迁移时保持同一组合节点，
+    // 确保焦点、光标与输入法会话零中断、零闪烁。
+    val searchFieldSlot = remember {
+        movableContentOf {
+            val morphFractionProvider = remember { { morph.value } }
             SearchFieldRow(
-                fraction = morph.value,
+                fraction = morphFractionProvider,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .padding(top = 5.dp),
+                    .padding(horizontal = 18.dp),
                 field = {
                     AppleSearchField(
-                        text = searchText.value,
+                        value = searchFieldValue,
                         placeholder = stringResource(id = R.string.page_search_title),
-                        onValueChange = { searchText.value = it },
+                        onValueChange = { next ->
+                            searchFieldValue = next
+                            if (searchText.value != next.text) {
+                                searchText.value = next.text
+                            }
+                        },
                         onSearch = {
-                            if (searchText.value.isNotEmpty()) {
-                                keyboardController?.hide()
+                            if (searchText.value.trim().isNotEmpty()) {
                                 doSearch()
                             }
                         },
-                        // 点框内清除钮：只清文字，保持激活态（回到最近搜索，与 Apple Music 一致）
-                        onClear = {
-                            searchText.value = ""
-                            SearchObject.suggestions.value = emptyList()
-                        },
                         modifier = Modifier.fillMaxSize(),
-                        fraction = morph.value,
+                        fraction = morphFractionProvider,
+                        focusRequester = focusRequester,
+                        inputEnabled = currentEffectiveVisible &&
+                            SearchObject.displayMode.value == SearchDisplayMode.INPUT,
+                        onContainerClick = {
+                            if (!currentEffectiveVisible) return@AppleSearchField
+                            if (SearchObject.displayMode.value != SearchDisplayMode.INPUT) {
+                                enterInputMode()
+                            } else {
+                                runCatching { focusRequester.requestFocus() }
+                                keyboardController?.show()
+                            }
+                        },
                         onFocusChanged = { focused ->
                             searchFieldFocused = focused
-                            // 只在获得焦点时置 true；丢失焦点不置 false，否则滚动导致
-                            // 输入框滚出屏幕被销毁时会误收起历史列表
-                            if (focused) SearchObject.searchActive.value = true
                         }
                     )
                 },
                 cancel = {
                     SearchCancelButton(
-                        fraction = morph.value,
+                        fraction = morphFractionProvider,
+                        hasText = searchText.value.isNotEmpty(),
                         onClick = {
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            searchText.value = ""
-                            SearchObject.suggestions.value = emptyList()
-                            SearchObject.searchActive.value = false
+                            if (!currentEffectiveVisible) return@SearchCancelButton
+                            when (SearchObject.displayMode.value) {
+                                SearchDisplayMode.INPUT -> {
+                                    if (searchText.value.isNotEmpty()) {
+                                        setSearchKeyword("")
+                                        SearchObject.suggestions.value = emptyList()
+                                    } else {
+                                        exitToBrowse()
+                                    }
+                                }
+                                SearchDisplayMode.RESULTS -> {
+                                    if (searchText.value.isNotEmpty()) {
+                                        setSearchKeyword("")
+                                        SearchObject.suggestions.value = emptyList()
+                                        enterInputMode()
+                                    } else {
+                                        exitToBrowse()
+                                    }
+                                }
+                                SearchDisplayMode.BROWSE -> exitToBrowse()
+                            }
                         }
                     )
                 }
             )
         }
+    }
 
-        val keyword = searchText.value.trim()
-        val showSuggest = keyword.isNotEmpty() &&
-            keyword != SearchObject.lastSearched.value &&
-            SearchObject.suggestions.value.isNotEmpty()
+    val keyword = searchText.value.trim()
+    val showSuggest = displayMode == SearchDisplayMode.INPUT &&
+        keyword.isNotEmpty() &&
+        suggestionItems.isNotEmpty()
+    val showInputLayer by remember {
+        derivedStateOf {
+            SearchObject.displayMode.value == SearchDisplayMode.INPUT || inputAlpha.value > 0.005f
+        }
+    }
+    val showResultsLayer by remember {
+        derivedStateOf {
+            SearchObject.displayMode.value == SearchDisplayMode.RESULTS || resultsAlpha.value > 0.005f
+        }
+    }
 
-        when {
-            // 浏览态：胶囊搜索框下方直接按行虚拟化铺编辑精选专区双列大卡
-            keyword.isEmpty() && !SearchObject.searchActive.value -> {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootCoords = coords
+                if (coords.size.height > 0 && coords.size.height != containerHeightPx) {
+                    containerHeightPx = coords.size.height
+                }
+            }
+    ) {
+        // ---------- Layer 0: 浏览态（大标题 + 右上角设置 + 随列表滚的搜索框槽位 + 编辑精选专区） ----------
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(0f)
+                .graphicsLayer { alpha = browseAlpha.value }
+                .drawWithContent {
+                    if (browseAlpha.value > 0.005f) drawContent()
+                }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (SearchObject.displayMode.value != SearchDisplayMode.BROWSE) {
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                }
+                .semantics {
+                    if (SearchObject.displayMode.value != SearchDisplayMode.BROWSE) {
+                        hideFromAccessibility()
+                    }
+                }
+        ) {
+            Title(
+                title = stringResource(id = R.string.page_search_title),
+                topRightIcon = null,
+                onTopRightIcon = null,
+                rightBarIcon = {
+                    TitleBarIcon(
+                        icon = Icons.Filled.MoreVert,
+                        onBack = {
+                            if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
+                                openSettings()
+                            }
+                        }
+                    )
+                },
+                extraTopPadding = 37.dp,
+                listState = browseListState,
+                userScrollEnabled = displayMode == SearchDisplayMode.BROWSE && fieldInlineInBrowse
+            ) {
+                item("SearchField") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp)
+                            .height(SearchFieldHeight)
+                            .onGloballyPositioned { coords ->
+                                val root = rootCoords
+                                if (root != null && root.isAttached && coords.isAttached) {
+                                    val y = root.localPositionOf(coords, Offset.Zero).y
+                                    if (y.isFinite() && y > -fieldHeightPx) {
+                                        browseFieldTopPx = y
+                                    }
+                                }
+                            }
+                    ) {
+                        if (fieldInlineInBrowse) {
+                            searchFieldSlot()
+                        }
+                    }
+                }
+
                 item("browse_top_spacer") {
                     Spacer(Modifier.height(12.dp))
                 }
@@ -669,6 +1205,7 @@ fun SearchPage(
                                 columns = zoneColumns,
                                 bottomSpacing = if (rowIndex < zoneRows.lastIndex) 12.dp else 0.dp,
                                 onOpen = { zone ->
+                                    if (SearchObject.displayMode.value != SearchDisplayMode.BROWSE) return@IpZoneRow
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
                                     if (zoneLaunchState != null) {
@@ -712,276 +1249,563 @@ fun SearchPage(
                     }
                 }
             }
+        }
 
-            // 搜索激活但关键词为空：最近搜索 + 热搜榜
-            keyword.isEmpty() -> {
-                item("recent_header") {
-                    // 与浏览态共用 SectionHeaderRow：两侧行高一致，标题基线才不会漂移
-                    SectionHeaderRow(
-                        title = stringResource(id = R.string.search_recent),
-                        action = if (SearchObject.history.value.isNotEmpty()) {
-                            {
+        // ---------- Layer 1: 输入态（最近搜索 + 热搜榜 / 输入联想，显示在贴键盘的搜索框上方） ----------
+        if (showInputLayer) {
+            val targetImeForClearance = if (imeTargetVisibleState.value && imeTargetBottomPxState.value > 0) {
+                imeTargetBottomPxState.value
+            } else {
+                0
+            }
+            val targetInputDockY = computeInputDockY(containerHeightPx, targetImeForClearance)
+            val inputBottomClearanceDp = if (containerHeightPx > 0) {
+                with(density) { (containerHeightPx - targetInputDockY).coerceAtLeast(0f).toDp() + 18.dp }
+            } else {
+                360.dp
+            }
+            val inputSlideOffsetPx = with(density) { 18.dp.toPx() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (displayMode == SearchDisplayMode.INPUT) 2f else 1f)
+                    .graphicsLayer {
+                        alpha = inputAlpha.value
+                        translationY = (1f - inputAlpha.value) * inputSlideOffsetPx
+                    }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (SearchObject.displayMode.value != SearchDisplayMode.INPUT) {
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                    .semantics {
+                        if (SearchObject.displayMode.value != SearchDisplayMode.INPUT) {
+                            hideFromAccessibility()
+                        }
+                    }
+            ) {
+                // 背景触控吸收层：防止 Layer 1 空白区域点击穿透到 Layer 0（设置按钮 / 专区卡片）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
+                )
+
+                LazyColumn(
+                    state = inputListState,
+                    userScrollEnabled = displayMode == SearchDisplayMode.INPUT,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .overScrollVertical(),
+                    flingBehavior = rememberOverscrollFlingBehavior { inputListState },
+                    contentPadding = PaddingValues(
+                        top = statusBarsTopDp + 8.dp,
+                        bottom = inputBottomClearanceDp
+                    )
+                ) {
+                    if (showSuggest) {
+                        itemsIndexed(
+                            suggestionItems,
+                            key = { index, _ -> "sg:${suggestionKeys.getOrElse(index) { "oob_$index" }}" },
+                            contentType = { _, _ -> "search_suggest" }
+                        ) { _, word ->
+                            Text(
+                                text = word,
+                                fontSize = 16.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = displayMode == SearchDisplayMode.INPUT) {
+                                        doSearch(word)
+                                    }
+                                    .padding(horizontal = 22.dp, vertical = 12.dp)
+                            )
+                            OnlineListItemDivider()
+                        }
+                    } else {
+                        item("recent_header") {
+                            SectionHeaderRow(
+                                title = stringResource(id = R.string.search_recent),
+                                action = if (historyWords.isNotEmpty()) {
+                                    {
+                                        Text(
+                                            text = stringResource(id = R.string.search_clear_history),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    enabled = displayMode == SearchDisplayMode.INPUT
+                                                ) { SearchObject.clearHistory() }
+                                                .padding(horizontal = 8.dp, vertical = 11.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                        if (historyWords.isEmpty()) {
+                            item("recent_empty") {
                                 Text(
-                                    text = stringResource(id = R.string.search_clear_history),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = stringResource(id = R.string.search_recent_empty),
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        // 纯文字按钮：不要涟漪（与「取消」同一套语汇）
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) { SearchObject.clearHistory() }
-                                        .padding(horizontal = 8.dp, vertical = 11.dp)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 22.dp, vertical = 28.dp)
                                 )
                             }
-                        } else null
-                    )
-                }
-                val historyWords = SearchObject.history.value
-                if (historyWords.isEmpty()) {
-                    item("recent_empty") {
-                        Text(
-                            text = stringResource(id = R.string.search_recent_empty),
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 22.dp, vertical = 28.dp)
-                        )
-                    }
-                } else {
-                    itemsIndexed(
-                        historyWords,
-                        key = { _, w -> "recent:$w" },
-                        contentType = { _, _ -> "search_history" }
-                    ) { index, word ->
-                        RecentSearchRow(
-                            word = word,
-                            onWordClick = {
-                                searchText.value = word
-                                doSearch()
-                            },
-                            onDelete = { SearchObject.removeHistory(index) }
-                        )
-                        if (index < historyWords.size - 1) OnlineListItemDivider()
-                    }
-                }
-                if (SearchObject.hotWords.value.isNotEmpty()) {
-                    item("hot_header") {
-                        SectionHeader(stringResource(id = R.string.search_hot))
-                    }
-                    item("hot_list") {
-                        RankedWordList(
-                            words = SearchObject.hotWords.value.take(HOT_LIST_LIMIT),
-                            onWordClick = { word ->
-                                searchText.value = word
-                                doSearch()
+                        } else {
+                            itemsIndexed(
+                                historyWords,
+                                key = { index, _ -> "recent:${historyKeys.getOrElse(index) { "oob_$index" }}" },
+                                contentType = { _, _ -> "search_history" }
+                            ) { index, word ->
+                                RecentSearchRow(
+                                    word = word,
+                                    onWordClick = {
+                                        if (SearchObject.displayMode.value != SearchDisplayMode.INPUT) return@RecentSearchRow
+                                        doSearch(word)
+                                    },
+                                    onDelete = {
+                                        if (SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+                                            SearchObject.removeHistory(index)
+                                        }
+                                    }
+                                )
+                                if (index < historyWords.size - 1) OnlineListItemDivider()
                             }
-                        )
+                        }
+                        if (SearchObject.hotWords.value.isNotEmpty()) {
+                            item("hot_header") {
+                                SectionHeader(stringResource(id = R.string.search_hot))
+                            }
+                            item("hot_list") {
+                                RankedWordList(
+                                    words = SearchObject.hotWords.value.take(HOT_LIST_LIMIT),
+                                    onWordClick = { word ->
+                                        if (SearchObject.displayMode.value != SearchDisplayMode.INPUT) return@RankedWordList
+                                        doSearch(word)
+                                    }
+                                )
+                            }
+                        }
                     }
+                }
+
+                // 顶部状态栏渐隐护栏：输入态滚动词条经过状态栏区域时柔和淡出
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(statusBarsTopDp + 16.dp)
+                        .align(Alignment.TopStart)
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to fallbackPageColor,
+                                        0.65f to fallbackPageColor.copy(alpha = 0.85f),
+                                        1f to fallbackPageColor.copy(alpha = 0f)
+                                    )
+                                )
+                            )
+                        }
+                )
+
+                // 贴键盘搜索栏后方的柔和渐隐衬底：使用 PageGradientRoot 同源 fallbackPageColor 避免色带断层
+                val scrimFadePx = with(density) { 26.dp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val topY = (barY.value - scrimFadePx).coerceAtLeast(0f)
+                            val barTop = barY.value.coerceAtLeast(topY + 1f)
+                            val h = (size.height - topY).coerceAtLeast(1f)
+                            val fadeStop = ((barTop - topY) / h).coerceIn(0.01f, 0.99f)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to fallbackPageColor.copy(alpha = 0f),
+                                        fadeStop to fallbackPageColor.copy(alpha = 0.94f),
+                                        1f to fallbackPageColor
+                                    ),
+                                    startY = topY,
+                                    endY = size.height
+                                ),
+                                topLeft = Offset(0f, topY),
+                                size = Size(size.width, h)
+                            )
+                        }
+                )
+            }
+        }
+
+        // ---------- Layer 2: 结果态（搜索框 + 6 个分类胶囊固定吸顶，下方结果列表自由滚动） ----------
+        if (showResultsLayer) {
+            val resultsBackdrop = rememberTitleBackdrop(blit = true, gradient = pageGradient)
+            val resultsScrolled by remember(resultsListState) {
+                derivedStateOf {
+                    resultsListState.firstVisibleItemIndex > 0 ||
+                        resultsListState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            val resultsBackdropEnabled = remember(resultsListState) {
+                {
+                    resultsListState.firstVisibleItemIndex > 0 ||
+                        resultsListState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            val resultsBackdropClipRect = remember {
+                { scope: androidx.compose.ui.graphics.drawscope.DrawScope ->
+                    Rect(
+                        0f,
+                        0f,
+                        scope.size.width,
+                        (pinnedHeaderHeightPx + with(density) { 48.dp.toPx() }).coerceAtMost(scope.size.height)
+                    )
                 }
             }
 
-            // 输入联想区
-            showSuggest -> {
-                itemsIndexed(
-                    SearchObject.suggestions.value,
-                    key = { _, w -> "sg:$w" },
-                    contentType = { _, _ -> "search_suggest" }
-                ) { _, word ->
-                    Text(
-                        text = word,
-                        fontSize = 16.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                searchText.value = word
-                                doSearch()
-                            }
-                            .padding(horizontal = 22.dp, vertical = 12.dp)
-                    )
-                    OnlineListItemDivider()
-                }
-            }
-
-            // 结果区：类型 Tab + 按类型内容
-            else -> {
-                item("type_tabs") {
-                    SearchTypePillBar(
-                        selectedType = SearchObject.currentType.value,
-                        onSelectType = { ensureTypeLoaded(it) }
-                    )
-                }
-
-                item("Status") {
-                    OnlineStatusItem(
-                        status = status.value,
-                        loadingText = loadingText,
-                        emptyText = emptyText
-                    )
-                }
-
-                when (SearchObject.currentType.value) {
-                    SearchObject.TYPE_ARTIST -> itemsIndexed(
-                        artistItems,
-                        key = { index, _ -> "ar:${artistKeys.getOrElse(index) { "oob_$index" }}" },
-                        contentType = { _, _ -> "search_artist" }
-                    ) { index, artist ->
-                        ArtistResultRow(
-                            artist = artist,
-                            topPadding = if (index == 0) SearchPillGap else 10.dp
-                        ) {
-                            // 带 singerId 直进详情，跳过 ArtistDetail 内的按名解析
-                            NavGuard.run {
-                                navController.navigate(UI.artistDetailRoute(artist.singerId, artist.name))
-                            }
-                        }
-                        if (index < artistItems.size - 1) {
-                            OnlineListItemDivider()
-                        }
-                    }
-
-                    SearchObject.TYPE_ALBUM -> item("albums") {
-                        AlbumGrid(
-                            albums = SearchObject.albumResults.value,
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope
-                        ) { album ->
-                            NavGuard.run {
-                                OnlineAlbumObject.setSelected(album)
-                                navController.navigate(UI.onlineAlbumRoute(album.albumId))
-                            }
-                        }
-                    }
-
-                    SearchObject.TYPE_SPECIAL -> item("playlists") {
-                        PlaylistGrid(
-                            playlists = SearchObject.playlistResults.value,
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope
-                        ) { playlist ->
-                            val selection = PlaylistSelection(
-                                source = PlaylistSelection.Source.Recommend,
-                                id = playlist.globalCollectionId
-                                    ?: playlist.specialId.toString(),
-                                sourceGid = playlist.globalCollectionId,
-                                name = playlist.name,
-                                cover = playlist.cover ?: "",
-                                songCount = playlist.songCount
-                            )
-                            navController.navigate(selection.toRoute())
-                        }
-                    }
-
-                    SearchObject.TYPE_LYRIC -> itemsIndexed(
-                        lyricItems,
-                        key = { index, _ -> "ly:${lyricKeys.getOrElse(index) { "oob_$index" }}" },
-                        contentType = { _, _ -> "search_lyric" }
-                    ) { index, item ->
-                        LyricResultRow(
-                            item = item,
-                            topPadding = if (index == 0) SearchPillGap else 10.dp
-                        ) { playLyricSong(item) }
-                        if (index < lyricItems.size - 1) {
-                            OnlineListItemDivider()
-                        }
-                    }
-
-                    SearchObject.TYPE_MV -> {
-                        if (mvItems.isNotEmpty()) {
-                            item("mv_top_spacer") {
-                                Spacer(Modifier.height(SearchPillGap))
-                            }
-                        }
-                        itemsIndexed(
-                            mvItems,
-                            key = { index, _ -> "mv:${mvKeys.getOrElse(index) { "oob_$index" }}" },
-                            contentType = { _, _ -> "search_mv" }
-                        ) { index, mv ->
-                            MvResultCard(
-                                item = mv,
-                                isFirst = index == 0,
-                                isLast = index == mvItems.lastIndex,
-                                suppressPressDeform = mvPressDeformSuppressed,
-                                onClick = {
-                                    if (searchFieldFocused) {
-                                        keyboardController?.hide()
-                                        focusManager.clearFocus()
-                                    }
-                                    if (mvLaunchState != null) {
-                                        mvLaunchState.open(mv, mvItems)
-                                    } else {
-                                        MvPlayerState.open(mv, mvItems)
-                                    }
-                                }
-                            )
-                            if (index < mvItems.lastIndex) {
-                                Spacer(Modifier.height(3.5.dp))
-                            }
-                        }
-                    }
-
-                    // 显式写 TYPE_SONG 而不是靠 else 兜底：否则将来新增结果类型会
-                    // 静默继承「最佳结果」卡与歌曲列表
-                    SearchObject.TYPE_SONG -> {
-                        if (topSong != null && status.value == "ok") {
-                            item("top_result") {
-                                TopResultCard(topSong) { playSong(topSong) }
-                            }
-                            if (songItems.isNotEmpty()) {
-                                item("songs_header") {
-                                    SectionHeader(stringResource(id = R.string.search_type_song))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (displayMode == SearchDisplayMode.RESULTS) 2f else 1f)
+                    .graphicsLayer { alpha = resultsAlpha.value }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) {
+                                    event.changes.forEach { it.consume() }
                                 }
                             }
-                        } else if (songItems.isNotEmpty()) {
-                            // MusicList 64dp 行高内 52dp 封面自带 6dp 上留白，补 2dp 与标签间隙对齐 8dp
-                            item("songs_top_spacer") {
-                                Spacer(Modifier.height((SearchPillGap - 6.dp).coerceAtLeast(0.dp)))
+                        }
+                    }
+                    .semantics {
+                        if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) {
+                            hideFromAccessibility()
+                        }
+                    }
+            ) {
+                // 背景触控吸收层：防止 Layer 2 空白区域及吸顶头留白穿透到 Layer 0
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (SearchObject.displayMode.value == SearchDisplayMode.RESULTS) {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
                             }
                         }
-                        itemsIndexed(
-                            songItems,
-                            key = { index, _ -> resultKeys.getOrElse(index) { "oob_$index" } },
-                            contentType = { _, _ -> "search_song" }
-                        ) { index, song ->
-                            MusicList(KugouRepository.toDisplayMediaItem(song)) {
-                                playSong(song)
+                )
+
+                LazyColumn(
+                    state = resultsListState,
+                    userScrollEnabled = displayMode == SearchDisplayMode.RESULTS,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(
+                            resultsBackdrop,
+                            enabled = resultsBackdropEnabled,
+                            clipRect = { resultsBackdropClipRect(this) }
+                        )
+                        .overScrollVertical(),
+                    flingBehavior = rememberOverscrollFlingBehavior { resultsListState },
+                    contentPadding = PaddingValues(
+                        top = with(density) { pinnedHeaderHeightPx.toDp() },
+                        bottom = navBarsBottomDp + 134.dp
+                    )
+                ) {
+                    item("Status") {
+                        OnlineStatusItem(
+                            status = status.value,
+                            loadingText = loadingText,
+                            emptyText = emptyText
+                        )
+                    }
+
+                    when (SearchObject.currentType.value) {
+                        SearchObject.TYPE_ARTIST -> itemsIndexed(
+                            artistItems,
+                            key = { index, _ -> "ar:${artistKeys.getOrElse(index) { "oob_$index" }}" },
+                            contentType = { _, _ -> "search_artist" }
+                        ) { index, artist ->
+                            ArtistResultRow(
+                                artist = artist,
+                                topPadding = if (index == 0) SearchPillGap else 10.dp
+                            ) {
+                                if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@ArtistResultRow
+                                NavGuard.run {
+                                    navController.navigate(UI.artistDetailRoute(artist.singerId, artist.name))
+                                }
                             }
-                            if (index < songItems.size - 1) {
+                            if (index < artistItems.size - 1) {
                                 OnlineListItemDivider()
                             }
                         }
+
+                        SearchObject.TYPE_ALBUM -> item("albums") {
+                            AlbumGrid(
+                                albums = SearchObject.albumResults.value,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope
+                            ) { album ->
+                                if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@AlbumGrid
+                                NavGuard.run {
+                                    OnlineAlbumObject.setSelected(album)
+                                    navController.navigate(UI.onlineAlbumRoute(album.albumId))
+                                }
+                            }
+                        }
+
+                        SearchObject.TYPE_SPECIAL -> item("playlists") {
+                            PlaylistGrid(
+                                playlists = SearchObject.playlistResults.value,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope
+                            ) { playlist ->
+                                if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@PlaylistGrid
+                                val selection = PlaylistSelection(
+                                    source = PlaylistSelection.Source.Recommend,
+                                    id = playlist.globalCollectionId
+                                        ?: playlist.specialId.toString(),
+                                    sourceGid = playlist.globalCollectionId,
+                                    name = playlist.name,
+                                    cover = playlist.cover ?: "",
+                                    songCount = playlist.songCount
+                                )
+                                navController.navigate(selection.toRoute())
+                            }
+                        }
+
+                        SearchObject.TYPE_LYRIC -> itemsIndexed(
+                            lyricItems,
+                            key = { index, _ -> "ly:${lyricKeys.getOrElse(index) { "oob_$index" }}" },
+                            contentType = { _, _ -> "search_lyric" }
+                        ) { index, item ->
+                            LyricResultRow(
+                                item = item,
+                                topPadding = if (index == 0) SearchPillGap else 10.dp
+                            ) {
+                                if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@LyricResultRow
+                                playLyricSong(item)
+                            }
+                            if (index < lyricItems.size - 1) {
+                                OnlineListItemDivider()
+                            }
+                        }
+
+                        SearchObject.TYPE_MV -> {
+                            if (mvItems.isNotEmpty()) {
+                                item("mv_top_spacer") {
+                                    Spacer(Modifier.height(SearchPillGap))
+                                }
+                            }
+                            itemsIndexed(
+                                mvItems,
+                                key = { index, _ -> "mv:${mvKeys.getOrElse(index) { "oob_$index" }}" },
+                                contentType = { _, _ -> "search_mv" }
+                            ) { index, mv ->
+                                MvResultCard(
+                                    item = mv,
+                                    isFirst = index == 0,
+                                    isLast = index == mvItems.lastIndex,
+                                    suppressPressDeform = mvPressDeformSuppressed,
+                                    onClick = {
+                                        if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@MvResultCard
+                                        if (searchFieldFocused) {
+                                            keyboardController?.hide()
+                                            focusManager.clearFocus()
+                                        }
+                                        if (mvLaunchState != null) {
+                                            mvLaunchState.open(mv, mvItems)
+                                        } else {
+                                            MvPlayerState.open(mv, mvItems)
+                                        }
+                                    }
+                                )
+                                if (index < mvItems.lastIndex) {
+                                    Spacer(Modifier.height(3.5.dp))
+                                }
+                            }
+                        }
+
+                        // 显式写 TYPE_SONG 而不是靠 else 兜底：否则将来新增结果类型会
+                        // 静默继承「最佳结果」卡与歌曲列表
+                        SearchObject.TYPE_SONG -> {
+                            if (topSong != null && status.value == "ok") {
+                                item("top_result") {
+                                    TopResultCard(topSong) {
+                                        if (SearchObject.displayMode.value == SearchDisplayMode.RESULTS) {
+                                            playSong(topSong)
+                                        }
+                                    }
+                                }
+                                if (songItems.isNotEmpty()) {
+                                    item("songs_header") {
+                                        SectionHeader(stringResource(id = R.string.search_type_song))
+                                    }
+                                }
+                            } else if (songItems.isNotEmpty()) {
+                                // MusicList 64dp 行高内 52dp 封面自带 6dp 上留白，补 2dp 与标签间隙对齐 8dp
+                                item("songs_top_spacer") {
+                                    Spacer(Modifier.height((SearchPillGap - 6.dp).coerceAtLeast(0.dp)))
+                                }
+                            }
+                            itemsIndexed(
+                                songItems,
+                                key = { index, _ -> resultKeys.getOrElse(index) { "oob_$index" } },
+                                contentType = { _, _ -> "search_song" }
+                            ) { index, song ->
+                                MusicList(KugouRepository.toDisplayMediaItem(song)) {
+                                    if (SearchObject.displayMode.value == SearchDisplayMode.RESULTS) {
+                                        playSong(song)
+                                    }
+                                }
+                                if (index < songItems.size - 1) {
+                                    OnlineListItemDivider()
+                                }
+                            }
+                        }
+
+                        else -> {}
                     }
 
-                    else -> {}
+                    // 滚动分页：距底自动加载，加载中在尾部显示小指示器（歌手 Tab 无分页不显示）
+                    val paginatedListNotEmpty = when (SearchObject.currentType.value) {
+                        SearchObject.TYPE_SONG -> songItems.isNotEmpty()
+                        SearchObject.TYPE_ALBUM -> SearchObject.albumResults.value.isNotEmpty()
+                        SearchObject.TYPE_SPECIAL -> SearchObject.playlistResults.value.isNotEmpty()
+                        SearchObject.TYPE_LYRIC -> lyricItems.isNotEmpty()
+                        SearchObject.TYPE_MV -> mvItems.isNotEmpty()
+                        else -> false
+                    }
+                    if (busy.value && paginatedListNotEmpty) {
+                        item("load_more_footer") {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MochiActivityIndicator(size = 20.dp)
+                            }
+                        }
+                    }
                 }
 
-                // 滚动分页：距底自动加载，加载中在尾部显示小指示器（歌手 Tab 无分页不显示）
-                val paginatedListNotEmpty = when (SearchObject.currentType.value) {
-                    SearchObject.TYPE_SONG -> songItems.isNotEmpty()
-                    SearchObject.TYPE_ALBUM -> SearchObject.albumResults.value.isNotEmpty()
-                    SearchObject.TYPE_SPECIAL -> SearchObject.playlistResults.value.isNotEmpty()
-                    SearchObject.TYPE_LYRIC -> lyricItems.isNotEmpty()
-                    SearchObject.TYPE_MV -> mvItems.isNotEmpty()
-                    else -> false
-                }
-                if (busy.value && paginatedListNotEmpty) {
-                    item("load_more_footer") {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            contentAlignment = Alignment.Center
+                // 顶部吸顶头：为悬浮搜索框留出精确槽位，下方紧接 6 个分类胶囊并跟随 Sonify 顶栏模糊材质
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopStart)
+                        .onSizeChanged { if (it.height > 0) pinnedHeaderHeightPx = it.height }
+                ) {
+                    AnimatedVisibility(
+                        visible = resultsScrolled,
+                        modifier = Modifier.matchParentSize(),
+                        enter = fadeIn(animationSpec = tween(120)),
+                        exit = fadeOut(animationSpec = tween(120))
+                    ) {
+                        ResultsHeaderBackdrop(
+                            resultsBackdrop = resultsBackdrop,
+                            pageGradient = pageGradient,
+                            fallbackPageColor = fallbackPageColor
+                        )
+                    }
+
+                    Column(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(resultsPinnedTopDp + SearchFieldHeight))
+                        SearchTypePillBar(
+                            selectedType = SearchObject.currentType.value,
+                            interactionEnabled = { SearchObject.displayMode.value == SearchDisplayMode.RESULTS },
+                            onSelectType = { ensureTypeLoaded(it) }
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    if (!SettingsLibrary.BarBlurEffect) {
+                        AnimatedVisibility(
+                            visible = resultsScrolled,
+                            modifier = Modifier.align(Alignment.BottomStart),
+                            enter = fadeIn(animationSpec = tween(120)),
+                            exit = fadeOut(animationSpec = tween(120))
                         ) {
-                            MochiActivityIndicator(size = 20.dp)
+                            Spacer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(0.12f)
+                                    .height(1.dp)
+                                    .background(Color.Black withNight Color.White)
+                            )
                         }
                     }
                 }
             }
         }
+
+        // ---------- Layer 3: 悬浮迁移搜索栏（激活态 / 过渡期脱离列表独立运动） ----------
+        if (!fieldInlineInBrowse) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(3f)
+                    .align(Alignment.TopStart)
+                    .graphicsLayer {
+                        translationY = barY.value
+                    }
+            ) {
+                searchFieldSlot()
+            }
+        }
     }
+}
+
+@Composable
+private fun ResultsHeaderBackdrop(
+    resultsBackdrop: LayerBackdrop,
+    pageGradient: PageGradient?,
+    fallbackPageColor: Color
+) {
+    val pageSurfaceColor = pageGradient?.averageColor(fallbackPageColor) ?: fallbackPageColor
+    Spacer(
+        modifier = Modifier
+            .then(
+                if (SettingsLibrary.BarBlurEffect) {
+                    titleBarProgressiveBlur(
+                        backdrop = resultsBackdrop,
+                        tintColor = pageSurfaceColor
+                    )
+                } else {
+                    Modifier.drawPlainBackdrop(
+                        backdrop = resultsBackdrop,
+                        shape = { RectangleShape },
+                        effects = { blur(TitleBarFrostedBlurDp.toPx() * frostedBlurScale) },
+                        onDrawSurface = { drawRect(pageSurfaceColor.copy(alpha = 0.7f)) }
+                    )
+                }
+            )
+            .fillMaxSize()
+    )
 }
 
 private const val PAGE_SIZE = 20
@@ -1736,6 +2560,7 @@ private val SearchPillGap = 8.dp
 @Composable
 private fun SearchTypePillBar(
     selectedType: String,
+    interactionEnabled: () -> Boolean = { true },
     onSelectType: (String) -> Unit
 ) {
     val tabs = remember {
@@ -1771,6 +2596,7 @@ private fun SearchTypePillBar(
     val indicatorWidth = remember { Animatable(0f) }
     var hasInitializedIndicator by remember { mutableStateOf(false) }
     val latestOnSelect by rememberUpdatedState(onSelectType)
+    val latestInteractionEnabled by rememberUpdatedState(interactionEnabled)
 
     LaunchedEffect(selectedIndex, firstBoundsReady) {
         val target = tabBounds.getOrNull(selectedIndex) ?: return@LaunchedEffect
@@ -1842,7 +2668,7 @@ private fun SearchTypePillBar(
                             movedTooFar = true
                         }
                         if (!change.pressed) {
-                            if (!movedTooFar) {
+                            if (!movedTooFar && latestInteractionEnabled()) {
                                 val tapX = change.position.x
                                 val hitIdx = tabBounds.indexOfFirst { b ->
                                     b != null && tapX >= b.first && tapX <= b.first + b.second

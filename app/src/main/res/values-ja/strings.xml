@@ -106,6 +106,7 @@
     <string name="search_recent_empty">最近の検索はありません</string>
     <string name="search_browse_categories">カテゴリを探す</string>
     <string name="search_clear_input">入力を消去</string>
+    <string name="search_close">検索を閉じる</string>
     <string name="search_no_result_hint">別のキーワードを試すか、入力ミスを確認してください</string>
     <string name="search_top_result">トップヒット</string>
     <string name="search_more">その他</string>

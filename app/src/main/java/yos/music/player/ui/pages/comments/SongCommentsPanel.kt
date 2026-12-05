@@ -3,7 +3,6 @@ package yos.music.player.ui.pages.comments
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -112,6 +111,7 @@ import yos.music.player.data.repositories.KugouCommentRepository.CommentReplyNod
 import yos.music.player.data.repositories.KugouCommentRepository.KugouComment
 import yos.music.player.ui.pages.PlayerPageHeaderRow
 import yos.music.player.ui.pages.PlayerPageHeaderText
+import yos.music.player.ui.widgets.basic.AcquireWindowSoftInputAdjustNothing
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.effects.overlayEffect
 
@@ -205,16 +205,7 @@ internal fun SongCommentsPanel(
     // 只在评论面板组合期间生效，onDispose 还原：搜索页/登录页等没有任何 IME 处理的
     // 页面仍然依赖系统自动让位，全局改会把它们的输入框埋到键盘下面。
     val hostWindow = remember(context) { context.findActivity()?.window }
-    DisposableEffect(hostWindow) {
-        val previousMode = hostWindow?.attributes?.softInputMode
-        hostWindow?.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
-        )
-        onDispose {
-            if (previousMode != null) hostWindow.setSoftInputMode(previousMode)
-        }
-    }
+    AcquireWindowSoftInputAdjustNothing(hostWindow, enabled = hostWindow != null)
 
     LaunchedEffect(hash) {
         state.bind(hash)

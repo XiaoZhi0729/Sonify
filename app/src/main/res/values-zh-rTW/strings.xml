@@ -38,6 +38,13 @@
     <string name="playback_block_rejected">驗證未通過，請重試</string>
     <string name="kugou_vip_captcha_title">安全驗證</string>
     <string name="kugou_vip_captcha_close">取消驗證</string>
+    <string name="kugou_vip_listen_member">暢聽會員</string>
+    <string name="kugou_vip_concept_member">概念會員</string>
+    <string name="kugou_vip_signed_today">今日已簽到</string>
+    <string name="kugou_vip_not_signed_today">今日未簽到</string>
+    <string name="kugou_vip_member_active">VIP 會員</string>
+    <string name="kugou_vip_member_not_active">未開通會員</string>
+    <string name="kugou_account_banner_not_logged_in">未登入 · 點擊登入酷狗帳號</string>
     <string name="kugou_login_userid">帳號：%1$s</string>
     <string name="kugou_login_hint">登入酷狗帳號以使用線上音樂服務</string>
     <string name="kugou_login_qr_desc">用酷狗或酷狗概念版 APP 掃一掃</string>
@@ -105,6 +112,7 @@
     <string name="search_recent_empty">暫無最近搜尋</string>
     <string name="search_browse_categories">瀏覽分類</string>
     <string name="search_clear_input">清除輸入</string>
+    <string name="search_close">關閉搜尋</string>
     <string name="search_no_result_hint">換個關鍵詞試試，或檢查有沒有錯別字</string>
     <string name="search_top_result">最佳結果</string>
     <string name="search_more">更多</string>

@@ -6,8 +6,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,6 +31,8 @@ import androidx.navigation.NavHostController
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import yos.music.player.code.utils.others.GlassProbe
+
+val LocalHouseActive = staticCompositionLocalOf<State<Boolean>> { mutableStateOf(true) }
 
 @Composable
 fun AppTabsShell(
@@ -230,10 +234,12 @@ private fun HouseLayer(
         // LocalNavigationEventDispatcherOwner（ViewTree 回退永远命中根，故必须 provide
         // 新 local 才能截住），旧 local 一并 provide 作兜底；LocalLifecycleOwner 不动，
         // 仍是 activity，NavHost/页面里依赖它的生命周期观察不受影响。
+        val houseActiveState = rememberUpdatedState(active)
         CompositionLocalProvider(
             androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner provides backOwner,
             LocalOnBackPressedDispatcherOwner provides backOwner,
-            LocalHouseScrimTransition provides houseScrimTransition
+            LocalHouseScrimTransition provides houseScrimTransition,
+            LocalHouseActive provides houseActiveState
         ) {
             content()
         }

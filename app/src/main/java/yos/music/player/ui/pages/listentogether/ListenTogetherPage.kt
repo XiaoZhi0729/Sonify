@@ -1,5 +1,6 @@
 package yos.music.player.ui.pages.listentogether
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -46,10 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,8 +70,11 @@ import androidx.navigation.NavController
 import com.kyant.capsule.Continuity
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.listentogether.ListenTogetherObject
@@ -86,6 +92,8 @@ import yos.music.player.ui.widgets.basic.SearchFieldRow
 import yos.music.player.ui.widgets.basic.SearchMorphSpec
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
+import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
+import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
 import yos.music.player.ui.widgets.mochi.MochiAvatarStack
 import yos.music.player.ui.widgets.mochi.MochiButton
@@ -116,6 +124,8 @@ fun ListenTogetherPage(
     var myRoomDetailTabIndex by remember { mutableIntStateOf(0) } // 0 = 歌单, 1 = 点歌/成员, 2 = 成员
     var searchQuery by remember { mutableStateOf("") }
     var searchActive by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showJoinSheet by remember { mutableStateOf(false) }
     var showMyRoomSongPicker by remember { mutableStateOf(false) }
@@ -124,8 +134,100 @@ fun ListenTogetherPage(
     var previewTarget by remember { mutableStateOf<MusicRoomBrief?>(null) }
 
     val searchMorph = remember { Animatable(0f) }
+    val searchMorphFraction = remember { { searchMorph.value } }
     LaunchedEffect(searchActive) {
         searchMorph.animateTo(if (searchActive) 1f else 0f, SearchMorphSpec)
+    }
+
+    val imeBottomPxState = rememberRawImeAnimatedBottomPxState()
+    val imeTargetVisibleState = rememberRawImeTargetVisibleState()
+    var wasImeVisible by remember { mutableStateOf(false) }
+    var imeSessionArmed by remember { mutableStateOf(false) }
+    var imeHidePending by remember { mutableStateOf(false) }
+    var reopenImeSeq by remember { mutableIntStateOf(0) }
+
+    fun hideSearchKeyboard() {
+        imeSessionArmed = false
+        wasImeVisible = false
+        if (imeBottomPxState.value > 0 || imeTargetVisibleState.value) {
+            imeHidePending = true
+        }
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
+
+    LaunchedEffect(imeHidePending) {
+        if (!imeHidePending) return@LaunchedEffect
+        withTimeoutOrNull(450L) {
+            snapshotFlow { imeBottomPxState.value == 0 && !imeTargetVisibleState.value }
+                .first { it }
+        }
+        imeHidePending = false
+    }
+
+    LaunchedEffect(reopenImeSeq) {
+        if (reopenImeSeq <= 0 || !searchActive || scopeIndex != 0) return@LaunchedEffect
+        imeSessionArmed = false
+        wasImeVisible = false
+        if (imeHidePending) {
+            withTimeoutOrNull(450L) {
+                snapshotFlow { imeHidePending }.first { !it }
+            }
+            imeHidePending = false
+        }
+        withFrameNanos {}
+        if (searchActive && scopeIndex == 0) {
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+            imeSessionArmed = true
+        }
+    }
+
+    LaunchedEffect(searchActive, scopeIndex) {
+        if (!searchActive || scopeIndex != 0) {
+            wasImeVisible = false
+            imeSessionArmed = false
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            imeSessionArmed to (imeBottomPxState.value > 0 || imeTargetVisibleState.value)
+        }.distinctUntilChanged().collect { (armed, imeOpen) ->
+            if (!armed) return@collect
+            if (imeOpen) {
+                wasImeVisible = true
+            } else if (wasImeVisible && searchFocused) {
+                delay(50L)
+                if (
+                    imeSessionArmed &&
+                    wasImeVisible &&
+                    searchFocused &&
+                    searchActive &&
+                    scopeIndex == 0 &&
+                    imeBottomPxState.value == 0 &&
+                    !imeTargetVisibleState.value
+                ) {
+                    imeSessionArmed = false
+                    wasImeVisible = false
+                    focusManager.clearFocus()
+                    if (searchQuery.isEmpty()) {
+                        searchActive = false
+                    }
+                }
+            }
+        }
+    }
+
+    BackHandler(
+        enabled = searchActive &&
+            scopeIndex == 0 &&
+            !showCreateSheet &&
+            !showJoinSheet &&
+            !showMyRoomSongPicker &&
+            previewTarget == null
+    ) {
+        hideSearchKeyboard()
+        searchQuery = ""
+        searchActive = false
     }
 
     // 响应资料库大卡带入的快捷意图（create / join）
@@ -329,8 +431,7 @@ fun ListenTogetherPage(
                             scopeIndex = idx
                             searchQuery = ""
                             searchActive = false
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
+                            hideSearchKeyboard()
                             if (idx == 1) {
                                 scope.launch { ListenTogetherObject.loadMyRooms(manual = false) }
                             }
@@ -342,7 +443,7 @@ fun ListenTogetherPage(
                     )
                     if (scopeIndex == 0) {
                         SearchFieldRow(
-                            fraction = searchMorph.value,
+                            fraction = searchMorphFraction,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp),
@@ -352,16 +453,23 @@ fun ListenTogetherPage(
                                     placeholder = "筛选房名、房主或正在播放",
                                     onValueChange = { searchQuery = it },
                                     onSearch = {
-                                        keyboardController?.hide()
-                                        focusManager.clearFocus()
+                                        hideSearchKeyboard()
                                     },
-                                    onClear = { searchQuery = "" },
                                     modifier = Modifier.fillMaxSize(),
-                                    fraction = searchMorph.value,
+                                    fraction = searchMorphFraction,
+                                    focusRequester = searchFocusRequester,
                                     onFocusChanged = { focused ->
+                                        searchFocused = focused
                                         if (focused) {
                                             searchActive = true
+                                            if (imeHidePending) {
+                                                reopenImeSeq += 1
+                                            } else {
+                                                imeSessionArmed = true
+                                            }
                                         } else if (searchQuery.isEmpty()) {
+                                            imeSessionArmed = false
+                                            wasImeVisible = false
                                             searchActive = false
                                         }
                                     },
@@ -369,12 +477,26 @@ fun ListenTogetherPage(
                             },
                             cancel = {
                                 SearchCancelButton(
-                                    fraction = searchMorph.value,
+                                    fraction = searchMorphFraction,
+                                    hasText = searchQuery.isNotEmpty(),
                                     onClick = {
-                                        keyboardController?.hide()
-                                        focusManager.clearFocus()
-                                        searchQuery = ""
-                                        searchActive = false
+                                        if (searchQuery.isNotEmpty()) {
+                                            searchQuery = ""
+                                            imeSessionArmed = false
+                                            searchActive = true
+                                            runCatching { searchFocusRequester.requestFocus() }
+                                            if (imeHidePending) {
+                                                wasImeVisible = false
+                                                reopenImeSeq += 1
+                                            } else {
+                                                wasImeVisible = imeBottomPxState.value > 0 || imeTargetVisibleState.value
+                                                keyboardController?.show()
+                                                imeSessionArmed = true
+                                            }
+                                        } else {
+                                            hideSearchKeyboard()
+                                            searchActive = false
+                                        }
                                     },
                                 )
                             },
@@ -412,8 +534,7 @@ fun ListenTogetherPage(
                                     if (searchQuery.isNotBlank()) {
                                         searchQuery = ""
                                         searchActive = false
-                                        keyboardController?.hide()
-                                        focusManager.clearFocus()
+                                        hideSearchKeyboard()
                                     } else {
                                         triggerRefresh()
                                     }

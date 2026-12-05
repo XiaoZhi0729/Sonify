@@ -88,6 +88,9 @@
     <string name="kugou_vip_not_logged_in">请先登录酷狗账号</string>
     <string name="kugou_vip_signed_today">今日已签到</string>
     <string name="kugou_vip_not_signed_today">今日未签到</string>
+    <string name="kugou_vip_member_active">VIP 会员</string>
+    <string name="kugou_vip_member_not_active">未开通会员</string>
+    <string name="kugou_account_banner_not_logged_in">未登录 · 点击登录酷狗账号</string>
     <string name="kugou_vip_auto_receive">自动领取VIP</string>
     <string name="kugou_vip_auto_receive_desc">启动时自动签到领取每日会员</string>
     <string name="settings_upload_listening_duration_title">上传听歌时长</string>
@@ -223,6 +226,7 @@
     <string name="search_recent_empty">暂无最近搜索</string>
     <string name="search_browse_categories">浏览分类</string>
     <string name="search_clear_input">清除输入</string>
+    <string name="search_close">关闭搜索</string>
     <string name="search_no_result_hint">换个关键词试试，或者检查有没有错别字</string>
     <string name="search_top_result">最佳结果</string>
     <string name="search_more">更多</string>

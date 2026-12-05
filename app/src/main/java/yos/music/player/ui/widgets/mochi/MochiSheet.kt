@@ -157,6 +157,7 @@ class MochiSheetState internal constructor(
     internal val mediumFraction: Float = mediumFraction.coerceIn(0.25f, 0.9f)
     internal var requested by mutableStateOf(false)
     internal var composed by mutableStateOf(false)
+    internal var activeDetent by mutableStateOf(initial)
     internal val top = Animatable(Float.NaN)
     internal var dragging by mutableStateOf(false)
     internal var bottomFilled by mutableStateOf(false)
@@ -200,7 +201,25 @@ class MochiSheetState internal constructor(
     val isVisible: Boolean get() = requested
 
     fun show() {
-        requested = true
+        if (!requested) {
+            activeDetent = initial
+            requested = true
+        }
+    }
+
+    suspend fun animateTo(detent: MochiSheetDetent) {
+        if (detent !in detents || !requested) return
+        activeDetent = detent
+        if (height <= 0f || top.value.isNaN()) return
+        if (detent != MochiSheetDetent.Large) {
+            bottomFilled = false
+        }
+        val settled = interruptible {
+            top.animateTo(topOf(detent), MochiMotions.responseSpring(0.42f, 0.88f))
+        }
+        if (settled && requested && activeDetent == MochiSheetDetent.Large) {
+            bottomFilled = true
+        }
     }
 
     fun hide() {
@@ -280,8 +299,9 @@ fun MochiSheet(
                         state.top.snapTo(state.height)
                         awaitFrameSettle(framePeriod)
                     }
-                    val settled = interruptible { state.top.animateTo(state.topOf(state.initial), spring) }
-                    if (settled && state.requested && state.initial == MochiSheetDetent.Large) state.bottomFilled = true
+                    val targetDetent = state.activeDetent
+                    val settled = interruptible { state.top.animateTo(state.topOf(targetDetent), spring) }
+                    if (settled && state.requested && targetDetent == MochiSheetDetent.Large) state.bottomFilled = true
                 } else {
                     if (!state.top.value.isNaN()) {
                         var done = false
@@ -293,6 +313,7 @@ fun MochiSheet(
                     state.top.snapTo(Float.NaN)
                     state.bottomFilled = false
                     state.measuredContentHeight = 0f
+                    state.activeDetent = state.initial
                     state.composed = false
                     currentOnDismiss()
                 }
@@ -405,6 +426,7 @@ fun MochiSheet(
                                             state.hide()
                                         } else {
                                             val expandingToLarge = MochiSheetDetent.Large in state.detents && target == state.largeTop
+                                            state.activeDetent = if (expandingToLarge) MochiSheetDetent.Large else MochiSheetDetent.Medium
                                             scope.launch {
                                                 val settled = interruptible { state.top.animateTo(target, spring, initialVelocity = v) }
                                                 if (settled && state.requested && expandingToLarge) {
@@ -451,8 +473,17 @@ fun MochiSheet(
                                         }
                                         layout(c.maxWidth, c.maxHeight) { p.place(0, 0) }
                                     } else {
+                                        val activeTop = state.topOf(state.activeDetent)
+                                        val activeGap = if (state.activeDetent == MochiSheetDetent.Large) 0f else inset
+                                        val activeTargetH = (state.height - activeTop - activeGap).coerceAtLeast(0f).roundToInt()
                                         val highest = state.detents.minOf { state.topOf(it) }
-                                        val h = (state.height - highest - bottomGap).coerceAtLeast(0f).roundToInt()
+                                        val highestGap = if (MochiSheetDetent.Large in state.detents) 0f else inset
+                                        val maxDetentH = (state.height - highest - highestGap).coerceAtLeast(0f).roundToInt()
+                                        val h = if (state.detents.size > 1 && state.activeDetent != MochiSheetDetent.Large) {
+                                            maxOf(activeTargetH, c.maxHeight).coerceAtMost(maxDetentH)
+                                        } else {
+                                            activeTargetH
+                                        }
                                         val p = m.measure(Constraints.fixed(c.maxWidth, h))
                                         layout(c.maxWidth, c.maxHeight) { p.place(0, 0) }
                                     }

@@ -88,6 +88,9 @@
     <string name="kugou_vip_not_logged_in">Please log in to your Kugou account first</string>
     <string name="kugou_vip_signed_today">Checked in today</string>
     <string name="kugou_vip_not_signed_today">Not checked in today</string>
+    <string name="kugou_vip_member_active">VIP Active</string>
+    <string name="kugou_vip_member_not_active">No VIP</string>
+    <string name="kugou_account_banner_not_logged_in">Not signed in · Tap to sign in</string>
     <string name="kugou_vip_auto_receive">Auto claim VIP</string>
     <string name="kugou_vip_auto_receive_desc">Sign in automatically when the app starts</string>
     <string name="settings_upload_listening_duration_title">Upload listening duration</string>
@@ -224,6 +227,7 @@
     <string name="search_recent_empty">No recent searches</string>
     <string name="search_browse_categories">Browse Categories</string>
     <string name="search_clear_input">Clear input</string>
+    <string name="search_close">Close search</string>
     <string name="search_no_result_hint">Try another keyword, or check for typos</string>
     <string name="search_top_result">Top Result</string>
     <string name="search_more">More</string>

@@ -229,6 +229,7 @@ fun Title(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
+    userScrollEnabled: Boolean = true,
     content: LazyListScope.() -> Unit
 ) =
     BaseTitle(
@@ -251,6 +252,7 @@ fun Title(
         refreshing = refreshing,
         indexBarLabels = indexBarLabels,
         onIndexSelect = onIndexSelect,
+        userScrollEnabled = userScrollEnabled,
         content = content
     )
 
@@ -322,6 +324,7 @@ private fun BaseTitle(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
+    userScrollEnabled: Boolean = true,
     content: Any
 ) {
     if (grid) {
@@ -364,6 +367,7 @@ private fun BaseTitle(
             refreshing = refreshing,
             indexBarLabels = indexBarLabels,
             onIndexSelect = onIndexSelect,
+            userScrollEnabled = userScrollEnabled,
             content = content as LazyListScope.() -> Unit
         )
     }
@@ -649,6 +653,7 @@ private fun BaseTitleList(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
+    userScrollEnabled: Boolean = true,
     content: LazyListScope.() -> Unit
 ) {
     val state = listState
@@ -711,6 +716,7 @@ private fun BaseTitleList(
             val listContent: @Composable () -> Unit = {
                 LazyColumn(
                     state = state,
+                    userScrollEnabled = userScrollEnabled,
                     modifier = Modifier
                         .fillMaxSize()
                         .titleCollapseTouchTracker(collapse)

@@ -5,19 +5,52 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavController
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,10 +60,15 @@ import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.KugouProfileState
+import yos.music.player.data.objects.KugouVipState
+import yos.music.player.data.repositories.KugouProfileRepository
 import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.KugouVipRepository
 import yos.music.player.ui.UI
+import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
+import yos.music.player.ui.widgets.basic.AvatarSharpeningTransformation
 import yos.music.player.ui.widgets.basic.OptionDialog
 import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.Title
@@ -43,6 +81,16 @@ fun Settings(navController: NavController) =
     SettingBackground {
         val context = LocalContext.current
         val showResetConfirm = remember { mutableStateOf(false) }
+        val isLoggedIn = KugouAccountState.isLoggedIn
+        val accountUserid = KugouAccountState.userid
+        LaunchedEffect(isLoggedIn, accountUserid) {
+            if (isLoggedIn) {
+                KugouProfileRepository.ensureLoaded()
+                if (KugouVipState.vipDetail == null) {
+                    KugouVipRepository.refreshVipDetail()
+                }
+            }
+        }
         Title(title = stringResource(id = R.string.page_settings_title),
             onBack = {
                 navController.popBackStackSafely()
@@ -51,21 +99,10 @@ fun Settings(navController: NavController) =
             content = {
                 item("settings") {
                     Column(Modifier.fillMaxSize()) {
-                        // 酷狗账号（在线音乐登录入口，状态读取全局 KugouAccountState）。
-                        RoundColumn {
-                            LabelItem(
-                                title = stringResource(id = R.string.settings_online_kugou_account),
-                                trailingValue = {
-                                    stringResource(
-                                        id = if (KugouAccountState.isLoggedIn)
-                                            R.string.kugou_login_status_logged_in
-                                        else R.string.kugou_login_status_not_logged_in
-                                    )
-                                }
-                            ) {
-                                navController.toUI(UI.Settings.KugouLogin)
-                            }
-                        }
+                        // 酷狗账号横幅卡（Apple 设置页顶部账号卡风格：左头像、右名称与签到/会员状态）。
+                        SettingsAccountCard(
+                            onClick = { navController.toUI(UI.Settings.KugouLogin) }
+                        )
 
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_library_title))
@@ -271,6 +308,175 @@ fun Settings(navController: NavController) =
             })
     }
 
+
+/**
+ * 设置页顶部酷狗账号横幅卡（Apple 设置页顶部账号卡布局：左圆形头像，右名称 + 签到/会员状态）。
+ */
+@Composable
+private fun SettingsAccountCard(onClick: () -> Unit) {
+    val context = LocalContext.current
+    val isLoggedIn = KugouAccountState.isLoggedIn
+    val userid = KugouAccountState.userid
+    val avatarUrl = KugouProfileState.avatarUrl
+    val vipDetail = KugouVipState.vipDetail
+    val nickname = KugouProfileState.nickname?.takeIf { it.isNotBlank() }
+        ?: vipDetail?.nickname?.takeIf { it.isNotBlank() }
+
+    val titleText = if (isLoggedIn) {
+        nickname ?: userid ?: stringResource(id = R.string.settings_online_kugou_account)
+    } else {
+        stringResource(id = R.string.settings_online_kugou_account)
+    }
+
+    val subtitleText: String
+    val subtitleColor: Color
+    if (!isLoggedIn) {
+        subtitleText = stringResource(id = R.string.kugou_account_banner_not_logged_in)
+        subtitleColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+    } else if (KugouAccountState.credentialsRejected) {
+        subtitleText = stringResource(id = R.string.kugou_login_credentials_rejected) +
+            " · " + stringResource(id = R.string.kugou_login_credentials_rejected_desc)
+        subtitleColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+    } else {
+        val signInText = stringResource(
+            id = if (KugouVipState.isTodaySigned()) R.string.kugou_vip_signed_today
+            else R.string.kugou_vip_not_signed_today
+        )
+        val vipText = when {
+            vipDetail != null && !vipDetail.conceptExpireTime.isNullOrBlank() ->
+                stringResource(id = R.string.kugou_vip_concept_member)
+            vipDetail != null && !vipDetail.listenExpireTime.isNullOrBlank() ->
+                stringResource(id = R.string.kugou_vip_listen_member)
+            vipDetail?.isVip == true || (vipDetail == null && KugouAccountState.hasVipToken) ->
+                stringResource(id = R.string.kugou_vip_member_active)
+            else ->
+                stringResource(id = R.string.kugou_vip_member_not_active)
+        }
+        subtitleText = "$signInText · $vipText"
+        subtitleColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+    }
+
+    RoundColumn {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(start = 16.dp, end = 18.5.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsAccountAvatar(
+                isLoggedIn = isLoggedIn,
+                nickname = nickname,
+                userid = userid,
+                avatarUrl = avatarUrl,
+                context = context
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = titleText,
+                    fontSize = 19.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.94f)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitleText,
+                    fontSize = 13.2.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = subtitleColor
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                painter = painterResource(id = R.drawable.ic_action_next),
+                contentDescription = titleText,
+                modifier = Modifier.height(11.dp),
+                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsAccountAvatar(
+    isLoggedIn: Boolean,
+    nickname: String?,
+    userid: String?,
+    avatarUrl: String?,
+    context: Context
+) {
+    val initial = remember(nickname, userid) {
+        val raw = nickname?.trim()?.takeIf { it.isNotEmpty() }
+            ?: userid?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "K"
+        raw.first().uppercaseChar().toString()
+    }
+    var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
+    val showAvatar = isLoggedIn && !avatarUrl.isNullOrBlank() && !avatarFailed
+    val loggedOutBg = Color(0xFF767680).copy(alpha = 0.16f) withNight Color(0xFF767680).copy(alpha = 0.26f)
+
+    Box(
+        modifier = Modifier
+            .size(58.dp)
+            .clip(CircleShape)
+            .then(
+                if (isLoggedIn) {
+                    Modifier.background(Brush.linearGradient(listOf(Color(0xFF2B2D42), Color(0xFF5C677D))))
+                } else {
+                    Modifier.background(loggedOutBg)
+                }
+            )
+            .border(
+                width = 0.5.dp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoggedIn) {
+            Text(
+                text = initial,
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (showAvatar) {
+                AsyncImage(
+                    model = remember(avatarUrl) {
+                        ImageRequest.Builder(context)
+                            .data(avatarUrl)
+                            .crossfade(true)
+                            .allowHardware(false)
+                            .precision(Precision.EXACT)
+                            .size(400)
+                            .transformations(AvatarSharpeningTransformation)
+                            .build()
+                    },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    onError = { avatarFailed = true },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Person,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
 
 /**
  * 诊断日志落盘开关。关掉只是不再写新行，已落盘的历史仍可导出
