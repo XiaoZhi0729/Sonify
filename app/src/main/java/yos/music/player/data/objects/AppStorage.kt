@@ -27,7 +27,7 @@ object AppStorage {
 
     /** 自有缓存目录名（均在 filesDir）。"清除缓存"清的就是这些 + cacheDir。 */
     private val CACHE_DIR_NAMES = listOf(
-        "image_cache", "kugou_audio_cache", "lyric_cache", "hero_bake_cache", "page_cache"
+        "image_cache", "kugou_audio_cache", "lyric_cache", "hero_bake_cache", "recommend_blur_cache", "page_cache"
     )
 
     private fun dirSize(dir: File?): Long {
@@ -61,6 +61,7 @@ object AppStorage {
         Category.IMAGE -> runCatching { context.imageLoader.diskCache?.size ?: 0L }.getOrDefault(0L)
         Category.OTHER ->
             dirSize(File(context.filesDir, "hero_bake_cache")) +
+                dirSize(File(context.filesDir, "recommend_blur_cache")) +
                 dirSize(File(context.filesDir, "page_cache")) +
                 dirSize(context.cacheDir)
     }
@@ -79,6 +80,7 @@ object AppStorage {
             }
             Category.OTHER -> {
                 runCatching { HeroBakeCache.clear(context) }
+                runCatching { RecommendBlurCache.clear(context) }
                 runCatching { OnlinePlaylistCache.clear(context) }
                 runCatching { OnlineAlbumCache.clear(context) }
                 runCatching { context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() } }
@@ -105,6 +107,7 @@ object AppStorage {
         runCatching { OnlineAudioCache.clearCache(context) }
         runCatching { LyricDiskCache.clear(context) }
         runCatching { HeroBakeCache.clear(context) }
+        runCatching { RecommendBlurCache.clear(context) }
         // page_cache 目录歌单/专辑共用，清一个即可
         runCatching { OnlinePlaylistCache.clear(context) }
         runCatching { context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() } }

@@ -282,6 +282,10 @@ fun Discovery(
             addAll(fmSongs.take(3).map { it.artworkUrl })
         }
         highUrls.forEach { prefetchCover(prewarmContext, it) }
+        yos.music.player.data.objects.RecommendBlurCache.warmUp(
+            prewarmContext,
+            vipSongs.value.take(4).mapNotNull { it.artworkUrl }
+        )
 
         newSongs.value.take(8).forEach {
             yos.music.player.ui.widgets.basic.prefetchCoverLow(prewarmContext, it.artworkUrl)

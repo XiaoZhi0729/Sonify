@@ -1,14 +1,13 @@
 package yos.music.player.ui.pages
 
-import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,9 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,8 +51,6 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import io.github.alexzhirkevich.cupertino.icons.CupertinoIcons
-import io.github.alexzhirkevich.cupertino.icons.outlined.PersonCropCircle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import yos.music.player.R
@@ -67,12 +62,14 @@ import yos.music.player.data.libraries.defaultAlbum
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.models.ImageViewModel
-import yos.music.player.data.objects.RecommendMaskCache
+import yos.music.player.data.objects.RecommendBlurCache
 import yos.music.player.ui.UI
 import yos.music.player.ui.theme.YosRoundedCornerShape
+import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.YosWrapper
+import yos.music.player.ui.widgets.effects.progressiveblur.RecommendCardBlurBaker
 
 @Composable
 fun Home(
@@ -153,9 +150,9 @@ fun RecommendCard(imageViewModel: ImageViewModel) {
 }
 
 internal val RecommendCardWidth = 220.dp
-internal val RecommendCardCoverHeight = 220.dp
 internal val RecommendCardHeight = 296.dp
-internal val RecommendCardCornerRadius = 12.dp
+internal val RecommendCardCornerRadius = 16.dp
+private const val RecommendBlurStripHeightFraction = RecommendCardBlurBaker.STRIP_HEIGHT_FRACTION
 
 @Composable
 fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit) =
@@ -164,37 +161,33 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
         val context = LocalContext.current
         val density = LocalDensity.current
 
-        // 底部取色遮罩位图：优先同步命中内存/MMKV 缓存，避免首帧闪黑再变色
-        val maskKey = remember(music.thumb) { RecommendMaskCache.keyOf(music.thumb) }
-        val initialMask = remember(maskKey) { RecommendMaskCache.peekOrDisk(maskKey) }
-        var maskImage by remember(maskKey) { mutableStateOf(initialMask) }
-        val needsFadeIn = remember(maskKey) { initialMask == null }
-        val maskAlpha = remember(maskKey) { Animatable(if (initialMask != null) 1f else 0f) }
-        var retryTick by remember(maskKey) { mutableIntStateOf(0) }
-        var maskLoadFailed by remember(maskKey) { mutableStateOf(false) }
-        var coverLoaded by remember(maskKey) { mutableStateOf(false) }
+        // 底部渐进模糊条带：优先同步命中内存缓存，避免首帧跳变；未命中则在后台一次性烘焙后淡入
+        val blurKey = remember(music.thumb) { RecommendBlurCache.keyOf(music.thumb) }
+        val initialBlurStrip = remember(blurKey) { RecommendBlurCache.peek(blurKey) }
+        var blurStrip by remember(blurKey) { mutableStateOf(initialBlurStrip) }
+        val needsFadeIn = remember(blurKey) { initialBlurStrip == null }
+        val blurAlpha = remember(blurKey) { Animatable(if (initialBlurStrip != null) 1f else 0f) }
+        var retryTick by remember(blurKey) { mutableIntStateOf(0) }
+        var blurLoadFailed by remember(blurKey) { mutableStateOf(false) }
+        var coverLoaded by remember(blurKey) { mutableStateOf(false) }
 
-        // 不能用 `if (maskImage == null)` 包住 LaunchedEffect：
-        // `maskImage = resolved` 触发重组时会立即移除该 effect，导致紧随其后的
-        // `maskAlpha.animateTo(1f)` 被取消在 0f，卡片底部一直显示纯黑。
-        // `needsFadeIn` 在同一 maskKey 生命周期内恒定，可安全承载异步取色与渐入动画。
-        if (needsFadeIn && maskKey != null) {
-            LaunchedEffect(maskKey, retryTick) {
-                if (maskImage == null) {
-                    var resolved = RecommendMaskCache.ensure(context, music.thumb)
+        if (needsFadeIn && blurKey != null) {
+            LaunchedEffect(blurKey, retryTick) {
+                if (blurStrip == null) {
+                    var resolved = RecommendBlurCache.ensure(context, music.thumb)
                     if (resolved == null && coverLoaded) {
-                        resolved = RecommendMaskCache.ensure(context, music.thumb)
+                        resolved = RecommendBlurCache.ensure(context, music.thumb)
                     }
                     if (resolved != null) {
-                        maskLoadFailed = false
-                        maskImage = resolved
+                        blurLoadFailed = false
+                        blurStrip = resolved
                     } else {
-                        maskLoadFailed = true
+                        blurLoadFailed = true
                         return@LaunchedEffect
                     }
                 }
-                if (maskAlpha.value < 1f) {
-                    maskAlpha.animateTo(1f, tween(180))
+                if (blurAlpha.value < 1f) {
+                    blurAlpha.animateTo(1f, tween(180))
                 }
             }
         }
@@ -204,8 +197,9 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
         }
 
         val shape = remember { YosRoundedCornerShape(RecommendCardCornerRadius) }
+        val borderColor = Color.Black.copy(alpha = 0.08f) withNight Color.White.copy(alpha = 0.14f)
 
-        Column(
+        Box(
             Modifier
                 .fillMaxWidth()
                 .padding(top = if (subTitle.isNotEmpty()) 14.dp else 0.dp)
@@ -213,21 +207,6 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                 .graphicsLayer {
                     clip = true
                     this.shape = shape
-                }
-                .drawWithCache {
-                    val outline = shape.createOutline(
-                        Size(size.width, size.height),
-                        LayoutDirection.Ltr,
-                        density
-                    )
-                    onDrawWithContent {
-                        drawContent()
-                        drawOutline(
-                            outline = outline,
-                            color = Color.DarkGray.copy(alpha = 0.16f),
-                            style = Stroke(width = 8f)
-                        )
-                    }
                 }
                 .clickable(onClick = onClick)
         ) {
@@ -250,73 +229,93 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                 contentScale = ContentScale.Crop,
                 onSuccess = {
                     coverLoaded = true
-                    if (maskImage == null && maskLoadFailed && retryTick < 1) {
+                    if (blurStrip == null && blurLoadFailed && retryTick < 1) {
                         retryTick++
                     }
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(RecommendCardCoverHeight)
+                modifier = Modifier.fillMaxSize()
             )
 
-            // 底部取色遮罩：有缓存首帧直出彩色位图；无缓存仅首次异步渐入
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = Color.Black,
-                contentColor = Color.White
-            ) {
-                maskImage?.let { imageBitmap ->
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (needsFadeIn) Modifier.graphicsLayer { alpha = maskAlpha.value }
-                                else Modifier
-                            ),
-                        colorFilter = ColorFilter.tint(Color(0x33000000), BlendMode.Overlay)
-                    )
-                }
+            blurStrip?.let { imageBitmap ->
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(RecommendBlurStripHeightFraction)
+                        .then(
+                            if (needsFadeIn) Modifier.graphicsLayer { alpha = blurAlpha.value }
+                            else Modifier
+                        )
+                )
+            }
 
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = music.title ?: defaultTitle,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        lineHeight = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = music.artistsName ?: defaultArtistsName,
-                        fontSize = 12.5.sp,
-                        lineHeight = 12.5.sp,
-                        modifier = Modifier
-                            .alpha(0.6f)
-                            .padding(top = 2.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = music.album ?: defaultAlbum,
-                        fontSize = 12.5.sp,
-                        lineHeight = 12.5.sp,
-                        modifier = Modifier
-                            .alpha(0.6f)
-                            .padding(top = 2.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            // 柔和暗色渐变遮罩 + 0.5dp 细描边：保留原图色调同时确保浅色封面下白字清晰
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val scrimBrush = Brush.verticalGradient(
+                            0.54f to Color.Transparent,
+                            0.68f to Color.Black.copy(alpha = 0.14f),
+                            0.84f to Color.Black.copy(alpha = 0.34f),
+                            1.00f to Color.Black.copy(alpha = 0.50f),
+                            startY = 0f,
+                            endY = size.height
+                        )
+                        val outline = shape.createOutline(
+                            Size(size.width, size.height),
+                            LayoutDirection.Ltr,
+                            density
+                        )
+                        val strokeWidth = 0.5.dp.toPx()
+                        onDrawWithContent {
+                            drawRect(brush = scrimBrush)
+                            drawOutline(
+                                outline = outline,
+                                color = borderColor,
+                                style = Stroke(width = strokeWidth)
+                            )
+                        }
+                    }
+            )
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Text(
+                    text = music.album ?: defaultAlbum,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = music.title ?: defaultTitle,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    color = Color.White,
+                    modifier = Modifier.padding(top = 2.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = music.artistsName ?: defaultArtistsName,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }

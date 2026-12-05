@@ -279,7 +279,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         // 状态、主线程读取时抛 "Reading a state that was created after the snapshot was taken"。
         runCatching {
             val recent = yos.music.player.data.libraries.MusicLibrary.recentlyPlayed
-            yos.music.player.data.objects.RecommendMaskCache.warmUp(
+            yos.music.player.data.objects.RecommendBlurCache.warmUp(
                 this,
                 recent.take(10).map { it.thumb }
             )
