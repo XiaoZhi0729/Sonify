@@ -1,53 +1,53 @@
 {
     "schemaVersion":  1,
     "applicationId":  "com.sonify.music",
-    "versionCode":  13,
-    "versionName":  "0.2.7",
-    "publishedAt":  "2026-11-28T13:46:28Z",
+    "versionCode":  16,
+    "versionName":  "0.2.8",
+    "publishedAt":  "2026-12-06T11:21:22Z",
     "minSdk":  23,
     "abis":  [
                  "arm64-v8a",
                  "armeabi-v7a"
              ],
-    "apkUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.7/Sonify-v0.2.7.apk",
+    "apkUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.8/Sonify-v0.2.8.apk",
     "mirrorApkUrls":  [
-                          "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.7/Sonify-v0.2.7.apk"
+                          "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.8/Sonify-v0.2.8.apk"
                       ],
-    "apkSize":  26019326,
-    "sha256":  "1ab1fd672aa837115561741a1aa260d5e7a31d61610b3b9a45fc041f91769210",
-    "releasePageUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.7",
+    "apkSize":  29224504,
+    "sha256":  "d7cc471382738e49d161d8c1fd0df44e5c7aa9e916aea43f53ed9d965ed4cc7e",
+    "releasePageUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.8",
     "releaseNotes":  {
                          "en":  [
-                                    "Search: new Editorial Zone with zone list and detail pages (songs, playlists, albums, artists).",
-                                    "Home: VIP picks and hidden gems, customizable layout; Donate \u0026 Support page.",
-                                    "Library: customizable sections and Apple Music-style swipe actions on song rows.",
-                                    "Now Playing: marquee for long titles/artists, duet lyric split toggle, lyrics lib upgrade, variable-weight system fonts.",
-                                    "Adaptive multi-column layouts on tablets, gallery and glass/blur performance tuning.",
-                                    "Fix: Gitee mirror download redirect, so mirror downloads are fast again."
+                                    "Now Playing & Lyrics: lyric share cards (1080p/2K, Ultra HDR/PNG), Vinyl Disc cover style, and Lyrics Motion styles (Gentle/Snappy) with live preview.",
+                                    "Music Video & Listen Together: full-screen Liquid Glass MV player with gestures and quality switch; new Listen Together rooms.",
+                                    "Local Library: revamped Local Roam, Local Daily Picks, Recently Added, and swipe-to-favorite on song rows.",
+                                    "Customization & Settings: 3-in-1 Customize Layout (bottom bar, home, library), auto-collapse bottom bar on scroll, Kugou account card, and cache detail manager.",
+                                    "Playback & Engine: ALAC FFmpeg decoding, GPU/NNAPI vocal separation acceleration, phonetic/romanized lyrics toggle, and active-track queue highlight.",
+                                    "Performance & Fixes: offscreen pyramid blur cache, Cirro/Mochi transition fixes, and portrait cover width fix."
                                 ],
                          "zh-CN":  [
-                                       "搜索：新增「编辑精选专区」，含专区列表与详情（歌曲/歌单/专辑/歌手）。",
-                                       "首页：新增 VIP 推荐与小众宝藏，支持首页布局自定义；新增捐赠与支持页。",
-                                       "资料库：板块可拖拽排序与显隐，歌曲行新增 Apple Music 风格左右滑动操作。",
-                                       "播放页：歌名歌手过长跑马灯、对唱分栏开关、歌词库升级、系统可变字体无极字重。",
-                                       "平板自适应多列布局，画廊与玻璃/模糊性能优化。",
-                                       "修复：Gitee 镜像下载跳转被拒导致回退 GitHub 变慢的问题。"
+                                       "播放页与歌词：新增歌词分享卡片（1080p/2K、Ultra HDR/PNG）、黑胶唱片封面样式、歌词动画风格切换（柔和/迅捷）与实时预览。",
+                                       "音乐视频与一起听：新增全屏液态玻璃 MV 播放器（手势调节、清晰度切换、横竖屏）与「一起听」房间功能。",
+                                       "本地曲库焕新：新增本地漫游、本地每日推荐、最近添加，以及歌曲行滑动快捷喜爱。",
+                                       "自定义与设置：三合一自定义布局（底栏/主页/资料库）、底栏滑动自动收缩、设置页酷狗账号卡片与音频/歌词缓存明细管理。",
+                                       "播放与引擎：支持 ALAC FFmpeg 解码、人声分离 GPU/NNAPI 硬件加速、音译歌词开关与播放列表当前曲目高亮滚动。",
+                                       "性能与修复：推荐卡片离屏金字塔模糊缓存、Cirro/Mochi 转场修复及窄屏精选歌单封面宽度修复。"
                                    ],
                          "zh-TW":  [
-                                       "搜尋：新增「編輯精選專區」，含專區列表與詳情（歌曲/歌單/專輯/歌手）。",
-                                       "首頁：新增 VIP 推薦與小眾寶藏，支援首頁版面自訂；新增捐贈與支持頁。",
-                                       "資料庫：板塊可拖曳排序與顯示/隱藏，歌曲列新增 Apple Music 風格左右滑動操作。",
-                                       "播放頁：歌名歌手過長跑馬燈、對唱分欄開關、歌詞庫升級、系統可變字體無段字重。",
-                                       "平板自適應多欄版面，畫廊與玻璃/模糊效能最佳化。",
-                                       "修復：Gitee 鏡像下載跳轉被拒導致回退 GitHub 變慢的問題。"
+                                       "播放頁與歌詞：新增歌詞分享卡片（1080p/2K、Ultra HDR/PNG）、黑膠唱片封面樣式、歌詞動畫風格切換（柔和/迅捷）與即時預覽。",
+                                       "音樂影片與一起聽：新增全螢幕液態玻璃 MV 播放器（手勢調整、畫質切換、橫直螢幕）與「一起聽」房間功能。",
+                                       "本機曲庫煥新：新增本機漫遊、本機每日推薦、最近新增，以及歌曲列滑動快速喜愛。",
+                                       "自訂與設定：三合一自訂版面（底欄/首頁/資料庫）、底欄滑動自動收合、設定頁酷狗帳號卡片與音訊/歌詞快取明細管理。",
+                                       "播放與引擎：支援 ALAC FFmpeg 解碼、人聲分離 GPU/NNAPI 硬體加速、音譯歌詞開關與播放清單目前曲目高亮捲動。",
+                                       "效能與修復：推薦卡片離屏金字塔模糊快取、Cirro/Mochi 轉場修復及窄螢幕精選歌單封面寬度修復。"
                                    ],
                          "ja":  [
-                                    "検索：「エディトリアルゾーン」を追加（ゾーン一覧と詳細：曲/プレイリスト/アルバム/アーティスト）。",
-                                    "ホーム：VIP おすすめと隠れた名曲、レイアウトのカスタマイズ、寄付・サポートページを追加。",
-                                    "ライブラリ：セクションの並び替え/表示切替、曲行の Apple Music 風スワイプ操作。",
-                                    "再生画面：長いタイトルのマーキー、デュエット歌詞分割、歌詞ライブラリ更新、システム可変フォント対応。",
-                                    "タブレット向けマルチカラム、ギャラリーとガラス/ぼかしの性能改善。",
-                                    "修正：Gitee ミラーのダウンロードリダイレクトを許可し、高速化。"
+                                    "再生画面・歌詞：歌詞シェアカード（1080p/2K・Ultra HDR/PNG）、レコード盤カバー、歌詞モーション（Gentle/Snappy）とライブプレビューを追加。",
+                                    "MV・一緒に聴く：全画面リキッドグラス MV プレーヤーと「一緒に聴く」ルーム機能を追加。",
+                                    "ローカルライブラリ：ローカルローム、ローカルデイリーピックアップ、最近の追加、曲行スワイプお気に入りを追加。",
+                                    "カスタマイズ・設定：3in1 レイアウト設定、スクロール時のボトムバー自動折りたたみ、アカウントカード、キャッシュ詳細管理を追加。",
+                                    "再生・エンジン：ALAC FFmpeg デコード、ボーカル分離 GPU/NNAPI 最適化、ルビ/音訳歌詞切替、再生キューの現在曲ハイライト。",
+                                    "性能・修正：オフスクリーンピラミッドぼかしキャッシュ、Cirro/Mochi トランジション修正、縦画面カバー幅修正。"
                                 ]
                      }
 }
