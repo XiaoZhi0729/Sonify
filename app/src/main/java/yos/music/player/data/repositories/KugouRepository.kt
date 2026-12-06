@@ -2287,6 +2287,16 @@ object KugouRepository {
 
     private var myFavoritePlaylist: KugouPlaylist? = null
 
+    /**
+     * 同步判断某歌单 ID 是否为当前账号的系统「我喜欢」歌单（is_def == 2）。
+     * 只读进程内缓存，绝不在 UI 重组时发网络请求。
+     */
+    fun isMyFavoritePlaylistId(playlistId: String?): Boolean {
+        val id = playlistId?.takeIf { it.isNotBlank() } ?: return false
+        val fav = myFavoritePlaylist ?: return false
+        return fav.listid == id || fav.gid == id
+    }
+
     /** 定位系统「我喜欢」歌单：仅认 is_def == 2（真机实测标识），不按名称判断，避免同名普通歌单误匹配。 */
     suspend fun findMyFavoritePlaylist(): KugouPlaylist? {
         myFavoritePlaylist?.let { return it }

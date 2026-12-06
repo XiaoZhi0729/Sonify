@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.google.gson.Gson
 import com.tencent.mmkv.MMKV
+import java.util.concurrent.Executors
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.repositories.KugouArtistBrief
 import yos.music.player.data.repositories.KugouIpZone
@@ -48,6 +49,9 @@ object SearchObject {
 
     val searchText = mutableStateOf("")
     val results = mutableStateOf<List<KugouSearchSong>>(emptyList())
+    // 与 results 1:1 对齐的展示项与去重 key（后台线程预构建，避免组合首帧在主线程逐行 Uri.parse + 构造 YosMediaItem）
+    val displayResults = mutableStateOf<List<YosMediaItem>>(emptyList())
+    val songKeys = mutableStateOf<List<String>>(emptyList())
     // 与 results 同步的队列映射（占位符 URI，入队零网络请求）
     val queue = mutableStateOf<List<YosMediaItem>>(emptyList())
     // "idle" | "loading" | "empty" | "ok" | "error:<msg>"
@@ -85,8 +89,12 @@ object SearchObject {
     // gson 必须声明在 history 之前：history 的初始化器调用 loadHistoryFromDisk()
     // 用到它，object 属性按声明顺序初始化，后置声明在该时点还是 null（NPE 被吞成空列表）
     private val gson = Gson()
+    private val historyIoExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "sonify-search-history-io").apply { isDaemon = true }
+    }
     private const val HISTORY_LIMIT = 10
     private const val HISTORY_KEY = "search_history_v1"
+    private const val IME_HEIGHT_KEY_PREFIX = "search_ime_height_v1_"
 
     /**
      * 搜索历史：去重头插、上限 10 条（写入入口在 [recordHistory]）。
@@ -118,17 +126,47 @@ object SearchObject {
      */
     val displayMode = mutableStateOf(SearchDisplayMode.BROWSE)
 
-    /** 最近一次测得的真实输入法高度（px），用于点击搜索框首帧预判下沉落点。 */
+    /** 最近一次测得的真实输入法高度（px），按屏幕方向持久化到 MMKV，用于冷启动首次点击搜索框精准预判下沉落点。 */
     var lastKnownImeHeightPx: Int = 0
     private val lastKnownImeHeightsByOrientation = HashMap<Int, Int>()
+    private val loadedImeHeightOrientations = HashSet<Int>()
 
-    fun getLastKnownImeHeightPx(orientation: Int): Int =
-        lastKnownImeHeightsByOrientation[orientation] ?: lastKnownImeHeightPx
+    private fun loadImeHeightFromDisk(orientation: Int): Int = runCatching {
+        historyMmkv().decodeInt("$IME_HEIGHT_KEY_PREFIX$orientation", 0)
+    }.getOrDefault(0)
+
+    private fun persistImeHeightAsync(orientation: Int, heightPx: Int) {
+        historyIoExecutor.execute {
+            runCatching {
+                historyMmkv().encode("$IME_HEIGHT_KEY_PREFIX$orientation", heightPx)
+            }
+        }
+    }
+
+    fun getLastKnownImeHeightPx(orientation: Int): Int {
+        lastKnownImeHeightsByOrientation[orientation]?.let { return it }
+        if (loadedImeHeightOrientations.add(orientation)) {
+            val persisted = loadImeHeightFromDisk(orientation)
+            if (persisted > 0) {
+                lastKnownImeHeightsByOrientation[orientation] = persisted
+                if (lastKnownImeHeightPx <= 0) {
+                    lastKnownImeHeightPx = persisted
+                }
+                return persisted
+            }
+        }
+        return lastKnownImeHeightPx
+    }
 
     fun updateLastKnownImeHeightPx(orientation: Int, heightPx: Int) {
         if (heightPx > 0) {
+            val changed = lastKnownImeHeightsByOrientation[orientation] != heightPx
             lastKnownImeHeightsByOrientation[orientation] = heightPx
+            loadedImeHeightOrientations.add(orientation)
             lastKnownImeHeightPx = heightPx
+            if (changed) {
+                persistImeHeightAsync(orientation, heightPx)
+            }
         }
     }
 
@@ -158,18 +196,31 @@ object SearchObject {
         gson.fromJson(raw, Array<String>::class.java).toList()
     }.getOrDefault(emptyList())
 
-    /** 记录一次成功搜索：去重头插、上限 [HISTORY_LIMIT]，同步落盘。 */
+    private fun persistHistoryAsync(snapshot: List<String>) {
+        historyIoExecutor.execute {
+            runCatching {
+                if (snapshot.isEmpty()) {
+                    historyMmkv().removeValueForKey(HISTORY_KEY)
+                } else {
+                    historyMmkv().encode(HISTORY_KEY, gson.toJson(snapshot))
+                }
+            }
+        }
+    }
+
+    /** 记录一次成功搜索：去重头插、上限 [HISTORY_LIMIT]，内存即时更新、Gson+MMKV 串行异步落盘不卡主线程。 */
     fun recordHistory(keyword: String) {
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return
-        val next = listOf(trimmed) + history.value.filterNot { it.equals(trimmed, ignoreCase = true) }
-        history.value = next.take(HISTORY_LIMIT)
-        runCatching { historyMmkv().encode(HISTORY_KEY, gson.toJson(history.value)) }
+        val next = (listOf(trimmed) + history.value.filterNot { it.equals(trimmed, ignoreCase = true) })
+            .take(HISTORY_LIMIT)
+        history.value = next
+        persistHistoryAsync(next)
     }
 
     fun clearHistory() {
         history.value = emptyList()
-        runCatching { historyMmkv().removeValueForKey(HISTORY_KEY) }
+        persistHistoryAsync(emptyList())
     }
 
     /**
@@ -178,14 +229,9 @@ object SearchObject {
      */
     fun removeHistory(index: Int) {
         if (index !in history.value.indices) return
-        history.value = history.value.filterIndexed { i, _ -> i != index }
-        runCatching {
-            if (history.value.isEmpty()) {
-                historyMmkv().removeValueForKey(HISTORY_KEY)
-            } else {
-                historyMmkv().encode(HISTORY_KEY, gson.toJson(history.value))
-            }
-        }
+        val next = history.value.filterIndexed { i, _ -> i != index }
+        history.value = next
+        persistHistoryAsync(next)
     }
 
     /** 切换结果类型；切回已搜过的类型不重置状态（由页面按缓存判断是否补拉）。 */
@@ -196,6 +242,8 @@ object SearchObject {
     /** 一次全新搜索：清空全部类型缓存、分页游标与联想。 */
     fun resetForNewSearch() {
         results.value = emptyList()
+        displayResults.value = emptyList()
+        songKeys.value = emptyList()
         queue.value = emptyList()
         albumResults.value = emptyList()
         playlistResults.value = emptyList()

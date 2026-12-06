@@ -21,3 +21,18 @@ fun ListHeader(content: String, horizontalPadding: Dp = 34.5.dp) = Box(
 ) {
     Text(text = content, fontSize = 13.sp, lineHeight = 15.sp, color = headline withNight headlineDark)
 }
+
+/**
+ * 设置卡片下方的补充说明 / 脚注。
+ *
+ * 与位于卡片上方的 [ListHeader]（`bottom = 6.dp`）成对使用：
+ * 顶部留出 `8.dp` 间距，避免文字紧贴 `RoundColumn` 下边缘；行高 `18.sp` 适配多行备注。
+ */
+@Composable
+fun ListFooter(content: String, horizontalPadding: Dp = 34.5.dp) = Box(
+    modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp)
+) {
+    Text(text = content, fontSize = 13.sp, lineHeight = 18.sp, color = headline withNight headlineDark)
+}

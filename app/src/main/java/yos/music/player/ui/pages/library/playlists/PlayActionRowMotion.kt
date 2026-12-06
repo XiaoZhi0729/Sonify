@@ -104,7 +104,12 @@ internal fun PlayActionRowMotion(
     searchFocus: FocusRequester,
     searchExpanded: Boolean,
     onOpenSearch: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playPillContainerColor: Color = foregroundColor,
+    playPillContentColor: Color = artworkContentColor(foregroundColor),
+    roundContainerColor: Color = foregroundColor.copy(alpha = 0.18f),
+    roundIconTint: Color = foregroundColor,
+    roundBorderColor: Color = Color.White.copy(alpha = 0.10f),
 ) {
     BoxWithConstraints(
         // 高度 = 内容行高 + 上下各一份模糊扩散量。
@@ -131,7 +136,11 @@ internal fun PlayActionRowMotion(
             ) {
                 ActionRowContent(
                     geometry = geometry,
-                    foregroundColor = foregroundColor,
+                    playPillContainerColor = playPillContainerColor,
+                    playPillContentColor = playPillContentColor,
+                    roundContainerColor = roundContainerColor,
+                    roundIconTint = roundIconTint,
+                    roundBorderColor = roundBorderColor,
                     playEnabled = playEnabled,
                     onShuffle = onShuffle,
                     onPlayAll = onPlayAll,
@@ -141,7 +150,11 @@ internal fun PlayActionRowMotion(
         } else {
             ActionRowContent(
                 geometry = geometry,
-                foregroundColor = foregroundColor,
+                playPillContainerColor = playPillContainerColor,
+                playPillContentColor = playPillContentColor,
+                roundContainerColor = roundContainerColor,
+                roundIconTint = roundIconTint,
+                roundBorderColor = roundBorderColor,
                 playEnabled = playEnabled,
                 onShuffle = onShuffle,
                 onPlayAll = onPlayAll,
@@ -154,7 +167,9 @@ internal fun PlayActionRowMotion(
         MorphSearchField(
             fraction = fraction,
             geometry = geometry,
-            contentColor = foregroundColor,
+            contentColor = roundIconTint,
+            containerColor = roundContainerColor,
+            borderColor = roundBorderColor,
             query = searchQuery,
             onQueryChange = onSearchQueryChange,
             onClear = onSearchClear,
@@ -174,7 +189,11 @@ internal fun PlayActionRowMotion(
 @Composable
 private fun ActionRowContent(
     geometry: PlayActionGeometry,
-    foregroundColor: Color,
+    playPillContainerColor: Color,
+    playPillContentColor: Color,
+    roundContainerColor: Color,
+    roundIconTint: Color,
+    roundBorderColor: Color,
     playEnabled: Boolean,
     onShuffle: () -> Unit,
     onPlayAll: () -> Unit,
@@ -192,7 +211,9 @@ private fun ActionRowContent(
         RoundActionButton(
             icon = R.drawable.button_icon_shuffle,
             description = stringResource(id = R.string.normal_button_shuffle),
-            contentColor = foregroundColor,
+            containerColor = roundContainerColor,
+            iconTint = roundIconTint,
+            borderColor = roundBorderColor,
             enabled = playEnabled,
             onClick = onShuffle,
             modifier = Modifier
@@ -235,7 +256,8 @@ private fun ActionRowContent(
                 ) {
                     PlayPill(
                         enabled = playEnabled,
-                        foregroundColor = foregroundColor,
+                        containerColor = playPillContainerColor,
+                        contentColor = playPillContentColor,
                         contentAlpha = contentAlpha,
                         onClick = onPlayAll,
                         modifier = Modifier.width(geometry.pillWidth)
@@ -246,23 +268,23 @@ private fun ActionRowContent(
     }
 }
 
-/** 播放胶囊：44dp 高 / 22dp 圆角 / 页面文字色实心底 + 反色字（对齐 PlayPillButton）。 */
+/** 播放胶囊：44dp 高 / 22dp 圆角（对齐 PlayPillButton）。 */
 @Composable
 private fun PlayPill(
     enabled: Boolean,
-    foregroundColor: Color,
+    containerColor: Color,
+    contentColor: Color,
     contentAlpha: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val dim = if (enabled) 1f else 0.45f
-    val contentColor = artworkContentColor(foregroundColor)
     Row(
         modifier = modifier
             .height(SearchFieldExpandedHeight)
             .clip(CircleShape)
-            .background(foregroundColor.copy(alpha = foregroundColor.alpha * dim))
+            .background(containerColor.copy(alpha = containerColor.alpha * dim))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -302,7 +324,9 @@ private fun PlayPill(
 private fun RoundActionButton(
     icon: Int,
     description: String,
-    contentColor: Color,
+    containerColor: Color,
+    iconTint: Color,
+    borderColor: Color,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -313,10 +337,10 @@ private fun RoundActionButton(
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(contentColor.copy(alpha = 0.18f * dim))
+            .background(containerColor.copy(alpha = containerColor.alpha * dim))
             .border(
                 width = 0.75.dp,
-                color = Color.White.copy(alpha = 0.10f * dim),
+                color = borderColor.copy(alpha = borderColor.alpha * dim),
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -344,7 +368,7 @@ private fun RoundActionButton(
                 painter = painterResource(id = icon),
                 contentDescription = description,
                 modifier = Modifier.size(24.dp),
-                tint = contentColor.copy(alpha = dim)
+                tint = iconTint.copy(alpha = iconTint.alpha * dim)
             )
         }
     }

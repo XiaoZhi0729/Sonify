@@ -4,8 +4,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -440,5 +444,124 @@ class CirroNavigationMathTest {
         assertEquals(originAt92.y, pres.position.y, 0.5f)
         assertEquals(450f * 0.92f, finalRenderedW, 0.5f)
         assertEquals(450f * 0.92f, finalRenderedH, 0.5f)
+    }
+
+    @Test
+    fun callerContentOffscreenOnlyActivatesDuringTranslucentRevealWindow() {
+        assertTrue(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 0f))
+        assertTrue(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 0.5f))
+        assertTrue(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 0.998f))
+        // progress >= 0.3f 后 contentAlpha == 1f，不再分配第二张全屏离屏 FBO
+        assertFalse(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 1f))
+        // 转场落定静止后始终关闭离屏合成
+        assertFalse(shouldUseCallerContentOffscreen(isTransitioning = false, contentAlpha = 0.5f))
+        assertFalse(shouldUseCallerContentOffscreen(isTransitioning = false, contentAlpha = 1f))
+    }
+
+    @Test
+    fun rectClipShapeEqualityAndOutlineClampNegativeSizes() {
+        val a = CirroRectClipShape(420f, 960f)
+        val b = CirroRectClipShape(420f, 960f)
+        val c = CirroRectClipShape(421f, 960f)
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertNotEquals(a, c)
+
+        val outline = a.createOutline(Size(1080f, 2400f), LayoutDirection.Ltr, Density(3f))
+        assertTrue(outline is Outline.Rectangle)
+        assertEquals(Rect(0f, 0f, 420f, 960f), (outline as Outline.Rectangle).rect)
+
+        val clamped = CirroRectClipShape(-12f, -5f, bleedPx = 3f).createOutline(
+            Size(1080f, 2400f),
+            LayoutDirection.Ltr,
+            Density(3f),
+        )
+        assertEquals(Rect(0f, 0f, 0f, 0f), (clamped as Outline.Rectangle).rect)
+
+        val withBleed = CirroRectClipShape(420f, 960f, bleedPx = 3f).createOutline(
+            Size(1080f, 2400f),
+            LayoutDirection.Ltr,
+            Density(3f),
+        )
+        assertEquals(Rect(-3f, -3f, 423f, 963f), (withBleed as Outline.Rectangle).rect)
+    }
+
+    @Test
+    fun keepAliveRootStaysHiddenDuringDeeperPageTransitions() {
+        // Search(root) -> Artist(settled) -> Album(transitioning): active slots are Artist + Album
+        val activeDeepTransition = setOf("artist", "album")
+        assertTrue(isHiddenKeepAliveRootSlot(isRoot = true, slotId = "search", activeSlotIds = activeDeepTransition))
+        assertFalse(isHiddenKeepAliveRootSlot(isRoot = false, slotId = "artist", activeSlotIds = activeDeepTransition))
+        assertFalse(isHiddenKeepAliveRootSlot(isRoot = false, slotId = "album", activeSlotIds = activeDeepTransition))
+
+        // Search(root) -> Artist(transitioning): Search is parent of transitioning slot, must draw
+        val activeFromRoot = setOf("search", "artist")
+        assertFalse(isHiddenKeepAliveRootSlot(isRoot = true, slotId = "search", activeSlotIds = activeFromRoot))
+
+        // Search(root) settled as top
+        assertFalse(isHiddenKeepAliveRootSlot(isRoot = true, slotId = "search", activeSlotIds = setOf("search")))
+    }
+
+    @Test
+    fun callerUnderlayClipsDeviceCornersOnlyWhileScalingAndVisible() {
+        // Underlay (e.g. Artist) scaling down for caller child (e.g. Album) -> must clip corners
+        assertTrue(
+            shouldClipCallerUnderlayCorners(
+                isHiddenKeepAliveRoot = false,
+                underlayReturnsToCaller = true,
+                isSelfCallerAnimating = false,
+                underlayDriverTransitioning = true,
+                underlayDriverProgress = 0.4f,
+            )
+        )
+        // Frame 0 of caller transition (isTransitioning=true, progress=0f) -> pre-clip seamlessly
+        assertTrue(
+            shouldClipCallerUnderlayCorners(
+                isHiddenKeepAliveRoot = false,
+                underlayReturnsToCaller = true,
+                isSelfCallerAnimating = false,
+                underlayDriverTransitioning = true,
+                underlayDriverProgress = 0f,
+            )
+        )
+        // Hidden keep-alive root must never clip/allocate offscreen
+        assertFalse(
+            shouldClipCallerUnderlayCorners(
+                isHiddenKeepAliveRoot = true,
+                underlayReturnsToCaller = true,
+                isSelfCallerAnimating = false,
+                underlayDriverTransitioning = true,
+                underlayDriverProgress = 0.5f,
+            )
+        )
+        // Non-caller transition or settled underlay -> disabled
+        assertFalse(
+            shouldClipCallerUnderlayCorners(
+                isHiddenKeepAliveRoot = false,
+                underlayReturnsToCaller = false,
+                isSelfCallerAnimating = false,
+                underlayDriverTransitioning = true,
+                underlayDriverProgress = 0.5f,
+            )
+        )
+        assertFalse(
+            shouldClipCallerUnderlayCorners(
+                isHiddenKeepAliveRoot = false,
+                underlayReturnsToCaller = true,
+                isSelfCallerAnimating = false,
+                underlayDriverTransitioning = false,
+                underlayDriverProgress = 0f,
+            )
+        )
+        // Self still animating its own caller reveal -> inner caller clip handles corners
+        assertFalse(
+            shouldClipCallerUnderlayCorners(
+                isHiddenKeepAliveRoot = false,
+                underlayReturnsToCaller = true,
+                isSelfCallerAnimating = true,
+                underlayDriverTransitioning = true,
+                underlayDriverProgress = 0.5f,
+            )
+        )
     }
 }

@@ -28,6 +28,9 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import yos.music.player.ui.navigation.cirro.NavigationCaller
+import yos.music.player.ui.navigation.cirro.navigationCaller
+import yos.music.player.ui.navigation.cirro.rememberNavigationCaller
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -133,6 +136,7 @@ import yos.music.player.ui.pages.discovery.rememberFmHue
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.pages.listentogether.ListenTogetherWidgetCard
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
@@ -279,7 +283,7 @@ private fun BarePlayGlyph(
  * 封面右下角轻微径向暗角，提升纯白播放/暂停图标在亮色封面上的对比度。
  * 使用 [drawWithCache] 缓存径向渐变并跳过独立 Canvas 节点。
  */
-private fun Modifier.artworkCornerScrim(
+internal fun Modifier.artworkCornerScrim(
     cornerRadius: Dp = 0.dp,
     alphaProvider: () -> Float = { 1f },
 ): Modifier = drawWithCache {
@@ -306,7 +310,7 @@ private fun Modifier.artworkCornerScrim(
     }
 }
 
-private object DailyDateCache {
+internal object DailyDateCache {
     private var cachedKey: String? = null
     private var cachedMonthWeekday: String = ""
     private var cachedDayOfMonth: String = ""
@@ -1108,15 +1112,16 @@ private fun DailyRecommendSongRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val placeholderRes = placeholderMusicArtworkRes()
         AsyncImage(
-            model = remember(song.artworkUrl) {
+            model = remember(song.artworkUrl, placeholderRes) {
                 ImageRequest.Builder(context)
                     .data(song.artworkUrl)
                     .size(120)
                     .precision(Precision.INEXACT)
-                    .placeholder(R.drawable.placeholder_music_default_artwork)
-                    .error(R.drawable.placeholder_music_default_artwork)
-                    .fallback(R.drawable.placeholder_music_default_artwork)
+                    .placeholder(placeholderRes)
+                    .error(placeholderRes)
+                    .fallback(placeholderRes)
                     .build()
             },
             contentDescription = null,
@@ -1774,15 +1779,16 @@ private fun FmFannedCoverStack(
                                     } else Modifier
                                 )
                         ) {
+                            val placeholderRes = placeholderMusicArtworkRes()
                             AsyncImage(
-                                model = remember(song.artworkUrl) {
+                                model = remember(song.artworkUrl, placeholderRes) {
                                     ImageRequest.Builder(context)
                                         .data(song.artworkUrl)
                                         .size(320)
                                         .precision(Precision.INEXACT)
-                                        .placeholder(R.drawable.placeholder_music_default_artwork)
-                                        .error(R.drawable.placeholder_music_default_artwork)
-                                        .fallback(R.drawable.placeholder_music_default_artwork)
+                                        .placeholder(placeholderRes)
+                                        .error(placeholderRes)
+                                        .fallback(placeholderRes)
                                         .build()
                                 },
                                 contentDescription = song.name,
@@ -1834,14 +1840,14 @@ private fun FmFannedCoverStack(
     }
 }
 
-private val FmCoverShadowPad = 22.dp
+internal val FmCoverShadowPad = 22.dp
 
 /**
  * 预渲染软件模糊的漫游电台封面阴影位图，避免 HWUI RenderNode 实时 3D shadowElevation
  * 在曲率圆角 Path + alpha/rotationY 动画下逐帧重算导致的闪烁。
  */
 @Composable
-private fun rememberFmCoverShadow(
+internal fun rememberFmCoverShadow(
     coverSize: Dp,
     cornerShape: ContinuousRoundedRectangle,
 ): ImageBitmap? {
@@ -2026,9 +2032,10 @@ fun LibraryCollectionGridRow(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onItemClick: (LibraryGridItem) -> Unit,
+    onItemClickFromCaller: ((LibraryGridItem, NavigationCaller?) -> Unit)? = null,
     onItemPlayClick: (LibraryGridItem) -> Unit,
     onItemLongClick: (LibraryGridItem) -> Unit,
-    placeholderRes: Int = R.drawable.placeholder_music_default_artwork,
+    placeholderRes: Int = placeholderMusicArtworkRes(),
 ) {
     Row(
         modifier = Modifier
@@ -2048,7 +2055,10 @@ fun LibraryCollectionGridRow(
                 placeholderRes = placeholderRes,
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
-                onClick = { onItemClick(item) },
+                onClick = { caller ->
+                    if (onItemClickFromCaller != null) onItemClickFromCaller(item, caller)
+                    else onItemClick(item)
+                },
                 onPlayClick = { onItemPlayClick(item) },
                 onLongClick = { onItemLongClick(item) },
                 modifier = Modifier.weight(1f)
@@ -2069,54 +2079,59 @@ private fun LibraryGridCard(
     placeholderRes: Int,
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
-    onClick: () -> Unit,
+    onClick: (NavigationCaller?) -> Unit,
     onPlayClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val coverBoxModifier = Modifier
-        .fillMaxWidth()
-        .aspectRatio(1f)
-        .then(
-            if (sharedTransitionScope != null && animatedVisibilityScope != null && item.sharedCoverKey != null) {
-                with(sharedTransitionScope) {
-                    Modifier.sharedElement(
-                        sharedContentState = rememberSharedContentState(key = item.sharedCoverKey),
-                        animatedVisibilityScope = animatedVisibilityScope
-                    )
-                }
-            } else Modifier
+    val caller = item.sharedCoverKey?.let { key ->
+        rememberNavigationCaller(
+            cornerRadius = 7.dp,
+            key = key,
         )
+    }
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(7.dp))
             .combinedClickable(
-                onClick = onClick,
+                onClick = { onClick(caller) },
                 onLongClick = onLongClick
             )
     ) {
-        Box(modifier = coverBoxModifier) {
-            ShadowImage(
-                dataLambda = { item.coverData ?: placeholderRes },
-                contentDescription = item.title,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .artworkCornerScrim(7.dp),
-                shadowAlpha = 0f,
-                cornerRadius = 7.dp,
-                imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true,
-                targetSizePx = coverSizePx
-            )
-            BarePlayButton(
-                isPlayingProvider = isPlayingProvider,
-                onClick = onPlayClick,
-                contentDescription = item.title,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-            )
+                    .then(if (caller != null) Modifier.navigationCaller(caller) else Modifier)
+            ) {
+                ShadowImage(
+                    dataLambda = { item.coverData ?: placeholderRes },
+                    contentDescription = item.title,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .artworkCornerScrim(7.dp),
+                    shadowAlpha = 0f,
+                    cornerRadius = 7.dp,
+                    imageQuality = ImageQuality.HIGH,
+                    matchDisplaySize = true,
+                    targetSizePx = coverSizePx
+                )
+            }
+            if (caller == null || !caller.isTakenOver) {
+                BarePlayButton(
+                    isPlayingProvider = isPlayingProvider,
+                    onClick = onPlayClick,
+                    contentDescription = item.title,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                )
+            }
         }
         Spacer(Modifier.height(5.dp))
         Row(
@@ -2265,15 +2280,16 @@ fun LibraryCollectionContextDialog(
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
                 ) {
+                    val placeholderRes = placeholderMusicArtworkRes()
                     AsyncImage(
-                        model = remember(item.coverData) {
+                        model = remember(item.coverData, placeholderRes) {
                             ImageRequest.Builder(context)
                                 .data(item.coverData)
                                 .size(140)
                                 .precision(Precision.INEXACT)
-                                .placeholder(R.drawable.placeholder_music_default_artwork)
-                                .error(R.drawable.placeholder_music_default_artwork)
-                                .fallback(R.drawable.placeholder_music_default_artwork)
+                                .placeholder(placeholderRes)
+                                .error(placeholderRes)
+                                .fallback(placeholderRes)
                                 .build()
                         },
                         contentDescription = item.title,

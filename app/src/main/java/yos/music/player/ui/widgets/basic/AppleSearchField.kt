@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -317,11 +316,10 @@ fun SearchFieldRow(
     val slotPx = buttonSizePx + gapPx
     val heightPx = with(density) { SearchFieldHeight.roundToPx() }
 
+    // 搜索框与右侧按钮按 fraction 摆放；按钮滑入期间允许越过本行右边界，不做行级裁剪
     Layout(
         contents = listOf(field, cancel),
-        modifier = modifier
-            .height(SearchFieldHeight)
-            .clipToBounds()
+        modifier = modifier.height(SearchFieldHeight)
     ) { measurables, constraints ->
         val f = clamp01(fraction())
         val full = if (constraints.hasBoundedWidth) constraints.maxWidth else slotPx * 4
@@ -356,7 +354,7 @@ val SearchCancelGap = 10.dp
 val SearchCancelWidth = SearchCancelButtonSize + SearchCancelGap
 
 /**
- * 搜索激活态右侧圆形图标按钮（Sonify 中性浅灰/半透明圆底 + 自适应色 × 图标）。
+ * 搜索激活态右侧圆形图标按钮（Sonify 中性浅灰/半透明圆底 + 主题强调色 × 图标，尺寸与着色对齐 Cirro）。
  *
  * 交互采用两段式（由调用方决定）：框内有字时清空文字，框内无字时退出搜索。
  */
@@ -369,9 +367,8 @@ fun SearchCancelButton(
 ) {
     val isVisible by remember(fraction) { derivedStateOf { clamp01(fraction()) > 0.001f } }
     val isClickable by remember(fraction) { derivedStateOf { clamp01(fraction()) > 0.45f } }
-    val contentColor = Color.Black withNight Color.White
     val surfaceColor = (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f)
-    val iconTint = contentColor.copy(alpha = 0.72f)
+    val iconTint = MaterialTheme.colorScheme.primary
     val description = stringResource(
         id = if (hasText) R.string.search_clear_input else R.string.search_close
     )
@@ -402,9 +399,9 @@ fun SearchCancelButton(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            painter = painterResource(id = R.drawable.ic_xmark_bold),
+            painter = painterResource(id = R.drawable.ic_xmark),
             contentDescription = if (isVisible) description else null,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(28.dp),
             tint = iconTint
         )
     }

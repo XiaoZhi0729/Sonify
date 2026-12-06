@@ -30,6 +30,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import yos.music.player.R
 import yos.music.player.ui.theme.YosRoundedCornerShape
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.effects.ShadowType
 import yos.music.player.ui.widgets.effects.dropShadow
 import androidx.compose.runtime.getValue
@@ -207,11 +208,12 @@ fun ShadowImage(
     var displayPx by remember(loadUrl) { mutableIntStateOf(0) }
     val resolvedSizePx = if (targetSizePx > 0) targetSizePx else displayPx
     val imgContext = LocalContext.current
-    val request = remember(loadUrl, url, imageQuality, hiresCover, matchDisplaySize, resolvedSizePx, imgContext) {
+    val placeholderRes = placeholderMusicArtworkRes()
+    val request = remember(loadUrl, url, imageQuality, hiresCover, matchDisplaySize, resolvedSizePx, imgContext, placeholderRes) {
         ImageRequest.Builder(imgContext).data(data = loadUrl).crossfade(false)
-            .error(R.drawable.placeholder_music_default_artwork)
-            .placeholder(R.drawable.placeholder_music_default_artwork)
-            .fallback(R.drawable.placeholder_music_default_artwork)
+            .error(placeholderRes)
+            .placeholder(placeholderRes)
+            .fallback(placeholderRes)
             // 占位槽用**列表那张**的档位：开了 hiresCover 的调用点（详情页大封面）
             // 来源基本都是 HIGH 档网格卡片，用 HIGH 才能在转场第一帧就贴上同一张图。
             // 用 LOW（128px）会直接落空 → 转场期间露出通用占位图。
@@ -272,7 +274,8 @@ fun ShadowImage(
                 } else Modifier
             )
             .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
+                // 仅用硬件裁切，无需 CompositingStrategy.Offscreen：Overlay 描边早已移除，
+                // 留着 Offscreen 会迫使列表每张封面分配独立 GPU FBO 纹理并切换渲染目标。
                 clip = true
                 this.shape = shape
             }
@@ -323,19 +326,25 @@ fun ShadowImageWithCache(
      * 是否由本组件自己画投影。见 [ShadowImage] 的同名参数说明：
      * 切歌交叉淡化期间必须关掉，改由外层容器用 [dropShadow] 画一份恒定阴影。
      */
-    drawShadow: Boolean = true
+    drawShadow: Boolean = true,
+    /**
+     * 调用方已知目标像素边长时直接传入，首帧即按目标尺寸请求 Coil，
+     * 跳过 `onSizeChanged` 在 Layout 阶段的回写与第二帧重建请求。
+     */
+    targetSizePx: Int = 0
 ) = YosWrapper {
     val shape = remember(cornerRadius) { YosRoundedCornerShape(cornerRadius) }
     val url = dataLambda()
     val loadUrl = if (hiresCover || matchDisplaySize) hiresCoverUrl(url) else url
     var displayPx by remember(loadUrl) { mutableIntStateOf(0) }
-    val density = LocalDensity.current
+    val resolvedSizePx = if (targetSizePx > 0) targetSizePx else displayPx
     val imgContext = LocalContext.current
-    val request = remember(loadUrl, url, imageQuality, hiresCover, matchDisplaySize, displayPx, imgContext) {
+    val placeholderRes = placeholderMusicArtworkRes()
+    val request = remember(loadUrl, url, imageQuality, hiresCover, matchDisplaySize, resolvedSizePx, imgContext, placeholderRes) {
         ImageRequest.Builder(imgContext).data(data = loadUrl).crossfade(false)
-            .error(R.drawable.placeholder_music_default_artwork)
-            .placeholder(R.drawable.placeholder_music_default_artwork)
-            .fallback(R.drawable.placeholder_music_default_artwork)
+            .error(placeholderRes)
+            .placeholder(placeholderRes)
+            .fallback(placeholderRes)
             .placeholderMemoryCacheKey(coverCacheKey(url, ImageQuality.LOW))
             .memoryCacheKey(coverCacheKey(loadUrl, imageQuality))
             .allowHardware(true)
@@ -347,7 +356,7 @@ fun ShadowImageWithCache(
                     }
                     matchDisplaySize -> {
                         this.precision(Precision.INEXACT)
-                        this.size(if (displayPx > 0) displayPx else PlaybackCoverSize)
+                        this.size(if (resolvedSizePx > 0) resolvedSizePx else PlaybackCoverSize)
                     }
                     else -> {
                         val size = getSizeFromQuality(imageQuality)
@@ -368,7 +377,7 @@ fun ShadowImageWithCache(
             .fillMaxWidth()
             .aspectRatio(1f)
             .then(
-                if (matchDisplaySize) {
+                if (matchDisplaySize && targetSizePx <= 0) {
                     Modifier.onSizeChanged { displayPx = it.width.coerceAtLeast(0) }
                 } else Modifier
             )
@@ -378,7 +387,8 @@ fun ShadowImageWithCache(
                 } else Modifier
             )
             .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
+                // 仅用硬件裁切，无需 CompositingStrategy.Offscreen：Overlay 描边早已移除，
+                // 留着 Offscreen 会迫使列表每张封面分配独立 GPU FBO 纹理并切换渲染目标。
                 clip = true
                 this.shape = shape
             }

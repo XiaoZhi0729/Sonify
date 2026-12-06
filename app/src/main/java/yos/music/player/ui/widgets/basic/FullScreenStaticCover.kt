@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.data.objects.DynamicCoverState
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.effects.CoverArtworkState
 import yos.music.player.ui.widgets.effects.TrackArtworkTransition
 import yos.music.player.ui.widgets.effects.artworkLayerAlpha
@@ -260,14 +261,15 @@ private fun CoverLayerNodes(
 @Composable
 private fun rememberFullScreenCoverPainter(url: Any?, originalUrl: Any?): Painter {
     val context = LocalContext.current
+    val placeholderRes = placeholderMusicArtworkRes()
     return rememberAsyncImagePainter(
-        model = remember(url, originalUrl) {
+        model = remember(url, originalUrl, placeholderRes) {
             ImageRequest.Builder(context)
                 .data(url)
                 .crossfade(false)
-                .error(R.drawable.placeholder_music_default_artwork)
-                .fallback(R.drawable.placeholder_music_default_artwork)
-                .placeholder(R.drawable.placeholder_music_default_artwork)
+                .error(placeholderRes)
+                .fallback(placeholderRes)
+                .placeholder(placeholderRes)
                 // 与外壳 morph 层同缓存槽（cover|RAW）→ 命中同一份位图。
                 .memoryCacheKey(coverCacheKey(url, ImageQuality.RAW))
                 .placeholderMemoryCacheKey(coverCacheKey(originalUrl, ImageQuality.LOW))

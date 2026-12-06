@@ -138,6 +138,24 @@ interface ListenTogetherApi {
         orderUserId: String? = null,
         progressInfo: Map<String, Any>? = null,
     ): Map<String, Any?>?
+
+    /** 房间聊天发送消息（/listen/together/chat operation=send）。 */
+    suspend fun chatSend(
+        roomId: String,
+        message: String,
+        nickname: String = "",
+        img: String = "",
+        msgType: Int = 801,
+        biz: Int = 1009,
+    ): Map<String, Any?>? = null
+
+    /** 房间聊天历史消息（/listen/together/chat operation=history）。 */
+    suspend fun chatHistory(
+        roomId: String,
+        maxId: String = "0",
+        pageSize: Int = 20,
+        biz: Int = 1009,
+    ): Map<String, Any?>? = null
 }
 
 /** 默认实现：直连本地 Rust KugouApiService。 */
@@ -150,6 +168,7 @@ class KugouListenTogetherApi(
         private const val ENDPOINT_MUSIC = "/listen/together/music"
         private const val ENDPOINT_STUDY = "/listen/together/study"
         private const val ENDPOINT_DISCOVERY = "/listen/together/discovery"
+        private const val ENDPOINT_CHAT = "/listen/together/chat"
         private const val BIZ_MUSIC_ROOM = 1009
         private val gson = Gson()
     }
@@ -372,4 +391,43 @@ class KugouListenTogetherApi(
             },
         )
     }
+
+    override suspend fun chatSend(
+        roomId: String,
+        message: String,
+        nickname: String,
+        img: String,
+        msgType: Int,
+        biz: Int,
+    ): Map<String, Any?>? = call(
+        ENDPOINT_CHAT,
+        "send",
+        mapOf(
+            "biz" to biz,
+            "groupid" to roomId,
+            "room_id" to roomId,
+            "msgtype" to msgType,
+            "nickname" to nickname,
+            "img" to img,
+            "alert" to message,
+            "message" to message,
+        ),
+    )
+
+    override suspend fun chatHistory(
+        roomId: String,
+        maxId: String,
+        pageSize: Int,
+        biz: Int,
+    ): Map<String, Any?>? = call(
+        ENDPOINT_CHAT,
+        "history",
+        mapOf(
+            "biz" to biz,
+            "groupid" to roomId,
+            "room_id" to roomId,
+            "maxid" to maxId,
+            "pagesize" to pageSize.toString(),
+        ),
+    )
 }

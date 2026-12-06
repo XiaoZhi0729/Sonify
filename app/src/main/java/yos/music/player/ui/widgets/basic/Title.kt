@@ -1,5 +1,6 @@
 package yos.music.player.ui.widgets.basic
 
+import yos.music.player.observeBottomChromePageScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInCirc
@@ -517,11 +518,20 @@ private fun BaseTitleGrid(
     val pageGradient = LocalPageGradient.current
     val titleBackdrop = rememberTitleBackdrop(blit = true, gradient = pageGradient)
     val overlayHost = remember { TitleOverlayHost() }
-    val titleBackdropEnabled = remember(collapse, overlayHost, effectiveRightBarIcon) {
+    val titleBackdropEnabled = remember(collapse, overlayHost, effectiveRightBarIcon, titleBackdrop, state) {
         {
-            collapse.showBarBackground.value ||
-                overlayHost.slots.isNotEmpty() ||
-                (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
+            // 卡片转场期间底页静止缩放且顶栏已持有采样画面时冻结双遍录制，
+            // 用户在返回期通过共享手势主动拖动底页（state.isScrollInProgress）时立即恢复实时采样。
+            val frozenForCallerTransition =
+                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                    titleBackdrop.contentVersion > 0 &&
+                    !state.isScrollInProgress &&
+                    overlayHost.slots.isEmpty()
+            !frozenForCallerTransition && (
+                collapse.showBarBackground.value ||
+                    overlayHost.slots.isNotEmpty() ||
+                    (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
+            )
         }
     }
     val titleBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
@@ -555,7 +565,8 @@ private fun BaseTitleGrid(
                             enabled = titleBackdropEnabled,
                             clipRect = titleBackdropClipRect
                         )
-                        .overScrollVertical(offsetObserver = refresh.offsetObserver),
+                        .overScrollVertical(offsetObserver = refresh.offsetObserver)
+                        .observeBottomChromePageScroll(state),
                     flingBehavior = rememberOverscrollFlingBehavior { state },
                     columns = GridCells.Adaptive(minSize = minItemSize),
                     horizontalArrangement = Arrangement.spacedBy(15.dp),
@@ -686,11 +697,20 @@ private fun BaseTitleList(
     val pageGradient = LocalPageGradient.current
     val titleBackdrop = rememberTitleBackdrop(blit = true, gradient = pageGradient)
     val overlayHost = remember { TitleOverlayHost() }
-    val titleBackdropEnabled = remember(collapse, overlayHost, effectiveRightBarIcon) {
+    val titleBackdropEnabled = remember(collapse, overlayHost, effectiveRightBarIcon, titleBackdrop, state) {
         {
-            collapse.showBarBackground.value ||
-                overlayHost.slots.isNotEmpty() ||
-                (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
+            // 卡片转场期间底页静止缩放且顶栏已持有采样画面时冻结双遍录制，
+            // 用户在返回期通过共享手势主动拖动底页（state.isScrollInProgress）时立即恢复实时采样。
+            val frozenForCallerTransition =
+                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                    titleBackdrop.contentVersion > 0 &&
+                    !state.isScrollInProgress &&
+                    overlayHost.slots.isEmpty()
+            !frozenForCallerTransition && (
+                collapse.showBarBackground.value ||
+                    overlayHost.slots.isNotEmpty() ||
+                    (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
+            )
         }
     }
     val titleBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
@@ -725,7 +745,8 @@ private fun BaseTitleList(
                             enabled = titleBackdropEnabled,
                             clipRect = titleBackdropClipRect
                         )
-                        .overScrollVertical(offsetObserver = refresh.offsetObserver),
+                        .overScrollVertical(offsetObserver = refresh.offsetObserver)
+                        .observeBottomChromePageScroll(state),
                     flingBehavior = rememberOverscrollFlingBehavior { state },
                     contentPadding = PaddingValues(
                         top = 54.dp + extraTopPadding,
@@ -1088,14 +1109,39 @@ class TitleOverlaySlot {
 class TitleOverlayHost {
     internal val slots = mutableStateMapOf<Any, TitleOverlaySlot>()
 
+    /**
+     * 需要整屏 backdrop 采样的活跃弹层（如展开中的顶栏玻璃菜单、列表行下拉菜单）。
+     *
+     * 区分「已注册 slot」与「需要整屏采样」的原因：
+     * `TitleBarGlassMenu` 收起态也会常驻在 [slots]（42dp 顶栏按钮本体住在弹层宿主里），
+     * 此时它仅落在顶栏高度内，页面可以保留顶栏 band clipRect 避免全屏录制开销；
+     * 仅当菜单展开/退场动画中，或列表行任意位置弹出下拉菜单时，才放开 clipRect 做整屏录制。
+     */
+    internal val fullBackdropKeys = mutableStateMapOf<Any, Boolean>()
+
+    val needsFullBackdrop: Boolean
+        get() = fullBackdropKeys.isNotEmpty()
+
     /** 注册弹层内容；slot 对象保持稳定，内容通过可观察 State 更新。 */
-    fun set(key: Any, content: @Composable () -> Unit) {
+    fun set(
+        key: Any,
+        needsFullBackdrop: Boolean = true,
+        content: @Composable () -> Unit,
+    ) {
         val slot = slots[key] ?: TitleOverlaySlot().also { slots[key] = it }
         slot.content.value = content
+        if (needsFullBackdrop) {
+            if (fullBackdropKeys[key] != true) {
+                fullBackdropKeys[key] = true
+            }
+        } else if (fullBackdropKeys.containsKey(key)) {
+            fullBackdropKeys.remove(key)
+        }
     }
 
     fun remove(key: Any) {
         slots.remove(key)
+        fullBackdropKeys.remove(key)
     }
 }
 
@@ -1229,32 +1275,18 @@ fun TitleBar(
     barBackgroundVisible: State<Boolean>? = null,
     // 关闭「工具栏液态玻璃」时的返回键着色。默认仍是主题红（primary），
     // 页面底色不是主题色的页面（如在线专辑详情的封面色底）传入自身文字色。
-    // 玻璃分支无需此参数：LiquidTopBarButton 自带 adaptiveLuminance 采样。
-    backIconTint: Color? = null
+    // 玻璃分支无需此参数：LiquidTopBarButton 自带固定高对比度玻璃底。
+    backIconTint: Color? = null,
+    // 全屏封面详情页（Hero 出血到状态栏背后）：即使未滚动也保持顶栏圆钮玻璃底可见，
+    // 避免纯图标落在封面高亮或杂色角落时难以辨认。
+    alwaysShowButtonGlass: Boolean = false
 ) {
-    // 结构对照原版（D:\flamingo源码 Title.kt TitleBar），仅一处设备适配：
-    // 原版外层 statusBarsHeight(54.dp) 在本机因 accompanist inset=0 只有 54dp、
-    // 控件靠自身 statusBarsPadding 溢出到 Box 外显示；本机该 padding 实测 152px，
-    // 溢出写法会把 28dp 控件压成 4px 线。改为在外层内容 Box 上 statusBarsPadding()，
-    // 控件落在与原版正常设备一致的几何位置（本机实测 inner Box 顶 y=168px）。
-    // 注意：accompanist 0.16.1 的 statusBarsPadding 不感知父级已消费的 inset，
-    // 内部任何控件（含 TitleBarIcon）再写一次会把 28dp 圆钮压成 48dp−inset 的椭圆/横线。
-    //
-    // 背景层保持原版时机与动画：AnimatedVisibility(showSmallTitle) + fadeIn/fadeOut，
-    // 仅在列表滚到小标题阶段出现；外层 Box 不占 inset，matchParentSize 使背景
-    // 覆盖 y=0 起整个区域（状态栏 + 54dp 顶栏），滚动内容不会从状态栏区透出。
-    //
-    // 玻璃按钮（返回键/右上角图标）的滚动联动透明度：跟随顶栏背景出现/消失（默认与小
-    // 标题同拍，Base 页传入的 barBackgroundVisible 更早——列表一滚动按钮即变玻璃材质）。
-    // 透明度只在绘制期经 lambda 直读，不触发 TitleBar 逐帧重组。
     val barVisible = barBackgroundVisible ?: showSmallTitle
-    val glassBackdropAlpha = remember { Animatable(if (barVisible.value) 1f else 0f) }
-    val glassShadowAlpha = remember { Animatable(if (barVisible.value) 1f else 0f) }
-    LaunchedEffect(barVisible.value) {
-        // target 必须与 key 同源（barVisible）：key 在"开始滚动"即翻转，此刻
-        // showSmallTitle 还是 false，若读它，target 恒 0 且 key 不再变化，
-        // 玻璃材质永远起不来（本次回归的根因）。
-        val target = if (barVisible.value) 1f else 0f
+    val buttonGlassVisible = alwaysShowButtonGlass || barVisible.value
+    val glassBackdropAlpha = remember { Animatable(if (buttonGlassVisible) 1f else 0f) }
+    val glassShadowAlpha = remember { Animatable(if (buttonGlassVisible) 1f else 0f) }
+    LaunchedEffect(buttonGlassVisible) {
+        val target = if (buttonGlassVisible) 1f else 0f
         launch { glassBackdropAlpha.animateTo(target, tween(150)) }
         launch { glassShadowAlpha.animateTo(target, tween(150)) }
     }
@@ -1354,11 +1386,19 @@ fun TitleBar(
                                     draggable = true
                                 )
                             } else {
-                                // 关闭"工具栏液态玻璃"后不再有玻璃圆底/边缘光，退回纯图标
-                                // （与原版 flamingo 顶栏返回键一致）。
+                                // 关闭"工具栏液态玻璃"后不再有玻璃圆底/边缘光，退回纯图标；
+                                // 全屏封面页在未滚动（压在封面上）时补一层半透明护底圆，确保任意封面可读。
+                                val showFlatPill = alwaysShowButtonGlass && !barVisible.value
                                 Box(
                                     modifier = Modifier
                                         .size(42.dp)
+                                        .then(
+                                            if (showFlatPill) {
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.28f))
+                                            } else Modifier
+                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -1370,7 +1410,7 @@ fun TitleBar(
                                         painter = backIcon,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
-                                        tint = backIconTint ?: MaterialTheme.colorScheme.primary
+                                        tint = if (showFlatPill) Color.White else (backIconTint ?: MaterialTheme.colorScheme.primary)
                                     )
                                 }
                             }

@@ -2,6 +2,7 @@ package yos.music.player.ui.pages.library
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
+import yos.music.player.ui.widgets.basic.FavoriteStarGutter
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
@@ -33,10 +35,13 @@ import yos.music.player.ui.widgets.basic.SongSwipeableWrapper
 fun /*LazyItemScope.*/MusicList(
     music: YosMediaItem,
     horizontalPadding: Dp = 20.dp,
+    startPadding: Dp = horizontalPadding,
+    endPadding: Dp = horizontalPadding,
     onLongClick: (() -> Unit)? = null,
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    showFavoriteStar: Boolean = true,
     itemClick: () -> Unit
 ) {
     /*rememberSaveable(stateSaver = object : Saver<String?, Any> {
@@ -116,61 +121,70 @@ LaunchedEffect(Unit) {
         enableSwipeLeft = enableSwipeLeft && onSwipeRemove != null,
         onSwipeRemove = onSwipeRemove,
     ) {
-        Row(
-            modifier = Modifier
-                /*.animateItem(fadeInSpec = null, fadeOutSpec = null)*/
-                .height(64.dp)
-                .fillMaxWidth()
-                .then(
-                    if (onLongClick != null) {
-                        Modifier.combinedClickable(onClick = itemClick, onLongClick = onLongClick)
-                    } else {
-                        Modifier.clickable(onClick = itemClick)
-                    }
-                )
-                .padding(horizontal = horizontalPadding),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ShadowImageWithCache(
-                dataLambda = { music.thumb },
-                contentDescription = null,
-                modifier = Modifier.size(52.dp),
-                cornerRadius = 3.5.dp,
-                shadowAlpha = 0f,
-                imageQuality = ImageQuality.LOW
-            )
-
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    /*.animateItem(fadeInSpec = null, fadeOutSpec = null)*/
+                    .height(64.dp)
+                    .fillMaxWidth()
+                    .then(
+                        if (onLongClick != null) {
+                            Modifier.combinedClickable(onClick = itemClick, onLongClick = onLongClick)
+                        } else {
+                            Modifier.clickable(onClick = itemClick)
+                        }
+                    )
+                    .padding(start = startPadding, end = endPadding),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = music.title ?: defaultTitle,
-                    modifier = Modifier.padding(bottom = 1.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 16.sp,
-                    lineHeight = 16.sp,
+                ShadowImageWithCache(
+                    dataLambda = { music.thumb },
+                    contentDescription = null,
+                    modifier = Modifier.size(52.dp),
+                    cornerRadius = 3.5.dp,
+                    shadowAlpha = 0f,
+                    imageQuality = ImageQuality.LOW
                 )
 
-                val artistColor = rememberBackdropSecondaryTextStyle(
-                    defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
-                ).color
-                Text(
-                    text = music.artistsName ?: defaultArtistsName,
-                    // 用颜色 alpha 代替 Modifier.alpha(0.5f)：后者会给每行文字套一个离屏图层，
-                    // 逐帧重绘时每行多一次 saveLayer（trace: "alpha caused saveLayer *x57"）。
-                    color = artistColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 13.sp,
-                    lineHeight = 13.sp,
-                )
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp)
+                ) {
+                    Text(
+                        text = music.title ?: defaultTitle,
+                        modifier = Modifier.padding(bottom = 1.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp,
+                        lineHeight = 16.sp,
+                    )
+
+                    val artistColor = rememberBackdropSecondaryTextStyle(
+                        defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
+                    ).color
+                    Text(
+                        text = music.artistsName ?: defaultArtistsName,
+                        // 用颜色 alpha 代替 Modifier.alpha(0.5f)：后者会给每行文字套一个离屏图层，
+                        // 逐帧重绘时每行多一次 saveLayer（trace: "alpha caused saveLayer *x57"）。
+                        color = artistColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp,
+                        lineHeight = 13.sp,
+                    )
+                }
+
+                // 歌曲行尾三竖点操作菜单（在线与本地歌曲共用）
+                SongAddToPlaylistButton(music = music, onPlay = playAction, onDelete = onLongClick)
             }
 
-            // 歌曲行尾三竖点操作菜单（在线与本地歌曲共用）
-            SongAddToPlaylistButton(music = music, onPlay = playAction, onDelete = onLongClick)
+            FavoriteStarGutter(
+                music = music,
+                gutterWidth = startPadding,
+                enabled = showFavoriteStar,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
         }
     }
 }

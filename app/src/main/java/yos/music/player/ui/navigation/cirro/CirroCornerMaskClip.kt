@@ -31,7 +31,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-private const val CornerMaskPadding = 2f
+// 留足外延擦除裕量：转场起止阶段卡片小圆角相对设备屏幕大圆角可能被缩至 0.2x~0.3x，
+// 12px 原始留边缩放后仍保留 >= 2.4px 实心 DstOut 区域，彻底盖过双线性采样边沿与子像素抗锯齿残边。
+private const val CornerMaskPadding = 12f
 
 /**
  * 物理像素单位的四角半径（顺序：左上、右上、右下、左下）。
@@ -104,13 +106,15 @@ data class CirroCornerSpec(
  */
 internal fun Modifier.cirroCornerMaskClipInLayer(
     corners: CirroCornerSpec,
-    enabled: Boolean = true,
-): Modifier = if (!enabled) this else drawWithCache {
+    enabled: () -> Boolean = { true },
+): Modifier = drawWithCache {
     val bounds = Rect(Offset.Zero, size)
     val resolved = corners.resolve(size, layoutDirection, this)
     onDrawWithContent {
         drawContent()
-        drawCornerMasks(bounds, resolved)
+        if (enabled()) {
+            drawCornerMasks(bounds, resolved)
+        }
     }
 }
 
@@ -123,12 +127,17 @@ internal fun Modifier.cirroCornerMaskClipInLayer(
     bounds: (Size) -> Rect,
     corners: (Size) -> CirroCornerRadii,
     maximumRadiusPx: Float? = null,
+    enabled: () -> Boolean = { true },
 ): Modifier = drawWithCache {
     val maskRadius = maximumRadiusPx?.let { ceil(it) }
     val mask = maskRadius?.takeIf { it > 0f }?.let {
         CornerMaskCache.obtain(it, it * 4f, it * 4f)
     }
     onDrawWithContent {
+        if (!enabled()) {
+            drawContent()
+            return@onDrawWithContent
+        }
         val rect = bounds(size)
         if (rect.width <= 0f || rect.height <= 0f) return@onDrawWithContent
         val resolved = corners(rect.size)
@@ -137,15 +146,17 @@ internal fun Modifier.cirroCornerMaskClipInLayer(
         try {
             canvas.clipRect(rect)
             drawContent()
-            if (!resolved.isZero) {
-                if (maskRadius == null) {
-                    drawCornerMasks(rect, resolved)
-                } else if (mask != null) {
-                    drawScaledCornerMasks(mask, maskRadius, rect, resolved)
-                }
-            }
         } finally {
             canvas.restore()
+        }
+        // 在 clipRect 恢复后执行四角 DstOut 擦除，避免 CornerMaskPadding 外延裕量被 rect 裁断，
+        // 消除子像素平移/缩放时四边外沿冒出的 1px 同色闪烁细线。
+        if (!resolved.isZero) {
+            if (maskRadius == null) {
+                drawCornerMasks(rect, resolved)
+            } else if (mask != null) {
+                drawScaledCornerMasks(mask, maskRadius, rect, resolved)
+            }
         }
     }
 }

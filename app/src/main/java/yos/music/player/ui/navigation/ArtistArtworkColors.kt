@@ -119,7 +119,7 @@ internal fun rememberBackdropSecondaryTextStyle(
  */
 internal fun artistSecondaryTextStyle(
     surfaceColor: Color,
-    maxChroma: Double = 16.0,
+    maxChroma: Double = 28.0,
     onCardSurface: Boolean = false
 ): ArtistSecondaryTextStyle {
     val argb = surfaceColor.toArgb()
@@ -135,21 +135,20 @@ internal fun artistSecondaryTextStyle(
             ArtistSecondaryTextStyle(Color.White.copy(alpha = 0.45f), useOverlayEffect = true)
         }
     } else {
+        val minChroma = (if (onCardSurface) 14.0 else 10.0).coerceAtMost(maxChroma)
         val targetChroma = if (onCardSurface) {
-            (hct.chroma * 1.6).coerceIn(14.0, maxChroma)
+            (hct.chroma * 1.6).coerceIn(minChroma, maxChroma)
         } else {
-            (hct.chroma * 1.05).coerceIn(10.0, maxChroma)
+            (hct.chroma * 1.25).coerceIn(minChroma, maxChroma)
         }
+        // 对齐 Cirro（CollectionCommon.VariantToneDark = 80 / VariantToneLight = 40），
+        // 同时保留 WCAG 4.5:1 对比度兜底，确保任意原始采样底色上都清晰通透。
         val targetTone = if (lightSurface) {
             val maxTextLum = ((bgLum + 0.05) / 4.5 - 0.05).coerceAtLeast(0.0)
-            val baseTone = if (onCardSurface) 40.0 else 45.0
-            val maxClamp = if (onCardSurface) 42.0 else 46.0
-            minOf(baseTone, luminanceToTone(maxTextLum)).coerceIn(0.0, maxClamp)
+            minOf(40.0, luminanceToTone(maxTextLum)).coerceIn(0.0, 42.0)
         } else {
             val minTextLum = (4.5 * (bgLum + 0.05) - 0.05).coerceAtMost(1.0)
-            val baseTone = if (onCardSurface) 75.0 else 66.0
-            val minClamp = if (onCardSurface) 72.0 else 64.0
-            maxOf(baseTone, luminanceToTone(minTextLum)).coerceIn(minClamp, 100.0)
+            maxOf(80.0, luminanceToTone(minTextLum)).coerceIn(78.0, 100.0)
         }
         val tintedArgb = TonalPalette.fromHueAndChroma(hct.hue, targetChroma).tone(targetTone.roundToInt())
         ArtistSecondaryTextStyle(Color(tintedArgb), useOverlayEffect = false)
@@ -168,7 +167,62 @@ private fun luminanceToTone(y: Double): Double {
     return (116.0 * f - 16.0).coerceIn(0.0, 100.0)
 }
 
-/** Raw artwork color and gentle RGB variants; no theme-driven HSV clipping. */
+private const val ArtistDarkMaxRawTone = 34.0
+private const val ArtistDarkChromaCap = 28.0
+private const val ArtistDarkNeutralChromaCutoff = 5.0
+private const val ArtistDarkToneMin = 24
+private const val ArtistDarkToneMax = 29
+private const val ArtistBrightDimStartTone = 48.0
+private const val ArtistBrightDimEndTone = 96.0
+
+/**
+ * 计算「深色模式 + 亮色歌手写真」的柔光暗房系数（`0f..1f`）：
+ * - 浅色模式或无取色恒为 `0f`，完全不干预；
+ * - 采样色 HCT 明度 <= 48（暗/中暗写真）恒为 `0f`，零额外开销；
+ * - 明度 48..96 线性递增至 `1f`，驱动歌手 Hero 轻柔压光与长行程透明溶出。
+ */
+internal fun computeArtistBrightInDarkFactor(
+    originalRgb: Int?,
+    isDark: Boolean,
+): Float {
+    if (!isDark || originalRgb == null) return 0f
+    val tone = Hct.fromInt(originalRgb).tone
+    if (tone <= ArtistBrightDimStartTone) return 0f
+    return ((tone - ArtistBrightDimStartTone) / (ArtistBrightDimEndTone - ArtistBrightDimStartTone))
+        .toFloat()
+        .coerceIn(0f, 1f)
+}
+
+/**
+ * 深色模式下收暗过亮的歌手头像取色：
+ * - 浅色模式原样保留采样色；
+ * - 深色模式下若原始色已足够深（HCT Tone <= 34）原样保留，保持暗色调歌手页质感；
+ * - 若原始色偏亮（如白底棚拍写真、浅色背景），按 HCT 柔和映射至深炭灰 / 同色系深底
+ *   （灰阶严格 R==G==B 零偏色，彩色钳制彩度至 28，明度平滑落在 Tone 24..29），
+ *   同步覆盖歌手页与其「全部歌曲 / 专辑 / MV」子页面。
+ */
+private fun resolveArtistAccentColor(rgb: Int?, isDark: Boolean): Color {
+    if (rgb == null) {
+        return if (isDark) Color(0xFF1B1B1D) else Color(0xFFF2F2F4)
+    }
+    if (!isDark) return Color(rgb)
+
+    val hct = Hct.fromInt(rgb)
+    if (hct.tone <= ArtistDarkMaxRawTone) return Color(rgb)
+
+    val brightFactor = ((hct.tone - ArtistDarkMaxRawTone) / (ArtistBrightDimEndTone - ArtistDarkMaxRawTone))
+        .toFloat()
+        .coerceIn(0f, 1f)
+    if (hct.chroma < ArtistDarkNeutralChromaCutoff) {
+        val channel = (0x22 + ((0x3C - 0x22) * brightFactor)).roundToInt().coerceIn(0x22, 0x3C)
+        return Color(channel, channel, channel)
+    }
+    val targetTone = (ArtistDarkToneMin + (ArtistDarkToneMax - ArtistDarkToneMin) * brightFactor).roundToInt()
+    val palette = TonalPalette.fromHueAndChroma(hct.hue, minOf(hct.chroma, ArtistDarkChromaCap))
+    return Color(palette.tone(targetTone))
+}
+
+/** Raw artwork color in light mode, and HCT-clamped dark surface for bright portraits in dark mode. */
 @Immutable
 data class ArtistArtworkColors(
     val accent: Color,
@@ -180,8 +234,7 @@ data class ArtistArtworkColors(
 
     companion object {
         fun fromRgb(rgb: Int?, isDark: Boolean): ArtistArtworkColors {
-            val accent = rgb?.let(::Color)
-                ?: if (isDark) Color(0xFF1B1B1D) else Color(0xFFF2F2F4)
+            val accent = resolveArtistAccentColor(rgb, isDark)
             return ArtistArtworkColors(
                 accent = accent,
                 bright = lerp(accent, Color.White, 0.16f),

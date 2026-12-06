@@ -5,6 +5,10 @@ import androidx.compose.ui.res.painterResource
 import yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.graphics.toArgb
+import yos.music.player.ui.pages.library.playlists.ActionRowBlurBleed
+import yos.music.player.ui.pages.library.playlists.ActionRowBottomPadding
+import yos.music.player.ui.pages.library.playlists.ActionRowTopPadding
 import yos.music.player.ui.pages.library.playlists.PlayActionRowMotion
 import yos.music.player.ui.pages.library.playlists.PlaylistEmptyState
 import yos.music.player.ui.pages.library.playlists.SearchFieldExpandedHeight
@@ -76,7 +80,9 @@ import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
 import yos.music.player.ui.widgets.basic.AlbumTrackSkeleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.SettingsLibrary
@@ -89,27 +95,25 @@ import yos.music.player.data.repositories.AlbumArtist
 import yos.music.player.data.repositories.KugouAlbumDetail
 import yos.music.player.ui.UI
 import yos.music.player.ui.lazyItemKeys
-import yos.music.player.ui.navigation.ArtistArtworkColors
-import yos.music.player.ui.navigation.ArtistPageAppearance
-import yos.music.player.ui.navigation.LocalBackdropSecondaryText
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PageScrimTransition
-import yos.music.player.ui.navigation.artistSecondaryTextStyle
-import yos.music.player.ui.navigation.artworkContentColor
-import yos.music.player.ui.navigation.accentTintOf
-import yos.music.player.ui.navigation.rememberAlbumBackdropColors
+import yos.music.player.ui.navigation.cirro.LocalPageTransitionState
+import yos.music.player.ui.navigation.onlineAlbumHctKey
 import yos.music.player.ui.navigation.rememberArtistBackdropColors
-import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
+import yos.music.player.ui.navigation.rememberDetailCoverPalette
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.pages.library.AlbumTrackRow
 import yos.music.player.ui.pages.library.AlbumTrackRowWide
+import yos.music.player.ui.pages.library.DetailHeroMetaLine
+import yos.music.player.ui.pages.library.DetailHeroTitle
 import yos.music.player.ui.pages.library.DetailIntro
-import yos.music.player.ui.pages.library.DetailPageHeader
 import yos.music.player.ui.pages.library.DetailSortMenuItems
+import yos.music.player.ui.pages.library.DetailTintedDivider
+import yos.music.player.ui.pages.library.FullScreenDetailScaffold
 import yos.music.player.ui.pages.library.OnlineStatusItem
 import yos.music.player.ui.pages.library.buildAlphabetIndexedItems
-import yos.music.player.ui.pages.library.artists.ArtistCollectButton
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.coverScrollMotion
@@ -201,14 +205,11 @@ fun OnlineAlbumDetail(
     // items 与 keys 派生自同一次读取（约定见 LazyItemKeys.kt）
     val trackItems = tracks.value
     val songKeys = remember(trackItems) { lazyItemKeys(trackItems) { it.hash } }
-    // 与 tracks 同步的队列映射（占位符 URI，入队零网络请求）
-    val queue = remember("OnlineAlbumDetail_queue") {
-        mutableStateOf<List<YosMediaItem>>(emptyList())
-    }
     // "loading" | "ok" | "empty" | "error:<msg>"
     val status = remember("OnlineAlbumDetail_status") { mutableStateOf("loading") }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val pageTransition = LocalPageTransitionState.current
 
     // ---- 加入资料库（收藏专辑） ----
     // 收藏 = 酷狗账号下一条 source=2 的「专辑收藏」条目（/playlist/add type=1&source=2），
@@ -261,19 +262,31 @@ fun OnlineAlbumDetail(
     fun load(silent: Boolean = false) {
         if (!silent) status.value = "loading"
         scope.launch {
+            // 元数据与歌曲列表在后台并发拉取，不阻塞展开弹簧
+            val detailDeferred = async { KugouRepository.getAlbumDetail(album.albumId) }
+            val songsDeferred = async { KugouRepository.getAlbumSongs(album.albumId) }
+            val detailResult = detailDeferred.await()
+            val songsResult = songsDeferred.await()
+
+            // 等展开弹簧临近落定再写入大列表状态，避免 375ms 动画中途被列表排序与重组抢帧
+            pageTransition?.awaitNearlySettled()
+
             // 头部元数据失败不影响歌曲列表展示（封面/名称兜底用选中专辑字段）
-            KugouRepository.getAlbumDetail(album.albumId)
+            detailResult
                 .onSuccess { detail.value = it }
                 .onFailure { e ->
                     android.util.Log.d("OnlineAlbumDetail", "album detail failed: ${e.message}")
                 }
 
-            KugouRepository.getAlbumSongs(album.albumId)
+            songsResult
                 .onSuccess { list ->
                     tracks.value = list
-                    queue.value = list.map { KugouRepository.toQueueMediaItem(it) }
                     status.value = if (list.isEmpty()) "empty" else "ok"
-                    if (list.isNotEmpty()) OnlineAlbumCache.write(context, album.albumId, list)
+                    if (list.isNotEmpty()) {
+                        launch(Dispatchers.IO) {
+                            OnlineAlbumCache.write(context, album.albumId, list)
+                        }
+                    }
                     android.util.Log.d(
                         "OnlineAlbumDetail",
                         "albumId=${album.albumId} albumName=${album.name} parsed=${list.size}"
@@ -283,40 +296,28 @@ fun OnlineAlbumDetail(
                     // 静默 revalidate 失败时保留缓存首屏，不打成错误态
                     if (!silent) {
                         tracks.value = emptyList()
-                        queue.value = emptyList()
                         status.value = "error:${e.message}"
                     }
                 }
         }
     }
 
-    // 整列表播放：全部歌曲进 Media3 队列，从 index 处开始；URL 由播放器惰性解析
-    fun playAt(index: Int) {
-        val list = queue.value
-        if (index !in list.indices) return
-        scope.launch(Dispatchers.IO) {
-            MediaController.prepare(list[index], list)
-        }
-    }
-
     LaunchedEffect(Unit) {
-        // 首屏优先：TTL 内的磁盘缓存先渲染（零网络），随后静默 revalidate
-        val cached = runCatching { OnlineAlbumCache.read(context, album.albumId) }.getOrNull()
+        // 首屏优先：磁盘读盘与 Gson 解析全部在 Dispatchers.IO 执行，避免主线程首帧卡顿；
+        // 与网络请求并发起跑，待展开弹簧临近落定再写入 Compose 状态。
+        val cached = withContext(Dispatchers.IO) {
+            runCatching { OnlineAlbumCache.read(context, album.albumId) }.getOrNull()
+        }
+        val hasCached = !cached.isNullOrEmpty()
+        // 网络 revalidate 立刻在后台并发起跑，不等待动画结束
+        load(silent = hasCached)
         if (!cached.isNullOrEmpty()) {
-            // 缓存对象是 Gson 产物，字段可能为空：映射失败就整份作废，
-            // 绝不让异常穿过 LaunchedEffect（未捕获会直接杀进程）
-            val cachedQueue = runCatching {
-                cached.map { KugouRepository.toQueueMediaItem(it) }
-            }.getOrNull()
-            if (cachedQueue != null) {
+            pageTransition?.awaitNearlySettled()
+            if (tracks.value.isEmpty()) {
                 tracks.value = cached
-                queue.value = cachedQueue
                 status.value = "ok"
-            } else {
-                OnlineAlbumCache.delete(context, album.albumId)
             }
         }
-        load(silent = tracks.value.isNotEmpty())
     }
 
     // 平板（≥600dp）启用 Apple Music 式头部与三列歌曲行；手机保持旧版布局
@@ -393,339 +394,225 @@ fun OnlineAlbumDetail(
         ?.takeIf { it.endsWith("/${album.albumId}") }
     val coverSharedElementKey = recordedCoverKey ?: "album/online/${album.albumId}"
 
-    // ---- 封面色底（与歌手页共用同一条取色管线） ----
-    // 详情接口的封面优先，未返回时用选中专辑的列表封面兜底；取色按 albumId 建键，
-    // 两个地址是同一张图的不同尺寸，不会因 URL 变化重算。
+    // ---- 封面感知取色（HCT TonalPalette） ----
+    // 详情接口的封面优先，未返回时用选中专辑的列表封面兜底；从歌手页进入时以歌手色作首帧过渡起点。
     val paletteCoverUrl = detail.value?.coverUrl?.takeIf { it.isNotEmpty() } ?: album.coverUrl
-    val albumColors = rememberAlbumBackdropColors(album.albumId, paletteCoverUrl)
-    // 从歌手页进来时以歌手色为过渡起点：否则本页第一帧会先露出主题兜底色再渐变，
-    // 在歌手色底上闪一下白/黑。
-    val (artistAccent, artistContent) = rememberArtistBackdropColors(sourceArtistId)
-    val isDark = isFlamingoInDarkMode()
-    val themeAccent = remember(isDark) { ArtistArtworkColors.fromRgb(null, isDark).accent }
-    val resolvedAccent = albumColors?.accent ?: artistAccent
-    val backdropState = animateColorAsState(
-        targetValue = resolvedAccent ?: themeAccent,
-        animationSpec = if (resolvedAccent != null) tween(600) else tween(0),
-        label = "onlineAlbumBackdrop"
+    val (artistAccent, _) = rememberArtistBackdropColors(sourceArtistId)
+    val albumPaletteKey = remember(album.albumId) { onlineAlbumHctKey(album.albumId) }
+    val (paletteSeed, detailColors) = rememberDetailCoverPalette(
+        entityKey = "album:${album.albumId}",
+        paletteKey = albumPaletteKey,
+        imageData = paletteCoverUrl.takeIf { it.isNotEmpty() },
+        fallbackRgb = artistAccent?.toArgb(),
     )
-    val backdrop = backdropState.value
-    // 文字色：专辑提取色 → 来源歌手色 → 主题默认（继承 LocalContentColor）
-    val contentColor = albumColors?.let { artworkContentColor(it.accent) }
-        ?: artistContent
-        ?: LocalContentColor.current
 
-    // 底栏遮罩 / NavHost 底衬：注册本条目当前底色，与页面铺底同源同帧
-    if (entryId.isNotBlank() && scrimTransition != null) {
-        DisposableEffect(entryId, scrimTransition) {
-            val registration = ArtistPageAppearance.register(entryId, backdropState, scrimTransition)
-            onDispose { ArtistPageAppearance.unregister(entryId, registration) }
-        }
-    }
-
-    // 滚动状态 / 顶栏模糊采样源 / 页面级弹层宿主。
-    // 弹层宿主与 Title 页同款：LiquidDropdown 注册进它就能**同窗口**渲染，
-    // 跨窗口 Popup 采不到本页的 layerBackdrop，玻璃材质会退化成实色面板。
     val state = rememberLazyListState()
     val topBarHeightPx = rememberIndexScrollOffsetPx()
-    // rememberTitleBackdrop 内部通过 State 在绘制期读取当前动画色，不会每帧重建 LayerBackdrop，
-    // 从而让顶栏渐进模糊的采样底色与页面背景/底栏遮罩严格同帧同步。
-    val titleBackdrop = rememberTitleBackdrop(backdrop)
-    val showSmallTitle = rememberShowSmallTitle(rememberAlpha(state), state)
-    val barBackgroundVisible = rememberBarBackgroundVisible(state)
-    // 封面滚动动效（模糊 / 下沉 / 缩放 / 淡出）。进度由 state 的滚动量驱动，
-    // 与顶栏折叠共用同一个 LazyListState，两者严格同帧。
-    val coverMotion = rememberCoverScrollMotion(state)
-    val overlayHost = remember { TitleOverlayHost() }
-    // 右上角「更多」：占位菜单（分享按钮按要求不复刻）
     var menuOpen by remember { mutableStateOf(false) }
+    val displayTitle = detail.value?.name?.takeIf { it.isNotEmpty() } ?: album.name
 
-    val secondaryTextSource = rememberBackdropSecondaryTextSource(
-        metaProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 16.0, onCardSurface = false) },
-        bodyProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 12.0, onCardSurface = false) }
-    )
-
-    CompositionLocalProvider(
-        LocalContentColor provides contentColor,
-        LocalTitlePageColor provides backdrop,
-        LocalTitlePageBackdrop provides titleBackdrop,
-        // 顶栏玻璃圆钮的表面 tint：与底栏胶囊同一套（固定表面色 + 当前动画底色 tint），
-        // 无提取色时为 null，钮回退到纯固定色。
-        LocalTitleBarAccentTint provides if (resolvedAccent != null) accentTintOf(backdrop, isDark) else null,
-        LocalTitleOverlayHost provides overlayHost,
-        LocalBackdropSecondaryText provides secondaryTextSource
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(backdrop)
-        ) {
-        LazyColumn(
-            state = state,
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(titleBackdrop)
-                .overScrollVertical(),
-            flingBehavior = rememberOverscrollFlingBehavior { state },
-            contentPadding = PaddingValues(
-                bottom = 18.dp,
-                top = 54.dp,
-            )
-        ) {
-            item("AlbumHeader") {
-                if (isWideScreen) {
-                    // 平板（≥600dp）：Apple Music 式头部（含 歌手/发行日期/简介）
-                    DetailPageHeader(
-                        title = detail.value?.name?.takeIf { it.isNotEmpty() } ?: album.name,
-                        coverData = {
-                            (detail.value?.coverUrl?.takeIf { it.isNotEmpty() } ?: album.coverUrl)
-                                .takeIf { it.isNotEmpty() }
-                        },
-                        tag = "ALBUM",
-                        coverSharedElementKey = coverSharedElementKey,
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        countText = "${if (tracks.value.isNotEmpty()) tracks.value.size else album.songCount} " +
-                            stringResource(id = R.string.online_playlists_song_unit),
-                        intro = detail.value?.intro,
-                        extraLines = {
-                            // 歌手名：逐个作者单独成链接（见手机头部同款说明）
-                            val authors = albumArtists(detail.value, album.singerName)
-                            if (authors.isNotEmpty()) {
-                                AlbumArtistLinks(
-                                    artists = authors,
-                                    textAlign = TextAlign.Start,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                ) { artist ->
-                                    navController.navigate(
-                                        UI.artistDetailRoute(
-                                            artistId = artist.id.takeIf { it.isNotEmpty() },
-                                            artistName = artist.name
-                                        )
-                                    )
-                                }
-                            }
-
-                            // 发行日期（在线专辑额外展示，本地 AlbumInfo 无此字段）
-                            detail.value?.publishDate?.let { date ->
-                                val dateColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
-                                    defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
-                                ).color
-                                Text(
-                                    text = date,
-                                    fontSize = 12.sp,
-                                    color = dateColor,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                            }
-                        },
-                        onPlayAll = {
-                            // 「播放」= 顺序播放：显式关闭随机（随机为进程级粘性，必须关）
-                            MediaController.mediaControl?.shuffleModeEnabled = false
-                            playSortedAt(0)
-                        },
-                        onShuffle = {
-                            if (sortedQueue.isNotEmpty()) {
-                                MediaController.mediaControl?.shuffleModeEnabled = true
-                                playSortedAt(sortedQueue.indices.random())
-                            }
-                        },
-                        // 平板头部同款收藏开关（播放右侧的 + / ✓）
-                        collected = collected,
-                        onToggleCollect = { toggleCollect() },
-                        collectEnabled = !collectBusy && collectReady,
-                        accentColor = contentColor
-                    )
-                } else {
-                // 手机：保持旧版居中头部
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 9.5.dp)
-                        .padding(horizontal = 18.dp)
-                        .statusBarsPadding()
-                        // 头部整体上抬 20dp。用 layout 而不是 offset：offset 只改绘制位置，
-                        // 条目仍占原高度，下方歌曲列表不会跟着上移、会多出 20dp 空白。
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            val shift = 20.dp.roundToPx()
-                            layout(placeable.width, (placeable.height - shift).coerceAtLeast(0)) {
-                                placeable.place(0, -shift)
-                            }
-                        },
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // 大封面：与 AlbumInfo/RankDetail 同款 ShadowImage 规范；
-                    // 详情封面优先，失败/未加载时用选中专辑封面兜底。
-                    // 注意：aspectRatio 必须由 ShadowImage 自己按**缩进后的宽度**算，
-                    // 不能写在 padding 外面——否则 Box 按整行宽度算成正方形，里面真正的
-                    // 封面比 Box 矮一截，下方会多出约 (2×50dp) 的空白把文字推远。
-                    //
-                    // 滚动动效挂在**封面这一层**（coverScrollMotion）：它只该动封面，
-                    // 若挂到外层 Column 上，标题/按钮会一起被模糊。
-                    val coverUrl = detail.value?.coverUrl?.takeIf { it.isNotEmpty() } ?: album.coverUrl
-                    val coverModifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 50.dp)
-                        .then(
-                            if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-                                with(sharedTransitionScope) {
-                                    Modifier.sharedElement(
-                                        sharedContentState = rememberSharedContentState(coverSharedElementKey),
-                                        animatedVisibilityScope = animatedVisibilityScope
-                                    )
-                                }
-                            } else Modifier
-                        )
-                        // 封面尺寸是进度的分母：必须在**加 padding 之前**量到的整行宽度？
-                        // 否——量的是 sharedElement 之外的真实封面框，padding 已在其外，
-                        // 所以这里量到的是封面自身的边长，正是「滚过自身高度」要的口径。
-                        .coverScrollMotion(coverMotion)
-                    Box(coverModifier) {
-                        ShadowImage(
-                            modifier = Modifier.fillMaxWidth(),
-                            dataLambda = { coverUrl.takeIf { it.isNotEmpty() } },
-                            contentDescription = null,
-                            // 转场中圆角从来源封面值渐变到 7dp，静止恒为 7dp
-                            cornerRadius = enterCoverCorner(animatedVisibilityScope, 7.dp),
-                            imageQuality = ImageQuality.RAW,
-                            // RAW 只是"按源图尺寸解码"，源图档位仍是 400；这张封面宽 1163
-                            // 物理像素，不升高清档就是 2.9 倍放大。
-                            hiresCover = true,
-                            shadowType = ShadowType.Medium
-                        )
-                    }
-
-                    // 只有「标题区」（标题 / 歌手 / meta）参与淡出。
-                    // 播放控件与简介是常驻内容，不随封面退场——把它们也包进来会让人
-                    // 以为页面在消失，而不是封面在让位。
-                    // 封面必须排除在外：graphicsLayer 的 alpha 会乘到所有子孙上，
-                    // 封面若在范围内就会吃到两次（自身一次 + 这里一次），比文字先消失。
-                    // 居中必须显式写回：Column 默认 Start 对齐，漏掉会全部左对齐。
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .coverTitleFade(coverMotion),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                    // 封面与文字间距 10dp
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = detail.value?.name?.takeIf { it.isNotEmpty() } ?: album.name,
-                        fontSize = 20.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    // 歌手名：合辑/多歌手专辑逐个作者单独成链接（各自带自己的名字/id 进对应
-                    // 艺人页）；不能把拼接整串当单歌手去搜索，否则解析失败。
-                    val authors = albumArtists(detail.value, album.singerName)
-                    if (authors.isNotEmpty()) {
-                        AlbumArtistLinks(
-                            artists = authors,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 2.dp)
-                        ) { artist ->
+    FullScreenDetailScaffold(
+        title = displayTitle,
+        identityKey = "album:${album.albumId}",
+        coverModel = paletteCoverUrl.takeIf { it.isNotEmpty() },
+        paletteSeed = paletteSeed,
+        resolvedColors = detailColors,
+        listState = state,
+        entryId = entryId,
+        scrimTransition = scrimTransition,
+        onBack = {
+            if (search.expanded) search.dismiss() else navController.popBackStackSafely()
+        },
+        fallbackIconRes = R.drawable.ic_library_link_icon_album,
+        rightBarIcon = {
+            val contentColor = LocalContentColor.current
+            val menuArtists = albumArtists(detail.value, album.singerName)
+            TitleBarGlassMenu(
+                expanded = menuOpen,
+                onExpand = { menuOpen = true },
+                onDismiss = { menuOpen = false },
+                triggerIcon = Icons.Rounded.MoreHoriz,
+                modifier = Modifier.padding(end = 10.dp),
+                contentColor = contentColor,
+                idleIconTint = contentColor,
+            ) {
+                menuArtists.firstOrNull()?.let { artist ->
+                    LiquidGlassDropdownMenuItem(
+                        text = stringResource(id = R.string.online_album_more_view_artist),
+                        onClick = {
                             navController.navigate(
                                 UI.artistDetailRoute(
                                     artistId = artist.id.takeIf { it.isNotEmpty() },
                                     artistName = artist.name
                                 )
                             )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // 数量 / 发行年份 / 类型合并成一行（对齐参考图的 meta 行）：
-                    // 原先「N 首」单独一行 17.5sp 满不透明，视觉重量压过歌手名。
-                    val songCountDisplay = if (tracks.value.isNotEmpty()) tracks.value.size else album.songCount
-                    val songUnit = stringResource(id = R.string.online_playlists_song_unit)
-                    val publishYear = detail.value?.publishDate
-                        ?.take(4)
-                        ?.takeIf { year -> year.any { it.isDigit() } }
-                    val metaLine = buildList {
-                        add("$songCountDisplay $songUnit")
-                        publishYear?.let(::add)
-                        add("ALBUM")
-                    }.joinToString(" · ")
-                    val metaColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
-                        defaultColor = LocalContentColor.current.copy(alpha = 0.6f)
-                    ).color
-                    Text(
-                        text = metaLine,
-                        fontSize = 12.5.sp,
-                        lineHeight = 16.sp,
-                        color = metaColor,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                    } // 标题区淡出层结束：以下的操作行与简介常驻，不参与淡出
-
-                    // 操作行：随机 · 播放胶囊 · 搜索（与歌单页同一套形变与挤压动画）。
-                    // 三个控件由同一个形变进度驱动，播放胶囊取剩余空间的 2/3。
-                    // 「加入资料库」已挪进右上「更多」菜单（搜索钮占用了原来那一格）。
-                    // 三个按钮全部由页面文字色派生：浅色封面底上翻成深色，
-                    // 深色封面底上保持白胶囊+白图标。
-                    BoxWithConstraints(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(SearchFieldExpandedHeight + 14.dp + 10.dp)
-                            .padding(top = 14.dp, bottom = 10.dp)
-                    ) {
-                        PlayActionRowMotion(
-                            fraction = search.morph,
-                            foregroundColor = contentColor,
-                            playEnabled = sortedQueue.isNotEmpty(),
-                            onShuffle = {
-                                // 随机：全部歌曲进队列 + Media3 原生 shuffle，从随机位置开始
-                                if (sortedQueue.isNotEmpty()) {
-                                    MediaController.mediaControl?.shuffleModeEnabled = true
-                                    playSortedAt(sortedQueue.indices.random())
-                                }
-                            },
-                            onPlayAll = {
-                                // 播放：全部歌曲进队列，从第一首开始（顺序播放：先关随机）
-                                MediaController.mediaControl?.shuffleModeEnabled = false
-                                playSortedAt(0)
-                            },
-                            searchQuery = search.query,
-                            onSearchQueryChange = { search.query = it },
-                            onSearchClear = {
-                                search.clearQuery()
-                                search.fieldFocus.requestFocus()
-                            },
-                            searchFocus = search.fieldFocus,
-                            searchExpanded = search.expanded,
-                            onOpenSearch = { search.open() }
-                        )
-                    }
-
-                    // 简介：常驻在三个按钮下方；超过两行时行尾接「…更多」可点展开
-                    detail.value?.intro?.takeIf { it.isNotBlank() }?.let { intro ->
-                        DetailIntro(
-                            text = intro,
-                            lightBackdrop = backdrop.luminance() > 0.179f,
-                            modifier = Modifier.padding(
-                                start = 2.dp,
-                                end = 2.dp,
-                                top = 2.dp,
-                                bottom = 12.dp
+                            menuOpen = false
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_song_recognition),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = albumMenuTextColor()
                             )
-                        )
-                    }
+                        },
+                    )
+                    AlbumMenuItemDivider()
                 }
+                LiquidGlassDropdownMenuItem(
+                    text = stringResource(
+                        id = if (collected) R.string.album_more_collected
+                        else R.string.album_more_collect
+                    ),
+                    onClick = {
+                        toggleCollect()
+                        menuOpen = false
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(
+                                id = if (collected) R.drawable.ic_song_menu_star
+                                else R.drawable.ic_song_menu_star_outline
+                            ),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = albumMenuTextColor()
+                        )
+                    },
+                )
+                AlbumMenuItemDivider()
+                DetailSortMenuItems(
+                    sortOptions = listOf(
+                        SettingsLibrary.AlbumDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_by_track_number),
+                        SettingsLibrary.AlbumDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
+                    ),
+                    selectedSort = SettingsLibrary.AlbumDetailSort,
+                    onSelectSort = { SettingsLibrary.AlbumDetailSort = it },
+                    descending = SettingsLibrary.AlbumDetailDescending,
+                    onSelectDescending = { SettingsLibrary.AlbumDetailDescending = it },
+                    divider = { AlbumMenuItemDivider() },
+                )
+            }
+        },
+        overlayContent = {
+            if (showIndexBar) {
+                val tracksStartIndex = 1 + // DetailHero
+                    1 + // Status
+                    (if (showSkeleton) 1 else 0) +
+                    1 // TopDivider
+                MochiIndexBar(
+                    labels = sortedIndexedResult.labels,
+                    onSelect = { idx ->
+                        val target = sortedIndexedResult.firstItemIndices.getOrNull(idx) ?: return@MochiIndexBar
+                        scope.launch {
+                            state.scrollToIndexedItem(tracksStartIndex + target, topBarHeightPx)
+                        }
+                    },
+                    accentColor = LocalContentColor.current,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = 54.dp, bottom = 110.dp, end = 2.dp),
+                )
+            }
+        },
+        heroOverlayContent = { colors, _, _ ->
+            val contentColor = LocalContentColor.current
+            DetailHeroTitle(title = displayTitle)
+
+            val authors = albumArtists(detail.value, album.singerName)
+            if (authors.isNotEmpty()) {
+                AlbumArtistLinks(
+                    artists = authors,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp)
+                ) { artist ->
+                    navController.navigate(
+                        UI.artistDetailRoute(
+                            artistId = artist.id.takeIf { it.isNotEmpty() },
+                            artistName = artist.name
+                        )
+                    )
                 }
             }
 
+            val songCountDisplay = if (tracks.value.isNotEmpty()) tracks.value.size else album.songCount
+            val songUnit = stringResource(id = R.string.online_playlists_song_unit)
+            val publishYear = detail.value?.publishDate
+                ?.take(4)
+                ?.takeIf { year -> year.any { it.isDigit() } }
+            val metaLine = buildList {
+                add("$songCountDisplay $songUnit")
+                publishYear?.let(::add)
+                add("ALBUM")
+            }.joinToString(" · ")
+            Spacer(Modifier.height(5.dp))
+            DetailHeroMetaLine(
+                text = metaLine,
+                colors = colors,
+            )
+
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxWidth()
+                    .height(
+                        SearchFieldExpandedHeight +
+                            ActionRowTopPadding +
+                            ActionRowBottomPadding +
+                            ActionRowBlurBleed * 2
+                    )
+                    .padding(
+                        top = ActionRowTopPadding + ActionRowBlurBleed,
+                        bottom = ActionRowBottomPadding + ActionRowBlurBleed
+                    )
+            ) {
+                PlayActionRowMotion(
+                    fraction = search.morph,
+                    foregroundColor = contentColor,
+                    playEnabled = sortedQueue.isNotEmpty(),
+                    onShuffle = {
+                        if (sortedQueue.isNotEmpty()) {
+                            MediaController.mediaControl?.shuffleModeEnabled = true
+                            playSortedAt(sortedQueue.indices.random())
+                        }
+                    },
+                    onPlayAll = {
+                        MediaController.mediaControl?.shuffleModeEnabled = false
+                        playSortedAt(0)
+                    },
+                    searchQuery = search.query,
+                    onSearchQueryChange = { search.query = it },
+                    onSearchClear = {
+                        search.clearQuery()
+                        search.fieldFocus.requestFocus()
+                    },
+                    searchFocus = search.fieldFocus,
+                    searchExpanded = search.expanded,
+                    onOpenSearch = { search.open() },
+                    playPillContainerColor = colors.playPillBg,
+                    playPillContentColor = colors.playPillFg,
+                    roundContainerColor = colors.roundButtonBg,
+                    roundIconTint = colors.roundButtonFg,
+                    roundBorderColor = colors.roundButtonBorder,
+                )
+            }
+
+            detail.value?.intro?.takeIf { it.isNotBlank() }?.let { intro ->
+                DetailIntro(
+                    text = intro,
+                    lightBackdrop = !colors.isDarkPage,
+                    modifier = Modifier.padding(
+                        start = 2.dp,
+                        end = 2.dp,
+                        top = 2.dp,
+                        bottom = 12.dp
+                    )
+                )
+            }
+        },
+        listContent = { colors, _ ->
             item("Status") {
-                // error / empty 仍走状态行；loading 交给下面的骨架。
-                // 搜索无结果：复用歌单页的空态组件（资料库同款图标 + 布局），只换文案。
                 if (searching && visibleTracks.isEmpty() && trackItems.isNotEmpty()) {
                     Box(
                         modifier = Modifier
@@ -742,22 +629,19 @@ fun OnlineAlbumDetail(
                         status = status.value,
                         loadingText = stringResource(id = R.string.online_playlist_loading_songs),
                         emptyText = stringResource(id = R.string.online_album_songs_empty),
-                        contentColor = contentColor
+                        contentColor = LocalContentColor.current
                     )
                 }
             }
 
-            // 骨架：专辑行没有封面、行首是 24dp 序号列，必须用 AlbumTrackSkeleton
-            // 才对得上位置（DetailSongsSkeleton 是带封面的歌曲行）。
-            // 行高与真实行严格对齐 → 移除瞬间内容补位、零跳动。
             if (showSkeleton) {
                 item("Skeleton") {
                     AlbumTrackSkeleton(shimmer = shimmer, rows = 6, wide = isWideScreen)
                 }
             }
 
-            item {
-                OnlineAlbumDivider()
+            item("TopDivider") {
+                DetailTintedDivider(colors = colors)
             }
 
             itemsIndexed(
@@ -769,8 +653,6 @@ fun OnlineAlbumDetail(
                 val originalIndex = pair.second.first
                 val song = pair.second.second
                 key(visibleKeys.getOrElse(index) { "oob_$index" }) {
-                    // 专辑歌曲行（无封面）：行首显示专辑内序号；
-                    // 点击 → 按当前排序队列播放。
                     Box(
                         Modifier
                             .animateItem(fadeInSpec = null, fadeOutSpec = null)
@@ -796,32 +678,22 @@ fun OnlineAlbumDetail(
 
                 key("divider_$index") {
                     if (index < visibleTracks.size - 1) {
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                // 缩进对齐行首序号列（宽屏标题起点 62dp / 窄屏 50dp，
-                                // 与本地专辑页一致）；右侧留 18dp 不顶边
-                                .padding(
-                                    start = if (isWideScreen) 62.dp else 50.dp,
-                                    end = 16.dp
-                                )
-                                .alpha(if (isWideScreen) 0.15f else 0.25f)
-                                .height(0.5.dp)
-                                .background(LocalContentColor.current)
+                        DetailTintedDivider(
+                            colors = colors,
+                            startPadding = if (isWideScreen) 62.dp else 50.dp,
+                            endPadding = 16.dp,
                         )
                     }
                 }
             }
 
-            item {
-                OnlineAlbumDivider()
+            item("BottomDivider") {
+                DetailTintedDivider(colors = colors)
             }
 
-            // 末尾统计行（与本地专辑页 AlbumInfo 的「N 首歌曲, 约 M 分钟」一致）。
-            // 搜索时统计命中的曲目，跟列表同步。
             if (visibleTracks.isNotEmpty()) {
                 item("AlbumOthers") {
-                    val footerColor = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
+                    val footerColor = rememberBackdropSecondaryTextStyle(
                         defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
                     ).color
                     Text(
@@ -842,137 +714,8 @@ fun OnlineAlbumDetail(
             item("navbar") {
                 Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
             }
-        }
-
-            // 顶栏：滚动离屏浮现小标题 + 模糊，几何与参考页 TitleBar 一致。
-            // 返回键 / 右上角图标着色跟随页面文字色：未开「工具栏液态玻璃」时
-            // TitleBar 默认是主题红，在彩色底上会脏。
-            TitleBar(
-                title = detail.value?.name?.takeIf { it.isNotEmpty() } ?: album.name,
-                // 搜索展开时，顶栏返回键与系统返回键同样只收起搜索，不退页
-                onBack = {
-                    if (search.expanded) search.dismiss() else navController.popBackStackSafely()
-                },
-                showSmallTitle = showSmallTitle,
-                backdrop = titleBackdrop,
-                barBackgroundVisible = barBackgroundVisible,
-                backIconTint = contentColor,
-                rightBarIcon = {
-                    // 本体化玻璃菜单（NexioSchedule 1.6.5）：顶栏槽只放 42dp 占位，
-                    // 收起态那颗钮与展开后的面板是同一个控件（容器变换）。
-                    val menuArtists = albumArtists(detail.value, album.singerName)
-                    TitleBarGlassMenu(
-                        expanded = menuOpen,
-                        onExpand = { menuOpen = true },
-                        onDismiss = { menuOpen = false },
-                        triggerIcon = Icons.Rounded.MoreHoriz,
-                        modifier = Modifier.padding(end = 10.dp),
-                        // 玻璃开启时材质与底栏胶囊同源（固定表面色 + 本页封面提取色 tint，
-                        // 由 LocalTitleBarAccentTint 下发）；contentColor 只在关闭玻璃时生效。
-                        contentColor = contentColor,
-                        // 圆底未出现（未滚动）时图标压在封面底色上：用页面文字色自适应
-                        idleIconTint = contentColor,
-                    ) {
-                        // 样式对齐歌曲行「三个点」菜单：每项都有行首图标，项与项之间插分割线。
-                        menuArtists.firstOrNull()?.let { artist ->
-                            LiquidGlassDropdownMenuItem(
-                                text = stringResource(id = R.string.online_album_more_view_artist),
-                                onClick = {
-                                    // 先导航再关菜单：反过来会让面板先收起，
-                                    // 遮挡住这一项的按压遮罩渲染
-                                    navController.navigate(
-                                        UI.artistDetailRoute(
-                                            artistId = artist.id.takeIf { it.isNotEmpty() },
-                                            artistName = artist.name
-                                        )
-                                    )
-                                    menuOpen = false
-                                },
-                                icon = {
-                                    Icon(
-                                        // 与歌曲行「三个点」菜单的「前往艺人」用同一个图标，
-                                        // 两处入口看起来才像同一套菜单
-                                        painter = painterResource(R.drawable.ic_song_recognition),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = albumMenuTextColor()
-                                    )
-                                },
-                            )
-                            AlbumMenuItemDivider()
-                        }
-                        // 收藏整个专辑（原来操作行第三格那颗圆钮，那格让给了搜索钮）。
-                        // 文案随收藏状态切换。
-                        //
-                        // 这里**不设 enabled=false**：菜单的按压高亮由面板手势层按
-                        // enabled 过滤（DropdownPanelDragSelect.hitTest 里 `it.enabled &&`），
-                        // 禁用状态下连按下去的半透明遮罩都不会出现，读起来像菜单项坏了。
-                        // 忙碌/未就绪的拦截放在 toggleCollect() 内部。
-                        LiquidGlassDropdownMenuItem(
-                            text = stringResource(
-                                id = if (collected) R.string.album_more_collected
-                                else R.string.album_more_collect
-                            ),
-                            onClick = {
-                                // 先出手再关菜单：忙碌/未就绪时 toggleCollect 是空操作，
-                                // 但如果先关菜单，用户会看到「面板收起 + 什么都没发生」，
-                                // 连按压遮罩都来不及渲染。
-                                toggleCollect()
-                                menuOpen = false
-                            },
-                            icon = {
-                                Icon(
-                                    painter = painterResource(
-                                        id = if (collected) R.drawable.ic_song_menu_star
-                                        else R.drawable.ic_song_menu_star_outline
-                                    ),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = albumMenuTextColor()
-                                )
-                            },
-                        )
-                        AlbumMenuItemDivider()
-                        DetailSortMenuItems(
-                            sortOptions = listOf(
-                                SettingsLibrary.AlbumDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_by_track_number),
-                                SettingsLibrary.AlbumDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
-                            ),
-                            selectedSort = SettingsLibrary.AlbumDetailSort,
-                            onSelectSort = { SettingsLibrary.AlbumDetailSort = it },
-                            descending = SettingsLibrary.AlbumDetailDescending,
-                            onSelectDescending = { SettingsLibrary.AlbumDetailDescending = it },
-                            divider = { AlbumMenuItemDivider() },
-                        )
-                    }
-                }
-            )
-
-            if (showIndexBar) {
-                val tracksStartIndex = 3 +
-                    (if (isWideScreen && search.morph.value > 0.01f) 1 else 0) +
-                    (if (showSkeleton) 1 else 0)
-                MochiIndexBar(
-                    labels = sortedIndexedResult.labels,
-                    onSelect = { idx ->
-                        val target = sortedIndexedResult.firstItemIndices.getOrNull(idx) ?: return@MochiIndexBar
-                        scope.launch {
-                            state.scrollToIndexedItem(tracksStartIndex + target, topBarHeightPx)
-                        }
-                    },
-                    accentColor = contentColor,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(top = 54.dp, bottom = 110.dp, end = 2.dp),
-                )
-            }
-
-            // 页面级弹层宿主：弹层渲染在列表与顶栏之上（与 Title 页同位置）
-            TitleOverlayHostSlot(overlayHost)
-        }
-    }
+        },
+    )
 }
 
 /**

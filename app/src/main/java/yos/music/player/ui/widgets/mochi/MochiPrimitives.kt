@@ -141,24 +141,54 @@ internal fun rememberMochiHaptics(profile: MochiHapticProfile = MochiHapticProfi
     return remember(view, profile) { MochiHaptics(view, profile) }
 }
 
+/**
+ * 进程级马达与触感原语能力缓存：硬件能力在进程生命周期内恒定不变。
+ * 首次真正触发触感时才惰性查询一次，避免列表首帧组合 N 行歌曲时在主线程并发
+ * 发起 N×6 次 VibratorManagerService 同步 Binder IPC 造成掉帧卡顿。
+ */
+private class MochiVibratorCaps(
+    val vibrator: Vibrator?,
+    val lowTickOk: Boolean,
+    val tickOk: Boolean,
+    val clickOk: Boolean,
+) {
+    companion object {
+        @Volatile
+        private var cached: MochiVibratorCaps? = null
+
+        fun get(context: Context): MochiVibratorCaps {
+            cached?.let { return it }
+            val appCtx = context.applicationContext ?: context
+            val vibrator = appCtx.vibratorOrNull()
+            val canCompose =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    vibrator?.hasVibrator() == true &&
+                    appCtx.checkSelfPermission(Manifest.permission.VIBRATE) == PackageManager.PERMISSION_GRANTED
+            val caps = MochiVibratorCaps(
+                vibrator = vibrator,
+                lowTickOk = canCompose && vibrator.supports(VibrationEffect.Composition.PRIMITIVE_LOW_TICK),
+                tickOk = canCompose && vibrator.supports(VibrationEffect.Composition.PRIMITIVE_TICK),
+                clickOk = canCompose && vibrator.supports(VibrationEffect.Composition.PRIMITIVE_CLICK),
+            )
+            cached = caps
+            return caps
+        }
+    }
+}
+
 internal class MochiHaptics(private val view: View, private val profile: MochiHapticProfile) {
-    private val vibrator: Vibrator? = view.context.vibratorOrNull()
-    private val canCompose: Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            vibrator?.hasVibrator() == true &&
-            view.context.checkSelfPermission(Manifest.permission.VIBRATE) == PackageManager.PERMISSION_GRANTED
-    private val lowTickOk = canCompose && vibrator.supports(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
-    private val tickOk = canCompose && vibrator.supports(VibrationEffect.Composition.PRIMITIVE_TICK)
-    private val clickOk = canCompose && vibrator.supports(VibrationEffect.Composition.PRIMITIVE_CLICK)
     private var lastTickAt = 0L
+
+    private fun caps(): MochiVibratorCaps = MochiVibratorCaps.get(view.context)
 
     fun tick() {
         if (profile == MochiHapticProfile.Off) return
         val now = SystemClock.uptimeMillis()
         if (now - lastTickAt < TickGapMillis) return
         lastTickAt = now
-        val played = primitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.7f, tickOk) ||
-            primitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 1f, lowTickOk)
+        val c = caps()
+        val played = primitive(c.vibrator, VibrationEffect.Composition.PRIMITIVE_TICK, 0.7f, c.tickOk) ||
+            primitive(c.vibrator, VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 1f, c.lowTickOk)
         if (!played) {
             perform(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -173,7 +203,8 @@ internal class MochiHaptics(private val view: View, private val profile: MochiHa
     /** 确认一个选择（开关拨动、松手选中）：一下轻 click。IosLike 和 Rich 都震 */
     fun confirm() {
         if (profile == MochiHapticProfile.Off) return
-        if (!primitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, clickOk)) {
+        val c = caps()
+        if (!primitive(c.vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, c.clickOk)) {
             perform(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     HapticFeedbackConstants.CONFIRM
@@ -187,7 +218,8 @@ internal class MochiHaptics(private val view: View, private val profile: MochiHa
     /** 越过阈值（下拉刷新触发）：一下轻 click */
     fun threshold() {
         if (profile == MochiHapticProfile.Off) return
-        if (!primitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.6f, clickOk)) {
+        val c = caps()
+        if (!primitive(c.vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.6f, c.clickOk)) {
             perform(
                 when {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
@@ -199,7 +231,7 @@ internal class MochiHaptics(private val view: View, private val profile: MochiHa
         }
     }
 
-    private fun primitive(id: Int, scale: Float, supported: Boolean): Boolean {
+    private fun primitive(vibrator: Vibrator?, id: Int, scale: Float, supported: Boolean): Boolean {
         if (!supported || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         val v = vibrator ?: return false
         return try {

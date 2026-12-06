@@ -66,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -88,6 +89,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import yos.music.player.R
+import yos.music.player.supportsCompactBottomChrome
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.libraries.BottomBarLayoutLogic
 import yos.music.player.data.libraries.BottomBarLayoutStore
@@ -103,6 +105,7 @@ import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.LabelItem
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SettingBackground
+import yos.music.player.ui.pages.settings.SwitchItem
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.RoundColumn
@@ -158,10 +161,13 @@ fun BottomBarSetting(navController: NavController) {
 @Composable
 internal fun BottomBarSettingContent() {
     val context = LocalContext.current
+    val supportsCompactChrome =
+        supportsCompactBottomChrome(LocalConfiguration.current.smallestScreenWidthDp)
     val tabs = BottomBarLayoutStore.tabs.value
     val launchTabKey = BottomBarLayoutStore.launchTabKey.value
     val visibleTabIds = remember(tabs) { BottomBarLayoutStore.visibleTabIds() }
-    val isDefault = BottomBarLayoutLogic.isDefault(tabs, launchTabKey)
+    val isDefault = BottomBarLayoutLogic.isDefault(tabs, launchTabKey) &&
+        (!supportsCompactChrome || SettingsLibrary.AutoCollapseBottomBar)
     var showResetConfirm by remember { mutableStateOf(false) }
 
     if (showResetConfirm) {
@@ -174,6 +180,7 @@ internal fun BottomBarSettingContent() {
                 showResetConfirm = false
                 Vibrator.click(context)
                 BottomBarLayoutStore.reset()
+                SettingsLibrary.AutoCollapseBottomBar = true
             },
             negativeContent = stringResource(id = R.string.bottom_bar_setting_reset_confirm_no),
             onNegative = { showResetConfirm = false },
@@ -217,9 +224,27 @@ internal fun BottomBarSettingContent() {
             }
         )
 
+        if (supportsCompactChrome) {
+            GroupSpacer()
+
+            // 4. 滑动自动收缩底栏与播放控件（仅手机端生效）
+            ListHeader(content = stringResource(id = R.string.bottom_bar_setting_behavior_header))
+            RoundColumn {
+                SwitchItem(
+                    title = stringResource(id = R.string.bottom_bar_setting_auto_collapse_title),
+                    desc = stringResource(id = R.string.bottom_bar_setting_auto_collapse_desc),
+                    onClick = {
+                        SettingsLibrary.AutoCollapseBottomBar =
+                            !SettingsLibrary.AutoCollapseBottomBar
+                    },
+                    checkedLambda = { SettingsLibrary.AutoCollapseBottomBar }
+                )
+            }
+        }
+
         GroupSpacer()
 
-        // 4. 恢复默认
+        // 5. 恢复默认
         RoundColumn {
             LabelItem(
                 title = stringResource(id = R.string.bottom_bar_setting_reset),

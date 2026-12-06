@@ -49,6 +49,7 @@ import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
@@ -152,8 +153,9 @@ private fun MusicStoryCard(
             .height(MusicStoryCoverHeight)
             .clickable(onClick = onClick)
     ) {
+        val placeholderRes = placeholderMusicArtworkRes()
         AsyncImage(
-            model = remember(song.artworkUrl, context) {
+            model = remember(song.artworkUrl, context, placeholderRes) {
                 ImageRequest.Builder(context)
                     .data(song.artworkUrl)
                     .size(440)
@@ -162,9 +164,9 @@ private fun MusicStoryCard(
                         song.artworkUrl?.let { memoryCacheKey("music-story-cover:$it") }
                     }
                     .crossfade(true)
-                    .placeholder(R.drawable.placeholder_music_default_artwork)
-                    .error(R.drawable.placeholder_music_default_artwork)
-                    .fallback(R.drawable.placeholder_music_default_artwork)
+                    .placeholder(placeholderRes)
+                    .error(placeholderRes)
+                    .fallback(placeholderRes)
                     .build()
             },
             contentDescription = null,

@@ -58,14 +58,14 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PlaylistSelection
+import yos.music.player.ui.navigation.cirro.LocalPageTransitionState
 import yos.music.player.ui.navigation.popBackStackSafely
+import yos.music.player.ui.navigation.rememberPageData
 import yos.music.player.ui.pages.library.MusicList
 import yos.music.player.ui.pages.library.OnlineListItemDivider
 import yos.music.player.ui.pages.library.OnlineStatusItem
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
-import yos.music.player.ui.widgets.mochi.rememberMochiZoneRetainedState
-import yos.music.player.ui.widgets.mochi.rememberMochiZoneSettled
 
 internal enum class ZoneContentTab(val labelRes: Int) {
     Songs(R.string.search_type_song),
@@ -173,7 +173,7 @@ fun IpZoneDetailPage(
     val fallbackSavedTabName = rememberSaveable(zoneId, ipId) {
         mutableStateOf(ZoneContentTab.Songs.name)
     }
-    val state = rememberMochiZoneRetainedState(zoneId, ipId) {
+    val stateHolder = rememberPageData("ipZoneDetail:$zoneId:$ipId") {
         val initialTab = ZoneContentTab.entries.firstOrNull { it.name == fallbackSavedTabName.value }
             ?: ZoneContentTab.Songs
         IpZoneDetailState(
@@ -183,14 +183,15 @@ fun IpZoneDetailPage(
             initialUserSelectedTab = initialTab != ZoneContentTab.Songs
         )
     }
+    val state = stateHolder.value
     val initialScroll = remember(state) { state.scrollPositionFor(state.selectedTab.value) }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialScroll.first,
         initialFirstVisibleItemScrollOffset = initialScroll.second
     )
     val scope = rememberCoroutineScope()
+    val pageTransition = LocalPageTransitionState.current
     val morphSettled = remember(zoneId, ipId) { CompletableDeferred<Unit>() }
-    val navSettled = rememberMochiZoneSettled()
 
     DisposableEffect(state, listState) {
         onDispose {
@@ -202,8 +203,8 @@ fun IpZoneDetailPage(
         }
     }
 
-    LaunchedEffect(zoneId, ipId) {
-        snapshotFlow { navSettled.value }.first { it }
+    LaunchedEffect(zoneId, ipId, pageTransition) {
+        pageTransition?.awaitNearlySettled()
         morphSettled.complete(Unit)
     }
 

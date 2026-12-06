@@ -87,6 +87,7 @@ import yos.music.player.code.utils.artist.HeroBakeCache
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -111,6 +112,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.cormor.overscroll.core.overScrollVertical
+import yos.music.player.observeBottomChromePageScroll
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
@@ -145,13 +147,17 @@ import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.repositories.KugouArtistDetailData
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.navigation.ArtistArtworkColors
+import yos.music.player.ui.navigation.DetailStatusBarAppearanceEffect
 import yos.music.player.ui.navigation.LocalBackdropSecondaryText
 import yos.music.player.ui.navigation.artistIdentityRgb
 import yos.music.player.ui.navigation.artistSecondaryTextStyle
+import yos.music.player.ui.navigation.computeArtistBrightInDarkFactor
+import yos.music.player.ui.navigation.computeHeroCoverDimAlpha
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
 import yos.music.player.ui.navigation.accentTintOf
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.PageScrimTransition
+import yos.music.player.ui.pages.library.drawHeroSmoothAlphaMask
 import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
@@ -326,6 +332,21 @@ fun ArtistDetail(
     val originalRgb = paletteState?.value ?: identityRgb
     val artworkColors = remember(originalRgb, isDark) { ArtistArtworkColors.fromRgb(originalRgb, isDark) }
     val hasResolvedArtwork = originalRgb != null
+    // 深色模式遇白底/浅色歌手写真：与歌单/专辑/排行榜共享同一套「方案一」柔光暗房与超长丝绸溶出参数
+    // （暗写真与浅色模式恒为 0f，保持原有零离屏渲染路径不变）。
+    val artistBrightDarkFactor = remember(originalRgb, isDark, noUsableAvatar) {
+        if (noUsableAvatar) 0f else computeArtistBrightInDarkFactor(originalRgb, isDark)
+    }
+    val artistDimAlphaTarget = remember(artistBrightDarkFactor) {
+        computeHeroCoverDimAlpha(artistBrightDarkFactor)
+    }
+    val artistDimAlphaState = animateFloatAsState(
+        targetValue = artistDimAlphaTarget,
+        animationSpec = tween(360),
+        label = "artistHeroDimAlpha",
+    )
+    val artistDimAlpha = artistDimAlphaState.value
+    val heroTopLuminance = remember(avatarUrl, heroAspect) { mutableStateOf<Double?>(null) }
     val bgColorState = animateColorAsState(
         targetValue = artworkColors.accent,
         animationSpec = if (hasResolvedArtwork) tween(600) else tween(0),
@@ -528,15 +549,20 @@ fun ArtistDetail(
             return@LaunchedEffect
         }
         heroBitmap.value = bitmap
+        val sampleSrc = withContext(Dispatchers.Default) {
+            if (bitmap.width > 128) android.graphics.Bitmap.createScaledBitmap(
+                bitmap, 128,
+                (128f * bitmap.height / bitmap.width).roundToInt().coerceAtLeast(1), false
+            ) else bitmap
+        }
+        heroTopLuminance.value = withContext(Dispatchers.Default) {
+            sampleArtistTopLuminance(sampleSrc, heroAspect)
+        }
         // 取色仍在缓存自身 scope 上算（不随本页销毁取消，子页面仍能读到）；这里 await 只为
         // 「照片与提取色同帧落位」—— 取色算完当帧才揭示照片，替换掉旧的两段式 fire-and-forget。
         runCatching {
             ArtistPresentationCache.loadPalette(cacheKey) {
                 withContext(Dispatchers.Default) {
-                    val sampleSrc = if (bitmap.width > 128) android.graphics.Bitmap.createScaledBitmap(
-                        bitmap, 128,
-                        (128f * bitmap.height / bitmap.width).roundToInt().coerceAtLeast(1), false
-                    ) else bitmap
                     sampleArtistBottomColor(sampleSrc, heroAspect)
                 }
             }
@@ -662,8 +688,8 @@ fun ArtistDetail(
 
     val overlayHost = remember { TitleOverlayHost() }
     val secondaryTextSource = rememberBackdropSecondaryTextSource(
-        metaProvider = { artistSecondaryTextStyle(bgColorState.value, maxChroma = 16.0, onCardSurface = false) },
-        bodyProvider = { artistSecondaryTextStyle(bgColorState.value, maxChroma = 12.0, onCardSurface = false) }
+        metaProvider = { artistSecondaryTextStyle(bgColorState.value, maxChroma = 28.0, onCardSurface = false) },
+        bodyProvider = { artistSecondaryTextStyle(bgColorState.value, maxChroma = 20.0, onCardSurface = false) }
     )
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
@@ -816,6 +842,11 @@ fun ArtistDetail(
         val scrimColorState = remember(placeholderAccent) {
             derivedStateOf { lerp(placeholderAccent, bgColorState.value, backdropAlphaState.value) }
         }
+        yos.music.player.ui.navigation.cirro.ReportNavigationBackground(
+            remember(scrimColorState) {
+                androidx.compose.ui.graphics.ColorProducer { scrimColorState.value }
+            }
+        )
         DisposableEffect(entryId, scrimColorState, scrimTransition) {
             // 进度与页面 fadeIn/fadeOut 同帧同曲线（同一 AnimatedContent Transition），
             // 底栏遮罩用它把默认色向本页背景色同步插值（见 ArtistPageAppearance）。
@@ -996,6 +1027,10 @@ fun ArtistDetail(
                         )
                     }
                 } else if (bakedHero != null) {
+                    val useDarkroomBlend = artistBrightDarkFactor > 0.001f || artistDimAlpha > 0.001f
+                    val scrimStartFraction = 0.58f - 0.14f * artistBrightDarkFactor
+                    val scrimEndBandFraction = 0.18f - 0.06f * artistBrightDarkFactor
+                    val dimTint = lerp(Color(0xFF101014), artworkColors.accent, 0.45f)
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1004,15 +1039,16 @@ fun ArtistDetail(
                                 listState = listState,
                                 overscrollYState = heroOverscrollY,
                                 heroHeightPx = heroHeightPx,
+                                offscreen = useDarkroomBlend,
                             )
                             .drawWithContent {
                                 // 烘焙位图宽可能小于盒子（按源图 1024px 封顶），按盒子尺寸放大绘制。
-                                // alpha 走 drawImage 参数而不是 graphicsLayer.alpha：图层 alpha<1 会
-                                // 让 framework 建离屏缓冲（整像素对齐），滚动时可能在整像素台阶上跳。
+                                // 常规/暗色写真不建离屏层；仅深色模式遇亮写真时启用离屏柔光暗房与丝绸溶出。
                                 val o = heroOffsetInViewport(listState)
                                 val effectiveO = o?.let { it + heroOverscrollY.floatValue.coerceAtMost(0f) }
                                 val scrollA = if (effectiveO == null) 0f
                                 else (((effectiveO + heroHeightPx) / bandHeightPx).coerceIn(0f, 1f))
+                                if (scrollA <= 0.001f) return@drawWithContent
                                 bakedHero?.let {
                                     drawImage(
                                         it,
@@ -1022,9 +1058,26 @@ fun ArtistDetail(
                                         )
                                     )
                                 }
+                                if (useDarkroomBlend) {
+                                    if (artistDimAlpha > 0.001f) {
+                                        drawRect(
+                                            color = dimTint,
+                                            alpha = artistDimAlpha,
+                                            blendMode = BlendMode.SrcAtop,
+                                        )
+                                    }
+                                    drawHeroSmoothAlphaMask(
+                                        startY = heroHeightPx * scrimStartFraction,
+                                        endY = (heroHeightPx + bandHeightPx * scrimEndBandFraction).coerceAtMost(size.height),
+                                        totalHeight = size.height,
+                                    )
+                                }
                             }
                     )
                 } else {
+                    val useDarkroomBlend = artistBrightDarkFactor > 0.001f || artistDimAlpha > 0.001f
+                    val scrimStartFraction = 0.58f - 0.14f * artistBrightDarkFactor
+                    val dimTint = lerp(Color(0xFF101014), artworkColors.accent, 0.45f)
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1035,7 +1088,25 @@ fun ArtistDetail(
                                 heroHeightPx = heroHeightPx,
                                 fadeWithViewport = true,
                                 backdropAlpha = backdropAlpha,
+                                offscreen = useDarkroomBlend,
                             )
+                            .drawWithContent {
+                                drawContent()
+                                if (useDarkroomBlend) {
+                                    if (artistDimAlpha > 0.001f) {
+                                        drawRect(
+                                            color = dimTint,
+                                            alpha = artistDimAlpha,
+                                            blendMode = BlendMode.SrcAtop,
+                                        )
+                                    }
+                                    drawHeroSmoothAlphaMask(
+                                        startY = heroHeightPx * scrimStartFraction,
+                                        endY = heroHeightPx,
+                                        totalHeight = size.height,
+                                    )
+                                }
+                            }
                     ) {
                         HeroPhoto(
                             if (isLandscape) Modifier.size(heroHeight).align(Alignment.TopCenter)
@@ -1048,7 +1119,8 @@ fun ArtistDetail(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .overScrollVertical(offsetObserver = { heroOverscrollY.floatValue = it }),
+                    .overScrollVertical(offsetObserver = { heroOverscrollY.floatValue = it })
+                    .observeBottomChromePageScroll(listState),
                 contentPadding = PaddingValues(0.dp),
                 overscrollEffect = null,
                 flingBehavior = rememberOverscrollFlingBehavior { listState }
@@ -1153,8 +1225,8 @@ fun ArtistDetail(
                             skeleton = { ArtistHeaderSkeleton(skeletonShimmer) }
                         ) {
                             detail.value?.let { info ->
-                                // 次级信息随背景色相自适应染色（有色底走温和低色度档，黑白灰底保持中性灰白）。
-                                val metaStyle = artistSecondaryTextStyle(bgColorState.value, maxChroma = 16.0, onCardSurface = false)
+                                // 次级信息随背景色相自适应染色（对齐 Cirro Tone 80/40 档，黑白灰底保持中性 Plus）。
+                                val metaStyle = artistSecondaryTextStyle(bgColorState.value, maxChroma = 28.0, onCardSurface = false)
                                 Text(
                                     text = stringResource(R.string.artist_detail_songs, info.songCount) +
                                         " · " + stringResource(R.string.artist_detail_albums, info.albumCount),
@@ -1187,8 +1259,8 @@ fun ArtistDetail(
                         if (!intro.isNullOrBlank()) {
                             Column(Modifier.fillMaxWidth()) {
                                 ArtistSectionHeader(stringResource(R.string.artist_detail_intro_title))
-                                // 简介正文色度收敛（maxChroma=12，无胶囊裸底档），保留背景色相的同时兼顾多行阅读舒适度。
-                                val introStyle = artistSecondaryTextStyle(bgColorState.value, maxChroma = 12.0, onCardSurface = false)
+                                // 简介正文色度略收（maxChroma=20），保留 Cirro 同色系质感的同时兼顾多行阅读舒适度。
+                                val introStyle = artistSecondaryTextStyle(bgColorState.value, maxChroma = 20.0, onCardSurface = false)
                                 Text(
                                     text = intro,
                                     fontSize = 14.sp,
@@ -1403,6 +1475,31 @@ fun ArtistDetail(
         }
         val barVisibleNoGlass = heroScrolledOut.value
         val barAlpha by animateFloatAsState(if (barVisible) 1f else 0f, tween(150), label = "artistBarAlpha")
+        val statusBarDarkIcons = remember(
+            heroTopLuminance.value,
+            originalRgb,
+            artworkColors.accent,
+            artistDimAlphaTarget,
+            heroScrolledOut.value,
+            noUsableAvatar,
+        ) {
+            if (heroScrolledOut.value || noUsableAvatar) {
+                artworkColors.accent.luminance() > 0.179f
+            } else {
+                val rawTopLum = heroTopLuminance.value
+                    ?: originalRgb?.let { Color(it).luminance().toDouble() }
+                if (rawTopLum != null) {
+                    val effectiveTopLum = rawTopLum * (1.0 - artistDimAlphaTarget.coerceIn(0f, 0.5f))
+                    effectiveTopLum > 0.42
+                } else {
+                    artworkColors.accent.luminance() > 0.179f
+                }
+            }
+        }
+        DetailStatusBarAppearanceEffect(
+            entryId = entryId,
+            darkIcons = statusBarDarkIcons,
+        )
         Box(
             Modifier
                 .fillMaxWidth()
@@ -1447,10 +1544,10 @@ fun ArtistDetail(
                                 contentDescription = stringResource(R.string.artist_detail_back),
                                 iconSize = 18.dp,
                                 iconOffset = DpOffset((-2).dp, 0.dp),
-                                backdropAlpha = { barAlpha },
-                                shadowAlpha = { barAlpha },
-                                // 圆底未出现时图标压在歌手图底色上：用页面文字色自适应
-                                idleIconTint = contentColor,
+                                backdropAlpha = { if (!noUsableAvatar && (artistBrightDarkFactor > 0.001f || statusBarDarkIcons)) 1f else barAlpha },
+                                shadowAlpha = { if (!noUsableAvatar && (artistBrightDarkFactor > 0.001f || statusBarDarkIcons)) 1f else barAlpha },
+                                // 圆底未出现时图标压在歌手图底色上：按状态栏明暗与页面文字色自适应
+                                idleIconTint = if (!barVisible && statusBarDarkIcons) Color(0xFF161616) else contentColor,
                                 draggable = true
                             )
                         } else {
@@ -1466,7 +1563,11 @@ fun ArtistDetail(
                                     painter = painterResource(R.drawable.ic_back),
                                     contentDescription = stringResource(R.string.artist_detail_back),
                                     modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = if (!barVisibleNoGlass && statusBarDarkIcons) {
+                                        Color(0xFF161616)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
                                 )
                             }
                         }
@@ -1555,6 +1656,7 @@ private fun Modifier.artistHeroStretchLayer(
     heroHeightPx: Float,
     fadeWithViewport: Boolean = false,
     backdropAlpha: Float = 1f,
+    offscreen: Boolean = false,
 ): Modifier = graphicsLayer {
     val o = heroOffsetInViewport(listState)
     val t = computeArtistHeroStretchTransform(o, overscrollYState.floatValue, heroHeightPx)
@@ -1562,6 +1664,9 @@ private fun Modifier.artistHeroStretchLayer(
     translationY = t.translationY
     scaleX = t.scale
     scaleY = t.scale
+    if (offscreen) {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
     if (fadeWithViewport) {
         alpha = if (o == null) 0f else backdropAlpha
     }
@@ -1612,6 +1717,35 @@ internal fun sampleArtistBottomColor(bitmap: android.graphics.Bitmap, heroAspect
     }
     if (total == 0.0) return null
     return AndroidColor.rgb((red / total).toInt(), (green / total).toInt(), (blue / total).toInt())
+}
+
+/** 匹配 ContentScale.Crop，采样歌手写真顶部 12% 区域的相对亮度（0..1），驱动状态栏图标自适应。 */
+internal fun sampleArtistTopLuminance(bitmap: android.graphics.Bitmap, heroAspect: Float): Double? {
+    val imageAspect = bitmap.width.toFloat() / bitmap.height
+    val cropWidth = if (imageAspect > heroAspect) (bitmap.height * heroAspect).toInt().coerceIn(1, bitmap.width) else bitmap.width
+    val cropHeight = if (imageAspect < heroAspect) (bitmap.width / heroAspect).toInt().coerceIn(1, bitmap.height) else bitmap.height
+    val left = (bitmap.width - cropWidth) / 2
+    val top = (bitmap.height - cropHeight) / 2
+    val topRows = (cropHeight * 0.12f).roundToInt().coerceIn(1, cropHeight)
+    var lumSum = 0.0
+    var weightSum = 0.0
+    fun linearize(channel: Int): Double {
+        val c = channel / 255.0
+        return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    for (y in 0 until topRows) {
+        for (x in 0 until cropWidth) {
+            val pixel = bitmap.getPixel(left + x, top + y)
+            val a = AndroidColor.alpha(pixel) / 255.0
+            if (a <= 0.0) continue
+            val lum = 0.2126 * linearize(AndroidColor.red(pixel)) +
+                0.7152 * linearize(AndroidColor.green(pixel)) +
+                0.0722 * linearize(AndroidColor.blue(pixel))
+            lumSum += lum * a
+            weightSum += a
+        }
+    }
+    return if (weightSum > 0.0) (lumSum / weightSum).coerceIn(0.0, 1.0) else null
 }
 
 /**

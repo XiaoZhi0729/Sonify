@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import yos.music.player.ui.widgets.basic.FavoriteStarGutter
 import yos.music.player.ui.widgets.basic.statusBarsPadding
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
 import yos.music.player.ui.widgets.basic.SongSwipeableWrapper
@@ -293,6 +294,7 @@ fun DetailSongRowWide(
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    showFavoriteStar: Boolean = true,
     itemClick: () -> Unit
 ) {
     // 不做点击前的可播性预测（理由见 MusicList）：真实不可播的歌由播放失败链路跳歌并提示。
@@ -303,67 +305,76 @@ fun DetailSongRowWide(
         enableSwipeLeft = enableSwipeLeft && onSwipeRemove != null,
         onSwipeRemove = onSwipeRemove,
     ) {
-        Row(
-            modifier = Modifier
-                .height(64.dp)
-                .fillMaxWidth()
-                .clickable(onClick = itemClick)
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // 左半：封面 + 歌名
+        Box(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(0.5f),
+                modifier = Modifier
+                    .height(64.dp)
+                    .fillMaxWidth()
+                    .clickable(onClick = itemClick)
+                    .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ShadowImageWithCache(
-                    dataLambda = { music.thumb },
-                    contentDescription = null,
-                    modifier = Modifier.size(52.dp),
-                    cornerRadius = 3.5.dp,
-                    shadowAlpha = 0f,
-                    imageQuality = ImageQuality.LOW
-                )
+                // 左半：封面 + 歌名
+                Row(
+                    modifier = Modifier.fillMaxWidth(0.5f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ShadowImageWithCache(
+                        dataLambda = { music.thumb },
+                        contentDescription = null,
+                        modifier = Modifier.size(52.dp),
+                        cornerRadius = 3.5.dp,
+                        shadowAlpha = 0f,
+                        imageQuality = ImageQuality.LOW
+                    )
 
-                Text(
-                    text = music.title ?: defaultTitle,
-                    modifier = Modifier.padding(start = 16.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 16.sp,
-                    lineHeight = 16.sp
-                )
+                    Text(
+                        text = music.title ?: defaultTitle,
+                        modifier = Modifier.padding(start = 16.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+
+                val secondaryColor = rememberBackdropSecondaryTextStyle(
+                    defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
+                ).color
+
+                // 歌手列：自屏幕正中央起左对齐
+                Box(Modifier.weight(1f)) {
+                    Text(
+                        text = music.artistsName ?: defaultArtistsName,
+                        color = secondaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp,
+                        lineHeight = 13.sp
+                    )
+                }
+
+                // 时长：最右；无时长数据时不占位
+                if (music.duration > 0) {
+                    Text(
+                        text = formatDurationMs(music.duration),
+                        color = secondaryColor,
+                        modifier = Modifier.padding(start = 12.dp),
+                        fontSize = 13.sp,
+                        lineHeight = 13.sp
+                    )
+                }
+
+                // 在线歌曲行尾三竖点（本地歌曲无酷狗 hash，组件内部直接不渲染）
+                SongAddToPlaylistButton(music = music, onPlay = playAction, onDelete = onDelete)
             }
 
-            val secondaryColor = rememberBackdropSecondaryTextStyle(
-                defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
-            ).color
-
-            // 歌手列：自屏幕正中央起左对齐
-            Box(Modifier.weight(1f)) {
-                Text(
-                    text = music.artistsName ?: defaultArtistsName,
-                    color = secondaryColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 13.sp,
-                    lineHeight = 13.sp
-                )
-            }
-
-            // 时长：最右；无时长数据时不占位
-            if (music.duration > 0) {
-                Text(
-                    text = formatDurationMs(music.duration),
-                    color = secondaryColor,
-                    modifier = Modifier.padding(start = 12.dp),
-                    fontSize = 13.sp,
-                    lineHeight = 13.sp
-                )
-            }
-
-            // 在线歌曲行尾三竖点（本地歌曲无酷狗 hash，组件内部直接不渲染）
-            SongAddToPlaylistButton(music = music, onPlay = playAction, onDelete = onDelete)
+            FavoriteStarGutter(
+                music = music,
+                gutterWidth = 20.dp,
+                enabled = showFavoriteStar,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
         }
     }
 }
@@ -399,6 +410,7 @@ fun AlbumTrackRow(
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    showFavoriteStar: Boolean = true,
     itemClick: () -> Unit
 ) {
     val playAction: () -> Unit = itemClick
@@ -409,64 +421,73 @@ fun AlbumTrackRow(
         onSwipeRemove = onSwipeRemove,
         modifier = modifier,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = itemClick)
-                .padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val trackSecondaryColor = rememberBackdropSecondaryTextStyle(
-                defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
-            ).color
-            Box(
-                contentAlignment = Alignment.TopCenter, modifier = Modifier
-                    .width(24.dp)
-                    .fillMaxHeight()
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = itemClick)
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${trackNumber ?: "-"}",
-                    fontSize = 16.sp,
-                    color = trackSecondaryColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
+                val trackSecondaryColor = rememberBackdropSecondaryTextStyle(
+                    defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                ).color
+                Box(
+                    contentAlignment = Alignment.TopCenter, modifier = Modifier
+                        .width(24.dp)
+                        .fillMaxHeight()
+                ) {
+                    Text(
+                        text = "${trackNumber ?: "-"}",
+                        fontSize = 16.sp,
+                        color = trackSecondaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
 
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(vertical = 10.dp)
-            ) {
-                Text(
-                    text = music.title ?: defaultTitle,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = 20.sp
-                )
-                YosWrapper {
-                    val needShowArtists = remember(music) {
-                        derivedStateOf {
-                            !mainArtists.containsAll(music.artistsList ?: defaultArtists)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 10.dp)
+                ) {
+                    Text(
+                        text = music.title ?: defaultTitle,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 20.sp
+                    )
+                    YosWrapper {
+                        val needShowArtists = remember(music) {
+                            derivedStateOf {
+                                !mainArtists.containsAll(music.artistsList ?: defaultArtists)
+                            }
+                        }
+                        if (needShowArtists.value) {
+                            Text(
+                                text = music.artistsName ?: defaultArtistsName,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 16.sp,
+                                color = trackSecondaryColor
+                            )
                         }
                     }
-                    if (needShowArtists.value) {
-                        Text(
-                            text = music.artistsName ?: defaultArtistsName,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 16.sp,
-                            color = trackSecondaryColor
-                        )
-                    }
                 }
+
+                // 在线歌曲行尾三竖点（本地歌曲无酷狗 hash，组件内部直接不渲染）
+                SongAddToPlaylistButton(music = music, onPlay = playAction)
             }
 
-            // 在线歌曲行尾三竖点（本地歌曲无酷狗 hash，组件内部直接不渲染）
-            SongAddToPlaylistButton(music = music, onPlay = playAction)
+            FavoriteStarGutter(
+                music = music,
+                gutterWidth = 18.dp,
+                enabled = showFavoriteStar,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
         }
     }
 }
@@ -482,6 +503,7 @@ fun AlbumTrackRowWide(
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    showFavoriteStar: Boolean = true,
     itemClick: () -> Unit
 ) {
     val playAction: () -> Unit = itemClick
@@ -491,74 +513,83 @@ fun AlbumTrackRowWide(
         enableSwipeLeft = enableSwipeLeft && onSwipeRemove != null,
         onSwipeRemove = onSwipeRemove,
     ) {
-        Row(
-            modifier = Modifier
-                .height(64.dp)
-                .fillMaxWidth()
-                .clickable(onClick = itemClick)
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val trackNumberColor = rememberBackdropSecondaryTextStyle(
-                defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
-            ).color
-            // 左半：序号 + 歌名
+        Box(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(0.5f),
+                modifier = Modifier
+                    .height(64.dp)
+                    .fillMaxWidth()
+                    .clickable(onClick = itemClick)
+                    .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.width(24.dp)
+                val trackNumberColor = rememberBackdropSecondaryTextStyle(
+                    defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                ).color
+                // 左半：序号 + 歌名
+                Row(
+                    modifier = Modifier.fillMaxWidth(0.5f),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.width(24.dp)
+                    ) {
+                        Text(
+                            text = "${trackNumber ?: "-"}",
+                            fontSize = 16.sp,
+                            color = trackNumberColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Text(
-                        text = "${trackNumber ?: "-"}",
-                        fontSize = 16.sp,
-                        color = trackNumberColor,
+                        text = music.title ?: defaultTitle,
+                        modifier = Modifier.padding(start = 16.dp),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp,
+                        lineHeight = 16.sp
                     )
                 }
 
-                Text(
-                    text = music.title ?: defaultTitle,
-                    modifier = Modifier.padding(start = 16.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 16.sp,
-                    lineHeight = 16.sp
-                )
+                val secondaryColor = rememberBackdropSecondaryTextStyle(
+                    defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
+                ).color
+
+                // 歌手列：自屏幕正中央起左对齐
+                Box(Modifier.weight(1f)) {
+                    Text(
+                        text = music.artistsName ?: defaultArtistsName,
+                        color = secondaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp,
+                        lineHeight = 13.sp
+                    )
+                }
+
+                // 时长：最右；无时长数据时不占位
+                if (music.duration > 0) {
+                    Text(
+                        text = formatDurationMs(music.duration),
+                        color = secondaryColor,
+                        modifier = Modifier.padding(start = 12.dp),
+                        fontSize = 13.sp,
+                        lineHeight = 13.sp
+                    )
+                }
+
+                // 在线歌曲行尾三竖点（本地歌曲无酷狗 hash，组件内部直接不渲染）
+                SongAddToPlaylistButton(music = music, onPlay = playAction)
             }
 
-            val secondaryColor = rememberBackdropSecondaryTextStyle(
-                defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
-            ).color
-
-            // 歌手列：自屏幕正中央起左对齐
-            Box(Modifier.weight(1f)) {
-                Text(
-                    text = music.artistsName ?: defaultArtistsName,
-                    color = secondaryColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 13.sp,
-                    lineHeight = 13.sp
-                )
-            }
-
-            // 时长：最右；无时长数据时不占位
-            if (music.duration > 0) {
-                Text(
-                    text = formatDurationMs(music.duration),
-                    color = secondaryColor,
-                    modifier = Modifier.padding(start = 12.dp),
-                    fontSize = 13.sp,
-                    lineHeight = 13.sp
-                )
-            }
-
-            // 在线歌曲行尾三竖点（本地歌曲无酷狗 hash，组件内部直接不渲染）
-            SongAddToPlaylistButton(music = music, onPlay = playAction)
+            FavoriteStarGutter(
+                music = music,
+                gutterWidth = 20.dp,
+                enabled = showFavoriteStar,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
         }
     }
 }

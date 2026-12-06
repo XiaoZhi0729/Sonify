@@ -72,7 +72,9 @@ import yos.music.player.code.utils.lrc.LyricRenderWarmup
 import yos.music.player.code.utils.lrc.lyricMainTextStyle
 import yos.music.player.code.utils.lrc.parseLyricFontWeight
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.popBackStackSafely
+import yos.music.player.ui.toUI
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
@@ -206,6 +208,7 @@ fun LyricSetting(navController: NavController) =
                     LyricSettingContent(
                         previewLandscape = previewLandscape,
                         onSelectPreviewLandscape = { previewLandscape = it },
+                        onOpenLyricMotion = { navController.toUI(UI.Settings.LyricMotion) },
                         onPickFont = {
                             fontPickerLauncher.launch(
                                 arrayOf(
@@ -229,6 +232,7 @@ fun LyricSetting(navController: NavController) =
 private fun LyricSettingContent(
     previewLandscape: Boolean,
     onSelectPreviewLandscape: (Boolean) -> Unit,
+    onOpenLyricMotion: () -> Unit,
     onPickFont: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -465,6 +469,14 @@ private fun LyricSettingContent(
         ListHeader(content = stringResource(id = R.string.settings_performance_lyric_motion))
 
         RoundColumn {
+            LabelItem(
+                title = stringResource(id = R.string.lyrics_motion_title),
+                trailingValue = { lyricsMotionStyleName(SettingsLibrary.LyricsMotionStyle) },
+                onClick = onOpenLyricMotion,
+            )
+
+            Divider()
+
             SwitchItem(
                 title = stringResource(id = R.string.settings_performance_lyric_smart_wbw_lyric),
                 onClick = {

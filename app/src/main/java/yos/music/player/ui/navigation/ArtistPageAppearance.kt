@@ -41,7 +41,30 @@ class PageScrimTransition(
 object ArtistPageAppearance {
     val activeEntryId = mutableStateOf<String?>(null)
     private val registrations: SnapshotStateMap<String, ScrimRegistration> = mutableStateMapOf()
+    private val entryAliases: SnapshotStateMap<String, String> = mutableStateMapOf()
     private val scrimAlphaMultipliers: SnapshotStateMap<Any, State<Float>> = mutableStateMapOf()
+
+    /**
+     * Cirro 返回途中重开（reopen）同一槽位时，NavController 会生成新的壳条目 id，但页面子树与
+     * 注册仍沿用原 hostEntry.id。把新条目 id 映射到 hostEntry.id，让底栏渐隐遮罩、玻璃着色、
+     * 转场底衬与状态栏反色在重开动画中及落定后都能继续命中同一份页面注册。
+     */
+    fun bindEntryAlias(aliasId: String, hostEntryId: String) {
+        if (aliasId != hostEntryId) {
+            entryAliases[aliasId] = hostEntryId
+        }
+    }
+
+    fun unbindEntryAlias(aliasId: String, hostEntryId: String) {
+        if (entryAliases[aliasId] == hostEntryId) {
+            entryAliases.remove(aliasId)
+        }
+    }
+
+    fun resolveEntryId(id: String?): String? {
+        if (id == null) return null
+        return entryAliases[id] ?: id
+    }
 
     fun registerBottomScrimAlpha(key: Any, alpha: State<Float>) {
         scrimAlphaMultipliers[key] = alpha
@@ -80,7 +103,7 @@ object ArtistPageAppearance {
         }
     }
 
-    fun colorFor(id: String): Color? = registrations[id]?.color?.value
+    fun colorFor(id: String): Color? = resolveEntryId(id)?.let { registrations[it]?.color?.value }
 
     fun hasTransitioningRegistration(): Boolean =
         registrations.values.any { it.transition.transitioning.value }
@@ -95,10 +118,11 @@ object ArtistPageAppearance {
      * 不会出现"底栏先变、页面后变"。
      */
     fun blendedScrimColor(default: Color, activeId: String?): Color {
+        val resolvedActiveId = resolveEntryId(activeId)
         var result = default
         var activeRegistration: ScrimRegistration? = null
         for ((id, registration) in registrations) {
-            if (id == activeId) {
+            if (id == resolvedActiveId) {
                 activeRegistration = registration
                 continue
             }
@@ -135,7 +159,8 @@ object ArtistPageAppearance {
      * 底衬跳变；加权平均随进度连续滑移，无跳变。
      */
     fun transitioningBackdropColor(activeId: String?): Color? {
-        if (activeId == null || registrations[activeId] == null) return null
+        val resolvedActiveId = resolveEntryId(activeId)
+        if (resolvedActiveId == null || registrations[resolvedActiveId] == null) return null
         var result: Color? = null
         var weight = 0f
         var hasRegisteredCounterpart = false
@@ -143,7 +168,7 @@ object ArtistPageAppearance {
             if (!registration.transition.transitioning.value) continue
             val progress = registration.transition.progress.value
             if (progress <= 0f) continue
-            if (id != activeId) hasRegisteredCounterpart = true
+            if (id != resolvedActiveId) hasRegisteredCounterpart = true
             val color = registration.color.value
             result = if (result == null) color
             else lerp(result, color, progress / (weight + progress))
@@ -165,12 +190,13 @@ object ArtistPageAppearance {
      * 有限且画在玻璃面内，观感是环境色晕渐变而非色带，接受。
      */
     fun blendedTintColor(default: Color, activeId: String?, tintOf: (Color) -> Color): Color {
+        val resolvedActiveId = resolveEntryId(activeId)
         var result = default
         var activeRegistration: ScrimRegistration? = null
         for ((id, registration) in registrations) {
             // 封面取色页只参与遮罩色，不参与玻璃着色（见 ScrimRegistration.contributesTint）
             if (!registration.contributesTint) continue
-            if (id == activeId) {
+            if (id == resolvedActiveId) {
                 activeRegistration = registration
                 continue
             }
@@ -269,5 +295,31 @@ fun AnimatedContentScope.scrimTransition(): PageScrimTransition {
             PageScrimTransition(progress, transitioning),
             houseTransition
         )
+    }
+}
+
+/**
+ * [yos.music.player.ui.navigation.cirro.CirroNavHost] 专用底栏遮罩进度：
+ * 直接读取当前页面的 `LocalPageTransitionState.underlayProgress` 与 `isTransitioning`，
+ * 再与 [LocalHouseScrimTransition]（Tab 外壳切换）合并，让底栏渐隐遮罩与液态玻璃染色在
+ * 卡片展开/缩回及切 Tab 全程与 Cirro 弹簧逐帧同频。
+ */
+@Composable
+fun cirroScrimTransition(): PageScrimTransition {
+    val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
+    val houseTransition = LocalHouseScrimTransition.current
+    return remember(pageTransition, houseTransition) {
+        val navTransition = if (pageTransition != null) {
+            PageScrimTransition(
+                progress = pageTransition.underlayProgress,
+                transitioning = pageTransition.isTransitioning,
+            )
+        } else {
+            PageScrimTransition(
+                progress = mutableStateOf(1f),
+                transitioning = mutableStateOf(false),
+            )
+        }
+        combineScrimTransitions(navTransition, houseTransition)
     }
 }

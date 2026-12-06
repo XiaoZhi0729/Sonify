@@ -53,13 +53,23 @@ internal class InverseLayerScope : GraphicsLayerScope {
         density: Density,
         layerBlock: GraphicsLayerScope.() -> Unit
     ) {
-        // 这里的 receiver 是**离屏采样缓冲**的 DrawScope：缓冲 = 节点尺寸 + 2*padding
-        // 结果就是「按压放大倍率 ≠ 采样缩小倍率」。这里先减回节点尺寸再求值。
+        // 这里的 receiver 可能是降采样离屏采样缓冲的 DrawScope：
+        //   缓冲尺寸 = ceil((节点尺寸 + 2*padding) * downsampleScale)
+        // 如果直接拿缓冲 size 减去 2*padding，在 downsampleScale < 1（如 0.38f）时会把
+        // size.width 算小到原来的 ~1/3，导致依赖 size 的 layerBlock（如底栏按压放大）
+        // 算出过大的逆缩放倍率，采样画面整体向左上角收缩（底栏上表现为明显向左位移）。
+        // BackdropEffectScope.size 已在 ContentDrawScope.draw() 开头记录精确的真实节点尺寸，
+        // 优先直接使用，消除降采样偏差与 ceil 取整误差。
         val contentSize = (density as? BackdropEffectScope)?.let { scope ->
-            Size(
-                (size.width - 2f * scope.padding).coerceAtLeast(1f),
-                (size.height - 2f * scope.padding).coerceAtLeast(1f)
-            )
+            if (scope.size != Size.Unspecified && scope.size.width > 0f && scope.size.height > 0f) {
+                scope.size
+            } else {
+                val ds = scope.downsampleScale.takeIf { it > 0f } ?: 1f
+                Size(
+                    (size.width / ds - 2f * scope.padding).coerceAtLeast(1f),
+                    (size.height / ds - 2f * scope.padding).coerceAtLeast(1f)
+                )
+            }
         } ?: size
 
         this@InverseLayerScope.size = contentSize

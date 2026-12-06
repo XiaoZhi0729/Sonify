@@ -10,4 +10,5 @@
         name="diag_logs_internal"
         path="logs" />
     <files-path name="update_apks" path="updates/" />
+    <cache-path name="shared_images" path="shared_images/" />
 </paths>

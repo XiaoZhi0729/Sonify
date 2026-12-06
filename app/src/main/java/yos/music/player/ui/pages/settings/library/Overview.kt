@@ -49,6 +49,7 @@ import yos.music.player.data.libraries.MusicLibrary.hideFolders
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.theme.YosRoundedCornerShape
+import yos.music.player.ui.theme.placeholderFolderRes
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.Title
@@ -125,7 +126,7 @@ private fun LazyItemScope.FolderItem(folder: Folder, itemClick: () -> Unit) {
         val shape = YosRoundedCornerShape(4.dp)
         val density = LocalDensity.current
 
-        Image(painter = painterResource(id = R.drawable.placeholder_folder), contentDescription = null,
+        Image(painter = painterResource(id = placeholderFolderRes()), contentDescription = null,
             modifier = Modifier
                 .size(64.dp)
                 .clip(shape)

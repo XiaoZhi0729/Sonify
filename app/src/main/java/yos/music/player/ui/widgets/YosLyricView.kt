@@ -78,7 +78,12 @@ import androidx.compose.ui.draw.DrawResult
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -150,6 +155,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 
 import androidx.compose.runtime.produceState
+import com.mocharealm.accompanist.lyrics.core.model.ISyncedLine
+import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
@@ -161,9 +168,16 @@ import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.LyricsAnchor
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.LyricsFade
 import com.mocharealm.accompanist.lyrics.ui.composable.lyrics.KaraokeLineText
 import com.mocharealm.accompanist.lyrics.ui.motion.LyricsMotionProfile
+import com.mocharealm.accompanist.lyrics.ui.motion.LyricsMotionStyle
+import yos.music.player.code.MediaController
 import yos.music.player.code.hdr.LyricHdr
 import yos.music.player.code.hdr.hdrSolidBrush
 import yos.music.player.code.utils.others.YosDiagnostics
+import yos.music.player.ui.widgets.lyricshare.LocalLyricsShareHost
+import yos.music.player.ui.widgets.lyricshare.LyricsShareSourceStyle
+import yos.music.player.ui.widgets.lyricshare.sharePhonetic
+import yos.music.player.ui.widgets.lyricshare.shareText
+import yos.music.player.ui.widgets.lyricshare.shareTranslation
 import com.cormor.overscroll.core.overScrollVertical
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 
@@ -214,13 +228,27 @@ private object LyricCoverTint {
  * 注意 [KaraokeLyricsView] 的 `scrollAnimationSpec`（我们传的 tween 650ms）只管列表本体位移，
  * **管不到这条链**——调它治不了「弹」，必须从这里下手。
  */
-private val LyricFollowScrollChain = LyricsScrollChain(
+internal val LyricFollowScrollChain = LyricsScrollChain(
     stiffness = 180f,
     damping = 28f,
     coupling = 0.65f,
     distanceFalloff = 0.25f,
     minResponse = 0.35f,
 )
+
+/**
+ * Flamingo 同款焦点模糊步进与上限（px）：
+ * 每远离当前行 1 行增加 2.5dp，手机上限 9.0dp，平板横屏放大 1.5 倍（上限 13.5dp）。
+ */
+internal fun computeLyricFocusBlurPx(
+    density: androidx.compose.ui.unit.Density,
+    isTabletLandscape: Boolean,
+): Pair<Float, Float> {
+    val scale = if (isTabletLandscape) 1.5f else 1f
+    return with(density) {
+        (2.5f * scale).dp.toPx() to (9.0f * scale).dp.toPx()
+    }
+}
 
 
 /**
@@ -307,6 +335,7 @@ fun YosLyricViewLib(
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
     contentSlideFraction: () -> Float = { 0f },
+    onLineLongPress: ((SyncedLyrics, ISyncedLine) -> Unit)? = null,
 ) {
     val entries = lrcEntriesLambda()
     val otherSideForLines = MediaViewModelObject.otherSideForLines
@@ -643,6 +672,29 @@ fun YosLyricViewLib(
                         }
                     }
                 }
+                val lyricsShareHost = LocalLyricsShareHost.current
+                val lyricViewportRef = remember {
+                    object {
+                        var leftPx = 0f
+                        var topPx = 0f
+                        var widthPx = 0f
+                        var heightPx = 0f
+                        var lastTouchLocalY = Float.NaN
+                    }
+                }
+                val innerHorizontalGutterPx = with(localDensity) { 6.dp.toPx() }
+                val mainLineHeightPx = with(localDensity) { renderStyles.normal.lineHeight.toPx() }
+                val subLineHeightPx = with(localDensity) { renderStyles.translation.lineHeight.toPx() }
+                val sourcePadVPx = with(localDensity) { 14.dp.toPx() }
+                val motionStyle = SettingsLibrary.LyricsMotionStyle
+                val gentleScrollChain = remember { LyricsScrollChain() }
+                val config = LocalConfiguration.current
+                val isTabletLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    config.smallestScreenWidthDp >= 600
+                val (focusBlurDeltaPx, focusBlurMaxPx) = computeLyricFocusBlurPx(
+                    density = localDensity,
+                    isTabletLandscape = isTabletLandscape,
+                )
                 KaraokeLyricsView(
                     listState = listState,
                     lyrics = lyrics,
@@ -666,9 +718,87 @@ fun YosLyricViewLib(
                         positionState.intValue = line.start
                         recalibrateFlag = true
                     },
-                    onLinePressed = {},
+                    onLinePressed = { line ->
+                        if (listState.isScrollInProgress || abs(overscrollOffsetPx.floatValue) > 0.5f) {
+                            return@KaraokeLyricsView
+                        }
+                        val lineText = line.shareText().trim()
+                        if (lineText.isBlank()) return@KaraokeLyricsView
+                        Vibrator.longClick(context)
+                        val showTrans = translationLambda()
+                        val hasTrans = showTrans && !line.shareTranslation().isNullOrBlank()
+                        val hasPhonetic = showPhoneticSetting && !line.sharePhonetic().isNullOrBlank()
+                        val isRightAligned = (line as? KaraokeLine)?.alignment == KaraokeAlignment.End
+                        val sourceStyle = LyricsShareSourceStyle(
+                            mainStyle = renderStyles.normal,
+                            translationStyle = renderStyles.translation,
+                            phoneticStyle = renderStyles.phonetic,
+                            textColor = textColor,
+                            showTranslation = showTrans,
+                            showPhonetic = showPhoneticSetting,
+                            isRightAligned = isRightAligned,
+                            sourceContentWidthPx = layoutWidthPx,
+                        )
+                        // 按真实行高与近似折行数估算源浮窗高度，使多行歌词在原位弹出时完整不裁切
+                        val approxCharsPerLine = if (lineText.any { it.code > 127 }) 9f else 18f
+                        val estMainLines = kotlin.math.ceil(lineText.length / approxCharsPerLine).toInt().coerceIn(1, 4)
+                        val estHeightPx = estMainLines * mainLineHeightPx +
+                            (if (hasTrans) subLineHeightPx * 1.15f else 0f) +
+                            (if (hasPhonetic) subLineHeightPx * 1.0f else 0f) +
+                            sourcePadVPx * 2f
+                        val halfH = (estHeightPx / 2f).coerceIn(
+                            with(localDensity) { 42.dp.toPx() },
+                            (lyricViewportRef.heightPx * 0.42f).coerceAtLeast(with(localDensity) { 64.dp.toPx() }),
+                        )
+                        val sourceRect = if (lyricViewportRef.widthPx > 0f && !lyricViewportRef.lastTouchLocalY.isNaN()) {
+                            val centerY = (lyricViewportRef.topPx + lyricViewportRef.lastTouchLocalY)
+                                .coerceIn(
+                                    lyricViewportRef.topPx + halfH,
+                                    (lyricViewportRef.topPx + lyricViewportRef.heightPx - halfH)
+                                        .coerceAtLeast(lyricViewportRef.topPx + halfH),
+                                )
+                            Rect(
+                                left = lyricViewportRef.leftPx + innerHorizontalGutterPx,
+                                top = centerY - halfH,
+                                right = lyricViewportRef.leftPx + lyricViewportRef.widthPx - innerHorizontalGutterPx,
+                                bottom = centerY + halfH,
+                            )
+                        } else {
+                            null
+                        }
+                        if (onLineLongPress != null) {
+                            onLineLongPress(lyrics, line)
+                        } else {
+                            lyricsShareHost?.openFromLine(
+                                lyrics = lyrics,
+                                line = line,
+                                song = MediaController.musicPlaying.value,
+                                artworkUri = MediaViewModelObject.bitmap.value,
+                                sourceBoundsInWindow = sourceRect,
+                                sourceStyle = sourceStyle,
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInWindow()
+                            lyricViewportRef.leftPx = pos.x
+                            lyricViewportRef.topPx = pos.y
+                            lyricViewportRef.widthPx = coords.size.width.toFloat()
+                            lyricViewportRef.heightPx = coords.size.height.toFloat()
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val down = event.changes.firstOrNull { it.pressed }
+                                    if (down != null) {
+                                        lyricViewportRef.lastTouchLocalY = down.position.y
+                                    }
+                                }
+                            }
+                        }
                         .overScrollVertical(
                             nestedScrollToParent = false,
                             offsetObserver = { overscrollOffsetPx.floatValue = it },
@@ -695,6 +825,8 @@ fun YosLyricViewLib(
                         viewportHeightPx * contentSlideFraction()
                     },
                     useBlurEffect = blurLambda(),
+                    blurDelta = focusBlurDeltaPx,
+                    maxBlurRadius = focusBlurMaxPx,
                     showTranslation = translationLambda(),
                     showPhonetic = showPhoneticSetting,
                     anchor = LyricsAnchor.Fraction(LYRIC_ACTIVE_ANCHOR_FRACTION),
@@ -707,11 +839,15 @@ fun YosLyricViewLib(
                     itemSpacing = 24.dp,
                     scrollAnimationSpec =
                         if (firstFollow) snap() else tween(650, easing = FastOutSlowInEasing),
-                    // 换行时各行相对偏移的跟随弹簧：库里默认是欠阻尼（ζ≈0.6）会过冲回摆，
-                    // 这里换成临界阻尼（ζ≈1.04），见 LyricFollowScrollChain 的注释。
-                    scrollChain = LyricFollowScrollChain,
+                    // 柔和档（KASUMI）沿用库默认柔和弹性链；迅捷档（LYRICS_X）正常跟随走 LyricsXSpring，
+                    // 非参考态使用临界阻尼 LyricFollowScrollChain。
+                    scrollChain = if (motionStyle == LyricsMotionStyle.KASUMI) {
+                        gentleScrollChain
+                    } else {
+                        LyricFollowScrollChain
+                    },
                     seekDragActive = MainViewModelObject.scrubPositionMs.value != null,
-                    motionProfile = LyricsMotionProfile.LyricsX,
+                    motionProfile = motionStyle.profile,
                     preparedLyrics = preparedLyrics,
                     // 场景缓存：切页回来复用排版 + 渲染资源 + 已栅格化的行，等同页面常驻
                     sceneCacheKey = "$cacheKey|${textColor.value}",

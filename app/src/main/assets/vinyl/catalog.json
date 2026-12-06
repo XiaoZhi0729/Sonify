@@ -1,0 +1,1515 @@
+{
+  "records": [
+    {
+      "file": "amethyst-white.webp",
+      "colors": [
+        {
+          "argb": -10476422,
+          "population": 1916
+        },
+        {
+          "argb": -12643753,
+          "population": 1639
+        },
+        {
+          "argb": -4869439,
+          "population": 1034
+        },
+        {
+          "argb": -7910760,
+          "population": 767
+        }
+      ],
+      "originalColors": [
+        "#fbfcfc",
+        "#F7F7F7",
+        "#582c83"
+      ]
+    },
+    {
+      "file": "antique-copper.webp",
+      "colors": [
+        {
+          "argb": -11915228,
+          "population": 2232
+        },
+        {
+          "argb": -10731470,
+          "population": 1276
+        },
+        {
+          "argb": -7374481,
+          "population": 971
+        },
+        {
+          "argb": -9151924,
+          "population": 877
+        }
+      ],
+      "originalColors": [
+        "#51534a",
+        "#9a6317"
+      ]
+    },
+    {
+      "file": "antique-gold.webp",
+      "colors": [
+        {
+          "argb": -6519715,
+          "population": 2773
+        },
+        {
+          "argb": -5533598,
+          "population": 1654
+        },
+        {
+          "argb": -8031143,
+          "population": 792
+        }
+      ],
+      "originalColors": [
+        "#D4AC72",
+        "#060101"
+      ]
+    },
+    {
+      "file": "azure-confetti.webp",
+      "colors": [
+        {
+          "argb": -16420941,
+          "population": 2519
+        },
+        {
+          "argb": -7430472,
+          "population": 1341
+        },
+        {
+          "argb": -11432777,
+          "population": 935
+        },
+        {
+          "argb": -11311467,
+          "population": 561
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#126B9F",
+        "#726C69",
+        "#652131",
+        "#00226E"
+      ]
+    },
+    {
+      "file": "black-silver-marble.webp",
+      "colors": [
+        {
+          "argb": -15131877,
+          "population": 2736
+        },
+        {
+          "argb": -14670812,
+          "population": 1934
+        },
+        {
+          "argb": -13683401,
+          "population": 554
+        }
+      ],
+      "originalColors": [
+        "#51534a",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "blackberry-wine.webp",
+      "colors": [
+        {
+          "argb": -14936553,
+          "population": 3212
+        },
+        {
+          "argb": -14083042,
+          "population": 1223
+        },
+        {
+          "argb": -12507347,
+          "population": 707
+        },
+        {
+          "argb": -10143160,
+          "population": 214
+        }
+      ],
+      "originalColors": [
+        "#A16399",
+        "#000000"
+      ]
+    },
+    {
+      "file": "blush-pink.webp",
+      "colors": [
+        {
+          "argb": -3101524,
+          "population": 2644
+        },
+        {
+          "argb": -2901064,
+          "population": 1832
+        },
+        {
+          "argb": -3500391,
+          "population": 738
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#730404"
+      ]
+    },
+    {
+      "file": "butter-orchid.webp",
+      "colors": [
+        {
+          "argb": -2177396,
+          "population": 1659
+        },
+        {
+          "argb": -5685635,
+          "population": 1372
+        },
+        {
+          "argb": -3237236,
+          "population": 1287
+        },
+        {
+          "argb": -4493946,
+          "population": 1038
+        }
+      ],
+      "originalColors": [
+        "#792F71",
+        "#D4AC72"
+      ]
+    },
+    {
+      "file": "caramel-brown.webp",
+      "colors": [
+        {
+          "argb": -5401984,
+          "population": 2172
+        },
+        {
+          "argb": -5862531,
+          "population": 1611
+        },
+        {
+          "argb": -5269366,
+          "population": 1197
+        },
+        {
+          "argb": -6456211,
+          "population": 376
+        }
+      ],
+      "originalColors": [
+        "#fbfcfc",
+        "#C7BBB1",
+        "#3C2924",
+        "#CA753C"
+      ]
+    },
+    {
+      "file": "celadon-green-splatter.webp",
+      "colors": [
+        {
+          "argb": -4803155,
+          "population": 1764
+        },
+        {
+          "argb": -8739958,
+          "population": 1500
+        },
+        {
+          "argb": -6706018,
+          "population": 1493
+        },
+        {
+          "argb": -10972812,
+          "population": 599
+        }
+      ],
+      "originalColors": [
+        "#C7BBB1",
+        "#004726"
+      ]
+    },
+    {
+      "file": "celadon-mint.webp",
+      "colors": [
+        {
+          "argb": -6835034,
+          "population": 2287
+        },
+        {
+          "argb": -6440531,
+          "population": 1316
+        },
+        {
+          "argb": -7163745,
+          "population": 1281
+        },
+        {
+          "argb": -5783110,
+          "population": 472
+        }
+      ],
+      "originalColors": [
+        "#9abeaa",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "celadon-teal-splatter.webp",
+      "colors": [
+        {
+          "argb": -6836567,
+          "population": 1858
+        },
+        {
+          "argb": -4868946,
+          "population": 1811
+        },
+        {
+          "argb": -8870239,
+          "population": 1438
+        },
+        {
+          "argb": -12219513,
+          "population": 249
+        }
+      ],
+      "originalColors": [
+        "#C7BBB1",
+        "#007529"
+      ]
+    },
+    {
+      "file": "champagne-marble.webp",
+      "colors": [
+        {
+          "argb": -3627119,
+          "population": 2522
+        },
+        {
+          "argb": -3824756,
+          "population": 1365
+        },
+        {
+          "argb": -3363947,
+          "population": 1278
+        },
+        {
+          "argb": -3104915,
+          "population": 191
+        }
+      ],
+      "originalColors": [
+        "#bb9959",
+        "#C7BBB1",
+        "#726C69",
+        "#a48945"
+      ]
+    },
+    {
+      "file": "charcoal-silver.webp",
+      "colors": [
+        {
+          "argb": -13224908,
+          "population": 2662
+        },
+        {
+          "argb": -11250860,
+          "population": 1372
+        },
+        {
+          "argb": -8750468,
+          "population": 998
+        },
+        {
+          "argb": -6118748,
+          "population": 324
+        }
+      ],
+      "originalColors": [
+        "#51534a",
+        "#c1c0c0"
+      ]
+    },
+    {
+      "file": "cobalt-cloud.webp",
+      "colors": [
+        {
+          "argb": -16622425,
+          "population": 1900
+        },
+        {
+          "argb": -7494210,
+          "population": 1469
+        },
+        {
+          "argb": -16695417,
+          "population": 1424
+        },
+        {
+          "argb": -11828304,
+          "population": 563
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#126B9F",
+        "#726C69",
+        "#652131",
+        "#00226E"
+      ]
+    },
+    {
+      "file": "copper-cream.webp",
+      "colors": [
+        {
+          "argb": -5156840,
+          "population": 1962
+        },
+        {
+          "argb": -3359032,
+          "population": 1252
+        },
+        {
+          "argb": -3903679,
+          "population": 1219
+        },
+        {
+          "argb": -3172480,
+          "population": 923
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#fbfcfc",
+        "#9a6317"
+      ]
+    },
+    {
+      "file": "coral-peach.webp",
+      "colors": [
+        {
+          "argb": -681605,
+          "population": 1594
+        },
+        {
+          "argb": -690862,
+          "population": 1310
+        },
+        {
+          "argb": -873840,
+          "population": 1252
+        },
+        {
+          "argb": -554648,
+          "population": 1200
+        }
+      ],
+      "originalColors": [
+        "#840000",
+        "#C7BBB1"
+      ]
+    },
+    {
+      "file": "deep-jade.webp",
+      "colors": [
+        {
+          "argb": -16771043,
+          "population": 3351
+        },
+        {
+          "argb": -14323119,
+          "population": 921
+        },
+        {
+          "argb": -15313593,
+          "population": 698
+        },
+        {
+          "argb": -16109004,
+          "population": 386
+        }
+      ],
+      "originalColors": [
+        "#007fa3",
+        "#4CA265"
+      ]
+    },
+    {
+      "file": "dusty-rose.webp",
+      "colors": [
+        {
+          "argb": -5338999,
+          "population": 1646
+        },
+        {
+          "argb": -5141107,
+          "population": 1616
+        },
+        {
+          "argb": -5207157,
+          "population": 1538
+        },
+        {
+          "argb": -5404793,
+          "population": 556
+        }
+      ],
+      "originalColors": [
+        "#b08c8d"
+      ]
+    },
+    {
+      "file": "garnet-red.webp",
+      "colors": [
+        {
+          "argb": -7597789,
+          "population": 1767
+        },
+        {
+          "argb": -7137753,
+          "population": 1411
+        },
+        {
+          "argb": -6611411,
+          "population": 1172
+        },
+        {
+          "argb": -7992033,
+          "population": 1006
+        }
+      ],
+      "originalColors": [
+        "#550d1e",
+        "#CA753C"
+      ]
+    },
+    {
+      "file": "graphite-ink.webp",
+      "colors": [
+        {
+          "argb": -9144962,
+          "population": 2118
+        },
+        {
+          "argb": -8421239,
+          "population": 1456
+        },
+        {
+          "argb": -7368551,
+          "population": 1109
+        },
+        {
+          "argb": -10329236,
+          "population": 673
+        }
+      ],
+      "originalColors": [
+        "#726C69",
+        "#060101"
+      ]
+    },
+    {
+      "file": "ice-blue-marble.webp",
+      "colors": [
+        {
+          "argb": -6245436,
+          "population": 2183
+        },
+        {
+          "argb": -7887939,
+          "population": 1681
+        },
+        {
+          "argb": -4929835,
+          "population": 966
+        },
+        {
+          "argb": -11566916,
+          "population": 526
+        }
+      ],
+      "originalColors": [
+        "#fbfcfc",
+        "#075eb7"
+      ]
+    },
+    {
+      "file": "ice-blue-splatter.webp",
+      "colors": [
+        {
+          "argb": -4077615,
+          "population": 2575
+        },
+        {
+          "argb": -6374705,
+          "population": 1472
+        },
+        {
+          "argb": -9130801,
+          "population": 1048
+        },
+        {
+          "argb": -13396019,
+          "population": 261
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#126B9F"
+      ]
+    },
+    {
+      "file": "iris-purple.webp",
+      "colors": [
+        {
+          "argb": -8558170,
+          "population": 1977
+        },
+        {
+          "argb": -7900756,
+          "population": 1736
+        },
+        {
+          "argb": -7111498,
+          "population": 850
+        },
+        {
+          "argb": -9216607,
+          "population": 793
+        }
+      ],
+      "originalColors": [
+        "#fbfcfc",
+        "#7314c1"
+      ]
+    },
+    {
+      "file": "jade-green.webp",
+      "colors": [
+        {
+          "argb": -12282763,
+          "population": 2086
+        },
+        {
+          "argb": -11101311,
+          "population": 1627
+        },
+        {
+          "argb": -13530006,
+          "population": 889
+        },
+        {
+          "argb": -9657711,
+          "population": 754
+        }
+      ],
+      "originalColors": [
+        "#004726",
+        "#fbfcfc"
+      ]
+    },
+    {
+      "file": "lemon-cream.webp",
+      "colors": [
+        {
+          "argb": -3817284,
+          "population": 2167
+        },
+        {
+          "argb": -3298814,
+          "population": 1697
+        },
+        {
+          "argb": -4278353,
+          "population": 1298
+        },
+        {
+          "argb": -3361715,
+          "population": 194
+        }
+      ],
+      "originalColors": [
+        "#E1B00E",
+        "#e2e3d4",
+        "#F7F7F7"
+      ]
+    },
+    {
+      "file": "lemon-mist.webp",
+      "colors": [
+        {
+          "argb": -4408480,
+          "population": 1771
+        },
+        {
+          "argb": -7426403,
+          "population": 1341
+        },
+        {
+          "argb": -6180235,
+          "population": 1219
+        },
+        {
+          "argb": -5194616,
+          "population": 1025
+        }
+      ],
+      "originalColors": [
+        "#6ac4da",
+        "#E0D054",
+        "#F7F7F7"
+      ]
+    },
+    {
+      "file": "lilac-crystal.webp",
+      "colors": [
+        {
+          "argb": -5079881,
+          "population": 3311
+        },
+        {
+          "argb": -5738325,
+          "population": 1054
+        },
+        {
+          "argb": -4354622,
+          "population": 714
+        },
+        {
+          "argb": -2705702,
+          "population": 277
+        }
+      ],
+      "originalColors": [
+        "#A16399",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "lime-green.webp",
+      "colors": [
+        {
+          "argb": -7290308,
+          "population": 1787
+        },
+        {
+          "argb": -8012762,
+          "population": 1686
+        },
+        {
+          "argb": -6698923,
+          "population": 1161
+        },
+        {
+          "argb": -9392116,
+          "population": 722
+        }
+      ],
+      "originalColors": [
+        "#6e9ba3",
+        "#2fa233",
+        "#E1B00E"
+      ]
+    },
+    {
+      "file": "midnight-confetti.webp",
+      "colors": [
+        {
+          "argb": -16053752,
+          "population": 2588
+        },
+        {
+          "argb": -9539466,
+          "population": 1047
+        },
+        {
+          "argb": -12895684,
+          "population": 865
+        },
+        {
+          "argb": -5923171,
+          "population": 856
+        }
+      ],
+      "originalColors": [
+        "#51534a",
+        "#C7BBB1",
+        "#792F71",
+        "#CA753C"
+      ]
+    },
+    {
+      "file": "midnight-crimson.webp",
+      "colors": [
+        {
+          "argb": -14673368,
+          "population": 2912
+        },
+        {
+          "argb": -12247770,
+          "population": 1218
+        },
+        {
+          "argb": -8839386,
+          "population": 810
+        },
+        {
+          "argb": -10984822,
+          "population": 416
+        }
+      ],
+      "originalColors": [
+        "#0057b8",
+        "#800013",
+        "#F7F7F7"
+      ]
+    },
+    {
+      "file": "midnight-indigo.webp",
+      "colors": [
+        {
+          "argb": -16768655,
+          "population": 2680
+        },
+        {
+          "argb": -16766852,
+          "population": 2200
+        },
+        {
+          "argb": -16697458,
+          "population": 419
+        }
+      ],
+      "originalColors": [
+        "#0057b8",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "mint-cream-splatter.webp",
+      "colors": [
+        {
+          "argb": -8150173,
+          "population": 2337
+        },
+        {
+          "argb": -7164558,
+          "population": 1702
+        },
+        {
+          "argb": -5916026,
+          "population": 999
+        },
+        {
+          "argb": -3615578,
+          "population": 318
+        }
+      ],
+      "originalColors": [
+        "#67865C",
+        "#C7BBB1"
+      ]
+    },
+    {
+      "file": "mint-cream.webp",
+      "colors": [
+        {
+          "argb": -3617338,
+          "population": 1709
+        },
+        {
+          "argb": -6831717,
+          "population": 1672
+        },
+        {
+          "argb": -14765716,
+          "population": 992
+        },
+        {
+          "argb": -10176127,
+          "population": 983
+        }
+      ],
+      "originalColors": [
+        "#4CA265",
+        "#C7BBB1"
+      ]
+    },
+    {
+      "file": "moss-cream.webp",
+      "colors": [
+        {
+          "argb": -8284068,
+          "population": 1795
+        },
+        {
+          "argb": -6903182,
+          "population": 1510
+        },
+        {
+          "argb": -5324910,
+          "population": 1028
+        },
+        {
+          "argb": -9731257,
+          "population": 1023
+        }
+      ],
+      "originalColors": [
+        "#658b2a",
+        "#C7BBB1"
+      ]
+    },
+    {
+      "file": "mustard-yellow.webp",
+      "colors": [
+        {
+          "argb": -2505338,
+          "population": 2324
+        },
+        {
+          "argb": -2637960,
+          "population": 1658
+        },
+        {
+          "argb": -2241387,
+          "population": 832
+        },
+        {
+          "argb": -2902683,
+          "population": 542
+        }
+      ],
+      "originalColors": [
+        "#e2e3d4",
+        "#827250"
+      ]
+    },
+    {
+      "file": "neon-pink.webp",
+      "colors": [
+        {
+          "argb": -1551704,
+          "population": 2158
+        },
+        {
+          "argb": -1416785,
+          "population": 1446
+        },
+        {
+          "argb": -1621085,
+          "population": 1302
+        },
+        {
+          "argb": -1410633,
+          "population": 450
+        }
+      ],
+      "originalColors": [
+        "#C80066",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "nude-marble.webp",
+      "colors": [
+        {
+          "argb": -5071983,
+          "population": 2653
+        },
+        {
+          "argb": -5598326,
+          "population": 1364
+        },
+        {
+          "argb": -4742244,
+          "population": 1265
+        }
+      ],
+      "originalColors": [
+        "#bb9959",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "nude-splatter.webp",
+      "colors": [
+        {
+          "argb": -4546412,
+          "population": 1672
+        },
+        {
+          "argb": -4942976,
+          "population": 1477
+        },
+        {
+          "argb": -4018006,
+          "population": 1360
+        },
+        {
+          "argb": -3291707,
+          "population": 847
+        }
+      ],
+      "originalColors": [
+        "#bb9959",
+        "#F7F7F7"
+      ]
+    },
+    {
+      "file": "obsidian-black.webp",
+      "colors": [
+        {
+          "argb": -16382458,
+          "population": 3409
+        },
+        {
+          "argb": -15987702,
+          "population": 1800
+        }
+      ],
+      "originalColors": [
+        "#000000",
+        "#ffffff"
+      ]
+    },
+    {
+      "file": "obsidian-splatter.webp",
+      "colors": [
+        {
+          "argb": -16316151,
+          "population": 3295
+        },
+        {
+          "argb": -15197155,
+          "population": 1257
+        },
+        {
+          "argb": -13617350,
+          "population": 609
+        },
+        {
+          "argb": -11379871,
+          "population": 195
+        }
+      ],
+      "originalColors": [
+        "#000000",
+        "#F7F7F7"
+      ]
+    },
+    {
+      "file": "ocean-sand.webp",
+      "colors": [
+        {
+          "argb": -6513760,
+          "population": 2219
+        },
+        {
+          "argb": -6455960,
+          "population": 1099
+        },
+        {
+          "argb": -11047299,
+          "population": 1038
+        },
+        {
+          "argb": -16167815,
+          "population": 1000
+        }
+      ],
+      "originalColors": [
+        "#C7BBB1",
+        "#00547D",
+        "#CA753C"
+      ]
+    },
+    {
+      "file": "olive-cream.webp",
+      "colors": [
+        {
+          "argb": -4800561,
+          "population": 2244
+        },
+        {
+          "argb": -10258090,
+          "population": 1636
+        },
+        {
+          "argb": -8285069,
+          "population": 821
+        },
+        {
+          "argb": -6575702,
+          "population": 655
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#67865C"
+      ]
+    },
+    {
+      "file": "peach-marble.webp",
+      "colors": [
+        {
+          "argb": -3235444,
+          "population": 2169
+        },
+        {
+          "argb": -3566723,
+          "population": 1512
+        },
+        {
+          "argb": -2904937,
+          "population": 1385
+        },
+        {
+          "argb": -3770018,
+          "population": 290
+        }
+      ],
+      "originalColors": [
+        "#C7BBB1",
+        "#a70505"
+      ]
+    },
+    {
+      "file": "raspberry-red.webp",
+      "colors": [
+        {
+          "argb": -7991510,
+          "population": 1814
+        },
+        {
+          "argb": -6743494,
+          "population": 1706
+        },
+        {
+          "argb": -5561786,
+          "population": 1469
+        },
+        {
+          "argb": -5620629,
+          "population": 367
+        }
+      ],
+      "originalColors": [
+        "#550d1e",
+        "#A2263C",
+        "#792F71",
+        "#6ac4da",
+        "#BC486D"
+      ]
+    },
+    {
+      "file": "seafoam-cream.webp",
+      "colors": [
+        {
+          "argb": -264985,
+          "population": 1743
+        },
+        {
+          "argb": -5713193,
+          "population": 1369
+        },
+        {
+          "argb": -1512992,
+          "population": 1149
+        },
+        {
+          "argb": -3154215,
+          "population": 1095
+        }
+      ],
+      "originalColors": [
+        "#C7BBB1",
+        "#729c9a"
+      ]
+    },
+    {
+      "file": "seafoam-marble.webp",
+      "colors": [
+        {
+          "argb": -3153182,
+          "population": 2591
+        },
+        {
+          "argb": -4465695,
+          "population": 1232
+        },
+        {
+          "argb": -2298902,
+          "population": 1141
+        },
+        {
+          "argb": -6696990,
+          "population": 392
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#1b3b80"
+      ]
+    },
+    {
+      "file": "slate-blue.webp",
+      "colors": [
+        {
+          "argb": -10516059,
+          "population": 2364
+        },
+        {
+          "argb": -11306346,
+          "population": 2043
+        },
+        {
+          "argb": -12296070,
+          "population": 495
+        },
+        {
+          "argb": -8543558,
+          "population": 454
+        }
+      ],
+      "originalColors": [
+        "#6e9ba3",
+        "#ffffff",
+        "#060101"
+      ]
+    },
+    {
+      "file": "smoky-mauve.webp",
+      "colors": [
+        {
+          "argb": -8226159,
+          "population": 2480
+        },
+        {
+          "argb": -7043428,
+          "population": 1713
+        },
+        {
+          "argb": -9672320,
+          "population": 1049
+        }
+      ],
+      "originalColors": [
+        "#C2979A",
+        "#060101"
+      ]
+    },
+    {
+      "file": "smoky-mocha.webp",
+      "colors": [
+        {
+          "argb": -10990002,
+          "population": 2312
+        },
+        {
+          "argb": -9937573,
+          "population": 1724
+        },
+        {
+          "argb": -12436932,
+          "population": 921
+        },
+        {
+          "argb": -14870243,
+          "population": 399
+        }
+      ],
+      "originalColors": [
+        "#bb9959",
+        "#060101"
+      ]
+    },
+    {
+      "file": "smoky-silver.webp",
+      "colors": [
+        {
+          "argb": -10792884,
+          "population": 2002
+        },
+        {
+          "argb": -12241362,
+          "population": 1501
+        },
+        {
+          "argb": -9344147,
+          "population": 1186
+        },
+        {
+          "argb": -7303786,
+          "population": 667
+        }
+      ],
+      "originalColors": [
+        "#51534a",
+        "#c1c0c0",
+        "#fbfcfc"
+      ]
+    },
+    {
+      "file": "smoky-teal-marble.webp",
+      "colors": [
+        {
+          "argb": -10390668,
+          "population": 2083
+        },
+        {
+          "argb": -9600896,
+          "population": 1786
+        },
+        {
+          "argb": -8482671,
+          "population": 877
+        },
+        {
+          "argb": -11312796,
+          "population": 610
+        }
+      ],
+      "originalColors": [
+        "#6e9ba3",
+        "#ffffff",
+        "#060101"
+      ]
+    },
+    {
+      "file": "sunburst-yellow.webp",
+      "colors": [
+        {
+          "argb": -1060599,
+          "population": 1728
+        },
+        {
+          "argb": -1066751,
+          "population": 1416
+        },
+        {
+          "argb": -794819,
+          "population": 1117
+        },
+        {
+          "argb": -1075712,
+          "population": 1095
+        }
+      ],
+      "originalColors": [
+        "#ff6900",
+        "#ece81a"
+      ]
+    },
+    {
+      "file": "tangerine-orange.webp",
+      "colors": [
+        {
+          "argb": -2794990,
+          "population": 2501
+        },
+        {
+          "argb": -2203886,
+          "population": 2459
+        },
+        {
+          "argb": -3707841,
+          "population": 265
+        }
+      ],
+      "originalColors": [
+        "#6ac4da",
+        "#FF4D00"
+      ]
+    },
+    {
+      "file": "tangerine-splatter.webp",
+      "colors": [
+        {
+          "argb": -2076412,
+          "population": 2324
+        },
+        {
+          "argb": -2603007,
+          "population": 1526
+        },
+        {
+          "argb": -2270173,
+          "population": 1114
+        },
+        {
+          "argb": -2919597,
+          "population": 392
+        }
+      ],
+      "originalColors": [
+        "#FF4D00",
+        "#F7F7F7"
+      ]
+    },
+    {
+      "file": "teal-blush.webp",
+      "colors": [
+        {
+          "argb": -6189152,
+          "population": 1788
+        },
+        {
+          "argb": -16498340,
+          "population": 1573
+        },
+        {
+          "argb": -15769737,
+          "population": 1115
+        },
+        {
+          "argb": -10914678,
+          "population": 880
+        }
+      ],
+      "originalColors": [
+        "#007fa3",
+        "#C2979A",
+        "#BC486D"
+      ]
+    },
+    {
+      "file": "terracotta-red.webp",
+      "colors": [
+        {
+          "argb": -4957107,
+          "population": 2555
+        },
+        {
+          "argb": -6074814,
+          "population": 1105
+        },
+        {
+          "argb": -5614521,
+          "population": 1050
+        },
+        {
+          "argb": -4233389,
+          "population": 646
+        }
+      ],
+      "originalColors": [
+        "#aa6351"
+      ]
+    },
+    {
+      "file": "terracotta-splatter.webp",
+      "colors": [
+        {
+          "argb": -3453129,
+          "population": 1741
+        },
+        {
+          "argb": -3917008,
+          "population": 1629
+        },
+        {
+          "argb": -4232889,
+          "population": 1206
+        },
+        {
+          "argb": -5013653,
+          "population": 780
+        }
+      ],
+      "originalColors": [
+        "#ff6900",
+        "#C7BBB1"
+      ]
+    },
+    {
+      "file": "undertow-marble.webp",
+      "colors": [
+        {
+          "argb": -6506546,
+          "population": 2534
+        },
+        {
+          "argb": -7492925,
+          "population": 1388
+        },
+        {
+          "argb": -5586474,
+          "population": 1177
+        },
+        {
+          "argb": -10254166,
+          "population": 257
+        }
+      ],
+      "originalColors": [
+        "#000000",
+        "#F7F7F7",
+        "#060101",
+        "#1b3b80"
+      ]
+    },
+    {
+      "file": "vanilla-cream.webp",
+      "colors": [
+        {
+          "argb": -1712960,
+          "population": 1973
+        },
+        {
+          "argb": -1580860,
+          "population": 1595
+        },
+        {
+          "argb": -1845064,
+          "population": 1097
+        },
+        {
+          "argb": -2108754,
+          "population": 691
+        }
+      ],
+      "originalColors": [
+        "#C7BBB1",
+        "#827250"
+      ]
+    },
+    {
+      "file": "white-cobweb.webp",
+      "colors": [
+        {
+          "argb": -3618881,
+          "population": 3250
+        },
+        {
+          "argb": -4737361,
+          "population": 1594
+        },
+        {
+          "argb": -6776684,
+          "population": 436
+        }
+      ],
+      "originalColors": [
+        "#F7F7F7",
+        "#060101"
+      ]
+    }
+  ]
+}

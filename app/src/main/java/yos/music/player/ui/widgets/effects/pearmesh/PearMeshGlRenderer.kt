@@ -19,6 +19,7 @@ import android.opengl.GLUtils
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
@@ -28,6 +29,8 @@ import yos.music.player.data.waveform.PlaybackLevelBridge
 internal class PearMeshGlRenderer(
     context: Context,
     initialState: RendererState,
+    private val captureCallback: AtomicReference<((Bitmap) -> Unit)?>? = null,
+    private val nowNanos: () -> Long = System::nanoTime,
 ) : Closeable {
     private val rotationProgram = GlProgram(
         context,
@@ -95,7 +98,7 @@ internal class PearMeshGlRenderer(
         currentScrimAlpha = state.scrimAlpha
         ensureSize(width, height, state)
         // Artwork transitions must finish even when playback flow is intentionally frozen.
-        val artworkTime = System.nanoTime() / 1_000_000_000.0
+        val artworkTime = nowNanos() / 1_000_000_000.0
         updateArtwork(state, artworkTime)
         val transitionMix = artworkTransitionMix(artworkTime)
 
@@ -118,11 +121,34 @@ internal class PearMeshGlRenderer(
             audioPulse(state, frameSeconds()),
         )
         renderMaterial(lyricTarget.texture, time * WARP_TIME_SCALE)
+        captureCallback?.getAndSet(null)?.let { listener ->
+            if (surfaceWidth > 0 && surfaceHeight > 0) {
+                listener(readSurfaceBitmap(surfaceWidth, surfaceHeight))
+            }
+        }
+    }
+
+    private fun readSurfaceBitmap(width: Int, height: Int): Bitmap {
+        val rowBytes = width * 4
+        val raw = ByteBuffer.allocateDirect(rowBytes * height).order(ByteOrder.nativeOrder())
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, raw)
+        val src = ByteArray(rowBytes * height)
+        raw.rewind()
+        raw.get(src)
+        val flipped = ByteArray(rowBytes * height)
+        for (y in 0 until height) {
+            System.arraycopy(src, y * rowBytes, flipped, (height - 1 - y) * rowBytes, rowBytes)
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            copyPixelsFromBuffer(ByteBuffer.wrap(flipped))
+        }
     }
 
     /** 本帧与上一帧的间隔（秒），钳到 [8ms, 100ms] 防首帧/长卡顿把平滑拉飞。 */
     private fun frameSeconds(): Float {
-        val now = System.nanoTime()
+        val now = nowNanos()
         val previous = lastFrameNanos
         lastFrameNanos = now
         if (previous == 0L) return 1f / 30f

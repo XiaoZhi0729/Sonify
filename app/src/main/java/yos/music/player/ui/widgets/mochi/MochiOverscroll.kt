@@ -31,6 +31,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -42,6 +43,8 @@ import com.cormor.overscroll.core.overScrollHorizontal
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import yos.music.player.BottomChromeScrollIntent
+import yos.music.player.LocalBottomChromeScrollHost
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -537,6 +540,7 @@ fun MochiHorizontalScrollBox(
     content: @Composable () -> Unit,
 ) {
     val parentState = LocalParentVerticalScrollState.current
+    val bottomChromeHost = LocalBottomChromeScrollHost.current
     val baseViewConfig = LocalViewConfiguration.current
     val scaledViewConfig = remember(baseViewConfig, touchSlopMultiplier) {
         ScaledTouchSlopViewConfiguration(baseViewConfig, touchSlopMultiplier)
@@ -545,7 +549,7 @@ fun MochiHorizontalScrollBox(
     val flingBehavior = ScrollableDefaults.flingBehavior()
 
     Box(
-        modifier = modifier.pointerInput(parentState, flingBehavior) {
+        modifier = modifier.pointerInput(parentState, bottomChromeHost, flingBehavior) {
             if (parentState == null) return@pointerInput
             val verticalTouchSlop = viewConfiguration.touchSlop
             awaitEachGesture {
@@ -594,10 +598,20 @@ fun MochiHorizontalScrollBox(
                                 verticalClaimed = true
                                 val channel = Channel<Float>(Channel.UNLIMITED)
                                 deltaChannel = channel
+                                val handoffIntent = bottomChromeHost?.let {
+                                    BottomChromeScrollIntent(verticalTouchSlop)
+                                }
                                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                     parentState.scroll(MutatePriority.UserInput) {
                                         for (dy in channel) {
-                                            scrollBy(-dy)
+                                            val consumed = scrollBy(-dy)
+                                            if (consumed != 0f &&
+                                                bottomChromeHost != null &&
+                                                bottomChromeHost.isEnabled()
+                                            ) {
+                                                handoffIntent?.dragBy(Offset(0f, -consumed))
+                                                    ?.let(bottomChromeHost.state::setCollapsedFromScroll)
+                                            }
                                         }
                                         val vy = finalVelocityY
                                         if (abs(vy) > 50f) {

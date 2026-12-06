@@ -3,6 +3,8 @@ package yos.music.player.data.libraries
 import android.net.Uri
 import android.os.Parcelable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import com.funny.data_saver.core.mutableDataSaverListStateOf
 import kotlinx.parcelize.Parcelize
 import yos.music.player.data.PlayListSaver
@@ -155,5 +157,13 @@ object FavPlayListLibrary {
         }
     }
 
-    fun isFavorite(music: YosMediaItem): Boolean = favPlayList.any { it.uri == music.uri }
+    /** 本地收藏 Uri 哈希索引（derivedStateOf 自动跟随 favPlayList，列表单行 O(1) 查询）。 */
+    val favUriSet: Set<Uri> by derivedStateOf {
+        favPlayList.mapNotNullTo(HashSet(favPlayList.size)) { it.uri }
+    }
+
+    fun isFavorite(music: YosMediaItem): Boolean {
+        val uri = music.uri ?: return favPlayList.any { it.uri == null && it == music }
+        return favUriSet.contains(uri)
+    }
 }

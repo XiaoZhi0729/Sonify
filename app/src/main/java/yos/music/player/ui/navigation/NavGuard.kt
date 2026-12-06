@@ -16,12 +16,26 @@ import android.os.SystemClock
 object NavGuard {
     private const val WINDOW_MS = 450L
     private var lastNavigationAt = 0L
+    private var immediateBypassDepth = 0
 
     /** 允许时执行 [block]（并记录时间），处于防抖窗口内则忽略。 */
     fun run(block: () -> Unit) {
         val now = SystemClock.uptimeMillis()
-        if (now - lastNavigationAt < WINDOW_MS) return
+        if (immediateBypassDepth <= 0 && now - lastNavigationAt < WINDOW_MS) return
         lastNavigationAt = now
         block()
+    }
+
+    /**
+     * 允许连续可打断转场（如 Cirro 卡片重开或返回中途切换另一张卡片）立刻放行，
+     * 同时仍刷新 [lastNavigationAt]，保留对「双击穿透到新页内部按钮」的防护。
+     */
+    fun <T> allowImmediate(block: () -> T): T {
+        immediateBypassDepth++
+        return try {
+            block()
+        } finally {
+            immediateBypassDepth--
+        }
     }
 }

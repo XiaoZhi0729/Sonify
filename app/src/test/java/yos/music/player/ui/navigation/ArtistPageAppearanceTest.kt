@@ -127,4 +127,75 @@ class ArtistPageAppearanceTest {
             ArtistPageAppearance.unregister("test-artist", artist)
         }
     }
+
+    @Test
+    fun reopenedSlotAliasKeepsExtractedScrimAndTintAfterSettling() {
+        val progress = mutableStateOf(0.4f)
+        val transitioning = mutableStateOf(true)
+        val extractedColor = Color(0xFF335577)
+        val themeDefault = Color.Black
+        val hostId = "test-reopen-host"
+        val reopenedId = "test-reopen-active-2"
+        val registration = ArtistPageAppearance.register(
+            hostId,
+            mutableStateOf(extractedColor),
+            PageScrimTransition(progress = progress, transitioning = transitioning)
+        )
+        try {
+            ArtistPageAppearance.bindEntryAlias(reopenedId, hostId)
+            assertEquals(hostId, ArtistPageAppearance.resolveEntryId(reopenedId))
+            assertEquals(extractedColor, ArtistPageAppearance.colorFor(reopenedId))
+
+            // 动画落定后 transitioning=false，新壳条目 id 仍须命中原槽位注册的提取色，不得退回主题色
+            progress.value = 1f
+            transitioning.value = false
+            assertEquals(
+                extractedColor,
+                ArtistPageAppearance.blendedScrimColor(themeDefault, reopenedId)
+            )
+            assertEquals(
+                extractedColor,
+                ArtistPageAppearance.blendedTintColor(Color.Transparent, reopenedId) { it }
+            )
+        } finally {
+            ArtistPageAppearance.unbindEntryAlias(reopenedId, hostId)
+            ArtistPageAppearance.unregister(hostId, registration)
+        }
+        assertEquals(reopenedId, ArtistPageAppearance.resolveEntryId(reopenedId))
+    }
+
+    @Test
+    fun aliasUnbindGuardsAgainstStaleHostRemoval() {
+        val hostA = "test-alias-host-a"
+        val hostB = "test-alias-host-b"
+        val alias = "test-alias-entry"
+        try {
+            ArtistPageAppearance.bindEntryAlias(alias, hostA)
+            ArtistPageAppearance.bindEntryAlias(alias, hostB)
+            // 旧宿主注销不得误删已被新宿主接管的别名映射
+            ArtistPageAppearance.unbindEntryAlias(alias, hostA)
+            assertEquals(hostB, ArtistPageAppearance.resolveEntryId(alias))
+        } finally {
+            ArtistPageAppearance.unbindEntryAlias(alias, hostB)
+        }
+        assertEquals(alias, ArtistPageAppearance.resolveEntryId(alias))
+    }
+
+    @Test
+    fun aliasedActiveEntryMatchesTransitioningBackdrop() {
+        val artist = transitioningRegistration("test-backdrop-artist", Color.Red, 0.5f)
+        val album = transitioningRegistration("test-backdrop-album-host", Color.Blue, 0.5f)
+        val reopenedAlbumId = "test-backdrop-album-reopened"
+        try {
+            ArtistPageAppearance.bindEntryAlias(reopenedAlbumId, "test-backdrop-album-host")
+            assertEquals(
+                lerp(Color.Red, Color.Blue, 0.5f),
+                ArtistPageAppearance.transitioningBackdropColor(reopenedAlbumId)
+            )
+        } finally {
+            ArtistPageAppearance.unbindEntryAlias(reopenedAlbumId, "test-backdrop-album-host")
+            ArtistPageAppearance.unregister("test-backdrop-artist", artist)
+            ArtistPageAppearance.unregister("test-backdrop-album-host", album)
+        }
+    }
 }

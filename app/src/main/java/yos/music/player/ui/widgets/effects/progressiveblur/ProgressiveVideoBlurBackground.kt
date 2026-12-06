@@ -45,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.data.objects.DynamicCoverState
+import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
 import yos.music.player.ui.widgets.effects.TrackArtworkCrossfadeSpec
 import yos.music.player.ui.widgets.effects.TrackArtworkTransition
@@ -54,22 +56,26 @@ import java.util.concurrent.atomic.AtomicReference
 internal const val PROGRESSIVE_COVER_MAX_PX = 1080
 internal const val PROGRESSIVE_VIDEO_FADE_MS = 400
 
-internal fun progressiveBlurCoverCacheKey(resolvedUrl: Any?): String =
-    "progressive|${resolvedUrl ?: "default"}|$PROGRESSIVE_COVER_MAX_PX"
+internal fun progressiveBlurCoverCacheKey(resolvedUrl: Any?, isDark: Boolean = false): String =
+    "progressive|${resolvedUrl ?: if (isDark) "default_dark" else "default"}|$PROGRESSIVE_COVER_MAX_PX"
 
 internal fun buildProgressiveCoverImageRequest(
     context: Context,
     resolvedUrl: Any?,
-    cacheKey: String = progressiveBlurCoverCacheKey(resolvedUrl),
-): ImageRequest = ImageRequest.Builder(context)
-    .data(resolvedUrl ?: R.drawable.placeholder_music_default_artwork)
-    .error(R.drawable.placeholder_music_default_artwork)
-    .fallback(R.drawable.placeholder_music_default_artwork)
-    .size(PROGRESSIVE_COVER_MAX_PX)
-    .bitmapConfig(Bitmap.Config.ARGB_8888)
-    .allowHardware(false)
-    .memoryCacheKey(cacheKey)
-    .build()
+    cacheKey: String = progressiveBlurCoverCacheKey(resolvedUrl, isFlamingoInDarkMode(context)),
+    isDark: Boolean = isFlamingoInDarkMode(context),
+): ImageRequest {
+    val placeholderRes = placeholderMusicArtworkRes(isDark)
+    return ImageRequest.Builder(context)
+        .data(resolvedUrl ?: placeholderRes)
+        .error(placeholderRes)
+        .fallback(placeholderRes)
+        .size(PROGRESSIVE_COVER_MAX_PX)
+        .bitmapConfig(Bitmap.Config.ARGB_8888)
+        .allowHardware(false)
+        .memoryCacheKey(cacheKey)
+        .build()
+}
 
 internal fun peekProgressiveBlurCover(context: Context, cacheKey: String): Bitmap? {
     val cached = context.imageLoader.memoryCache?.get(MemoryCache.Key(cacheKey))?.bitmap ?: return null
@@ -79,14 +85,15 @@ internal fun peekProgressiveBlurCover(context: Context, cacheKey: String): Bitma
 internal suspend fun loadProgressiveBlurCover(
     context: Context,
     resolvedUrl: Any?,
-    cacheKey: String = progressiveBlurCoverCacheKey(resolvedUrl),
+    cacheKey: String = progressiveBlurCoverCacheKey(resolvedUrl, isFlamingoInDarkMode(context)),
+    isDark: Boolean = isFlamingoInDarkMode(context),
 ): Bitmap? {
     peekProgressiveBlurCover(context, cacheKey)?.let { return it }
     return withContext(Dispatchers.IO) {
         peekProgressiveBlurCover(context, cacheKey)?.let { return@withContext it }
         runCatching {
             val decoded = context.imageLoader.execute(
-                buildProgressiveCoverImageRequest(context, resolvedUrl, cacheKey),
+                buildProgressiveCoverImageRequest(context, resolvedUrl, cacheKey, isDark),
             ).drawable?.toBitmap() ?: return@runCatching null
             val uploadable = if (decoded.config == Bitmap.Config.ARGB_8888) {
                 decoded
@@ -167,17 +174,18 @@ fun ProgressiveVideoBlurBackground(
     } else {
         fallbackArtworkUrl
     }
+    val isDark = isFlamingoInDarkMode()
     val resolvedCoverUrl = hiresCoverUrl(targetArtworkUrl)
-    val targetCoverKey = progressiveBlurCoverCacheKey(resolvedCoverUrl)
+    val targetCoverKey = progressiveBlurCoverCacheKey(resolvedCoverUrl, isDark)
 
     val cachedHit = remember(targetCoverKey) { peekProgressiveBlurCover(context, targetCoverKey) }
     var asyncLoaded by remember { mutableStateOf<Pair<String, Bitmap?>?>(null) }
-    LaunchedEffect(targetCoverKey) {
+    LaunchedEffect(targetCoverKey, isDark) {
         if (cachedHit != null) {
             asyncLoaded = targetCoverKey to cachedHit
             return@LaunchedEffect
         }
-        val loaded = loadProgressiveBlurCover(context, resolvedCoverUrl, targetCoverKey)
+        val loaded = loadProgressiveBlurCover(context, resolvedCoverUrl, targetCoverKey, isDark)
         asyncLoaded = targetCoverKey to loaded
     }
     val readyEntry: Pair<String, Bitmap?>? = when {

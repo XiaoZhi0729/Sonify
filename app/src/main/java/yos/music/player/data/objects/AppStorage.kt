@@ -88,13 +88,25 @@ object AppStorage {
         }
     }
 
+    /** 音频缓存上限最小档位（MB），与设置页 [yos.music.player.ui.pages.settings.storage.AUDIO_CAP_VALUES] 下限对齐。 */
+    const val MIN_AUDIO_CACHE_CAP_MB = 1024
+
+    /** 图片缓存上限最小档位（MB），与设置页 [yos.music.player.ui.pages.settings.storage.IMAGE_CAP_VALUES] 下限对齐。 */
+    const val MIN_IMAGE_CACHE_CAP_MB = 512
+
+    fun effectiveAudioCapMb(rawMb: Int = SettingsLibrary.AudioCacheCapMb): Int =
+        rawMb.coerceAtLeast(MIN_AUDIO_CACHE_CAP_MB)
+
+    fun effectiveImageCapMb(rawMb: Int = SettingsLibrary.ImageCacheCapMb): Int =
+        rawMb.coerceAtLeast(MIN_IMAGE_CACHE_CAP_MB)
+
     /** 音频缓存上限（字节），供 UI 显示"已用 / 上限"（读当前设置值，非已生效值）。 */
     fun audioCapBytes(): Long =
-        SettingsLibrary.AudioCacheCapMb.coerceAtLeast(64).toLong() * 1024 * 1024
+        effectiveAudioCapMb().toLong() * 1024 * 1024
 
     /** 图片缓存上限（字节）。Coil 的 DiskCache.maxSize 只读，故这里只是回显设置值。 */
     fun imageCapBytes(): Long =
-        SettingsLibrary.ImageCacheCapMb.coerceAtLeast(64).toLong() * 1024 * 1024
+        effectiveImageCapMb().toLong() * 1024 * 1024
 
     /**
      * 清空全部缓存：图片（Coil 磁盘+内存）/音频字节/在线歌词/烘焙倒影/页面首屏 + cacheDir 残余。

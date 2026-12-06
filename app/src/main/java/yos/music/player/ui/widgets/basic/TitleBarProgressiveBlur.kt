@@ -19,6 +19,7 @@ import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.effect
 import com.kyant.backdrop.internal.RuntimeShaderEffect
+import kotlin.math.pow
 
 /**
  * 顶栏真·渐进模糊（移植自 NexioSchedule 的 ProgressiveBlurTopBar，AGSL 版）。
@@ -58,6 +59,30 @@ private val FadeLength = 42.dp
  * 曲线取 u²（随模糊能量而非半径）的原因见着色器内注释：保证涂层不先于模糊出现。
  */
 private const val TINT_MAX_ALPHA = 0.8f
+private const val DEFAULT_TINT_FADE_START_FRACTION = 0f
+private const val DEFAULT_TINT_CURVE_EXPONENT = 2f
+
+/**
+ * 计算顶栏渐进模糊在归一化纵坐标 [t] (`0` 顶边 → `1` 模糊尾底边) 处的页面底色叠加权重，
+ * 与 AGSL 着色器 [PROGRESSIVE_BLUR_SHADER] 的 `tintMax * pow(1 - smoothstep(tintFadeStart, 1, t), tintCurveExp)`
+ * 逐项一致，同时用于 API < 33 回退渐变色标生成与单元测试。
+ */
+internal fun evaluateTitleBarTintAlpha(
+    t: Float,
+    tintMaxAlpha: Float,
+    tintFadeStartFraction: Float = DEFAULT_TINT_FADE_START_FRACTION,
+    tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT
+): Float {
+    if (tintMaxAlpha <= 0f) return 0f
+    val clampedT = t.coerceIn(0f, 1f)
+    val clampedStart = tintFadeStartFraction.coerceIn(0f, 0.99f)
+    val clampedExp = tintCurveExponent.coerceAtLeast(0.01f)
+    val tintT = ((clampedT - clampedStart) / (1f - clampedStart)).coerceIn(0f, 1f)
+    val smooth = tintT * tintT * (3f - 2f * tintT)
+    val tintU = (1f - smooth).coerceIn(0f, 1f)
+    if (tintU <= 0.0001f) return 0f
+    return (tintMaxAlpha * tintU.toDouble().pow(clampedExp.toDouble()).toFloat()).coerceIn(0f, 1f)
+}
 
 /**
  * 顶栏渐进模糊的修饰符。
@@ -72,18 +97,27 @@ private const val TINT_MAX_ALPHA = 0.8f
  * 同时录进这个层。顶栏上的玻璃圆钮用它做采样源：圆钮背后的真实像素是这层材质，
  * 而不是 [backdrop] 里的原始内容；只采样原始内容会让钮内画面比周围更清晰、且缺顶栏底色。
  * 录制块与节点的绘制同帧、按节点局部坐标对齐，故与圆钮采样位置天然一致。
+ * @param tintMaxAlpha 顶部底色最大不透明度（默认 [TINT_MAX_ALPHA] = 0.8f）。
+ * @param tintFadeStartFraction 底色开始衰减的归一化纵坐标（默认 0f；较高吸顶头如搜索结果页可适当延后）。
+ * @param tintCurveExponent 底色衰减曲线幂次（默认 2f，即 `u²`；较小幂次可让中下段保留更柔和的底色衬托）。
  */
 @Composable
 fun titleBarProgressiveBlur(
     backdrop: Backdrop,
     tintColor: Color,
-    exportedBackdrop: LayerBackdrop? = null
+    exportedBackdrop: LayerBackdrop? = null,
+    tintMaxAlpha: Float = TINT_MAX_ALPHA,
+    tintFadeStartFraction: Float = DEFAULT_TINT_FADE_START_FRACTION,
+    tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT
 ): Modifier {
     val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isApi31To32 = !isApi33Plus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val safeTintMax = tintMaxAlpha.coerceIn(0f, 1f)
+    val safeTintStart = tintFadeStartFraction.coerceIn(0f, 0.99f)
+    val safeTintExp = tintCurveExponent.coerceAtLeast(0.01f)
 
     val effects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
-        remember(tintColor) {
+        remember(tintColor, safeTintMax, safeTintStart, safeTintExp) {
             {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val scale = this.downsampleScale
@@ -106,7 +140,9 @@ fun titleBarProgressiveBlur(
                     blurShader.setFloatUniform("maxRadius", maxRadiusPx * scale)
                     blurShader.setFloatUniform("fadeStart", fadeStart)
                     blurShader.setColorUniform("tint", tintColor)
-                    blurShader.setFloatUniform("tintMax", TINT_MAX_ALPHA)
+                    blurShader.setFloatUniform("tintMax", safeTintMax)
+                    blurShader.setFloatUniform("tintFadeStart", safeTintStart)
+                    blurShader.setFloatUniform("tintCurveExp", safeTintExp)
                     effect(RuntimeShaderEffect(blurShader, "content"))
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     // API 31–32：无 AGSL，使用 6dp 均匀模糊，配合表面底色渐变与底部柔和淡出
@@ -124,31 +160,65 @@ fun titleBarProgressiveBlur(
         }
     }
 
-    val onDrawSurface: (DrawScope.() -> Unit)? = remember(tintColor, isApi33Plus, isApi31To32) {
+    val onDrawSurface: (DrawScope.() -> Unit)? = remember(
+        tintColor,
+        isApi33Plus,
+        isApi31To32,
+        safeTintMax,
+        safeTintStart,
+        safeTintExp
+    ) {
+        val isCustomTintCurve = safeTintMax != TINT_MAX_ALPHA ||
+            safeTintStart != DEFAULT_TINT_FADE_START_FRACTION ||
+            safeTintExp != DEFAULT_TINT_CURVE_EXPONENT
         when {
             isApi33Plus -> null
             isApi31To32 -> {
-                {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to tintColor.copy(alpha = 0.85f),
-                            0.55f to tintColor.copy(alpha = 0.50f),
-                            1.0f to tintColor.copy(alpha = 0.0f)
+                val brush = if (isCustomTintCurve) {
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.00f, safeTintMax, safeTintStart, safeTintExp)),
+                            0.35f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.35f, safeTintMax, safeTintStart, safeTintExp)),
+                            0.55f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.55f, safeTintMax, safeTintStart, safeTintExp)),
+                            0.72f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.72f, safeTintMax, safeTintStart, safeTintExp)),
+                            0.88f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.88f, safeTintMax, safeTintStart, safeTintExp)),
+                            1.00f to tintColor.copy(alpha = 0.0f)
                         )
                     )
+                } else {
+                    Brush.verticalGradient(
+                        0.0f to tintColor.copy(alpha = 0.85f),
+                        0.55f to tintColor.copy(alpha = 0.50f),
+                        1.0f to tintColor.copy(alpha = 0.0f)
+                    )
+                }
+                {
+                    drawRect(brush = brush)
                 }
             }
             else -> {
-                {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.00f to tintColor.copy(alpha = 0.96f),
-                            0.45f to tintColor.copy(alpha = 0.86f),
-                            0.72f to tintColor.copy(alpha = 0.52f),
-                            0.88f to tintColor.copy(alpha = 0.18f),
+                val brush = if (isCustomTintCurve) {
+                    val boostedMax = (safeTintMax + 0.06f).coerceAtMost(0.98f)
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.00f, boostedMax, safeTintStart, safeTintExp)),
+                            0.40f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.40f, boostedMax, safeTintStart, safeTintExp)),
+                            0.68f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.68f, boostedMax, safeTintStart, safeTintExp)),
+                            0.86f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.86f, boostedMax, safeTintStart, safeTintExp)),
                             1.00f to tintColor.copy(alpha = 0.00f)
                         )
                     )
+                } else {
+                    Brush.verticalGradient(
+                        0.00f to tintColor.copy(alpha = 0.96f),
+                        0.45f to tintColor.copy(alpha = 0.86f),
+                        0.72f to tintColor.copy(alpha = 0.52f),
+                        0.88f to tintColor.copy(alpha = 0.18f),
+                        1.00f to tintColor.copy(alpha = 0.00f)
+                    )
+                }
+                {
+                    drawRect(brush = brush)
                 }
             }
         }
@@ -226,6 +296,8 @@ uniform float maxRadius;
 uniform float fadeStart;
 layout(color) uniform half4 tint;
 uniform float tintMax;
+uniform float tintFadeStart;
+uniform float tintCurveExp;
 
 $SOFTER_STEP
 
@@ -306,24 +378,18 @@ half4 main(float2 coord) {
     // 淡出用像素定位（而非层高的比例），这样顶栏高度变化时，
     // 尾巴与顶栏底边的相对关系保持不变
     float edge = softerstep(fadeStart, contentSize.y, local.y);
-    color *= (1.0 - edge);
+    float rawPresence = clamp(color.a, 0.0, 1.0);
     if (tintMax > 0.0) {
         // 页面底色渐变：层底透明 → 层顶 tintMax。
-        // 顶部基本被页面本色盖住（状态栏区与页面融为一体），
-        // 往下逐渐透出渐进模糊的内容。
-        //
-        // 强度曲线用 u*u（模糊能量）而非 u（模糊半径）：交叉淡入的前半程
-        // 涂层可见度按 alpha 线性走、而模糊要 alpha^2 才可感知，若涂层跟半径
-        // 同形（u），在半径小到看不出模糊的栏中段/尾巴会单独闪出一块
-        // "没有模糊的半透明涂层"（涂层先于模糊出现）；改随能量后，
-        // 模糊看不出来的地方涂层同步趋零，两者必然一起显形。
-        //
-        // presence = 采样内容不透明度：采样层还没内容时（首帧/过渡中间态）
-        // 涂层随模糊一起隐没；采样齐全（种子铺满）时恒为 1，不影响稳态。
-        float presence = clamp(color.a, 0.0, 1.0);
-        float tintCurve = u * u;
-        color = mix(color, tint * ((1.0 - edge) * presence), tintMax * tintCurve * presence);
+        // 支持通过 tintFadeStart / tintCurveExp 调整高吸顶头（如搜索结果页）的底色保持区间与衰减速率；
+        // 默认值 (0.0, 2.0) 退化为 u*u，与标准顶栏行为一致。
+        // 在尾段 edge 淡出前混合底色，再统一乘 (1.0 - edge)，避免尾段出现双重衰减硬缝。
+        float tintT = clamp((t - tintFadeStart) / max(1.0 - tintFadeStart, 0.0001), 0.0, 1.0);
+        float tintU = 1.0 - smoothstep(0.0, 1.0, tintT);
+        float tintCurve = tintU > 0.0001 ? pow(tintU, max(tintCurveExp, 0.01)) : 0.0;
+        color = mix(color, tint * rawPresence, tintMax * tintCurve * rawPresence);
     }
+    color *= (1.0 - edge);
     return color;
 }
 """

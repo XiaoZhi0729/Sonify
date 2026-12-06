@@ -1,8 +1,11 @@
 package yos.music.player.ui.widgets.basic
 
 import android.graphics.Matrix
+import android.graphics.Outline
 import android.net.Uri
 import android.view.TextureView
+import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -48,7 +51,8 @@ fun DynamicCoverVideoOverlay(
     isPlaying: () -> Boolean,
     active: Boolean,
     modifier: Modifier = Modifier,
-    suppressed: () -> Boolean = { false }
+    suppressed: () -> Boolean = { false },
+    circularClip: Boolean = false
 ) {
     if (videoUri == null) return
 
@@ -165,15 +169,27 @@ fun DynamicCoverVideoOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = overlayAlpha }
+            .graphicsLayer { alpha = if (suppressed()) 0f else overlayAlpha }
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 TextureView(ctx).apply {
                     isOpaque = false
+                    if (circularClip) {
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                val side = minOf(view.width, view.height)
+                                val left = (view.width - side) / 2
+                                val top = (view.height - side) / 2
+                                outline.setOval(left, top, left + side, top + side)
+                            }
+                        }
+                        clipToOutline = true
+                    }
                     addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                         applyCenterCropTransform(this, videoWidth, videoHeight)
+                        if (circularClip) invalidateOutline()
                     }
                     textureViewRef = this
                     if (lifecycleStarted) {
@@ -183,6 +199,23 @@ fun DynamicCoverVideoOverlay(
             },
             update = { tv ->
                 textureViewRef = tv
+                if (tv.clipToOutline != circularClip) {
+                    if (circularClip) {
+                        tv.outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                val side = minOf(view.width, view.height)
+                                val left = (view.width - side) / 2
+                                val top = (view.height - side) / 2
+                                outline.setOval(left, top, left + side, top + side)
+                            }
+                        }
+                        tv.clipToOutline = true
+                        tv.invalidateOutline()
+                    } else {
+                        tv.clipToOutline = false
+                        tv.outlineProvider = ViewOutlineProvider.BACKGROUND
+                    }
+                }
                 applyCenterCropTransform(tv, videoWidth, videoHeight)
             }
         )

@@ -501,9 +501,10 @@ internal fun Modifier.coverArtworkEffect(
     state: CoverArtworkState,
     cornerRadius: Dp = CoverArtworkDefaultCorner,
     rimHighlight: Boolean = true,
-    squareFace: Boolean = true
+    squareFace: Boolean = true,
+    shape: Shape? = null
 ): Modifier {
-    val shape: Shape = remember("CoverArtwork_shape", cornerRadius) {
+    val resolvedShape: Shape = shape ?: remember("CoverArtwork_shape", cornerRadius) {
         YosRoundedCornerShape(cornerRadius)
     }
     return this
@@ -527,7 +528,7 @@ internal fun Modifier.coverArtworkEffect(
             // 延伸段下沿、涟漪也能溢进那 10dp。非正方形渲染面（关于页横幅）直接用自己的尺寸。
             val face = if (squareFace) Size(size.width, size.width) else size
             // outline / path / brush / stroke 只在尺寸变化时重算，绘制期零分配。
-            val outline = shape.createOutline(face, layoutDirection, this)
+            val outline = resolvedShape.createOutline(face, layoutDirection, this)
             val path = outline.coverArtworkPath()
             val rimBrush = Brush.verticalGradient(
                 0f to Color.White.copy(alpha = CoverArtworkRimAlpha),

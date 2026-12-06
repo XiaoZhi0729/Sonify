@@ -2,6 +2,7 @@ package yos.music.player.ui.navigation.cirro
 
 import android.os.Trace
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
 import com.kyant.shapes.RoundedRectangularShape
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -227,7 +230,22 @@ private class NavigationCallerCoordinatesNode(var caller: NavigationCaller) :
  */
 fun Modifier.navigationCaller(caller: NavigationCaller): Modifier =
     then(NavigationCallerCoordinatesElement(caller))
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .graphicsLayer {
+            compositingStrategy = if (caller.visibility.owner == null) {
+                CompositingStrategy.Offscreen
+            } else {
+                CompositingStrategy.Auto
+            }
+        }
+        // 将 G3 圆角擦除（BlendMode.DstOut）放在 caller.layer.record 之外：
+        // 1. 静止态仍在同一 Offscreen 图层内精确裁出 G3 连续曲率圆角；
+        // 2. caller.layer 仅录制纯净的矩形卡片内容，不含 DstOut 指令，
+        //    展开/打断返回期间在静态位图未固化前叠加绘制到 backgroundColor 上时，
+        //    绝不会把圆角遮罩的 DstOut 漏出打穿底部纯色背景产生缺口和 1px 细线。
+        .cirroCornerMaskClipInLayer(
+            corners = caller.corners,
+            enabled = { caller.visibility.owner == null },
+        )
         .drawWithContent {
             val owner = caller.visibility.owner
             if (owner == null) {
@@ -241,7 +259,6 @@ fun Modifier.navigationCaller(caller: NavigationCaller): Modifier =
                 drawLayer(caller.layer)
             }
         }
-        .cirroCornerMaskClipInLayer(caller.corners)
         .drawBehind {
             if (caller.backgroundColor.alpha > 0f) drawRect(caller.backgroundColor)
         }
@@ -526,6 +543,7 @@ internal class NavigationCallerSnapshot(
     private var following by mutableStateOf<NavigationCallerFollowing?>(null)
     private val callerToHost = Matrix()
     private var disposed = false
+    private var bakedStaticBitmap = false
 
     internal val followsCaller: Boolean get() = following != null
 
@@ -564,18 +582,25 @@ internal class NavigationCallerSnapshot(
             ?: unscaledSize
 
     /**
-     * 后台异步将显示列表快照固化为静态位图：不阻塞点击起跑首帧，同时确保源卡片被 Lazy 列表回收后
-     * 快照依然永久有效。
+     * 后台异步将显示列表快照固化为静态位图：在展开弹簧落定后执行，不阻塞打开首帧与动画，
+     * 同时确保源卡片后续被 Lazy 列表回收或父页离屏后快照依然永久有效。
      */
     internal suspend fun bakeStaticBitmap(density: Density, direction: LayoutDirection) {
-        if (disposed || caller.layer.size == IntSize.Zero) return
-        val image = runCatching { caller.layer.toImageBitmap() }.getOrNull() ?: return
+        if (disposed || bakedStaticBitmap || caller.layer.size == IntSize.Zero) return
+        val image = try {
+            caller.layer.toImageBitmap()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return
+        }
         if (disposed || image.width <= 0 || image.height <= 0) return
         layer.record(
             density,
             direction,
             IntSize(image.width, image.height),
         ) { drawImage(image) }
+        bakedStaticBitmap = true
     }
 
     fun beginReturn(
@@ -758,6 +783,40 @@ internal fun navigationCallerWithinFollowDistance(frame: Rect, target: Rect, dis
         abs(frame.bottom - target.bottom),
     ) <= minOf(target.width, target.height) * distance
 
+private const val CallerRectClipBleedPx = 3f
+
+@Immutable
+internal data class CirroRectClipShape(
+    val width: Float,
+    val height: Float,
+    val bleedPx: Float = 0f,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val w = width.coerceAtLeast(0f)
+        val h = height.coerceAtLeast(0f)
+        if (w <= 0f || h <= 0f) return Outline.Rectangle(Rect.Zero)
+        val b = bleedPx.coerceAtLeast(0f)
+        return if (b > 0f) {
+            Outline.Rectangle(Rect(-b, -b, w + b, h + b))
+        } else {
+            Outline.Rectangle(Rect(0f, 0f, w, h))
+        }
+    }
+}
+
+/**
+ * 仅在转场期且页面内容真实处于半透明淡入/淡出阶段（alpha < 1）时启用内层离屏合成，
+ * 避免 progress >= 0.3f（约占打开与返回总帧数的 70%）时白分配一张全屏 GPU FBO。
+ */
+internal fun shouldUseCallerContentOffscreen(
+    isTransitioning: Boolean,
+    contentAlpha: Float,
+): Boolean = isTransitioning && contentAlpha < 0.999f
+
 @Composable
 internal fun rememberNavigationCallerTransition(
     source: NavigationCallerSnapshot,
@@ -769,12 +828,14 @@ internal fun rememberNavigationCallerTransition(
     returning: Boolean,
     gestureActive: Boolean,
     followDistance: Float,
+    initialPageSize: IntSize = IntSize.Zero,
     underlayDriverProgress: State<Float>? = null,
 ): Modifier {
     val sourceLayer = source.layer
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    var pageSize by remember { mutableStateOf(IntSize.Zero) }
+    var measuredPageSize by remember { mutableStateOf(initialPageSize) }
+    val pageSize = if (measuredPageSize != IntSize.Zero) measuredPageSize else initialPageSize
     val startCorners = remember(source, direction, density) {
         source.caller.corners.resolve(source.unscaledSize, direction, density)
     }
@@ -825,8 +886,24 @@ internal fun rememberNavigationCallerTransition(
     }
 
     return Modifier
-        .onSizeChanged { pageSize = it }
+        .onSizeChanged { newSize ->
+            if (newSize != IntSize.Zero && newSize != measuredPageSize) {
+                measuredPageSize = newSize
+            }
+        }
         .graphicsLayer {
+            val active = isTransitioning.value || progress.value < 1f
+            if (!active) {
+                transformOrigin = TransformOrigin(0f, 0f)
+                translationX = 0f
+                translationY = 0f
+                scaleX = 1f
+                scaleY = 1f
+                rotationZ = 0f
+                clip = false
+                shape = RectangleShape
+                return@graphicsLayer
+            }
             // 订阅底页缩放进度：无论底页正从 0.92x 回弹至 1.0x，还是并行打开另一张卡片时反向缩回 0.92x，
             // 每帧都重算 presentation 矩阵与位置，确保尾段严丝合缝贴回原卡片。
             underlayDriverProgress?.value
@@ -838,19 +915,19 @@ internal fun rememberNavigationCallerTransition(
             scaleX = presentation?.scaleX ?: 1f
             scaleY = presentation?.scaleY ?: 1f
             rotationZ = presentation?.rotationZ ?: 0f
-            clip = isTransitioning.value
-            shape = object : Shape {
-                override fun createOutline(
-                    size: Size,
-                    layoutDirection: LayoutDirection,
-                    density: Density,
-                ): Outline = Outline.Rectangle(Rect(Offset.Zero, frame.size))
+            val shouldClip = isTransitioning.value
+            clip = shouldClip
+            shape = if (shouldClip) {
+                CirroRectClipShape(frame.width, frame.height, bleedPx = CallerRectClipBleedPx)
+            } else {
+                RectangleShape
             }
         }
         .cirroCornerMaskClipInLayer(
             bounds = { size -> Rect(Offset.Zero, revealFrame(size).size) },
             corners = revealCorners,
             maximumRadiusPx = maximumRadiusPx,
+            enabled = { isTransitioning.value || progress.value < 1f },
         )
         .drawWithContent {
             val fraction = progress.value.coerceIn(0f, 1f)
@@ -876,6 +953,14 @@ internal fun rememberNavigationCallerTransition(
             }
         }
         .graphicsLayer {
+            if (!isTransitioning.value && progress.value >= 1f) {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = 1f
+                scaleY = 1f
+                translationX = 0f
+                translationY = 0f
+                return@graphicsLayer
+            }
             val frame = revealFrame(size)
             transformOrigin = TransformOrigin(0f, 0f)
             val sx = if (size.width > 0f) frame.width / size.width else 1f
@@ -885,11 +970,12 @@ internal fun rememberNavigationCallerTransition(
             translationY = 0f
         }
         .graphicsLayer {
-            compositingStrategy = if (isTransitioning.value) {
+            val contentAlpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+            compositingStrategy = if (shouldUseCallerContentOffscreen(isTransitioning.value, contentAlpha)) {
                 CompositingStrategy.Offscreen
             } else {
                 CompositingStrategy.Auto
             }
-            alpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+            alpha = contentAlpha
         }
 }

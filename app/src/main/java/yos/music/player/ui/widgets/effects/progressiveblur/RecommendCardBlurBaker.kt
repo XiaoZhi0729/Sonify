@@ -27,25 +27,27 @@ import kotlin.math.roundToInt
  * 2. API 23–32 走共享可分离盒式高斯金字塔 + 逐像素连续三线性插值。
  *
  * 为保证卡片顶部始终维持原生 Coil 封面锐度并降低内存占用，内部在全卡尺寸（330×444）上完成
- * 居中 Crop 与跨区域模糊采样后，仅裁剪输出底部 46%（y = 0.54..1.00，约 330×204 px）渐进模糊条带，
+ * 居中 Crop 与跨区域模糊采样后，仅裁剪输出底部 40.5%（y = 0.595..1.00，约 330×180 px）渐进模糊条带，
  * 并在条带最顶端施加柔和 DST_IN 羽化过渡，确保与底层清晰封面无缝衔接。
  */
 internal object RecommendCardBlurBaker {
 
     /** 配方版本号：调整模糊曲线、裁剪区间或半径时递增以自动失效旧磁盘缓存。 */
-    const val RECIPE_VERSION = 2
+    const val RECIPE_VERSION = 3
 
     const val BAKE_WIDTH_PX = 330
     const val BAKE_HEIGHT_PX = 444
 
-    const val BLUR_START_FRACTION = 0.57f
-    const val BLUR_END_FRACTION = 0.76f
-    const val STRIP_TOP_FRACTION = 0.54f
+    // 对齐 Cirro 倒影模糊斜坡：起点 180/288 = 0.625，终点 288/288 = 1.00（模糊路径长度 37.5%），
+    // 曲线幂次 1.5，最大半径按 32dp / 216dp 折算到 330px 约 48px。
+    const val BLUR_START_FRACTION = 0.625f
+    const val BLUR_END_FRACTION = 1.00f
+    const val STRIP_TOP_FRACTION = 0.595f
     const val STRIP_HEIGHT_FRACTION = 1f - STRIP_TOP_FRACTION
-    private const val STRIP_FADE_FRACTION = 0.06f
+    private const val STRIP_FADE_FRACTION = 0.07f
 
-    const val BLUR_POWER = 1.25f
-    const val MAX_BLUR_RADIUS_PX = 34f
+    const val BLUR_POWER = 1.5f
+    const val MAX_BLUR_RADIUS_PX = 48f
 
     fun bakeBottomProgressiveBlur(src: Bitmap): Bitmap {
         val safeSrc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {

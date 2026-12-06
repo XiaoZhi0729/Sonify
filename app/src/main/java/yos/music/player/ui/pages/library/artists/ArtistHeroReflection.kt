@@ -475,23 +475,39 @@ fun bakeHeroReflection(
     photoHeightPx: Int,
     bandHeightPx: Int,
     maxBlurRadiusPx: Float,
-    extendSides: Boolean = false
+    extendSides: Boolean = false,
+    blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
+    fadeStartFraction: Float = ArtistReflectionFadeStartFraction,
+    fadeEndFraction: Float = ArtistReflectionFadeEndFraction,
+    fadePower: Float = ArtistReflectionFadePower,
 ): Bitmap {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         // 渐隐失败（硬件位图无法复制）时整条硬件结果作废，回落到能保留 alpha 的软件路径
         val faded = runCatching {
             val hardware = ArtistHeroReflectionApi33.bake(
-                src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, extendSides
+                src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, extendSides,
+                blurStartPhotoFraction = blurStartPhotoFraction,
             )
-            applyReflectionFade(hardware, photoHeightPx, bandHeightPx)
+            applyReflectionFade(
+                hardware, photoHeightPx, bandHeightPx,
+                fadeStartFraction = fadeStartFraction,
+                fadeEndFraction = fadeEndFraction,
+                fadePower = fadePower,
+            )
         }.getOrNull()
         if (faded != null) return faded
         android.util.Log.w("ArtistDetail", "hero reflection: hardware bake/fade failed, falling back to smooth pyramid blur")
     }
     val pyramid = bakeWithSmoothPyramidBlur(
-        src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, extendSides
+        src, widthPx, photoHeightPx, bandHeightPx, maxBlurRadiusPx, extendSides,
+        blurStartPhotoFraction = blurStartPhotoFraction,
     )
-    return applyReflectionFade(pyramid, photoHeightPx, bandHeightPx) ?: pyramid
+    return applyReflectionFade(
+        pyramid, photoHeightPx, bandHeightPx,
+        fadeStartFraction = fadeStartFraction,
+        fadeEndFraction = fadeEndFraction,
+        fadePower = fadePower,
+    ) ?: pyramid
 }
 
 /**
@@ -508,7 +524,14 @@ fun bakeHeroReflection(
  * 用 DST_IN 直接打在位图 alpha 上（预乘语义下 SrcOver 到页面底色恰好是
  * 「照片色 → 提取色」的线性过渡）。位图不可变时先复制一份再打；复制不出来返回 null 让调用方回落。
  */
-private fun applyReflectionFade(source: Bitmap, photoHeightPx: Int, bandHeightPx: Int): Bitmap? {
+private fun applyReflectionFade(
+    source: Bitmap,
+    photoHeightPx: Int,
+    bandHeightPx: Int,
+    fadeStartFraction: Float = ArtistReflectionFadeStartFraction,
+    fadeEndFraction: Float = ArtistReflectionFadeEndFraction,
+    fadePower: Float = ArtistReflectionFadePower,
+): Bitmap? {
     val total = photoHeightPx + bandHeightPx
     if (bandHeightPx <= 0 || photoHeightPx <= 0) return source
     val out = if (source.isMutable) source else {
@@ -518,8 +541,8 @@ private fun applyReflectionFade(source: Bitmap, photoHeightPx: Int, bandHeightPx
         copy
     }
     // 上边界在照片底边之上（吃进 hero），下边界在照片底边之下（带内），各自独立可调
-    val start = photoHeightPx - bandHeightPx * ArtistReflectionFadeStartFraction
-    val end = (photoHeightPx + bandHeightPx * ArtistReflectionFadeEndFraction)
+    val start = photoHeightPx - bandHeightPx * fadeStartFraction
+    val end = (photoHeightPx + bandHeightPx * fadeEndFraction)
         .coerceIn(start + 1f, total.toFloat())
     // alpha = 1 − t^power 曲线按 16 段折线近似：power=1（线性）时折线即精确直线
     val steps = 16
@@ -527,7 +550,7 @@ private fun applyReflectionFade(source: Bitmap, photoHeightPx: Int, bandHeightPx
     val positions = FloatArray(steps + 1)
     for (i in 0..steps) {
         val t = i.toFloat() / steps
-        val a = ((1f - t.pow(ArtistReflectionFadePower)) * 255f).roundToInt().coerceIn(0, 255)
+        val a = ((1f - t.pow(fadePower)) * 255f).roundToInt().coerceIn(0, 255)
         colors[i] = (a shl 24) or 0x00FFFFFF
         positions[i] = t
     }
@@ -572,10 +595,11 @@ private object ArtistHeroReflectionApi33 {
         photoHeightPx: Int,
         bandHeightPx: Int,
         maxBlurRadiusPx: Float,
-        extendSides: Boolean
+        extendSides: Boolean,
+        blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
     ): Bitmap {
         val total = photoHeightPx + bandHeightPx
-        val blurStart = artistReflectionBlurStartPx(photoHeightPx)
+        val blurStart = photoHeightPx * blurStartPhotoFraction
         val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
         val shader = RuntimeShader(ArtistHeroReflectionShader).apply {
             setFloatUniform("layerSize", widthPx.toFloat(), total.toFloat())
@@ -666,13 +690,14 @@ internal fun applySmoothPyramidBlurPixels(
     photoHeightPx: Int,
     bandHeightPx: Int,
     maxBlurRadiusPx: Float,
-    extendSides: Boolean = false
+    extendSides: Boolean = false,
+    blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
 ) {
     val total = photoHeightPx + bandHeightPx
     if (widthPx <= 0 || total <= 0 || maxBlurRadiusPx < 0.5f || pixels.size < widthPx * total) return
 
     val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
-    val blurStartY = artistReflectionBlurStartPx(photoHeightPx)
+    val blurStartY = photoHeightPx * blurStartPhotoFraction
     val spanY = (total - blurStartY).coerceAtLeast(1f)
     val rightSpan = widthPx.toFloat() - layout.rightBlurStartPx
     val invTx = FloatArray(widthPx) { x ->
@@ -713,7 +738,8 @@ private fun bakeWithSmoothPyramidBlur(
     photoHeightPx: Int,
     bandHeightPx: Int,
     maxBlurRadiusPx: Float,
-    extendSides: Boolean
+    extendSides: Boolean,
+    blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
 ): Bitmap {
     val total = photoHeightPx + bandHeightPx
     val out = Bitmap.createBitmap(widthPx, total, Bitmap.Config.ARGB_8888)
@@ -728,7 +754,8 @@ private fun bakeWithSmoothPyramidBlur(
         photoHeightPx = photoHeightPx,
         bandHeightPx = bandHeightPx,
         maxBlurRadiusPx = maxBlurRadiusPx,
-        extendSides = extendSides
+        extendSides = extendSides,
+        blurStartPhotoFraction = blurStartPhotoFraction,
     )
     out.setPixels(pixels, 0, widthPx, 0, 0, widthPx, total)
     // 带内渐隐由 bakeHeroReflection 末尾统一施加（见 applyReflectionFade）

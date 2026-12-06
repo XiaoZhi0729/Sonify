@@ -18,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.platform.LocalContext
+import yos.music.player.ui.navigation.cirro.ReportNavigationBackground
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -304,6 +306,15 @@ fun PageGradientRoot(
     val holder = remember { mutableStateOf<TrackBackdropGradient?>(gradient) }
     holder.value = gradient
     val page = remember { PageGradient(holder) }
+
+    // 卡片展开时本根页缩放到 0.92f，向 CirroNavHost 上报本页底色以消除外缘漏缝
+    ReportNavigationBackground(
+        remember(enabled, pageBaseColor, holder) {
+            ColorProducer {
+                if (enabled) holder.value?.stops?.firstOrNull() ?: pageBaseColor else pageBaseColor
+            }
+        }
+    )
 
     DisposableEffect(enabled, isDark, pageBaseColor, entryId, scrimTransition) {
         if (entryId == null || scrimTransition == null) {

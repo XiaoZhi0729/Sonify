@@ -167,13 +167,15 @@ internal fun MorphSearchField(
     focusRequester: FocusRequester,
     expanded: Boolean,
     onOpen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    containerColor: Color = contentColor.copy(alpha = 0.18f),
+    borderColor: Color = Color.White.copy(alpha = 0.10f),
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val hint = stringResource(id = R.string.online_playlist_search_hint)
     val clearDescription = stringResource(id = R.string.online_playlist_search_clear)
-    val fill = contentColor.copy(alpha = 0.18f)
+    val fill = containerColor
     val interaction = remember { MutableInteractionSource() }
     val buttonSizePx = with(density) { geometry.buttonSize.toPx() }
     val expandedWidthPx = with(density) { geometry.expandedWidth.toPx() }
@@ -242,11 +244,11 @@ internal fun MorphSearchField(
                     // 折叠态是半透明圆钮底（与 ArtistRoundShell 同值）；展开态保持同样的
                     // 半透明观感 —— 因为它不再需要盖住任何东西（下层按钮已随动画淡出）
                     drawRoundRect(color = fill, cornerRadius = CornerRadius(radiusPx))
-                    // 圆钮的白色边缘光随展开淡出：展开后是平面搜索条，不该留一圈描边
-                    val rimAlpha = 0.10f * (1f - f)
+                    // 圆钮的边缘光随展开淡出：展开后是平面搜索条，不该留一圈描边
+                    val rimAlpha = borderColor.alpha * (1f - f)
                     if (rimAlpha > 0.004f) {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = rimAlpha),
+                            color = borderColor.copy(alpha = rimAlpha),
                             cornerRadius = CornerRadius(radiusPx),
                             style = Stroke(width = rimWidthPx)
                         )

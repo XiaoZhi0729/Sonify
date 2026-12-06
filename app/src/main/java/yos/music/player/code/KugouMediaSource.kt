@@ -660,8 +660,8 @@ object OnlineAudioCache {
     private const val DIR_NAME = "kugou_audio_cache"
     private const val MB = 1024L * 1024
 
-    /** 上限下限防呆：用户把上限调得过小也不至于让缓存形同虚设。 */
-    private const val MIN_CAP_MB = 64
+    /** 上限下限防呆：与设置页音频缓存最低档位对齐，避免旧小档位与 UI 显示不一致。 */
+    private const val MIN_CAP_MB = yos.music.player.data.objects.AppStorage.MIN_AUDIO_CACHE_CAP_MB
 
     private val lock = Any()
 

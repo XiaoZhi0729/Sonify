@@ -50,7 +50,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,12 +75,20 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
+import kotlinx.coroutines.isActive
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.data.libraries.NowPlayingCoverStyle
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
+import yos.music.player.ui.widgets.effects.ShadowType
+import yos.music.player.ui.widgets.effects.dropShadow
 import yos.music.player.ui.widgets.effects.pearmesh.isPearMeshSupported
+import yos.music.player.ui.widgets.vinyl.LocalPlayerVinylState
+import yos.music.player.ui.widgets.vinyl.VinylTargetAngularSpeedDegPerSec
+import yos.music.player.ui.widgets.vinyl.rememberPreviewVinylPainter
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -90,7 +102,9 @@ import kotlin.math.sin
 fun NowPlayingPreviewCard() {
     val context = LocalContext.current
     val dark = isFlamingoInDarkMode()
-    val fullScreen = SettingsLibrary.NowplayingStaticFullScreenAlbum
+    val coverStyle = SettingsLibrary.nowPlayingCoverStyle
+    val fullScreen = coverStyle == NowPlayingCoverStyle.FullScreen
+    val vinylMode = coverStyle == NowPlayingCoverStyle.Vinyl
     val dynamicCover = SettingsLibrary.NowPlayingDynamicCover
     val showVolumeBar = SettingsLibrary.NowPlayingShowVolumeBar
     val showComments = SettingsLibrary.NowPlayingShowCommentsEntry
@@ -280,16 +294,76 @@ fun NowPlayingPreviewCard() {
                     Spacer(modifier = Modifier.height(cardSpacerTop))
 
                     if (cardArtworkSize > 1.dp) {
+                        val vinylAlpha by animateFloatAsState(
+                            targetValue = if (vinylMode) 1f else 0f,
+                            animationSpec = tween(240),
+                            label = "previewVinylAlpha"
+                        )
                         Box(
-                            modifier = Modifier
-                                .size(cardArtworkSize)
-                                .clip(ContinuousRoundedRectangle(12.dp))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.14f), ContinuousRoundedRectangle(12.dp))
+                            modifier = Modifier.size(cardArtworkSize),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            PreviewArtworkImage(
-                                artworkUri = artworkUri,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (vinylAlpha < 0.99f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .alpha(1f - vinylAlpha)
+                                        .clip(ContinuousRoundedRectangle(12.dp))
+                                        .border(
+                                            0.75.dp,
+                                            Color.White.copy(alpha = 0.14f),
+                                            ContinuousRoundedRectangle(12.dp)
+                                        )
+                                ) {
+                                    PreviewArtworkImage(
+                                        artworkUri = artworkUri,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            if (vinylAlpha > 0.01f) {
+                                val sharedVinyl = LocalPlayerVinylState.current
+                                val previewRotation = remember { mutableFloatStateOf(sharedVinyl?.rotation?.floatValue ?: 0f) }
+                                LaunchedEffect(vinylMode) {
+                                    if (!vinylMode) return@LaunchedEffect
+                                    var prev: Long? = null
+                                    while (isActive) {
+                                        withFrameNanos { now ->
+                                            prev?.let {
+                                                val dt = ((now - it) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                                                previewRotation.floatValue =
+                                                    (previewRotation.floatValue + dt * VinylTargetAngularSpeedDegPerSec) % 360f
+                                            }
+                                            prev = now
+                                        }
+                                    }
+                                }
+                                val previewSizePx = with(baseDensity) { (phoneWidth - 52.dp).roundToPx() }
+                                val previewVinylPainter = rememberPreviewVinylPainter(
+                                    artworkData = artworkUri,
+                                    rotation = previewRotation,
+                                    sizePx = previewSizePx,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .alpha(vinylAlpha)
+                                        .dropShadow(
+                                            shape = CircleShape,
+                                            shadowAlpha = 0.24f,
+                                            shadowType = ShadowType.Small,
+                                            overlay = false,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = previewVinylPainter,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -538,12 +612,13 @@ private fun PreviewArtworkImage(
     artworkUri: Any?,
     modifier: Modifier = Modifier,
 ) {
+    val placeholderRes = placeholderMusicArtworkRes()
     if (artworkUri != null) {
         AsyncImage(
             model = artworkUri,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            error = painterResource(id = R.drawable.placeholder_music_default_artwork),
+            error = painterResource(id = placeholderRes),
             modifier = modifier
         )
     } else {
@@ -559,7 +634,7 @@ private fun PreviewArtworkImage(
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.placeholder_music_default_artwork),
+                painter = painterResource(id = placeholderRes),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

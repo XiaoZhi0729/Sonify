@@ -256,7 +256,12 @@ internal suspend fun preloadPlaylistBackdropColor(
     coverUrl: String?
 ): Int? {
     if (playlistId.isBlank() || coverUrl.isNullOrBlank()) return null
-    return preloadCoverPalette(
+    val hct = preloadDetailCoverPalette(
+        context = context,
+        paletteKey = onlinePlaylistHctKey(source, playlistId, coverUrl),
+        imageData = coverUrl
+    )
+    return hct?.seedArgb ?: preloadCoverPalette(
         context = context,
         paletteKey = playlistPaletteKey(source, playlistId, coverUrl),
         memoryCacheId = "playlist-palette:$source:$playlistId:$coverUrl",
@@ -270,12 +275,43 @@ internal suspend fun preloadAlbumBackdropColor(
     coverUrl: String?
 ): Int? {
     if (albumId.isBlank() || coverUrl.isNullOrBlank()) return null
-    return preloadCoverPalette(
+    val hct = preloadDetailCoverPalette(
+        context = context,
+        paletteKey = onlineAlbumHctKey(albumId),
+        imageData = coverUrl
+    )
+    return hct?.seedArgb ?: preloadCoverPalette(
         context = context,
         paletteKey = albumPaletteKey(albumId),
         memoryCacheId = "album-palette:$albumId",
         coverUrl = coverUrl
     )
+}
+
+internal suspend fun preloadRankBackdropColor(
+    context: Context,
+    rankId: String,
+    coverUrl: String?
+): Int? {
+    if (rankId.isBlank() || coverUrl.isNullOrBlank()) return null
+    return preloadDetailCoverPalette(
+        context = context,
+        paletteKey = rankPaletteKey(rankId, coverUrl),
+        imageData = coverUrl
+    )?.seedArgb
+}
+
+internal suspend fun preloadLocalAlbumBackdropColor(
+    context: Context,
+    albumName: String,
+    thumb: Any?
+): Int? {
+    if (albumName.isBlank() || thumb == null) return null
+    return preloadDetailCoverPalette(
+        context = context,
+        paletteKey = localAlbumPaletteKey(albumName, thumb.toString()),
+        imageData = thumb
+    )?.seedArgb
 }
 
 internal fun zoneCardPaletteKey(zoneId: Long, iconUrl: String): String =

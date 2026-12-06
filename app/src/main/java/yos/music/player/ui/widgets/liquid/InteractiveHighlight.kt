@@ -155,34 +155,39 @@ half4 main(float2 coord) {
         }
         drawContent()
     }
+    private fun releasePress() {
+        animationScope.launch {
+            launch { press.animateTo(0f, spring(0.5f, 300f, 0.001f)) }
+            launch { location.animateTo(start, spring(0.5f, 300f, Offset.VisibilityThreshold)) }
+        }
+    }
+
     val gestureModifier = Modifier.pointerInput(this) {
-        inspectDragGestures(
-            onDragStart = { down ->
-                start = down.position
-                dragDistance = 0f
-                animationScope.launch {
-                    launch { press.animateTo(1f, spring(0.5f, 300f, 0.001f)) }
-                    launch { location.snapTo(start) }
+        try {
+            inspectDragGestures(
+                onDragStart = { down ->
+                    start = down.position
+                    dragDistance = 0f
+                    animationScope.launch {
+                        launch { press.animateTo(1f, spring(0.5f, 300f, 0.001f)) }
+                        launch { location.snapTo(start) }
+                    }
+                },
+                onDragEnd = {
+                    releasePress()
+                    if (dragDistance < viewConfiguration.touchSlop) {
+                        onTap()
+                    }
+                },
+                onDragCancel = {
+                    releasePress()
                 }
-            },
-            onDragEnd = {
-                animationScope.launch {
-                    launch { press.animateTo(0f, spring(0.5f, 300f, 0.001f)) }
-                    launch { location.animateTo(start, spring(0.5f, 300f, Offset.VisibilityThreshold)) }
-                }
-                if (dragDistance < viewConfiguration.touchSlop) {
-                    onTap()
-                }
-            },
-            onDragCancel = {
-                animationScope.launch {
-                    press.animateTo(0f, spring(0.5f, 300f, 0.001f))
-                    location.animateTo(start, spring(0.5f, 300f, Offset.VisibilityThreshold))
-                }
+            ) { change, _ ->
+                dragDistance += change.positionChange().getDistance()
+                animationScope.launch { location.snapTo(change.position) }
             }
-        ) { change, _ ->
-            dragDistance += change.positionChange().getDistance()
-            animationScope.launch { location.snapTo(change.position) }
+        } finally {
+            releasePress()
         }
     }
 

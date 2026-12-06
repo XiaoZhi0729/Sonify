@@ -126,6 +126,7 @@ fun FavoriteSongsPage(
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
                 showBackButton = false,
+                showFavoriteStar = false,
                 entryId = entryId,
                 scrimTransition = scrimTransition
             )

@@ -38,6 +38,7 @@ import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.LabelItem
+import yos.music.player.ui.pages.settings.ListFooter
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SegmentedItem
 import yos.music.player.ui.pages.settings.SelectItem
@@ -96,7 +97,7 @@ private fun PlaybackAudioSettingContent() {
         // 5. 音频引擎 (ExoPlayer)
         ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_engine))
         AudioEngineSection()
-        ListHeader(content = stringResource(id = R.string.settings_playback_audio_engine_hint))
+        ListFooter(content = stringResource(id = R.string.settings_playback_audio_engine_hint))
 
         GroupSpacer()
     }
@@ -168,10 +169,10 @@ private fun OnlineQualitySection() {
     }
 
     if (SettingsLibrary.OnlineQualityWifi == SettingsLibrary.OnlineQualityMobile) {
-        ListHeader(content = stringResource(id = R.string.quality_pref_same_value_hint))
+        ListFooter(content = stringResource(id = R.string.quality_pref_same_value_hint))
     }
     noticeForSource?.let { source ->
-        ListHeader(
+        ListFooter(
             content = stringResource(
                 id = R.string.quality_pref_note_other_network,
                 stringResource(

@@ -95,7 +95,6 @@ fun OnlineListItemDivider(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = startPadding, end = endPadding)
-            .alpha(0.15f)
             .height(0.5.dp)
-            .background(Color.Black withNight Color.White)
+            .background((Color.Black withNight Color.White).copy(alpha = 0.15f))
     )

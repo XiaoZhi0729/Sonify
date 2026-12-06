@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,10 +66,12 @@ import yos.music.player.data.models.ImageViewModel
 import yos.music.player.data.objects.RecommendBlurCache
 import yos.music.player.ui.UI
 import yos.music.player.ui.theme.YosRoundedCornerShape
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.YosWrapper
+import yos.music.player.ui.widgets.effects.overlayEffect
 import yos.music.player.ui.widgets.effects.progressiveblur.RecommendCardBlurBaker
 
 @Composable
@@ -154,6 +157,17 @@ internal val RecommendCardHeight = 296.dp
 internal val RecommendCardCornerRadius = 16.dp
 private const val RecommendBlurStripHeightFraction = RecommendCardBlurBaker.STRIP_HEIGHT_FRACTION
 
+private const val SmoothScrimSamples = 32
+
+// 对齐 Cirro CardShade：32 段 smoothStep 黑色平滑渐变（start=0, end=1.5, intensity=0.5），
+// 在底部 50% 区域柔和压暗封面，配合下方 BlendMode.Plus 白字透出底色且避免过曝。
+private val RecommendCardScrimColors: List<Color> = List(SmoothScrimSamples + 1) { index ->
+    val p = index / SmoothScrimSamples.toFloat()
+    val t = (p / 1.5f).coerceIn(0f, 1f)
+    val mask = t * t * (3f - 2f * t)
+    Color.Black.copy(alpha = (0.5f * mask).coerceIn(0f, 1f))
+}
+
 @Composable
 fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit) =
     Column(Modifier.width(RecommendCardWidth)) {
@@ -210,8 +224,9 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                 }
                 .clickable(onClick = onClick)
         ) {
+            val placeholderRes = placeholderMusicArtworkRes()
             AsyncImage(
-                model = remember(music.thumb, context) {
+                model = remember(music.thumb, context, placeholderRes) {
                     ImageRequest.Builder(context)
                         .data(data = music.thumb)
                         .size(440)
@@ -220,9 +235,9 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                             music.thumb?.let { memoryCacheKey("recommend-card-cover:$it") }
                         }
                         .crossfade(true)
-                        .error(R.drawable.placeholder_music_default_artwork)
-                        .placeholder(R.drawable.placeholder_music_default_artwork)
-                        .fallback(R.drawable.placeholder_music_default_artwork)
+                        .error(placeholderRes)
+                        .placeholder(placeholderRes)
+                        .fallback(placeholderRes)
                         .build()
                 },
                 contentDescription = null,
@@ -252,17 +267,15 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                 )
             }
 
-            // 柔和暗色渐变遮罩 + 0.5dp 细描边：保留原图色调同时确保浅色封面下白字清晰
+            // 32 段 smoothStep 暗色渐变遮罩 + 0.5dp 细描边：保留原图色调同时为 BlendMode.Plus 文字垫底
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawWithCache {
+                        val shadeTop = size.height * 0.50f
                         val scrimBrush = Brush.verticalGradient(
-                            0.54f to Color.Transparent,
-                            0.68f to Color.Black.copy(alpha = 0.14f),
-                            0.84f to Color.Black.copy(alpha = 0.34f),
-                            1.00f to Color.Black.copy(alpha = 0.50f),
-                            startY = 0f,
+                            colors = RecommendCardScrimColors,
+                            startY = shadeTop,
                             endY = size.height
                         )
                         val outline = shape.createOutline(
@@ -272,7 +285,11 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                         )
                         val strokeWidth = 0.5.dp.toPx()
                         onDrawWithContent {
-                            drawRect(brush = scrimBrush)
+                            drawRect(
+                                brush = scrimBrush,
+                                topLeft = Offset(0f, shadeTop),
+                                size = Size(size.width, size.height - shadeTop)
+                            )
                             drawOutline(
                                 outline = outline,
                                 color = borderColor,
@@ -287,12 +304,13 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .overlayEffect()
             ) {
                 Text(
                     text = music.album ?: defaultAlbum,
                     fontSize = 12.5.sp,
                     lineHeight = 16.sp,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = Color.White.copy(alpha = 0.4f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -301,7 +319,7 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     lineHeight = 19.sp,
-                    color = Color.White,
+                    color = Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.padding(top = 2.dp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -310,7 +328,7 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                     text = music.artistsName ?: defaultArtistsName,
                     fontSize = 12.5.sp,
                     lineHeight = 16.sp,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = Color.White.copy(alpha = 0.6f),
                     modifier = Modifier.padding(top = 2.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

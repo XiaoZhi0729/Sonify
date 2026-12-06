@@ -600,7 +600,7 @@ half4 main(float2 coord) {
     float topBottomMask = smoothstep(0.25, 0.85, abs(grad.y));
 
     float nx = clamp(abs(centeredCoord.x) / max(halfSize.x, 1.0), 0.0, 1.0);
-    float horizWeight = mix(0.45, 1.0, smoothstep(0.0, 0.90, nx));
+    float horizWeight = mix(0.72, 1.0, smoothstep(0.0, 0.90, nx));
 
     float intensity = maxAlpha * edgeFalloff * topBottomMask * horizWeight;
     return half4(intensity, intensity, intensity, intensity);

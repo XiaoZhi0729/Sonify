@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +51,11 @@ import yos.music.player.ui.widgets.basic.TitleWithLazyVerticalGrid
 import yos.music.player.ui.widgets.basic.preloadRawCover
 import yos.music.player.ui.widgets.basic.rememberIndexScrollOffsetPx
 import yos.music.player.ui.widgets.basic.scrollToIndexedItem
+import yos.music.player.ui.navigation.cirro.LocalNavigationCallerLauncher
+import yos.music.player.ui.navigation.cirro.navigationCaller
+import yos.music.player.ui.navigation.cirro.rememberNavigationCaller
 import yos.music.player.ui.navigation.popBackStackSafely
+import yos.music.player.ui.navigation.preloadLocalAlbumBackdropColor
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -58,7 +63,7 @@ import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 fun LocalAlbums(
     navController: NavController,
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedContentScope: AnimatedContentScope
+    animatedContentScope: AnimatedContentScope? = null
 ) {
     Column(
         Modifier
@@ -168,20 +173,8 @@ fun LocalAlbums(
                         animatedContentScope = animatedContentScope,
                         sharedTransitionScope = sharedTransitionScope
                     ) {
-                        // 详情封面为排序后首轨的 RAW 原图；预加载命中同一 RAW 缓存槽，
-                        // 避免 shared element 首帧放大占位图
-                        prefetchScope.launch {
-                            preloadRawCover(
-                                context,
-                                MusicLibrary.Album[album]
-                                    .sortedWith(
-                                        compareBy<YosMediaItem> { it.trackNumber ?: 0 }.thenBy { it.title }
-                                    )
-                                    .firstOrNull()?.thumb?.toString() ?: ""
-                            )
-                            LibraryObject.setTargetAlbumName(album)
-                            navController.toUI(UI.AlbumInfo)
-                        }
+                        LibraryObject.setTargetAlbumName(album)
+                        navController.toUI(UI.AlbumInfo)
                     }
                 }
             }
@@ -194,10 +187,21 @@ fun LocalAlbums(
 private fun LazyGridItemScope.AlbumItems(
     albumName: String,
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedContentScope: AnimatedContentScope,
+    animatedContentScope: AnimatedContentScope? = null,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val songs = MusicLibrary.Album[albumName]
+    val coverThumb = songs.getOrNull(0)?.thumb
+    LaunchedEffect(albumName, coverThumb) {
+        preloadLocalAlbumBackdropColor(context, albumName, coverThumb)
+    }
+    val callerKey = "album/local/$albumName"
+    val caller = rememberNavigationCaller(
+        cornerRadius = 7.dp,
+        key = callerKey,
+    )
+    val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         Modifier
             .animateItem(fadeInSpec = null, fadeOutSpec = null)
@@ -205,29 +209,23 @@ private fun LazyGridItemScope.AlbumItems(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = onClick
+                onClick = {
+                    if (callerLauncher != null) {
+                        callerLauncher.openFromCaller(caller, callerKey) { onClick() }
+                    } else {
+                        onClick()
+                    }
+                }
             )
     ) {
-        // 固定正方形外壳承载 shared element；ShadowImage 只在外壳内部绘制，
-        // aspectRatio/阴影/裁剪不参与共享元素的测量与 bounds 插值
-        val coverModifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .then(
-                if (sharedTransitionScope != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(
-                                key = "album/local/$albumName"
-                            ),
-                            animatedVisibilityScope = animatedContentScope
-                        )
-                    }
-                } else Modifier
-            )
-        Box(coverModifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .navigationCaller(caller)
+        ) {
             ShadowImage(
-                dataLambda = { songs.getOrNull(0)?.thumb },
+                dataLambda = { coverThumb },
                 contentDescription = "Album",
                 modifier = Modifier.fillMaxSize(),
                 shadowAlpha = 0f,

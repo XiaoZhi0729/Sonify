@@ -158,6 +158,7 @@ import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.R
 import yos.music.player.ui.theme.AppAccentColors
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.basic.AcquireWindowSoftInputAdjustNothing
 import yos.music.player.ui.widgets.basic.AppleSearchField
 import yos.music.player.ui.widgets.basic.SearchCancelButton
@@ -260,16 +261,17 @@ internal fun ListenCoverArt(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val placeholderRes = placeholderMusicArtworkRes()
         if (url.isNotBlank()) {
             AsyncImage(
-                model = remember(url) {
+                model = remember(url, placeholderRes) {
                     ImageRequest.Builder(context)
                         .data(url)
                         .crossfade(true)
                         .precision(Precision.INEXACT)
-                        .placeholder(R.drawable.placeholder_music_default_artwork)
-                        .error(R.drawable.placeholder_music_default_artwork)
-                        .fallback(R.drawable.placeholder_music_default_artwork)
+                        .placeholder(placeholderRes)
+                        .error(placeholderRes)
+                        .fallback(placeholderRes)
                         .build()
                 },
                 contentDescription = null,
@@ -278,7 +280,7 @@ internal fun ListenCoverArt(
             )
         } else {
             Image(
-                painter = painterResource(id = R.drawable.placeholder_music_default_artwork),
+                painter = painterResource(id = placeholderRes),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),

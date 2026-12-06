@@ -50,6 +50,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import yos.music.player.observeBottomChromePageScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
@@ -2024,10 +2025,12 @@ private fun TuningPanelCard(
 
         Spacer(Modifier.height(8.dp))
 
+        val controlsScrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .observeBottomChromePageScroll(controlsScrollState)
+                .verticalScroll(controlsScrollState),
         ) {
             if (!dynamicCoverSettingEnabled) {
                 Row(

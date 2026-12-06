@@ -91,8 +91,11 @@ import yos.music.player.ui.widgets.effects.ShadowType
 import yos.music.player.ui.widgets.effects.dropShadow
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.widgets.effects.overlayEffect
+import androidx.compose.foundation.shape.CircleShape
 import yos.music.player.ui.widgets.effects.coverArtworkEffect
 import yos.music.player.ui.widgets.effects.coverArtworkGesture
+import yos.music.player.ui.widgets.vinyl.VinylCenterDynamicCover
+import yos.music.player.ui.widgets.vinyl.VinylDiscArtwork
 
 /**
  * 播放页横屏适配入口：手机与平板是两套结构，在函数内按 smallestScreenWidthDp 分流。
@@ -759,6 +762,7 @@ private fun LandscapeAlbumCover(
                 ) {
                     // 开启全屏渐进模糊封面时由底层 GLES 统一绘制横屏左/居中封面，此处仅保留布局占位、坐标上报与点击交互。
                     if (!SettingsLibrary.NowplayingStaticFullScreenAlbum) {
+                        val vinylMode = SettingsLibrary.NowplayingVinylCover
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -770,7 +774,12 @@ private fun LandscapeAlbumCover(
                                 }
                                 // 交互动效层（3D 倾斜/缩放 + 涟漪 + 描边高光）：变换不动上报给外壳
                                 // morph 的那个外层 aspectRatio 节点，几何端点不受影响。
-                                .coverArtworkEffect(state = coverState)
+                                .coverArtworkEffect(
+                                    state = coverState,
+                                    shape = if (vinylMode) CircleShape else null,
+                                    rimHighlight = !vinylMode
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             // 阴影层：独立于封面图层，只按封面尺寸画一次。
                             // 必须挂在图层之外——dropShadow 是原生 Canvas + BlurMaskFilter
@@ -782,8 +791,12 @@ private fun LandscapeAlbumCover(
                                 Modifier
                                     .fillMaxSize()
                                     .dropShadow(
-                                        shape = remember("LandscapeAlbum_shadowShape") {
-                                            YosRoundedCornerShape(8.dp)
+                                        shape = if (vinylMode) {
+                                            CircleShape
+                                        } else {
+                                            remember("LandscapeAlbum_shadowShape") {
+                                                YosRoundedCornerShape(8.dp)
+                                            }
                                         },
                                         shadowAlpha = 0.23f,
                                         shadowType = ShadowType.Large,
@@ -796,29 +809,46 @@ private fun LandscapeAlbumCover(
                                 artwork = { thisMusicPlayingLambda()?.thumb },
                                 scaleOnTransition = true
                             ) { layerArtwork, layerModifier ->
-                                ShadowImageWithCache(
-                                    dataLambda = { layerArtwork },
-                                    contentDescription = null,
-                                    modifier = layerModifier.fillMaxSize(),
-                                    imageQuality = ImageQuality.RAW,
-                                    // 与竖屏大封面同档位：400 档在横屏同样被放大到发虚。
-                                    hiresCover = true,
-                                    shadowOverlay = true,
-                                    // 投影由外层容器画过，逐图层再画会被图层 alpha 抹淡。
-                                    drawShadow = false
+                                if (vinylMode) {
+                                    VinylDiscArtwork(
+                                        data = layerArtwork,
+                                        highRes = true,
+                                        modifier = layerModifier.fillMaxSize()
+                                    )
+                                } else {
+                                    ShadowImageWithCache(
+                                        dataLambda = { layerArtwork },
+                                        contentDescription = null,
+                                        modifier = layerModifier.fillMaxSize(),
+                                        imageQuality = ImageQuality.RAW,
+                                        // 与竖屏大封面同档位：400 档在横屏同样被放大到发虚。
+                                        hiresCover = true,
+                                        shadowOverlay = true,
+                                        // 投影由外层容器画过，逐图层再画会被图层 alpha 抹淡。
+                                        drawShadow = false
+                                    )
+                                }
+                            }
+                            if (vinylMode) {
+                                VinylCenterDynamicCover(
+                                    videoUri = yos.music.player.data.objects.DynamicCoverState.videoUri,
+                                    isPlaying = isPlayingStatusLambda,
+                                    active = dynamicCoverActive,
+                                    suppressed = albumCoverSuppressed
+                                )
+                            } else {
+                                yos.music.player.ui.widgets.basic.DynamicCoverVideoOverlay(
+                                    videoUri = yos.music.player.data.objects.DynamicCoverState.videoUri,
+                                    isPlaying = isPlayingStatusLambda,
+                                    active = dynamicCoverActive,
+                                    suppressed = albumCoverSuppressed,
+                                    modifier = Modifier.clip(
+                                        remember("LandscapeAlbum_dycoverShape") {
+                                            YosRoundedCornerShape(8.dp)
+                                        }
+                                    )
                                 )
                             }
-                            yos.music.player.ui.widgets.basic.DynamicCoverVideoOverlay(
-                                videoUri = yos.music.player.data.objects.DynamicCoverState.videoUri,
-                                isPlaying = isPlayingStatusLambda,
-                                active = dynamicCoverActive,
-                                suppressed = albumCoverSuppressed,
-                                modifier = Modifier.clip(
-                                    remember("LandscapeAlbum_dycoverShape") {
-                                        YosRoundedCornerShape(8.dp)
-                                    }
-                                )
-                            )
                         }
                     }
                 }

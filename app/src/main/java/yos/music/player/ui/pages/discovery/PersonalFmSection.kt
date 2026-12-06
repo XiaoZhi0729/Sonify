@@ -85,6 +85,7 @@ import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.TrackBackdropGradient
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.basic.ImageQuality
@@ -798,7 +799,8 @@ private fun CircleCover(
 ) {
     val context = LocalContext.current
     val url = song.artworkUrl
-    val request = remember(url) {
+    val placeholderRes = placeholderMusicArtworkRes()
+    val request = remember(url, placeholderRes) {
         ImageRequest.Builder(context)
             .data(url)
             .size(400)
@@ -807,9 +809,9 @@ private fun CircleCover(
             .diskCacheKey(url.orEmpty())
             .allowHardware(true)
             .crossfade(false)
-            .error(R.drawable.placeholder_music_default_artwork)
-            .placeholder(R.drawable.placeholder_music_default_artwork)
-            .fallback(R.drawable.placeholder_music_default_artwork)
+            .error(placeholderRes)
+            .placeholder(placeholderRes)
+            .fallback(placeholderRes)
             .build()
     }
     Box(

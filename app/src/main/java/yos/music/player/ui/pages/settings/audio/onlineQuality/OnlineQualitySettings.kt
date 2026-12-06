@@ -22,7 +22,7 @@ import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.PerSongQualityIntent
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
-import yos.music.player.ui.pages.settings.ListHeader
+import yos.music.player.ui.pages.settings.ListFooter
 import yos.music.player.ui.pages.settings.SelectItem
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.pages.settings.SwitchItem
@@ -137,10 +137,10 @@ fun OnlineQualitySettings(navController: NavController) =
 
                         // 两档同值：历史上会被播放页一并写死，这里诚实提醒可分开设置（不伪造恢复）
                         if (SettingsLibrary.OnlineQualityWifi == SettingsLibrary.OnlineQualityMobile) {
-                            ListHeader(content = stringResource(id = R.string.quality_pref_same_value_hint))
+                            ListFooter(content = stringResource(id = R.string.quality_pref_same_value_hint))
                         }
                         noticeForSource?.let { source ->
-                            ListHeader(
+                            ListFooter(
                                 content = stringResource(
                                     id = R.string.quality_pref_note_other_network,
                                     stringResource(

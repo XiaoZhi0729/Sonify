@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_motion_title">歌詞アニメーション</string>
+    <string name="lyrics_motion_gentle">やわらか</string>
+    <string name="lyrics_motion_snappy">軽快</string>
+    <string name="lyrics_motion_preview">プレビュー</string>
+    <string name="lyrics_motion_play">再生</string>
+    <string name="lyrics_motion_pause">一時停止</string>
+    <string name="lyrics_motion_replay">最初から</string>
+</resources>

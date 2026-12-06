@@ -208,6 +208,11 @@ import yos.music.player.ui.widgets.basic.rawStatusBarsTopDp
 import yos.music.player.ui.widgets.basic.kugouHash
 import yos.music.player.ui.widgets.basic.SongSwipeActionsRow
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
+import yos.music.player.ui.widgets.lyricshare.LocalLyricsShareHost
+import yos.music.player.ui.widgets.lyricshare.LyricsShareHost
+import yos.music.player.ui.widgets.lyricshare.rememberLyricsShareHostState
+import yos.music.player.ui.widgets.lyricshare.shareText
+import yos.music.player.code.utils.lrc.resolveSyncedLyrics
 import yos.music.player.ui.pages.comments.SongCommentsPanel
 import yos.music.player.ui.widgets.basic.statusBarsHeight
 import yos.music.player.ui.widgets.basic.statusBarsPadding
@@ -291,8 +296,11 @@ import yos.music.player.ui.widgets.effects.overlayEffect
 import yos.music.player.ui.widgets.effects.CoverArtworkState
 import yos.music.player.ui.widgets.effects.ArtworkCrossfadeLayers
 import yos.music.player.ui.widgets.effects.LocalTrackArtworkTransition
+import androidx.compose.foundation.shape.CircleShape
 import yos.music.player.ui.widgets.effects.coverArtworkEffect
 import yos.music.player.ui.widgets.effects.coverArtworkGesture
+import yos.music.player.ui.widgets.vinyl.VinylCenterDynamicCover
+import yos.music.player.ui.widgets.vinyl.VinylDiscArtwork
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.DropdownTriggerState
@@ -312,6 +320,31 @@ object NowPlayingPage {
     const val PlayingList = "PlayingList"
     const val Lyric = "Lyric"
     const val Comment = "Comment"
+}
+
+internal fun isPlayingBarPage(page: String): Boolean =
+    page == NowPlayingPage.Lyric ||
+        page == NowPlayingPage.PlayingList ||
+        page == NowPlayingPage.Comment
+
+internal fun canWarmPlayingBar(
+    showMiniPlayer: Boolean,
+    coverLayerActive: Boolean,
+    page: String,
+    alreadyWarmed: Boolean,
+): Boolean = !alreadyWarmed && showMiniPlayer && !coverLayerActive && page == NowPlayingPage.Album
+
+internal fun resolvePlayingBarVisibility(
+    page: String,
+    barWarm: Boolean,
+    showMiniPlayer: Boolean,
+    coverLayerActive: Boolean,
+): Boolean {
+    if (isPlayingBarPage(page)) return true
+    // 预热只在完全收起静止态（播放页 alpha≡0）允许临时点亮顶栏共享元素；
+    // 只要开始展开、外壳接管或离开大封面页，立刻收口为 false，杜绝与 Album 页
+    // 同时 visible=true 导致屏幕上并存两套歌名/按钮。
+    return barWarm && showMiniPlayer && !coverLayerActive && page == NowPlayingPage.Album
 }
 
 // 底部控件带占内容区高度的比例（控制层 fillMaxHeight(0.437f)）。
@@ -485,6 +518,8 @@ internal fun NowPlaying(
         }
     }
 
+    val lyricsShareHostState = rememberLyricsShareHostState()
+    CompositionLocalProvider(LocalLyricsShareHost provides lyricsShareHostState) {
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -1346,17 +1381,39 @@ internal fun NowPlaying(
                         // showMiniPlayer（progress<0.16），会在收起途中就触发，此时页面
                         // alpha≈0.29，顶栏元素会闪出一下（也是"两层封面"的来源之一）。
                         // 故必须等外壳不再接管（coverLayerActive 落回 false）再预热。
+                        //
+                        // 防卡死：预热只需在首次收起静止态做一次（barWarmed），且必须放在
+                        // try/finally 里复位 barWarm = false——旧写法在 4 帧等待期间一旦因
+                        // 用户点开/拖拽迷你条导致 LaunchedEffect 取消，barWarm 会永久卡在 true，
+                        // 使大封面页与顶栏 PlayingBar 同时 visible=true，画面并存两份标题与按钮。
                         var barWarm by remember { mutableStateOf(false) }
-                        LaunchedEffect(showMiniPlayer, coverLayerActiveNow.value) {
-                            if (showMiniPlayer && !coverLayerActiveNow.value) {
-                                withFrameNanos { }
-                                barWarm = true
-                                repeat(4) { withFrameNanos { } }
+                        var barWarmed by remember { mutableStateOf(false) }
+                        val isBarPage = isPlayingBarPage(page)
+                        LaunchedEffect(isBarPage) {
+                            if (isBarPage) {
+                                barWarmed = true
+                            }
+                        }
+                        LaunchedEffect(showMiniPlayer, coverLayerActiveNow.value, page) {
+                            if (canWarmPlayingBar(showMiniPlayer, coverLayerActiveNow.value, page, barWarmed)) {
+                                try {
+                                    withFrameNanos { }
+                                    barWarm = true
+                                    repeat(4) { withFrameNanos { } }
+                                    barWarmed = true
+                                } finally {
+                                    barWarm = false
+                                }
+                            } else {
                                 barWarm = false
                             }
                         }
-                        val barVisible = barWarm || page == Lyric || page == PlayingList ||
-                                page == Comment
+                        val barVisible = resolvePlayingBarVisibility(
+                            page = page,
+                            barWarm = barWarm,
+                            showMiniPlayer = showMiniPlayer,
+                            coverLayerActive = coverLayerActiveNow.value,
+                        )
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -1394,7 +1451,7 @@ internal fun NowPlaying(
                                 ),
                                 titleScaleProvider = { (16.5f + 3f * titleFontProgress.value) / 16.5f },
                                 artistScaleProvider = { (15f + 3.5f * titleFontProgress.value) / 15f },
-                                marqueeEnabled = !showMiniPlayer && barVisible && !barWarm,
+                                marqueeEnabled = !showMiniPlayer && isBarPage,
                                 onAlbumClick = {
                                     nowPageOnChanged(Album)
                                 },
@@ -1685,6 +1742,11 @@ internal fun NowPlaying(
 
         }
     }
+    LyricsShareHost(
+        state = lyricsShareHostState,
+        currentSongId = MediaController.musicPlaying.value?.mediaId,
+    )
+    }
 }
 
 @Composable
@@ -1807,6 +1869,7 @@ private fun ColumnScope.Album(
                         // 期间每张封面自己的图层 alpha 在 0..1 之间、还要强制离屏合成，
                         // 阴影会被一并抹掉——表现就是"切歌时阴影消失、淡完才回来"。
                         // 阴影属于卡片，全程恒定，与封面的淡入淡出无关。
+                        val vinylMode = SettingsLibrary.NowplayingVinylCover
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1817,7 +1880,12 @@ private fun ColumnScope.Album(
                                     alpha = if (suppressed()) 0f else 1f
                                 }
                                 .then(modifier)
-                                .coverArtworkEffect(state = coverState)
+                                .coverArtworkEffect(
+                                    state = coverState,
+                                    shape = if (vinylMode) CircleShape else null,
+                                    rimHighlight = !vinylMode
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             // 阴影层：独立于封面图层，只按封面尺寸画一次。
                             // 参数必须与 ShadowImageWithCache 的默认投影逐项一致
@@ -1826,8 +1894,12 @@ private fun ColumnScope.Album(
                                 Modifier
                                     .fillMaxSize()
                                     .dropShadow(
-                                        shape = remember("Album_shadowShape") {
-                                            YosRoundedCornerShape(8.dp)
+                                        shape = if (vinylMode) {
+                                            CircleShape
+                                        } else {
+                                            remember("Album_shadowShape") {
+                                                YosRoundedCornerShape(8.dp)
+                                            }
                                         },
                                         shadowAlpha = 0.23f,
                                         shadowType = ShadowType.Large,
@@ -1839,34 +1911,51 @@ private fun ColumnScope.Album(
                             ArtworkCrossfadeLayers(
                                 transition = LocalTrackArtworkTransition.current,
                                 artwork = albumUrl,
-                                // 卡片模式允许极轻微的缩放辅助：旧 1.0→0.97、新 1.025→1.0。
+                                // 卡片与黑胶模式允许极轻微的缩放辅助：旧 1.0→0.97、新 1.025→1.0。
                                 scaleOnTransition = true
                             ) { layerArtwork, layerModifier ->
-                                ShadowImageWithCache(
-                                    dataLambda = { layerArtwork },
-                                    contentDescription = null,
-                                    modifier = layerModifier.fillMaxSize(),
-                                    imageQuality = ImageQuality.RAW,
-                                    // 大封面要 ≈1137 物理像素，数据层统一的 400 档被放大 2.8 倍会发虚；
-                                    // 只在这一处升到 1080（列表行仍用 400，流量不变）。
-                                    hiresCover = true,
-                                    shadowOverlay = true,
-                                    // 投影已由外层容器画过（见上方注释），逐图层再画会被
-                                    // 图层 alpha 抹淡，还会叠成两份。
-                                    drawShadow = false
+                                if (vinylMode) {
+                                    VinylDiscArtwork(
+                                        data = layerArtwork,
+                                        highRes = true,
+                                        modifier = layerModifier.fillMaxSize()
+                                    )
+                                } else {
+                                    ShadowImageWithCache(
+                                        dataLambda = { layerArtwork },
+                                        contentDescription = null,
+                                        modifier = layerModifier.fillMaxSize(),
+                                        imageQuality = ImageQuality.RAW,
+                                        // 大封面要 ≈1137 物理像素，数据层统一的 400 档被放大 2.8 倍会发虚；
+                                        // 只在这一处升到 1080（列表行仍用 400，流量不变）。
+                                        hiresCover = true,
+                                        shadowOverlay = true,
+                                        // 投影已由外层容器画过（见上方注释），逐图层再画会被
+                                        // 图层 alpha 抹淡，还会叠成两份。
+                                        drawShadow = false
+                                    )
+                                }
+                            }
+                            if (vinylMode) {
+                                VinylCenterDynamicCover(
+                                    videoUri = yos.music.player.data.objects.DynamicCoverState.videoUri,
+                                    isPlaying = isPlaying,
+                                    active = dynamicCoverActive,
+                                    suppressed = suppressed
+                                )
+                            } else {
+                                yos.music.player.ui.widgets.basic.DynamicCoverVideoOverlay(
+                                    videoUri = yos.music.player.data.objects.DynamicCoverState.videoUri,
+                                    isPlaying = isPlaying,
+                                    active = dynamicCoverActive,
+                                    suppressed = suppressed,
+                                    modifier = Modifier.clip(
+                                        remember("Album_dycoverShape") {
+                                            YosRoundedCornerShape(8.dp)
+                                        }
+                                    )
                                 )
                             }
-                            yos.music.player.ui.widgets.basic.DynamicCoverVideoOverlay(
-                                videoUri = yos.music.player.data.objects.DynamicCoverState.videoUri,
-                                isPlaying = isPlaying,
-                                active = dynamicCoverActive,
-                                suppressed = suppressed,
-                                modifier = Modifier.clip(
-                                    remember("Album_dycoverShape") {
-                                        YosRoundedCornerShape(8.dp)
-                                    }
-                                )
-                            )
                         }
                     }
                 }
@@ -3293,6 +3382,13 @@ private fun NowPlayingMoreMenu(
     val showAlbum = currentSong != null &&
             (currentSong.album?.isNotBlank() == true || currentSong.kugouHash() != null)
     val showPlaylistPicker = currentSong != null
+    val lyricsShareHost = LocalLyricsShareHost.current
+    val currentLrcEntries = MediaViewModelObject.lrcEntries.value
+    val currentSyncedLyrics = MediaViewModelObject.syncedLyrics.value
+    val showShareLyrics = lyricsShareHost != null && (
+        currentLrcEntries.isNotEmpty() ||
+            currentSyncedLyrics?.lines?.any { it.shareText().isNotBlank() } == true
+    )
 
     // 二级状态与行锚点提在这一层：父面板写锚点、子面板读锚点
     var section by remember { mutableStateOf(MoreSection.Root) }
@@ -3401,11 +3497,38 @@ private fun NowPlayingMoreMenu(
                     }
                 )
             }
+            if (showShareLyrics) {
+                LiquidDropdownRow(
+                    text = stringResource(R.string.nowplaying_menu_share_lyrics),
+                    selected = false,
+                    isFirst = !showArtist && !showAlbum && !showPlaylistPicker,
+                    showSelectedIcon = false,
+                    leadingIcon = painterResource(R.drawable.ic_share),
+                    onClick = {
+                        Vibrator.click(context)
+                        val resolved = resolveSyncedLyrics(
+                            entries = currentLrcEntries,
+                            otherSideForLines = MediaViewModelObject.otherSideForLines,
+                            syncedLyrics = currentSyncedLyrics,
+                            duetAlignment = SettingsLibrary.LyricDuetAlignment,
+                            showPhonetic = SettingsLibrary.LyricShowPhonetic,
+                        )
+                        val posMs = (mediaControl?.currentPosition ?: 0L).toInt()
+                        lyricsShareHost.openAtPosition(
+                            lyrics = resolved,
+                            positionMs = posMs,
+                            song = currentSong,
+                            artworkUri = MediaViewModelObject.bitmap.value,
+                        )
+                        onDismiss()
+                    }
+                )
+            }
             MoreEntryRow(
                 title = speedTitle,
                 value = "${currentSpeed}x",
                 expanded = speedOpen,
-                isFirst = !showArtist && !showAlbum && !showPlaylistPicker,
+                isFirst = !showArtist && !showAlbum && !showPlaylistPicker && !showShareLyrics,
                 onBounds = { speedRowBounds = it },
                 onClick = {
                     Vibrator.click(context)
@@ -3891,6 +4014,7 @@ private fun PlayingBar(
         // 69dp 顶栏封面：同样走新旧封面交叉淡化（歌词/播放列表页的 bar 端点）。
         // 交互动效套在图层之外（见 Album 的同款注释）。
         val staticFullScreenCover = SettingsLibrary.NowplayingStaticFullScreenAlbum
+        val vinylMode = SettingsLibrary.NowplayingVinylCover
         Box(
             modifier = Modifier
                 .size(69.dp)
@@ -3908,11 +4032,16 @@ private fun PlayingBar(
                         onAlbumClick()
                     })
                 // 转场飞行画的是这一层：大封面按下的倾斜/涟漪/描边在这里接着画完。
-                // 圆角用本条自身的 5dp（映射后与飞行中的裁剪一致）。
+                // 圆角用本条自身的 5dp（映射后与飞行中的裁剪一致）；黑胶态使用正圆裁剪并关闭白边高光。
                 // 开启全屏渐进模糊封面后由底层 GLES 统一绘制 69dp 卡片，此处仅保留空占位，不叠加高光/涟漪。
                 .then(
                     if (!staticFullScreenCover) {
-                        Modifier.coverArtworkEffect(coverState, cornerRadius = 5.dp)
+                        Modifier.coverArtworkEffect(
+                            coverState,
+                            cornerRadius = 5.dp,
+                            shape = if (vinylMode) CircleShape else null,
+                            rimHighlight = !vinylMode
+                        )
                     } else {
                         Modifier
                     }
@@ -3928,8 +4057,12 @@ private fun PlayingBar(
                     Modifier
                         .fillMaxSize()
                         .dropShadow(
-                            shape = remember("PlayingBar_shadowShape") {
-                                YosRoundedCornerShape(5.dp)
+                            shape = if (vinylMode) {
+                                CircleShape
+                            } else {
+                                remember("PlayingBar_shadowShape") {
+                                    YosRoundedCornerShape(5.dp)
+                                }
                             },
                             shadowAlpha = 0.23f,
                             shadowType = ShadowType.Small,
@@ -3942,18 +4075,26 @@ private fun PlayingBar(
                     // 69dp 小封面不做缩放：它本身就是"远处的小图"，微缩放会被压缩成抖动。
                     scaleOnTransition = false
                 ) { layerArtwork, layerModifier ->
-                    ShadowImageWithCache(
-                        dataLambda = { layerArtwork }, contentDescription = null,
-                        modifier = layerModifier.fillMaxSize(),
-                        cornerRadius = 5.dp,
-                        // 这一层本身就是飞行图层：LOW(128px) 被拉到全屏封面(≈928px) 是 7 倍放大，
-                        // 转场中会有肉眼可见的分辨率断层；取 HIGH(400px)，静止时的 69dp 也更清晰。
-                        imageQuality = ImageQuality.HIGH,
-                        shadowType = ShadowType.Small,
-                        shadowOverlay = true,
-                        // 投影由外层容器画过，逐图层再画会被图层 alpha 抹淡。
-                        drawShadow = false
-                    )
+                    if (vinylMode) {
+                        VinylDiscArtwork(
+                            data = layerArtwork,
+                            highRes = false,
+                            modifier = layerModifier.fillMaxSize()
+                        )
+                    } else {
+                        ShadowImageWithCache(
+                            dataLambda = { layerArtwork }, contentDescription = null,
+                            modifier = layerModifier.fillMaxSize(),
+                            cornerRadius = 5.dp,
+                            // 这一层本身就是飞行图层：LOW(128px) 被拉到全屏封面(≈928px) 是 7 倍放大，
+                            // 转场中会有肉眼可见的分辨率断层；取 HIGH(400px)，静止时的 69dp 也更清晰。
+                            imageQuality = ImageQuality.HIGH,
+                            shadowType = ShadowType.Small,
+                            shadowOverlay = true,
+                            // 投影由外层容器画过，逐图层再画会被图层 alpha 抹淡。
+                            drawShadow = false
+                        )
+                    }
                 }
             }
         }

@@ -24,8 +24,14 @@ object FavoriteRepository {
     fun sourceOf(song: YosMediaItem): MusicSource =
         if (song.mediaId?.startsWith("kugou-online-") == true) MusicSource.KUGOU else MusicSource.LOCAL
 
-    private fun kugouHash(song: YosMediaItem): String? =
+    internal fun kugouHash(song: YosMediaItem): String? =
         song.mediaId?.removePrefix("kugou-online-")?.lowercase()?.takeIf { it.isNotEmpty() }
+
+    /** 稳定的收藏键（用于单行 Compose 状态订阅与复用 key）：在线返回小写 hash，本地返回 Uri。 */
+    fun favoriteKey(song: YosMediaItem): Any? = when (sourceOf(song)) {
+        MusicSource.KUGOU -> kugouHash(song)
+        MusicSource.LOCAL -> song.uri
+    }
 
     /** 收藏状态（同步读）：本地查 FavPlayListLibrary，在线查云端同步缓存。 */
     fun isFavorite(song: YosMediaItem): Boolean = when (sourceOf(song)) {

@@ -19,9 +19,21 @@ class BackPopThrottle(private val windowMs: Long = 350L) {
         lastAt = now
         return true
     }
+
+    /** 新页面入栈或重开后重置节流窗口，保证连续「打开 → 返回 → 重开 → 返回」不被误吞。 */
+    fun reset() {
+        lastAt = 0L
+    }
 }
 
 private val throttles = WeakHashMap<NavController, BackPopThrottle>()
+
+/** 清除本 [NavController] 的返回连点节流窗口（用于连续可打断导航入栈/重开后）。 */
+fun NavController.resetBackPopThrottle() {
+    synchronized(throttles) {
+        throttles[this]?.reset()
+    }
+}
 
 /**
  * 带回退守卫的 popBackStack，替换页面顶栏里的裸 `navController.popBackStack()`。

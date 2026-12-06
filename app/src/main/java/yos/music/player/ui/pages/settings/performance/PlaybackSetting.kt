@@ -22,6 +22,7 @@ import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
+import yos.music.player.ui.pages.settings.ListFooter
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SegmentedItem
 import yos.music.player.ui.pages.settings.SelectItem
@@ -69,18 +70,13 @@ private fun PlaybackSettingContent() {
         meshSupported
 
     Column(Modifier.fillMaxSize()) {
-        // 顶部实时微缩预览舞台
-        NowPlayingPreviewCard()
-
-        GroupSpacer()
-
         // ---------------- 1. 封面 ----------------
         ListHeader(content = stringResource(id = R.string.settings_playback_section_cover))
         RoundColumn {
             CoverStyleOptions(
-                isFullScreenProvider = { SettingsLibrary.NowplayingStaticFullScreenAlbum },
-                onFullScreenChange = { fullScreen ->
-                    SettingsLibrary.NowplayingStaticFullScreenAlbum = fullScreen
+                styleProvider = { SettingsLibrary.nowPlayingCoverStyle },
+                onStyleChange = { style ->
+                    SettingsLibrary.setNowPlayingCoverStyle(style)
                 }
             )
 
@@ -342,7 +338,7 @@ private fun MeshSection() {
         }
     }
 
-    ListHeader(content = stringResource(id = R.string.settings_playback_pulse_desc))
+    ListFooter(content = stringResource(id = R.string.settings_playback_pulse_desc))
     GroupSpacerMedium()
 
     ListHeader(content = stringResource(id = R.string.settings_playback_section_mesh_quality))
@@ -381,7 +377,7 @@ private fun MeshSection() {
         )
     }
 
-    ListHeader(content = stringResource(id = R.string.settings_playback_quality_hint))
+    ListFooter(content = stringResource(id = R.string.settings_playback_quality_hint))
 }
 
 @Composable

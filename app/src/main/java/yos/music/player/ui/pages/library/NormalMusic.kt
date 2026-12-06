@@ -78,6 +78,7 @@ fun NormalMusic(
     overrideTitle: String? = null,
     overrideList: List<YosMediaItem>? = null,
     localPlaylistId: String? = null,
+    showFavoriteStar: Boolean = true,
 ) {
     Column(
         Modifier
@@ -274,6 +275,7 @@ fun NormalMusic(
                             },
                             enableSwipeRight = true,
                             enableSwipeLeft = localPlaylistId != null,
+                            showFavoriteStar = showFavoriteStar,
                             onSwipeRemove = if (localPlaylistId != null) {
                                 {
                                     val removedIndex = PlayListLibrary.removeMusicByIdReturningIndex(localPlaylistId, music)

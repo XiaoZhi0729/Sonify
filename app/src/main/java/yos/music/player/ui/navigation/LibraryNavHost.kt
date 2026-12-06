@@ -1,28 +1,22 @@
 package yos.music.player.ui.navigation
 
-import androidx.compose.animation.ExperimentalAnimationApi
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import yos.music.player.R
 import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.PlayListLibrary
 import yos.music.player.ui.UI
+import yos.music.player.ui.navigation.cirro.CirroNavHost
+import yos.music.player.ui.navigation.cirro.composable
 import yos.music.player.ui.pages.discovery.EverydayRecommendDetail
 import yos.music.player.ui.pages.discovery.PersonalFmDetail
 import yos.music.player.ui.pages.discovery.RecentPlayedDetail
 import yos.music.player.ui.pages.gallery.MusicGalleryPage
-import yos.music.player.ui.pages.listentogether.ListenTogetherPage
 import yos.music.player.ui.pages.library.Library
 import yos.music.player.ui.pages.library.NormalMusic
 import yos.music.player.ui.pages.library.albums.AlbumInfo
@@ -30,40 +24,33 @@ import yos.music.player.ui.pages.library.albums.CollectedAlbums
 import yos.music.player.ui.pages.library.albums.LocalAlbums
 import yos.music.player.ui.pages.library.artists.LocalArtists
 import yos.music.player.ui.pages.library.artists.OnlineArtists
-import yos.music.player.ui.pages.library.playlists.OnlinePlaylists
 import yos.music.player.ui.pages.library.playlists.OnlinePlaylistDetail
+import yos.music.player.ui.pages.library.playlists.OnlinePlaylists
 import yos.music.player.ui.pages.library.playlists.PlayLists
+import yos.music.player.ui.pages.listentogether.ListenTogetherPage
 
-@OptIn(ExperimentalAnimationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun LibraryNavHost(
     navController: NavHostController,
     navigator: AppNavigator,
     modifier: Modifier = Modifier
 ) {
-    SharedTransitionLayout(modifier = modifier) {
-        NavHost(
-            navController = navController,
-            startDestination = UI.Library,
-            modifier = Modifier,
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() },
-            popEnterTransition = { fadeIn() },
-            popExitTransition = { fadeOut() }
-        ) {
+    CirroNavHost(
+        navController = navController,
+        startDestination = UI.Library,
+        modifier = modifier
+    ) {
         composable(UI.Library) { entry ->
             // 封面取色渐变只作用于本 Tab 根页；二级页不包，继续用各自提取色。
-            // entryId + scrimTransition 让底栏换色与本页淡入淡出同帧同曲线。
+            // entryId + cirroScrimTransition 让底栏换色与本页过渡同帧同曲线。
             PageGradientRoot(
                 entryId = entry.id,
-                scrimTransition = scrimTransition()
+                scrimTransition = cirroScrimTransition()
             ) {
                 Library(
                     navController = navController,
                     onOpenSettings = { navigator.openSettings(HouseId.Library) },
-                    onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) },
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedVisibilityScope = this@composable,
+                    onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) }
                 )
             }
         }
@@ -121,6 +108,7 @@ fun LibraryNavHost(
                 navController = navController,
                 overrideTitle = stringResource(id = R.string.page_library_playlists_fav_title),
                 overrideList = FavPlayListLibrary.favPlayList,
+                showFavoriteStar = false,
             )
         }
         composable(
@@ -144,6 +132,9 @@ fun LibraryNavHost(
             )
         }
         composable(UI.EverydayRecommendDetail) { EverydayRecommendDetail(navController) }
+        composable(UI.LocalEverydayRecommendDetail) {
+            yos.music.player.ui.pages.library.LocalEverydayRecommendDetail(navController)
+        }
         composable(UI.PersonalFmDetail) { PersonalFmDetail(navController) }
         composable(UI.RecentPlayedDetail) { RecentPlayedDetail(navController) }
         composable(UI.MusicGallery) { MusicGalleryPage(navController) }
@@ -162,34 +153,24 @@ fun LibraryNavHost(
         composable(UI.OnlinePlaylists) {
             OnlinePlaylists(
                 navController = navController,
-                onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) },
-                sharedTransitionScope = this@SharedTransitionLayout,
-                animatedVisibilityScope = this@composable
+                onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) }
             )
         }
         composable(UI.LocalAlbums) {
-            LocalAlbums(
-                navController = navController,
-                sharedTransitionScope = this@SharedTransitionLayout,
-                animatedContentScope = this@composable
-            )
+            LocalAlbums(navController = navController)
         }
         composable(UI.LocalArtists) { LocalArtists(navController) }
         composable(UI.OnlineArtists) { OnlineArtists(navController) }
         composable(UI.CollectedAlbums) {
-            CollectedAlbums(
-                navController = navController,
-                sharedTransitionScope = this@SharedTransitionLayout,
-                animatedVisibilityScope = this@composable
-            )
+            CollectedAlbums(navController = navController)
         }
         // 艺人域路由：与各 house 共享同一张图（漏注册即 "destination cannot be found"）
-        artistGraph(navController, this@SharedTransitionLayout)
-        composable(UI.AlbumInfo) {
+        artistGraph(navController)
+        composable(UI.AlbumInfo) { entry ->
             AlbumInfo(
                 navController = navController,
-                sharedTransitionScope = this@SharedTransitionLayout,
-                animatedContentScope = this@composable
+                entryId = entry.id,
+                scrimTransition = cirroScrimTransition()
             )
         }
         composable(
@@ -199,16 +180,13 @@ fun LibraryNavHost(
             OnlinePlaylistDetail(
                 navController = navController,
                 selection = entry.playlistSelection(),
-                sharedTransitionScope = this@SharedTransitionLayout,
-                animatedVisibilityScope = this@composable,
                 entryId = entry.id,
-                scrimTransition = scrimTransition()
+                scrimTransition = cirroScrimTransition()
             )
         }
         settingsGraph(
             navController = navController,
             onOpenLibrarySongs = navigator::openLibrarySongs
         )
-        }
     }
 }

@@ -136,6 +136,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.cormor.overscroll.core.overScrollVertical
+import yos.music.player.observeBottomChromePageScroll
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -246,6 +247,14 @@ private class SearchInputSessionRefs {
     var searchFieldFocused: Boolean = false
     var rootCoords: LayoutCoordinates? = null
 }
+
+private class SearchInputClearanceRefs {
+    var lastDockY: Float = Float.NaN
+    var pendingDeltaPx: Float = 0f
+}
+
+/** 输入态空态（最近搜索 / 排行 / 热搜榜）严格仅在关键词为空时展示，避免搜索关联拉取前或淡出期闪现空态。 */
+internal fun shouldShowSearchEmptyState(keyword: String): Boolean = keyword.trim().isEmpty()
 
 /**
  * 悬浮搜索栏纵坐标专用弹簧：与 [SearchMorphSpec] 物理曲线完全一致（dampingRatio=1.2 / stiffness=800），
@@ -514,14 +523,21 @@ fun SearchPage(
         }
     }
 
-    // 输入联想：仅在页面可见、输入态且关键词非空时防抖 250ms 拉取
+    // 输入联想：仅在页面可见、输入态且关键词非空时拉取；
+    // 从非输入态切入（如结果页再次点搜索框）跳过 250ms 打字防抖立即拉取，输入态内打字保持 250ms 防抖。
+    var lastSuggestMode by remember("SearchPage_lastSuggestMode") { mutableStateOf(displayMode) }
     LaunchedEffect(searchText.value, displayMode, effectiveVisible) {
+        val enteredInputWithKeyword = lastSuggestMode != SearchDisplayMode.INPUT &&
+            displayMode == SearchDisplayMode.INPUT
+        lastSuggestMode = displayMode
         val keyword = searchText.value.trim()
         if (!effectiveVisible || displayMode != SearchDisplayMode.INPUT || keyword.isEmpty()) {
             SearchObject.suggestions.value = emptyList()
             return@LaunchedEffect
         }
-        delay(250)
+        if (!enteredInputWithKeyword) {
+            delay(250)
+        }
         KugouRepository.getSearchSuggest(keyword).onSuccess {
             if (searchText.value.trim() == keyword && SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
                 SearchObject.suggestions.value = it
@@ -814,23 +830,15 @@ fun SearchPage(
                 if (armed) {
                     if (animIme > 0 && targetVisible) {
                         sessionRefs.imeSeenInInputSession = true
-                        if (targetIme > 0 && animIme == targetIme) {
-                            sessionRefs.imeFullyOpenedInSession = true
-                        }
                     } else if (sessionRefs.imeSeenInInputSession && !targetVisible) {
                         focusManager.clearFocus()
                     }
                 }
 
-                val nextLiveClearance =
-                    sessionRefs.imeFullyOpenedInSession || (sessionRefs.imeSeenInInputSession && !targetVisible)
-                if (liveImeClearanceState.value != nextLiveClearance) {
-                    liveImeClearanceState.value = nextLiveClearance
-                }
-
                 if (!settledToLiveIme && sessionRefs.imeSeenInInputSession && !targetVisible) {
                     // 用户在键盘尚未完全落定前就主动收起了键盘：立即切换至跟手落底模式
                     settledToLiveIme = true
+                    liveImeClearanceState.value = true
                 }
                 if (!settledToLiveIme) {
                     val aimIme = if (targetVisible && targetIme > 0) maxOf(animIme, targetIme) else 0
@@ -1606,7 +1614,7 @@ private fun SearchInputLayer(
     val hotWordsAll = SearchObject.hotWords.value
     val hotWords = remember(hotWordsAll) { hotWordsAll.take(HOT_LIST_LIMIT) }
     val hotWordKeys = remember(hotWords) { lazyItemKeys(hotWords) { it } }
-    val showSuggest = isInputActive && keyword.isNotEmpty() && suggestionItems.isNotEmpty()
+    val showEmptyState = shouldShowSearchEmptyState(keyword)
 
     // 仅读取非 120Hz 的稳定目标态计算静态底部留白（键盘开始弹/收只变 1 次，0 逐帧重组与重测）；
     // 键盘收起/重弹过程中的 120Hz 跟手位移交给下方 LazyColumn 的 graphicsLayer 在 GPU 绘制期完成。
@@ -1624,6 +1632,39 @@ private fun SearchInputLayer(
             computeInputDockY(containerHeightPx, targetImePx, true)
         else ->
             computeInputBottomRestY(containerHeightPx)
+    }
+    // 首次安装或切换输入法工具栏导致键盘高度在进场中途变更时，用同步 GPU 补偿偏移吸收 contentPadding.bottom 跳变，
+    // 杜绝 reverseLayout 列表向上抽动与首帧闪烁，同时保持 0 额外重测。
+    val clearanceRefs = remember("SearchInputLayer_clearanceRefs") { SearchInputClearanceRefs() }
+    val clearanceCorrectionY = remember("SearchInputLayer_clearanceCorrY") { Animatable(0f) }
+    if (!isInputActive || containerHeightPx <= 0) {
+        clearanceRefs.lastDockY = Float.NaN
+        clearanceRefs.pendingDeltaPx = 0f
+    } else if (useLiveImeForClearance) {
+        clearanceRefs.lastDockY = settledClearanceDockY
+        clearanceRefs.pendingDeltaPx = 0f
+    } else {
+        val prevDockY = clearanceRefs.lastDockY
+        if (!prevDockY.isNaN() && abs(prevDockY - settledClearanceDockY) > 1f) {
+            clearanceRefs.pendingDeltaPx += (prevDockY - settledClearanceDockY)
+        }
+        clearanceRefs.lastDockY = settledClearanceDockY
+    }
+    LaunchedEffect(settledClearanceDockY, isInputActive, useLiveImeForClearance) {
+        if (!isInputActive || useLiveImeForClearance || containerHeightPx <= 0) {
+            clearanceRefs.pendingDeltaPx = 0f
+            if (clearanceCorrectionY.value != 0f) {
+                clearanceCorrectionY.snapTo(0f)
+            }
+            return@LaunchedEffect
+        }
+        val pending = clearanceRefs.pendingDeltaPx
+        if (abs(pending) > 0.5f) {
+            val startOffset = clearanceCorrectionY.value + pending
+            clearanceRefs.pendingDeltaPx = 0f
+            clearanceCorrectionY.snapTo(startOffset)
+            clearanceCorrectionY.animateTo(0f, SearchBarYSpec)
+        }
     }
     val inputBottomClearanceDp = if (containerHeightPx > 0) {
         with(density) { (containerHeightPx - settledClearanceDockY).coerceAtLeast(0f).toDp() + 18.dp }
@@ -1691,13 +1732,16 @@ private fun SearchInputLayer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // 仅在 INPUT 态且键盘已落定后收起/重弹期间，用纯 GPU 绘制期位移实时紧贴 barY，0 重组 / 0 重测
+                    // 仅在 INPUT 态且键盘已落定后收起/重弹期间，用纯 GPU 绘制期位移实时紧贴 barY，0 重组 / 0 重测；
+                    // 进场中途若真实键盘高度与预测值不同，用 clearanceCorrectionY 平滑吸收，杜绝向上抽动。
                     translationY = if (
                         SearchObject.displayMode.value == SearchDisplayMode.INPUT &&
                         useLiveImeForClearance &&
                         containerHeightPx > 0
                     ) {
                         barYProvider() - settledClearanceDockY
+                    } else if (isInputActive && containerHeightPx > 0) {
+                        clearanceCorrectionY.value + clearanceRefs.pendingDeltaPx
                     } else {
                         0f
                     }
@@ -1709,7 +1753,7 @@ private fun SearchInputLayer(
                 bottom = inputBottomClearanceDp
             )
         ) {
-            if (showSuggest) {
+            if (!showEmptyState) {
                 itemsIndexed(
                     suggestionItems,
                     key = { index, _ -> "sg:${suggestionKeys.getOrElse(index) { "oob_$index" }}" },
@@ -1980,10 +2024,10 @@ private fun SearchResultsLayer(
     val gridLayout = remember(screenWidthDp) {
         calculateAdaptiveImageLayout(
             containerWidth = screenWidthDp,
-            startPadding = 22.dp,
-            endPadding = 22.dp,
+            startPadding = 20.dp,
+            endPadding = 20.dp,
             minImageSize = DiscoveryMinImageSize,
-            spacing = 16.dp
+            spacing = 15.dp
         )
     }
     val gridColumns = gridLayout.itemCount.coerceAtLeast(2)
@@ -2046,7 +2090,8 @@ private fun SearchResultsLayer(
                     enabled = resultsBackdropEnabled,
                     clipRect = { resultsBackdropClipRect(this) }
                 )
-                .overScrollVertical(),
+                .overScrollVertical()
+                .observeBottomChromePageScroll(resultsListState),
             flingBehavior = rememberOverscrollFlingBehavior { resultsListState },
             contentPadding = PaddingValues(
                 // pinnedHeader 尾部包含 SearchPillGap 用于滚动磨砂顶栏底边留白；
@@ -2094,85 +2139,109 @@ private fun SearchResultsLayer(
                     }
                 }
 
-                SearchObject.TYPE_ALBUM -> itemsIndexed(
-                    albumRows,
-                    key = { rowIndex, row -> "al_row:${row.first().albumId}_$rowIndex" },
-                    contentType = { _, _ -> "search_album_row" }
-                ) { _, rowItems ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        rowItems.forEach { album ->
-                            LaunchedEffect(album.albumId, album.coverUrl) {
-                                preloadAlbumBackdropColor(context, album.albumId, album.coverUrl)
-                            }
-                            val sharedKey = "album/online/${album.albumId}"
-                            SearchMediaGridCard(
-                                coverUrl = album.coverUrl,
-                                title = album.name,
-                                subtitle = album.singerName,
-                                sharedCoverKey = sharedKey,
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                targetSizePx = gridCoverSizePx,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@SearchMediaGridCard
-                                    SharedCoverStyle.lastSourceCorner = 8.dp
-                                    OnlineAlbumObject.setSharedCoverKey(album.albumId, sharedKey)
-                                    onOpenAlbum(album)
-                                }
-                            )
+                SearchObject.TYPE_ALBUM -> {
+                    if (albumRows.isNotEmpty()) {
+                        item("album_top_spacer", contentType = "search_spacer") {
+                            Spacer(Modifier.height(SearchPillGap))
                         }
-                        repeat(gridColumns - rowItems.size) {
-                            Spacer(Modifier.weight(1f))
+                    }
+                    itemsIndexed(
+                        albumRows,
+                        key = { rowIndex, row -> "al_row:${row.first().albumId}_$rowIndex" },
+                        contentType = { _, _ -> "search_album_row" }
+                    ) { rowIndex, rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                    bottom = if (rowIndex == albumRows.lastIndex) 0.dp else 20.dp
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(15.dp)
+                        ) {
+                            rowItems.forEach { album ->
+                                LaunchedEffect(album.albumId, album.coverUrl) {
+                                    preloadAlbumBackdropColor(context, album.albumId, album.coverUrl)
+                                }
+                                val sharedKey = "album/online/${album.albumId}"
+                                SearchMediaGridCard(
+                                    coverUrl = album.coverUrl,
+                                    title = album.name,
+                                    subtitle = album.singerName,
+                                    sharedCoverKey = sharedKey,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    targetSizePx = gridCoverSizePx,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@SearchMediaGridCard
+                                        SharedCoverStyle.lastSourceCorner = 7.dp
+                                        OnlineAlbumObject.setSharedCoverKey(album.albumId, sharedKey)
+                                        onOpenAlbum(album)
+                                    }
+                                )
+                            }
+                            repeat(gridColumns - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
 
-                SearchObject.TYPE_SPECIAL -> itemsIndexed(
-                    playlistRows,
-                    key = { rowIndex, row ->
-                        val first = row.first()
-                        "pl_row:${first.globalCollectionId ?: first.specialId}_$rowIndex"
-                    },
-                    contentType = { _, _ -> "search_playlist_row" }
-                ) { _, rowItems ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        rowItems.forEach { playlist ->
-                            val playlistId = playlist.globalCollectionId ?: playlist.specialId.toString()
-                            LaunchedEffect(playlistId, playlist.cover) {
-                                preloadPlaylistBackdropColor(
-                                    context = context,
-                                    source = PlaylistSelection.Source.Recommend.name,
-                                    playlistId = playlistId,
-                                    coverUrl = playlist.cover
+                SearchObject.TYPE_SPECIAL -> {
+                    if (playlistRows.isNotEmpty()) {
+                        item("playlist_top_spacer", contentType = "search_spacer") {
+                            Spacer(Modifier.height(SearchPillGap))
+                        }
+                    }
+                    itemsIndexed(
+                        playlistRows,
+                        key = { rowIndex, row ->
+                            val first = row.first()
+                            "pl_row:${first.globalCollectionId ?: first.specialId}_$rowIndex"
+                        },
+                        contentType = { _, _ -> "search_playlist_row" }
+                    ) { rowIndex, rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                    bottom = if (rowIndex == playlistRows.lastIndex) 0.dp else 20.dp
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(15.dp)
+                        ) {
+                            rowItems.forEach { playlist ->
+                                val playlistId = playlist.globalCollectionId ?: playlist.specialId.toString()
+                                LaunchedEffect(playlistId, playlist.cover) {
+                                    preloadPlaylistBackdropColor(
+                                        context = context,
+                                        source = PlaylistSelection.Source.Recommend.name,
+                                        playlistId = playlistId,
+                                        coverUrl = playlist.cover
+                                    )
+                                }
+                                SearchMediaGridCard(
+                                    coverUrl = playlist.cover,
+                                    title = playlist.name,
+                                    subtitle = if (playlist.songCount > 0) "${playlist.songCount} 首" else "",
+                                    sharedCoverKey = "playlist/Recommend/$playlistId",
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    targetSizePx = gridCoverSizePx,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@SearchMediaGridCard
+                                        SharedCoverStyle.lastSourceCorner = 7.dp
+                                        onOpenPlaylist(playlist)
+                                    }
                                 )
                             }
-                            SearchMediaGridCard(
-                                coverUrl = playlist.cover,
-                                title = playlist.name,
-                                subtitle = if (playlist.songCount > 0) "${playlist.songCount} 首" else "",
-                                sharedCoverKey = "playlist/Recommend/$playlistId",
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                targetSizePx = gridCoverSizePx,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (SearchObject.displayMode.value != SearchDisplayMode.RESULTS) return@SearchMediaGridCard
-                                    SharedCoverStyle.lastSourceCorner = 8.dp
-                                    onOpenPlaylist(playlist)
-                                }
-                            )
-                        }
-                        repeat(gridColumns - rowItems.size) {
-                            Spacer(Modifier.weight(1f))
+                            repeat(gridColumns - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -2230,11 +2299,6 @@ private fun SearchResultsLayer(
                                 if (SearchObject.displayMode.value == SearchDisplayMode.RESULTS) {
                                     onPlaySong(topSong)
                                 }
-                            }
-                        }
-                        if (songItems.isNotEmpty()) {
-                            item("songs_header", contentType = "search_section_header") {
-                                SectionHeader(stringResource(id = R.string.search_type_song))
                             }
                         }
                     } else if (songItems.isNotEmpty()) {
@@ -2402,14 +2466,17 @@ private fun ResultsHeaderBackdrop(
                 if (SettingsLibrary.BarBlurEffect) {
                     titleBarProgressiveBlur(
                         backdrop = resultsBackdrop,
-                        tintColor = pageSurfaceColor
+                        tintColor = pageSurfaceColor,
+                        tintMaxAlpha = 0.92f,
+                        tintFadeStartFraction = 0.35f,
+                        tintCurveExponent = 1.15f
                     )
                 } else {
                     Modifier.drawPlainBackdrop(
                         backdrop = resultsBackdrop,
                         shape = { RectangleShape },
                         effects = { blur(TitleBarFrostedBlurDp.toPx() * frostedBlurScale) },
-                        onDrawSurface = { drawRect(pageSurfaceColor.copy(alpha = 0.7f)) }
+                        onDrawSurface = { drawRect(pageSurfaceColor.copy(alpha = 0.82f)) }
                     )
                 }
             )
@@ -2809,8 +2876,8 @@ private fun TopResultCard(
 /**
  * 搜索结果封面网格的自适应容器（手机 2 列，平板/宽屏按 [DiscoveryMinImageSize] 自动扩展多列）。
  *
- * 外层左右留白 14dp + 单卡内边距 8dp = 封面外缘 22dp（与页头及 Tab 对齐）、卡间封面间距 16dp，
- * 因此以 `startPadding = 22.dp, endPadding = 22.dp, spacing = 16.dp` 计算列数。
+ * 与主页资料库 [LibraryCollectionGridRow] 严格对齐：`startPadding = 20.dp, endPadding = 20.dp,
+ * spacing = 15.dp`，行间底部间距 `20.dp`。
  */
 @Composable
 internal fun <T> SearchAdaptiveGrid(
@@ -2820,16 +2887,21 @@ internal fun <T> SearchAdaptiveGrid(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = calculateAdaptiveImageLayout(
             containerWidth = maxWidth,
-            startPadding = 22.dp,
-            endPadding = 22.dp,
+            startPadding = 20.dp,
+            endPadding = 20.dp,
             minImageSize = DiscoveryMinImageSize,
-            spacing = 16.dp
+            spacing = 15.dp
         ).itemCount.coerceAtLeast(2)
         val rows = remember(items, columns) { items.chunked(columns) }
 
-        Column(Modifier.padding(horizontal = 14.dp)) {
-            rows.forEach { rowItems ->
-                Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            rows.forEachIndexed { rowIndex, rowItems ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (rowIndex == rows.lastIndex) 0.dp else 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(15.dp)
+                ) {
                     rowItems.forEach { item ->
                         itemContent(item, Modifier.weight(1f))
                     }
@@ -2842,7 +2914,7 @@ internal fun <T> SearchAdaptiveGrid(
     }
 }
 
-/** 专辑/歌单自适应网格共用的正方形封面卡片。 */
+/** 专辑/歌单自适应网格共用的正方形封面卡片（文字字号、行高与间距对齐主页资料库 LibraryGridCard）。 */
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun SearchMediaGridCard(
@@ -2857,13 +2929,13 @@ internal fun SearchMediaGridCard(
     targetSizePx: Int = 0
 ) {
     val caller = rememberNavigationCaller(
-        cornerRadius = 8.dp,
+        cornerRadius = 7.dp,
         key = sharedCoverKey,
     )
     val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(7.dp))
             .clickable(
                 onClick = {
                     if (callerLauncher != null) {
@@ -2873,7 +2945,6 @@ internal fun SearchMediaGridCard(
                     }
                 }
             )
-            .padding(8.dp)
     ) {
         Box(
             Modifier
@@ -2885,7 +2956,7 @@ internal fun SearchMediaGridCard(
                 dataLambda = { coverUrl },
                 contentDescription = title,
                 modifier = Modifier.fillMaxSize(),
-                cornerRadius = 8.dp,
+                cornerRadius = 7.dp,
                 shadowAlpha = 0f,
                 // 两列及多列网格的封面在手机/平板端实际像素约 400-550px。LOW 只解码 128px，
                 // 等于把图硬放大 4 倍以上——这是"搜索里专辑/歌单封面特别糊"的根因。
@@ -2895,21 +2966,24 @@ internal fun SearchMediaGridCard(
                 targetSizePx = targetSizePx
             )
         }
+        Spacer(Modifier.height(5.dp))
         Text(
             text = title,
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp)
+            modifier = Modifier.alpha(0.9f)
         )
-        Text(
-            text = subtitle,
-            fontSize = 12.sp,
-            color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.5f).color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp)
-        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = rememberBackdropSecondaryTextStyle(defaultAlpha = 0.6f).color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -2938,7 +3012,7 @@ internal fun AlbumGrid(
             animatedVisibilityScope = animatedVisibilityScope,
             modifier = itemModifier,
             onClick = {
-                SharedCoverStyle.lastSourceCorner = 8.dp
+                SharedCoverStyle.lastSourceCorner = 7.dp
                 OnlineAlbumObject.setSharedCoverKey(album.albumId, sharedKey)
                 onAlbumClick(album)
             }
@@ -2977,7 +3051,7 @@ internal fun PlaylistGrid(
             animatedVisibilityScope = animatedVisibilityScope,
             modifier = itemModifier,
             onClick = {
-                SharedCoverStyle.lastSourceCorner = 8.dp
+                SharedCoverStyle.lastSourceCorner = 7.dp
                 onPlaylistClick(playlist)
             }
         )

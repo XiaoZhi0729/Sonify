@@ -105,8 +105,12 @@ import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PlaylistSelection
+import yos.music.player.ui.navigation.cirro.LocalNavigationCallerLauncher
+import yos.music.player.ui.navigation.cirro.navigationCaller
+import yos.music.player.ui.navigation.cirro.rememberNavigationCaller
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
+import yos.music.player.ui.navigation.preloadRankBackdropColor
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.ImageQuality
@@ -891,7 +895,9 @@ private fun DiscoveryPagedSongColumns(
                 pagerSnapDistance = DiscoveryRailSnapDistance
             ),
             pageSize = PageSize.Fixed(layout.pageWidth),
-            contentPadding = PaddingValues(start = startInset, end = endInset),
+            // 将 20dp 左侧留白内移进每列 MusicList 的 startPadding（给收藏星标留槽，零裁切）：
+            // 第 0 列封面仍稳稳落在 x=20dp，右侧下列封面露边仍为 (59-20)=39dp，吸附等式完全不变。
+            contentPadding = PaddingValues(start = 0.dp, end = startInset + endInset),
             // foundation 1.7.0-beta07 默认 CenterVertically → 末页不足 4 首会垂直居中；
             // 显式 Top 使所有页面统一顶部对齐。
             verticalAlignment = Alignment.Top,
@@ -902,22 +908,21 @@ private fun DiscoveryPagedSongColumns(
                 .mochiHorizontalOverscroll()
         ) { page ->
             Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(end = layout.columnEndGap)
+                Modifier.fillMaxWidth()
             ) {
                 repeat(songsPerColumn) { row ->
                     val globalIndex = page * songsPerColumn + row
                     if (globalIndex >= songs.size) return@repeat
                     MusicList(
                         displaySongs[globalIndex],
-                        horizontalPadding = 0.dp,
+                        startPadding = startInset,
+                        endPadding = 0.dp,
                         enableSwipeRight = false
                     ) {
                         onSongClick(globalIndex)
                     }
                     if (row < songsPerColumn - 1 && globalIndex + 1 < songs.size) {
-                        OnlineListItemDivider(startPadding = 66.dp, endPadding = 16.dp)
+                        OnlineListItemDivider(startPadding = 88.dp, endPadding = 12.dp)
                     }
                 }
             }
@@ -941,33 +946,31 @@ internal fun RankCardItem(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val prefetchScope = rememberCoroutineScope()
+    LaunchedEffect(rank.rankId, rank.coverUrl) {
+        preloadRankBackdropColor(context, rank.rankId, rank.coverUrl)
+    }
+    val callerKey = "rank/${rank.rankId}"
+    val caller = rememberNavigationCaller(
+        cornerRadius = 7.dp,
+        key = callerKey,
+    )
+    val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         modifier
             .clickable {
-                prefetchScope.launch {
-                    preloadRawCover(context, rank.coverUrl)
+                if (callerLauncher != null) {
+                    callerLauncher.openFromCaller(caller, callerKey) { onClick() }
+                } else {
                     onClick()
                 }
             }
     ) {
-        // 固定正方形外壳承载 shared element；ShadowImage 只在外壳内部绘制
-        val coverModifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .then(
-                if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(
-                                key = "rank/${rank.rankId}"
-                            ),
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
-                    }
-                } else Modifier
-            )
-        Box(coverModifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .navigationCaller(caller)
+        ) {
             ShadowImage(
                 dataLambda = { rank.coverUrl.takeIf { it.isNotEmpty() } },
                 contentDescription = rank.name,
@@ -1052,43 +1055,32 @@ internal fun NewAlbumCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val prefetchScope = rememberCoroutineScope()
     LaunchedEffect(album.albumId, album.coverUrl) {
         preloadAlbumBackdropColor(context, album.albumId, album.coverUrl)
     }
     val sharedKey = "album/online/${album.albumId}"
+    val caller = rememberNavigationCaller(
+        cornerRadius = 7.dp,
+        key = sharedKey,
+    )
+    val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         modifier.clickable {
-            // 注意：这里不包 NavGuard——本组件被多页复用，防抖由外层调用方的
-            // onOpen 统一负责（双层 run 会自己吞掉自己：内层刚记录时间戳，
-            // 外层立即落在窗口内被拦，表现为「卡片点不开」）。
-            // 来源封面圆角 7dp：目标端（专辑详情封面）转场从这里渐变到自身 7dp
             SharedCoverStyle.lastSourceCorner = 7.dp
-            // 记录本次来源 key：详情页据此与本卡封面配对，避免艺人页同专辑多处争抢
             OnlineAlbumObject.setSharedCoverKey(album.albumId, sharedKey)
-            prefetchScope.launch {
-                coroutineScope {
-                    launch { preloadRawCover(context, album.coverUrl) }
-                    launch { preloadAlbumBackdropColor(context, album.albumId, album.coverUrl) }
-                }
+            if (callerLauncher != null) {
+                callerLauncher.openFromCaller(caller, sharedKey) { onClick() }
+            } else {
                 onClick()
             }
         }
     ) {
-        val imageModifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .then(
-                if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(sharedKey),
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
-                    }
-                } else Modifier
-            )
-        Box(imageModifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .navigationCaller(caller)
+        ) {
             ShadowImage(
                 dataLambda = { album.coverUrl.takeIf { it.isNotEmpty() } },
                 contentDescription = album.name,
@@ -1160,7 +1152,6 @@ internal fun RecommendPlaylistCard(
     }
 
     val context = LocalContext.current
-    val prefetchScope = rememberCoroutineScope()
     LaunchedEffect(id, playlist.artworkUrl) {
         preloadPlaylistBackdropColor(
             context = context,
@@ -1169,41 +1160,28 @@ internal fun RecommendPlaylistCard(
             coverUrl = playlist.artworkUrl
         )
     }
+    val callerKey = "playlist/${PlaylistSelection.Source.Recommend.name}/${playlist.globalCollectionId}"
+    val caller = rememberNavigationCaller(
+        cornerRadius = 7.dp,
+        key = callerKey,
+    )
+    val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         modifier
             .clickable {
-                prefetchScope.launch {
-                    coroutineScope {
-                        launch { preloadRawCover(context, playlist.artworkUrl) }
-                        launch {
-                            preloadPlaylistBackdropColor(
-                                context = context,
-                                source = PlaylistSelection.Source.Recommend.name,
-                                playlistId = id,
-                                coverUrl = playlist.artworkUrl
-                            )
-                        }
-                    }
+                if (callerLauncher != null) {
+                    callerLauncher.openFromCaller(caller, callerKey) { onClick() }
+                } else {
                     onClick()
                 }
             }
     ) {
-        val imageModifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .then(
-                if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(
-                                key = "playlist/${PlaylistSelection.Source.Recommend.name}/${playlist.globalCollectionId}"
-                            ),
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
-                    }
-                } else Modifier
-            )
-        Box(imageModifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .navigationCaller(caller)
+        ) {
             ShadowImage(
                 dataLambda = { playlist.artworkUrl.takeIf { it.isNotEmpty() } },
                 contentDescription = playlist.name,

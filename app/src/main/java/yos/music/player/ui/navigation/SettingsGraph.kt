@@ -3,8 +3,8 @@ package yos.music.player.ui.navigation
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import yos.music.player.ui.navigation.cirro.composable
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.demo.ProgressiveBlurDemoPage
 import yos.music.player.ui.pages.settings.Settings
@@ -17,6 +17,7 @@ import yos.music.player.ui.pages.settings.library.LibraryOverview
 import yos.music.player.ui.pages.settings.others.About
 import yos.music.player.ui.pages.settings.others.Acknowledgements
 import yos.music.player.ui.pages.settings.others.DonateSupport
+import yos.music.player.ui.pages.settings.performance.LyricMotionSetting
 import yos.music.player.ui.pages.settings.performance.LyricSetting
 import yos.music.player.ui.pages.settings.performance.NotificationSetting
 import yos.music.player.ui.pages.settings.performance.PlaybackSetting
@@ -44,6 +45,7 @@ fun NavGraphBuilder.settingsGraph(
     composable(UI.Settings.DonateSupport) { DonateSupport(navController) }
     composable(UI.Settings.MediaCodec) { MediaCodec(navController) }
     composable(UI.Settings.LyricSetting) { LyricSetting(navController) }
+    composable(UI.Settings.LyricMotion) { LyricMotionSetting(navController) }
     composable(UI.Settings.UserInterfaceSetting) { UserInterfaceSetting(navController) }
     composable(UI.Settings.HomeLayoutSetting) { entry ->
         LayoutCustomizationSetting(navController, LayoutCustomTab.HOME, entryId = entry.id)

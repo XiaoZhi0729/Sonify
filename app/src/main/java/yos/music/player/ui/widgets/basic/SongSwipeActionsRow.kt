@@ -2,6 +2,7 @@ package yos.music.player.ui.widgets.basic
 
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,11 +21,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,7 +38,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -59,6 +59,9 @@ import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.defaultTitle
+import yos.music.player.data.repositories.FavoriteRepository
+import yos.music.player.data.repositories.MusicSource
+import yos.music.player.native.KugouApiService
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
 import yos.music.player.ui.widgets.mochi.MochiHapticProfile
@@ -115,9 +118,70 @@ private val FullSwipeFlingVelocityDp = 900.dp
 private const val EnterFullFraction = 0.46f
 private const val ExitFullFraction = 0.43f
 
+private val SwipeSettleSpring = MochiMotions.responseSpring(0.34f, 0.80f)
+private val SwipeCloseSpring = MochiMotions.responseSpring(0.30f, 0.88f)
+private val SwipeMorphSpring = MochiMotions.responseSpring(0.24f, 0.80f)
+
 /**
- * 快捷包装器：把歌曲行的右滑（「下一首播放」+「最后播放」）与左滑（「移除」）统一接到
- * [MediaController] 与 Mochi 顶部胶囊提示（[LocalMochiToast]）。
+ * 歌曲行滑动运行态纯引用容器：
+ * - 将非组合期依赖字段与按需才分配的辅助 Animatable 收拢到单一对象，
+ *   消除每行 10+ remember 槽位、测量期 MutableState 写入与闲置行协程开销。
+ */
+private class SwipeRowRuntime {
+    var rowWidth: Int = 0
+    var coords: LayoutCoordinates? = null
+    var armed: Boolean = false
+    var opened: Boolean = false
+    var pulsedSide: Int = 0
+    var closeAction: (() -> Unit)? = null
+    var animJob: Job? = null
+    private var _armProgress: Animatable<Float, AnimationVector1D>? = null
+    private var _collapse: Animatable<Float, AnimationVector1D>? = null
+    private var _iconPulse: Animatable<Float, AnimationVector1D>? = null
+
+    val armProgress: Animatable<Float, AnimationVector1D>
+        get() = _armProgress ?: Animatable(0f).also { _armProgress = it }
+    val collapse: Animatable<Float, AnimationVector1D>
+        get() = _collapse ?: Animatable(1f).also { _collapse = it }
+    val iconPulse: Animatable<Float, AnimationVector1D>
+        get() = _iconPulse ?: Animatable(0f).also { _iconPulse = it }
+
+    fun armProgressOrZero(): Float = _armProgress?.value ?: 0f
+    fun hasArmProgress(): Boolean = _armProgress != null
+    fun collapseOrOne(): Float = _collapse?.value ?: 1f
+    fun iconPulseOrZero(): Float = _iconPulse?.value ?: 0f
+    fun windowLeftPx(): Float = coords?.takeIf { it.isAttached }?.positionInWindow()?.x ?: 0f
+}
+
+/** 左滑（露出右侧按钮）语义模式：移除（塌陷删除行）或收藏切换（触发后弹性复位）。 */
+enum class SwipeLeftActionMode {
+    Remove,
+    Favorite,
+    Unfavorite,
+}
+
+/**
+ * 决策歌曲行左滑（露出右侧操作槽）的动作模式：
+ * - 支持移除（如可编辑歌单/最近播放）时保持「移除」；
+ * - 不可移除且本行开启滑动（排除横滑 Pager）且歌曲具备有效收藏键时，自动降级为「喜爱 / 取消喜爱」；
+ * - 其余场景禁用左滑（返回 null）。
+ */
+internal fun resolveSwipeLeftActionMode(
+    hasRemoveAction: Boolean,
+    enableSwipeRight: Boolean,
+    hasFavoriteKey: Boolean,
+    isFavorite: Boolean,
+): SwipeLeftActionMode? = when {
+    hasRemoveAction -> SwipeLeftActionMode.Remove
+    enableSwipeRight && hasFavoriteKey -> {
+        if (isFavorite) SwipeLeftActionMode.Unfavorite else SwipeLeftActionMode.Favorite
+    }
+    else -> null
+}
+
+/**
+ * 快捷包装器：把歌曲行的右滑（「下一首播放」+「最后播放」）与左滑（「移除」或在不可移除列表自动切换为
+ * 「喜爱 / 取消喜爱」）统一接到 [MediaController]、[FavoriteRepository] 与 Mochi 顶部胶囊提示（[LocalMochiToast]）。
  */
 @Composable
 fun SongSwipeableWrapper(
@@ -134,11 +198,92 @@ fun SongSwipeableWrapper(
     val isDark = isFlamingoInDarkMode()
     val nextColor = if (isDark) Color(0xFF7357FF) else Color(0xFF6852F5)
     val lastColor = if (isDark) Color(0xFFFF9F0A) else Color(0xFFFF9500)
+    val favColor = if (isDark) Color(0xFFFF375F) else Color(0xFFFA2D48)
+    val unfavColor = if (isDark) Color(0xFF8E8E93) else Color(0xFF636366)
     val songTitle = music.title ?: defaultTitle
+
+    val hasRemoveAction = enableSwipeLeft && onSwipeRemove != null
+    val hasFavoriteKey = FavoriteRepository.favoriteKey(music) != null
+    // 仅在左滑启动瞬间快照一次收藏态：滚动列表零额外订阅，且收起动画期间不闪切底色与文案
+    var latchedFavorite by remember(music) { mutableStateOf(false) }
+    val leftMode = resolveSwipeLeftActionMode(
+        hasRemoveAction = hasRemoveAction,
+        enableSwipeRight = enableSwipeRight,
+        hasFavoriteKey = hasFavoriteKey,
+        isFavorite = latchedFavorite,
+    )
+
+    fun performFavoriteToggle(wasFavorite: Boolean) {
+        val wantFavorite = !wasFavorite
+        scope.launch {
+            if (FavoriteRepository.sourceOf(music) == MusicSource.KUGOU && !KugouApiService.isLoggedIn()) {
+                val res = if (wantFavorite) {
+                    FavoriteRepository.addFavorite(music)
+                } else {
+                    FavoriteRepository.removeFavorite(music)
+                }
+                val errMsg = res.exceptionOrNull()?.message
+                    ?: context.getString(R.string.song_menu_favorite_failed)
+                toast?.show(title = errMsg, subtitle = songTitle)
+                return@launch
+            }
+            val toastTitle = context.getString(
+                if (wantFavorite) R.string.swipe_toast_favorited else R.string.swipe_toast_unfavorited
+            )
+            val toastIconRes = if (wantFavorite) R.drawable.ic_song_menu_star else R.drawable.ic_song_menu_star_outline
+            val toastIconTint = if (wantFavorite) favColor else unfavColor
+            toast?.show(
+                title = toastTitle,
+                subtitle = songTitle,
+                icon = { _ ->
+                    Icon(
+                        painter = painterResource(toastIconRes),
+                        contentDescription = null,
+                        tint = toastIconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                durationMillis = 3200L,
+                actionLabel = context.getString(R.string.swipe_action_undo),
+                onAction = {
+                    scope.launch {
+                        val undoRes = if (wantFavorite) {
+                            FavoriteRepository.removeFavorite(music)
+                        } else {
+                            FavoriteRepository.addFavorite(music)
+                        }
+                        if (undoRes.isSuccess) {
+                            toast.show(
+                                title = context.getString(R.string.swipe_toast_undone),
+                                subtitle = songTitle,
+                            )
+                        } else {
+                            toast.show(
+                                title = undoRes.exceptionOrNull()?.message
+                                    ?: context.getString(R.string.song_menu_favorite_failed),
+                                subtitle = songTitle,
+                            )
+                        }
+                    }
+                },
+            )
+            val result = if (wantFavorite) {
+                FavoriteRepository.addFavorite(music)
+            } else {
+                FavoriteRepository.removeFavorite(music)
+            }
+            result.onFailure { e ->
+                toast?.show(
+                    title = e.message ?: context.getString(R.string.song_menu_favorite_failed),
+                    subtitle = songTitle,
+                )
+            }
+        }
+    }
 
     SongSwipeActionsRow(
         enableSwipeRight = enableSwipeRight,
-        enableSwipeLeft = enableSwipeLeft && onSwipeRemove != null,
+        enableSwipeLeft = leftMode != null,
         onPlayNext = {
             scope.launch {
                 val (outcome, undoAction) = MediaController.playNextWithUndo(music, toggleIfAlreadyNext = false)
@@ -213,6 +358,13 @@ fun SongSwipeableWrapper(
             }
         },
         onRemove = onSwipeRemove,
+        leftActionMode = leftMode ?: SwipeLeftActionMode.Remove,
+        onLeftAction = if (leftMode != null && leftMode != SwipeLeftActionMode.Remove) {
+            { performFavoriteToggle(wasFavorite = latchedFavorite) }
+        } else null,
+        onLeftSwipeStart = if (!hasRemoveAction && hasFavoriteKey) {
+            { latchedFavorite = FavoriteRepository.isFavorite(music) }
+        } else null,
         modifier = modifier,
         content = content,
     )
@@ -238,11 +390,15 @@ fun SongSwipeActionsRow(
     onPlayNext: (() -> Unit)? = null,
     onPlayLast: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    leftActionMode: SwipeLeftActionMode = SwipeLeftActionMode.Remove,
+    onLeftAction: (() -> Unit)? = null,
+    onLeftSwipeStart: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val effectiveLeftCallback = if (leftActionMode == SwipeLeftActionMode.Remove) onRemove else (onLeftAction ?: onRemove)
     val canRight = enableSwipeRight && (onPlayNext != null || onPlayLast != null)
-    val canLeft = enableSwipeLeft && onRemove != null
+    val canLeft = enableSwipeLeft && effectiveLeftCallback != null
 
     val density = LocalDensity.current
     val view: View = LocalView.current
@@ -255,19 +411,16 @@ fun SongSwipeActionsRow(
     val currentPlayNext by rememberUpdatedState(onPlayNext)
     val currentPlayLast by rememberUpdatedState(onPlayLast)
     val currentRemove by rememberUpdatedState(onRemove)
+    val currentLeftMode by rememberUpdatedState(leftActionMode)
+    val currentLeftAction by rememberUpdatedState(effectiveLeftCallback)
+    val currentLeftSwipeStart by rememberUpdatedState(onLeftSwipeStart)
 
     val offset = remember { Animatable(0f) }
-    val armProgress = remember { Animatable(0f) }
-    val collapse = remember { Animatable(1f) }
-    val iconPulse = remember { Animatable(0f) }
+    val runtime = remember { SwipeRowRuntime() }
 
-    var rowWidth by remember { mutableIntStateOf(0) }
-    var rowWindowLeft by remember { mutableFloatStateOf(0f) }
-    var armed by remember { mutableStateOf(false) }
-    var opened by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var committingRight by remember { mutableStateOf(false) }
-    var pulsedSide by remember { mutableIntStateOf(0) } // 1 = right-swipe(next), -1 = left-swipe(remove)
+    var committingLeft by remember { mutableStateOf(false) }
 
     val rightSlotPx = with(density) { RightSlotWidth.toPx() }
     val rightRevealPx = rightSlotPx * 2f
@@ -276,58 +429,57 @@ fun SongSwipeActionsRow(
     val flingVelocityPx = with(density) { FlingVelocityDp.toPx() }
     val fullSwipeFlingPx = with(density) { FullSwipeFlingVelocityDp.toPx() }
 
-    val settleSpring = remember { MochiMotions.responseSpring(0.34f, 0.80f) }
-    val closeSpring = remember { MochiMotions.responseSpring(0.30f, 0.88f) }
-    val morphSpring = remember { MochiMotions.responseSpring(0.24f, 0.80f) }
-
-    val closeRef = remember { arrayOfNulls<() -> Unit>(1) }
-    val closeSelf: () -> Unit = remember { { closeRef[0]?.invoke() } }
-    val animJobRef = remember { arrayOfNulls<Job>(1) }
+    val closeSelf: () -> Unit = remember { { runtime.closeAction?.invoke() } }
 
     fun close(initialVelocity: Float = 0f) {
         if (removing) return
-        opened = false
-        armed = false
+        runtime.opened = false
+        runtime.armed = false
         SongSwipeCoordinator.closed(closeSelf)
-        animJobRef[0]?.cancel()
-        scope.launch { armProgress.animateTo(0f, morphSpring) }
-        animJobRef[0] = scope.launch {
-            offset.animateTo(0f, closeSpring, initialVelocity = initialVelocity)
+        runtime.animJob?.cancel()
+        if (runtime.hasArmProgress()) {
+            scope.launch { runtime.armProgress.animateTo(0f, SwipeMorphSpring) }
+        }
+        runtime.animJob = scope.launch {
+            offset.animateTo(0f, SwipeCloseSpring, initialVelocity = initialVelocity)
         }
     }
-    closeRef[0] = { close() }
+    runtime.closeAction = { close() }
 
     DisposableEffect(Unit) {
         onDispose { SongSwipeCoordinator.closed(closeSelf) }
     }
 
-    // 开关关闭时，若该侧正处于滑开状态，立即顺滑收回
-    LaunchedEffect(canRight, canLeft) {
-        if ((offset.value > 0.5f && !canRight) || (offset.value < -0.5f && !canLeft)) {
+    // 开关关闭时，若该侧正处于滑开状态，立即顺滑收回（闲置行零 LaunchedEffect 协程分配）
+    SideEffect {
+        val cur = offset.value
+        if ((cur > 0.5f && !canRight) || (cur < -0.5f && !canLeft)) {
             close()
         }
     }
 
     fun bounceIcon(side: Int) {
-        pulsedSide = side
+        runtime.pulsedSide = side
         scope.launch {
-            iconPulse.snapTo(0f)
-            iconPulse.animateTo(1f, MochiMotions.responseSpring(0.11f, 0.82f))
-            iconPulse.animateTo(0f, MochiMotions.responseSpring(0.26f, 0.65f))
+            val pulse = runtime.iconPulse
+            pulse.snapTo(0f)
+            pulse.animateTo(1f, MochiMotions.responseSpring(0.11f, 0.82f))
+            pulse.animateTo(0f, MochiMotions.responseSpring(0.26f, 0.65f))
         }
     }
 
     fun triggerPlayNextSweep(initialVelocity: Float = 0f) {
-        if (removing || committingRight) return
+        if (removing || committingRight || committingLeft) return
         committingRight = true
-        opened = false
-        armed = false
+        runtime.opened = false
+        runtime.armed = false
         SongSwipeCoordinator.closed(closeSelf)
         haptics.confirm()
-        animJobRef[0]?.cancel()
-        val sweepTargetX = rowWidth.toFloat().coerceAtLeast(1f)
-        animJobRef[0] = scope.launch {
-            launch { armProgress.animateTo(1f, morphSpring) }
+        runtime.animJob?.cancel()
+        val sweepTargetX = runtime.rowWidth.toFloat().coerceAtLeast(1f)
+        runtime.animJob = scope.launch {
+            val arm = runtime.armProgress
+            launch { arm.animateTo(1f, SwipeMorphSpring) }
             offset.animateTo(
                 targetValue = sweepTargetX,
                 animationSpec = spring(
@@ -343,26 +495,62 @@ fun SongSwipeActionsRow(
                 targetValue = 0f,
                 animationSpec = MochiMotions.responseSpring(0.32f, 0.86f),
             )
-            armProgress.snapTo(0f)
+            arm.snapTo(0f)
             committingRight = false
         }
     }
 
+    fun triggerLeftActionSweep(initialVelocity: Float = 0f) {
+        if (removing || committingRight || committingLeft) return
+        val actionCb = currentLeftAction ?: run {
+            close()
+            return
+        }
+        committingLeft = true
+        runtime.opened = false
+        runtime.armed = false
+        SongSwipeCoordinator.closed(closeSelf)
+        haptics.confirm()
+        runtime.animJob?.cancel()
+        val sweepTargetX = -(runtime.rowWidth.toFloat().coerceAtLeast(1f))
+        runtime.animJob = scope.launch {
+            val arm = runtime.armProgress
+            launch { arm.animateTo(1f, SwipeMorphSpring) }
+            offset.animateTo(
+                targetValue = sweepTargetX,
+                animationSpec = spring(
+                    dampingRatio = 1f,
+                    stiffness = MochiMotions.stiffnessFor(0.16f),
+                    visibilityThreshold = 20f,
+                ),
+                initialVelocity = initialVelocity.coerceAtMost(-1200f),
+            )
+            actionCb()
+            // 触发收藏切换后立刻弹性滑回原位，同时左侧小星标在视野内弹簧弹出/收起
+            offset.animateTo(
+                targetValue = 0f,
+                animationSpec = MochiMotions.responseSpring(0.32f, 0.86f),
+            )
+            arm.snapTo(0f)
+            committingLeft = false
+        }
+    }
+
     fun triggerRemove(initialVelocity: Float = 0f) {
-        if (removing || committingRight) return
+        if (removing || committingRight || committingLeft) return
         val removeCb = currentRemove ?: run {
             close()
             return
         }
         removing = true
-        opened = false
-        armed = false
+        runtime.opened = false
+        runtime.armed = false
         SongSwipeCoordinator.closed(closeSelf)
         haptics.confirm()
-        animJobRef[0]?.cancel()
-        val targetX = -(rowWidth.toFloat().coerceAtLeast(1f))
-        animJobRef[0] = scope.launch {
-            launch { armProgress.animateTo(1f, morphSpring) }
+        runtime.animJob?.cancel()
+        val targetX = -(runtime.rowWidth.toFloat().coerceAtLeast(1f))
+        runtime.animJob = scope.launch {
+            launch { runtime.armProgress.animateTo(1f, SwipeMorphSpring) }
             val slideJob = launch {
                 offset.animateTo(
                     targetValue = targetX,
@@ -371,43 +559,43 @@ fun SongSwipeActionsRow(
                 )
             }
             delay(85)
-            collapse.animateTo(0f, MochiMotions.responseSpring(0.30f, 1f))
+            runtime.collapse.animateTo(0f, MochiMotions.responseSpring(0.30f, 1f))
             slideJob.join()
             removeCb()
         }
     }
 
-    val showActions by remember { derivedStateOf { abs(offset.value) > 0.25f || removing || committingRight } }
+    val showActions by remember { derivedStateOf { abs(offset.value) > 0.25f || removing || committingRight || committingLeft } }
 
     Layout(
         modifier = modifier
-            .onGloballyPositioned { coords ->
-                rowWindowLeft = coords.positionInWindow().x
+            .onPlaced { coords ->
+                runtime.coords = coords
             }
             .clipToBounds()
             .pointerInput(rightRevealPx, leftRevealPx, edgeGuardPx, flingVelocityPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (removing || committingRight) return@awaitEachGesture
+                    if (removing || committingRight || committingLeft) return@awaitEachGesture
 
-                    // 规则 4a：屏幕左右 24dp 边缘防冲突区，放行系统侧滑返回手势
+                    // 规则 4a：屏幕左右 24dp 边缘防冲突区，放行系统侧滑返回手势（按需查询窗口坐标，零滚动期回调）
                     val windowWidth = view.width.toFloat().coerceAtLeast(1f)
-                    val downWindowX = rowWindowLeft + down.position.x
+                    val downWindowX = runtime.windowLeftPx() + down.position.x
                     if (downWindowX < edgeGuardPx || downWindowX > windowWidth - edgeGuardPx) {
                         return@awaitEachGesture
                     }
 
                     // 点在已露出的彩色按钮区域上时直接放行给按钮本身的 clickable
                     val curOffsetAtDown = offset.value
-                    val wAtDown = rowWidth.toFloat().coerceAtLeast(1f)
+                    val wAtDown = runtime.rowWidth.toFloat().coerceAtLeast(1f)
                     if ((curOffsetAtDown > 0.5f && down.position.x < curOffsetAtDown) ||
                         (curOffsetAtDown < -0.5f && down.position.x > wAtDown + curOffsetAtDown)
                     ) {
                         return@awaitEachGesture
                     }
 
-                    val hadOtherOpen = SongSwipeCoordinator.hasOpenRow && !opened
-                    val wasThisOpen = opened
+                    val hadOtherOpen = SongSwipeCoordinator.hasOpenRow && !runtime.opened
+                    val wasThisOpen = runtime.opened
 
                     if (!currentCanRight && !currentCanLeft && !hadOtherOpen && !wasThisOpen) {
                         return@awaitEachGesture
@@ -440,17 +628,17 @@ fun SongSwipeActionsRow(
                         val enterPx = w * EnterFullFraction
                         val exitPx = w * ExitFullFraction
                         val nextArmed = when {
-                            clamped > 0f && currentCanRight -> if (armed) clamped >= exitPx else clamped >= enterPx
-                            clamped < 0f && currentCanLeft -> if (armed) clamped <= -exitPx else clamped <= -enterPx
+                            clamped > 0f && currentCanRight -> if (runtime.armed) clamped >= exitPx else clamped >= enterPx
+                            clamped < 0f && currentCanLeft -> if (runtime.armed) clamped <= -exitPx else clamped <= -enterPx
                             else -> false
                         }
-                        if (nextArmed != armed) {
-                            armed = nextArmed
+                        if (nextArmed != runtime.armed) {
+                            runtime.armed = nextArmed
                             val side = if (clamped >= 0f) 1 else -1
                             haptics.threshold()
                             bounceIcon(side)
                             scope.launch {
-                                armProgress.animateTo(if (nextArmed) 1f else 0f, morphSpring)
+                                runtime.armProgress.animateTo(if (nextArmed) 1f else 0f, SwipeMorphSpring)
                             }
                         }
                     }
@@ -465,16 +653,20 @@ fun SongSwipeActionsRow(
                                 change.consume()
                                 val vx = tracker.calculateVelocity().x.coerceIn(-4500f, 4500f)
                                 val curX = lastClampedX
-                                val w = rowWidth.toFloat().coerceAtLeast(1f)
+                                val w = runtime.rowWidth.toFloat().coerceAtLeast(1f)
                                 val projected = curX + vx * 0.14f
                                 val fullRightByVelocity = currentCanRight && curX >= rightRevealPx * 0.78f &&
                                     (vx >= fullSwipeFlingPx || (vx > 200f && projected >= w * 0.56f))
                                 val fullLeftByVelocity = currentCanLeft && curX <= -leftRevealPx * 1.10f &&
                                     (vx <= -fullSwipeFlingPx || (vx < -200f && projected <= -w * 0.56f))
-                                if (currentCanRight && curX > 0f && (armed || fullRightByVelocity)) {
+                                if (currentCanRight && curX > 0f && (runtime.armed || fullRightByVelocity)) {
                                     triggerPlayNextSweep(vx)
-                                } else if (currentCanLeft && curX < 0f && (armed || fullLeftByVelocity)) {
-                                    triggerRemove(vx)
+                                } else if (currentCanLeft && curX < 0f && (runtime.armed || fullLeftByVelocity)) {
+                                    if (currentLeftMode == SwipeLeftActionMode.Remove) {
+                                        triggerRemove(vx)
+                                    } else {
+                                        triggerLeftActionSweep(vx)
+                                    }
                                 } else {
                                     val isFling = abs(vx) >= flingVelocityPx
                                     val openRight = currentCanRight && curX > 0f &&
@@ -483,19 +675,23 @@ fun SongSwipeActionsRow(
                                         (if (isFling) vx < 0f else projected < -leftRevealPx * 0.45f)
                                     when {
                                         openRight -> {
-                                            armed = false
-                                            animJobRef[0]?.cancel()
-                                            scope.launch { armProgress.animateTo(0f, morphSpring) }
-                                            animJobRef[0] = scope.launch {
-                                                offset.animateTo(rightRevealPx, settleSpring, initialVelocity = vx)
+                                            runtime.armed = false
+                                            runtime.animJob?.cancel()
+                                            if (runtime.hasArmProgress()) {
+                                                scope.launch { runtime.armProgress.animateTo(0f, SwipeMorphSpring) }
+                                            }
+                                            runtime.animJob = scope.launch {
+                                                offset.animateTo(rightRevealPx, SwipeSettleSpring, initialVelocity = vx)
                                             }
                                         }
                                         openLeft -> {
-                                            armed = false
-                                            animJobRef[0]?.cancel()
-                                            scope.launch { armProgress.animateTo(0f, morphSpring) }
-                                            animJobRef[0] = scope.launch {
-                                                offset.animateTo(-leftRevealPx, settleSpring, initialVelocity = vx)
+                                            runtime.armed = false
+                                            runtime.animJob?.cancel()
+                                            if (runtime.hasArmProgress()) {
+                                                scope.launch { runtime.armProgress.animateTo(0f, SwipeMorphSpring) }
+                                            }
+                                            runtime.animJob = scope.launch {
+                                                offset.animateTo(-leftRevealPx, SwipeSettleSpring, initialVelocity = vx)
                                             }
                                         }
                                         else -> close(vx)
@@ -532,14 +728,17 @@ fun SongSwipeActionsRow(
                                     }
                                     if (allowed) {
                                         lockedAxis = 1
-                                        animJobRef[0]?.cancel()
+                                        runtime.animJob?.cancel()
                                         startOffset = offset.value
                                         dragOriginX = down.position.x + sign(dx) * touchSlop
+                                        if (!intendingRight && currentCanLeft && curX >= -1f) {
+                                            currentLeftSwipeStart?.invoke()
+                                        }
                                         SongSwipeCoordinator.opened(closeSelf)
-                                        opened = true
+                                        runtime.opened = true
                                         applyDrag(
                                             startOffset + (change.position.x - dragOriginX),
-                                            rowWidth.toFloat().coerceAtLeast(1f),
+                                            runtime.rowWidth.toFloat().coerceAtLeast(1f),
                                         )
                                         change.consume()
                                     } else {
@@ -557,7 +756,7 @@ fun SongSwipeActionsRow(
                             if (moved) {
                                 applyDrag(
                                     startOffset + (change.position.x - dragOriginX),
-                                    rowWidth.toFloat().coerceAtLeast(1f),
+                                    runtime.rowWidth.toFloat().coerceAtLeast(1f),
                                 )
                             }
                             change.consume()
@@ -571,12 +770,13 @@ fun SongSwipeActionsRow(
                 if (showActions) {
                     SwipeActionBackdrop(
                         offsetPx = { offset.value },
-                        armProgress = { armProgress.value },
+                        armProgress = { runtime.armProgressOrZero() },
                         iconScaleFor = { side ->
-                            if (pulsedSide == side) 1f + 0.28f * iconPulse.value.coerceIn(0f, 1f) else 1f
+                            if (runtime.pulsedSide == side) 1f + 0.28f * runtime.iconPulseOrZero().coerceIn(0f, 1f) else 1f
                         },
-                        fadeOutScale = { collapse.value.coerceIn(0f, 1f) },
+                        fadeOutScale = { runtime.collapseOrOne().coerceIn(0f, 1f) },
                         isDark = isDark,
+                        leftActionMode = leftActionMode,
                         onClickNext = {
                             haptics.confirm()
                             close()
@@ -587,8 +787,14 @@ fun SongSwipeActionsRow(
                             close()
                             currentPlayLast?.invoke()
                         },
-                        onClickRemove = {
-                            triggerRemove()
+                        onClickLeft = {
+                            if (currentLeftMode == SwipeLeftActionMode.Remove) {
+                                triggerRemove()
+                            } else {
+                                haptics.confirm()
+                                close()
+                                currentLeftAction?.invoke()
+                            }
                         },
                     )
                 }
@@ -604,8 +810,12 @@ fun SongSwipeActionsRow(
     ) { measurables, constraints ->
         val body = measurables[1].measure(constraints.copy(minHeight = 0))
         val w = body.width.coerceIn(constraints.minWidth, constraints.maxWidth)
-        rowWidth = w
-        val h = (body.height * collapse.value.coerceIn(0f, 1f)).roundToInt().coerceAtLeast(0)
+        runtime.rowWidth = w
+        val h = if (removing) {
+            (body.height * runtime.collapseOrOne().coerceIn(0f, 1f)).roundToInt().coerceAtLeast(0)
+        } else {
+            body.height
+        }
         val actionPlaceable = measurables[0].measure(Constraints.fixed(w, body.height))
         layout(w, h) {
             actionPlaceable.place(0, 0)
@@ -621,17 +831,33 @@ private fun SwipeActionBackdrop(
     iconScaleFor: (Int) -> Float,
     fadeOutScale: () -> Float,
     isDark: Boolean,
+    leftActionMode: SwipeLeftActionMode,
     onClickNext: () -> Unit,
     onClickLast: () -> Unit,
-    onClickRemove: () -> Unit,
+    onClickLeft: () -> Unit,
 ) {
     val nextBg = if (isDark) Color(0xFF7357FF) else Color(0xFF6852F5)
     val lastBg = if (isDark) Color(0xFFFF9F0A) else Color(0xFFFF9500)
-    val removeBg = if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
+    val leftBg = when (leftActionMode) {
+        SwipeLeftActionMode.Remove -> if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
+        SwipeLeftActionMode.Favorite -> if (isDark) Color(0xFFFF375F) else Color(0xFFFA2D48)
+        SwipeLeftActionMode.Unfavorite -> if (isDark) Color(0xFF636366) else Color(0xFF8E8E93)
+    }
+    val leftIconRes = when (leftActionMode) {
+        SwipeLeftActionMode.Remove -> R.drawable.ic_song_menu_trash
+        SwipeLeftActionMode.Favorite -> R.drawable.ic_song_menu_star
+        SwipeLeftActionMode.Unfavorite -> R.drawable.ic_song_menu_star_outline
+    }
 
     val nextLabel = stringResource(R.string.swipe_action_play_next)
     val lastLabel = stringResource(R.string.swipe_action_play_last)
-    val removeLabel = stringResource(R.string.swipe_action_remove)
+    val leftLabel = stringResource(
+        when (leftActionMode) {
+            SwipeLeftActionMode.Remove -> R.string.swipe_action_remove
+            SwipeLeftActionMode.Favorite -> R.string.swipe_action_favorite
+            SwipeLeftActionMode.Unfavorite -> R.string.swipe_action_unfavorite
+        }
+    )
 
     Layout(
         modifier = Modifier.fillMaxSize(),
@@ -700,20 +926,20 @@ private fun SwipeActionBackdrop(
                 )
             }
 
-            // 2: 红色「移除」
+            // 2: 右侧槽（「移除」或「喜爱 / 取消喜爱」）
             Box(
                 modifier = Modifier
-                    .background(removeBg)
+                    .background(leftBg)
                     .clipToBounds()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onClickRemove,
+                        onClick = onClickLeft,
                     ),
             ) {
                 ActionLabelColumn(
-                    iconRes = R.drawable.ic_song_menu_trash,
-                    label = removeLabel,
+                    iconRes = leftIconRes,
+                    label = leftLabel,
                     iconScale = { iconScaleFor(-1) * (0.55f + 0.45f * fadeOutScale()) },
                     alpha = {
                         val x = (-offsetPx()).coerceAtLeast(0f)

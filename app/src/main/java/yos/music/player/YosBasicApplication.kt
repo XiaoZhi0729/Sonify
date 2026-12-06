@@ -66,7 +66,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 coil.disk.DiskCache.Builder()
                     .directory(java.io.File(filesDir, "image_cache"))
-                    .maxSizeBytes(SettingsLibrary.ImageCacheCapMb.coerceAtLeast(64).toLong() * 1024 * 1024)
+                    .maxSizeBytes(yos.music.player.data.objects.AppStorage.imageCapBytes())
                     .build()
             }
             .respectCacheHeaders(false)

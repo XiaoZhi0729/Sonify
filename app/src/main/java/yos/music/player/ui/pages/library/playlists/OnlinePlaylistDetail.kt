@@ -100,6 +100,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.SettingsLibrary
@@ -120,25 +121,23 @@ import yos.music.player.data.repositories.KugouPlaylistTrack
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.data.repositories.KugouSearchSong
 import yos.music.player.data.repositories.PendingPlaylistStore
-import yos.music.player.ui.navigation.ArtistArtworkColors
-import yos.music.player.ui.navigation.ArtistPageAppearance
-import yos.music.player.ui.navigation.LocalBackdropSecondaryText
 import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.PageScrimTransition
-import yos.music.player.ui.navigation.artistSecondaryTextStyle
-import yos.music.player.ui.navigation.artworkContentColor
-import yos.music.player.ui.navigation.accentTintOf
-import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
+import yos.music.player.ui.navigation.cirro.LocalPageTransitionState
+import yos.music.player.ui.navigation.onlinePlaylistHctKey
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
-import yos.music.player.ui.navigation.rememberPlaylistBackdropColors
+import yos.music.player.ui.navigation.rememberDetailCoverPalette
+import yos.music.player.ui.pages.library.DetailHeroMetaLine
+import yos.music.player.ui.pages.library.DetailHeroTitle
 import yos.music.player.ui.pages.library.DetailIntro
-import yos.music.player.ui.pages.library.DetailPageHeader
 import yos.music.player.ui.pages.library.DetailSongRowWide
 import yos.music.player.ui.pages.library.DetailSortMenuItems
+import yos.music.player.ui.pages.library.DetailTintedDivider
+import yos.music.player.ui.pages.library.FullScreenDetailScaffold
 import yos.music.player.ui.pages.library.MusicList
 import yos.music.player.ui.pages.library.OnlineStatusItem
 import yos.music.player.ui.pages.library.buildAlphabetIndexedItems
-import yos.music.player.ui.pages.library.artists.ArtistRoundActionButton
+import yos.music.player.ui.pages.library.artists.CompactPlayActionRow
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.CoverScrollMotionState
@@ -200,6 +199,8 @@ fun OnlinePlaylistDetail(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     // 作为 Tab 根页（喜爱）时隐藏返回键；默认显示，保持既有调用点行为不变
     showBackButton: Boolean = true,
+    // 「我喜欢」页内全是已收藏歌曲，隐藏行首星标避免视觉噪音并省去每行订阅
+    showFavoriteStar: Boolean = true,
     // 本条目在返回栈里的 id：用于向 ArtistPageAppearance 注册底栏遮罩色
     // （与专辑页/歌手页同机制，转场进度取本页自身进出场）。
     entryId: String = "",
@@ -252,6 +253,7 @@ fun OnlinePlaylistDetail(
     val refreshing = remember("OnlinePlaylistDetail_refreshing") { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val pageTransition = LocalPageTransitionState.current
     val accountUserid = KugouAccountState.userid
     val selectionAccount = remember(playlistId) { accountUserid }
     val userEntry = remember(playlistId, accountUserid) { mutableStateOf<KugouPlaylist?>(null) }
@@ -412,7 +414,10 @@ fun OnlinePlaylistDetail(
                             tracks.value = tracks.value.filter { it.hash != target.hash }
                             status.value = if (tracks.value.isEmpty()) "empty" else "ok"
                             if (tracks.value.isNotEmpty()) {
-                                OnlinePlaylistCache.write(context, pageCacheKey, tracks.value)
+                                val snapshotTracks = tracks.value
+                                scope.launch(Dispatchers.IO) {
+                                    OnlinePlaylistCache.write(context, pageCacheKey, snapshotTracks)
+                                }
                             }
                             PlaylistCoverCache.invalidate(playlistId.orEmpty())
                             val currentEntry = userEntry.value
@@ -648,9 +653,10 @@ fun OnlinePlaylistDetail(
             // 丢弃并入 = 新歌永远不出现）。withLock 排队等待，同一时刻只有一套逐页拉取。
             loadMutex.withLock {
             val onProgress: (Int, Int) -> Unit = { loaded, total ->
-                // 回调在 IO 线程，切回主线程更新状态；仅在未拉完时显示进度
+                // 回调在 IO 线程，切回主线程更新状态；展开动画期间跳过进度文案写入避免中途重组
                 scope.launch {
                     if (!requestActive()) return@launch
+                    if (!pullRefresh && pageTransition?.isTransitioning?.value == true) return@launch
                     loadProgress.value = if (total > 0 && loaded < total) {
                         progressFormat.format(loaded, total)
                     } else {
@@ -682,6 +688,11 @@ fun OnlinePlaylistDetail(
                 else -> Result.failure(IllegalStateException("Missing playlist selection"))
             }
             if (!requestActive()) return@launch
+            if (!pullRefresh) {
+                // 等展开弹簧临近落定再写入大列表状态，避免 375ms 动画中途被曲目排序与重组抢帧
+                pageTransition?.awaitNearlySettled()
+                if (!requestActive()) return@launch
+            }
             result
                 .onSuccess { list ->
                     tracks.value = list
@@ -710,9 +721,11 @@ fun OnlinePlaylistDetail(
                     // 挂起歌单的待加歌在 ops 队列里（服务端列表为空是常态），不能误报空态
                     val hasQueuedAdds = pendingEntry.value?.ops?.any { it.startsWith("A|") } == true
                     status.value = if (list.isEmpty() && !hasQueuedAdds) "empty" else "ok"
-                    // 服务器曲目列表落盘（挂起歌单不缓存）
+                    // 服务器曲目列表异步落盘（挂起歌单不缓存），避免主线程 Gson 序列化与文件写卡顿
                     if (list.isNotEmpty() && !isPendingPlaylist) {
-                        OnlinePlaylistCache.write(context, pageCacheKey, list)
+                        launch(Dispatchers.IO) {
+                            OnlinePlaylistCache.write(context, pageCacheKey, list)
+                        }
                     }
                 }
                 .onFailure { e ->
@@ -743,16 +756,22 @@ fun OnlinePlaylistDetail(
     }
 
     LaunchedEffect(source, playlistId, accountUserid, KugouSyncCoordinator.playlistsRevision.value) {
-        // 首屏优先：TTL 内的磁盘缓存先渲染（零网络），随后静默 revalidate。挂起歌单不读缓存。
-        if (tracks.value.isEmpty() && !isPendingPlaylist) {
-            OnlinePlaylistCache.read(context, pageCacheKey)?.let { cached ->
-                if (cached.isNotEmpty()) {
-                    tracks.value = cached
-                    status.value = "ok"
-                }
+        // 首屏优先：磁盘读盘与 Gson 解析全部在 Dispatchers.IO 执行，避免主线程首帧卡顿；
+        // 与网络 revalidate 并发起跑，待展开弹簧临近落定再写入 Compose 状态。
+        val cached = if (tracks.value.isEmpty() && !isPendingPlaylist) {
+            withContext(Dispatchers.IO) {
+                runCatching { OnlinePlaylistCache.read(context, pageCacheKey) }.getOrNull()
+            }
+        } else null
+        val hasCached = !cached.isNullOrEmpty()
+        loadTracks(silent = tracks.value.isNotEmpty() || hasCached)
+        if (!cached.isNullOrEmpty()) {
+            pageTransition?.awaitNearlySettled()
+            if (tracks.value.isEmpty()) {
+                tracks.value = cached
+                status.value = "ok"
             }
         }
-        loadTracks(silent = tracks.value.isNotEmpty())
     }
 
     // 挂起歌单对账跟踪（事件驱动，替代 4s 轮询）：store 的 update()/delete() 覆盖全部
@@ -800,595 +819,147 @@ fun OnlinePlaylistDetail(
     val contentAlpha = rememberContentFadeAlpha(hasData = displayTracks.isNotEmpty())
 
 
-    // ---- 封面色底（与在线专辑详情共用同一条取色管线） ----
-    // 键按「来源 + 歌单 id + 封面 URL」建：歌单增删曲目会改变封面 URL，必须随封面重算取色。
-    val playlistColors = rememberPlaylistBackdropColors(
-        source = source?.name.orEmpty(),
-        playlistId = playlistId.orEmpty(),
-        coverUrl = coverUrl.takeIf { it.isNotEmpty() }
+    // ---- 封面感知取色（HCT TonalPalette） ----
+    // 键按「来源 + 歌单 id + 封面 URL」建：歌单增删曲目会改变封面 URL，自动平滑过渡至新调色板。
+    val playlistPaletteKey = remember(source, playlistId, coverUrl) {
+        if (coverUrl.isNotEmpty() && !playlistId.isNullOrBlank()) {
+            onlinePlaylistHctKey(source?.name.orEmpty(), playlistId, coverUrl)
+        } else ""
+    }
+    val (paletteSeed, detailColors) = rememberDetailCoverPalette(
+        entityKey = "playlist:${source?.name.orEmpty()}:${playlistId.orEmpty()}",
+        paletteKey = playlistPaletteKey,
+        imageData = coverUrl.takeIf { it.isNotEmpty() },
     )
     val pageGradient = LocalPageGradient.current
     val useTrackGradient = pageGradient != null && SettingsLibrary.TrackBackdropGradient
     val isDark = isFlamingoInDarkMode()
-    val themeBackground = if (isDark) Color.Black else Color.White
-    val themeAccent = remember(isDark) { ArtistArtworkColors.fromRgb(null, isDark).accent }
-    val resolvedAccent = playlistColors?.accent
-    val hasHadResolvedAccent = remember(playlistId) { mutableStateOf(resolvedAccent != null) }
-    if (resolvedAccent != null && !hasHadResolvedAccent.value) {
-        hasHadResolvedAccent.value = true
-    }
-    val useAnimatedTransition = resolvedAccent != null || hasHadResolvedAccent.value
-    val backdropState = animateColorAsState(
-        targetValue = resolvedAccent ?: themeAccent,
-        animationSpec = if (useAnimatedTransition) tween(600) else tween(0),
-        label = "onlinePlaylistBackdrop"
-    )
-    val backdrop = backdropState.value
-    // 文字色：Tab 根页跟随当前播放取色渐变时保持主题默认文字色；其余情况走歌单提取色 → 主题默认
-    val defaultContentColor = LocalContentColor.current
-    val targetContentColor = if (useTrackGradient) {
-        defaultContentColor
-    } else {
-        playlistColors?.let { artworkContentColor(it.accent) } ?: defaultContentColor
-    }
-    val contentColor = animateColorAsState(
-        targetValue = targetContentColor,
-        animationSpec = if (useAnimatedTransition) tween(600) else tween(0),
-        label = "onlinePlaylistContentColor"
-    ).value
 
-    // 底栏遮罩 / NavHost 底衬：注册本条目当前底色，与页面铺底同源同帧。
-    // 当作为「喜爱」Tab 根页且开启封面取色背景时，由外层 PageGradientRoot 负责注册渐变底色。
-    if (!useTrackGradient && entryId.isNotBlank() && scrimTransition != null) {
-        DisposableEffect(entryId, scrimTransition) {
-            val registration = ArtistPageAppearance.register(entryId, backdropState, scrimTransition)
-            onDispose { ArtistPageAppearance.unregister(entryId, registration) }
-        }
-    }
-
-    // 滚动状态 / 顶栏模糊采样源。
-    // rememberTitleBackdrop 内部通过 State 在绘制期读取当前动画色，不会每帧重建 LayerBackdrop，
-    // 从而让顶栏渐进模糊的采样底色与页面背景/底栏遮罩严格同帧同步。
     val state = rememberLazyListState()
     val topBarHeightPx = rememberIndexScrollOffsetPx()
-    val titleBackdrop = rememberTitleBackdrop(
-        pageColorOverride = if (useTrackGradient) themeBackground else backdrop,
-        gradient = if (useTrackGradient) pageGradient else null
-    )
-    val showSmallTitle = rememberShowSmallTitle(rememberAlpha(state), state)
-    val barBackgroundVisible = rememberBarBackgroundVisible(state)
-    // 封面滚动动效（模糊 / 下沉 / 缩放 / 淡出），与顶栏折叠共用同一个 LazyListState
-    val coverMotion = rememberCoverScrollMotion(state)
-    // 简介底色明暗：用当前底色亮度判定（与专辑页一致）
-    val lightBackdrop = if (useTrackGradient) !isDark else backdrop.luminance() > 0.179f
-    // 页面级弹层宿主：右上「更多」的 LiquidDropdown 注册进它就能**同窗口**渲染，
-    // 跨窗口 Popup 采不到本页的 layerBackdrop，玻璃材质会退化成实色面板。
-    val overlayHost = remember { TitleOverlayHost() }
-    val secondaryTextSource = rememberBackdropSecondaryTextSource(
-        metaProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 16.0, onCardSurface = false) },
-        bodyProvider = { artistSecondaryTextStyle(backdropState.value, maxChroma = 12.0, onCardSurface = false) }
-    )
+    val refresh = rememberMochiRefreshState(refreshing.value) { refreshFromPull() }
     val menuOpen = remember("OnlinePlaylistDetail_menu") { mutableStateOf(false) }
     LaunchedEffect(accountUserid) { menuOpen.value = false }
 
-    CompositionLocalProvider(
-        LocalContentColor provides contentColor,
-        LocalTitlePageColor provides if (useTrackGradient) themeBackground else backdrop,
-        LocalTitlePageBackdrop provides titleBackdrop,
-        // 顶栏玻璃圆钮的表面 tint：与底栏胶囊同一套（固定表面色 + 当前动画底色 tint），
-        // 跟随 backdrop 逐帧同步过渡；从未有过提取色时为 null，钮回退到纯固定色。
-        LocalTitleBarAccentTint provides if (!useTrackGradient && useAnimatedTransition) accentTintOf(backdrop, isDark) else null,
-        LocalTitleOverlayHost provides overlayHost,
-        LocalBackdropSecondaryText provides if (useTrackGradient) null else secondaryTextSource
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    if (useTrackGradient) {
-                        val active = pageGradient.current()
-                        if (active != null) {
-                            drawRect(brush = active.brush)
-                        } else {
-                            drawRect(color = themeBackground)
+    // 点搜索框以外的空白处收起搜索（只观察、不消费，列表滚动与点击不受影响）
+    val dismissSearchTapModifier = if (searchExpanded.value) {
+        Modifier.pointerInput(Unit) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitPointerEvent(PointerEventPass.Final)
+                    if (down.type != PointerEventType.Press) continue
+                    val pressed = down.changes.firstOrNull() ?: continue
+                    val start = pressed.position
+                    var moved = false
+                    var consumed = pressed.isConsumed
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        if (event.changes.isEmpty()) break
+                        val change = event.changes.firstOrNull() ?: break
+                        if ((change.position - start).getDistance() > touchSlop) {
+                            moved = true
                         }
-                    } else {
-                        drawRect(color = backdropState.value)
+                        if (event.type == PointerEventType.Release) {
+                            if (change.isConsumed) consumed = true
+                            break
+                        }
                     }
+                    if (!moved && !consumed) dismissSearch()
                 }
-                // 点搜索框以外的空白处收起搜索。
-                //
-                // 用「只观察、不消费」的手势监听：搜索期间列表照常滚动、行照常可点 ——
-                // 任何消费型手势（detectTapGestures / 全屏透明遮罩）都会把列表手势一起吃掉，
-                // 与「列表始终保持原样」的前提冲突。
-                //
-                // 判定规则（三条同时满足才收起）：
-                // 1. 这是一次**点击**而不是滚动：从按下到抬起位移没超过 touch slop。
-                //    只看 Press 会在每次想滚列表时立刻收起，搜索态就没法滚了。
-                // 2. 没人消费这次手势：搜索框、歌曲行、按钮都有自己的 clickable 并消费，
-                //    所以「没人消费」= 按在了空白处。用 Final 阶段读消费状态
-                //    （Initial 阶段子节点还没消费，isConsumed 恒 false，会把所有点击都算进来）。
-                // 3. 仍然处于展开态。
-                .then(
-                    if (searchExpanded.value) {
-                        Modifier.pointerInput(Unit) {
-                            val touchSlop = viewConfiguration.touchSlop
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val down = awaitPointerEvent(PointerEventPass.Final)
-                                    if (down.type != PointerEventType.Press) continue
-                                    val pressed = down.changes.firstOrNull() ?: continue
-                                    val start = pressed.position
-                                    var moved = false
-                                    var consumed = pressed.isConsumed
-                                    // 跟踪到抬起为止：只读状态，不消费任何事件
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Final)
-                                        if (event.changes.isEmpty()) break
-                                        val change = event.changes.firstOrNull()
-                                            ?: break
-                                        if ((change.position - start).getDistance() > touchSlop) {
-                                            moved = true
-                                        }
-                                        if (event.type == PointerEventType.Release) {
-                                            if (change.isConsumed) consumed = true
-                                            break
-                                        }
-                                    }
-                                    if (!moved && !consumed) dismissSearch()
-                                }
-                            }
-                        }
-                    } else Modifier
-                )
-        ) {
-            val refresh = rememberMochiRefreshState(refreshing.value) { refreshFromPull() }
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = state,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(titleBackdrop)
-                        .overScrollVertical(offsetObserver = refresh.offsetObserver),
-                    flingBehavior = rememberOverscrollFlingBehavior { state },
-                    contentPadding = PaddingValues(
-                        bottom = 18.dp,
-                        top = 54.dp,
+            }
+        }
+    } else Modifier
+
+    FullScreenDetailScaffold(
+        title = playlistName,
+        identityKey = "playlist:${source?.name.orEmpty()}:${playlistId.orEmpty()}",
+        coverModel = coverUrl.takeIf { it.isNotEmpty() },
+        paletteSeed = paletteSeed,
+        resolvedColors = detailColors,
+        listState = state,
+        entryId = entryId,
+        scrimTransition = scrimTransition,
+        onBack = if (showBackButton) {
+            { if (searchExpanded.value) dismissSearch() else navController.popBackStackSafely() }
+        } else null,
+        modifier = dismissSearchTapModifier,
+        fallbackIconRes = R.drawable.ic_library_link_icon_playlists,
+        useTrackGradient = useTrackGradient,
+        pageGradient = pageGradient,
+        refreshState = refresh,
+        rightBarIcon = {
+            val contentColor = LocalContentColor.current
+            TitleBarGlassMenu(
+                expanded = menuOpen.value,
+                onExpand = { menuOpen.value = true },
+                onDismiss = { menuOpen.value = false },
+                triggerIcon = Icons.Rounded.MoreHoriz,
+                modifier = Modifier.padding(end = 10.dp),
+                contentColor = contentColor,
+                idleIconTint = contentColor,
+            ) {
+                if (editAllowed) {
+                    LiquidGlassDropdownMenuItem(
+                        text = stringResource(id = R.string.online_playlist_add_songs),
+                        onClick = {
+                            showAddDialog.value = true
+                            menuOpen.value = false
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_song_menu_plus_circle),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = playlistMenuTextColor()
+                            )
+                        },
                     )
-                ) {
-                    item("PlaylistHeader") {
-                        // 刷新中让头部整体下移，给转圈留位置
-                        Box(Modifier.mochiRefreshHold(refresh)) {
-                        if (isWideScreen) {
-                            // 平板（≥600dp）：与专辑页同款 Apple Music 式头部
-                            DetailPageHeader(
-                                title = playlistName,
-                                coverData = { coverUrl.takeIf { it.isNotEmpty() } },
-                                coverSharedElementKey = sharedPlaylistCoverKey(source, playlistId),
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                tag = "PLAYLIST",
-                                countText = "$displayCount " +
-                                    stringResource(id = R.string.online_playlists_song_unit),
-                                intro = playlistIntro,
-                                accentColor = contentColor,
-                                collected = if (!editAllowed) collected else null,
-                                onToggleCollect = if (!editAllowed) ({ toggleCollect() }) else null,
-                                collectEnabled = collectEnabled,
-                                collectDescription = collectDescription,
-                                trailingIcon = if (searchEnabled && !searchExpanded.value) {
-                                    R.drawable.ic_magnifying_glass
-                                } else null,
-                                trailingIconDescription = stringResource(
-                                    id = R.string.common_search
-                                ),
-                                onTrailingClick = if (searchEnabled) {
-                                    { openSearch() }
-                                } else null,
-                                onPlayAll = {
-                                    // 「播放」= 顺序播放：显式关闭随机（随机为进程级粘性，必须关）
-                                    MediaController.mediaControl?.shuffleModeEnabled = false
-                                    playAt(0)
-                                },
-                                onShuffle = {
-                                    val list = currentQueue()
-                                    if (list.isNotEmpty()) {
-                                        MediaController.mediaControl?.shuffleModeEnabled = true
-                                        playAt(list.indices.random())
-                                    }
-                                }
-                            )
-                        } else {
-                            // 手机（<600dp）：与专辑页同款居中头部
-                            PlaylistHeaderCompact(
-                                playlistName = playlistName,
-                                displayCount = displayCount,
-                                coverUrl = coverUrl,
-                                coverSharedElementKey = sharedPlaylistCoverKey(source, playlistId),
-                                sharedTransitionScope = sharedTransitionScope,
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                intro = playlistIntro,
-                                lightBackdrop = lightBackdrop,
-                                contentColor = contentColor,
-                                playEnabled = displayTracks.isNotEmpty(),
-                                onPlayAll = {
-                                    // 「播放」= 顺序播放：显式关闭随机（随机为进程级粘性，必须关）
-                                    MediaController.mediaControl?.shuffleModeEnabled = false
-                                    playAt(0)
-                                },
-                                onShuffle = {
-                                    val list = currentQueue()
-                                    if (list.isNotEmpty()) {
-                                        MediaController.mediaControl?.shuffleModeEnabled = true
-                                        playAt(list.indices.random())
-                                    }
-                                },
-                                onSearch = if (searchEnabled) {
-                                    { openSearch() }
-                                } else null,
-                                searchFieldFocus = searchFieldFocus,
-                                searchQuery = searchQuery.value,
-                                onSearchQueryChange = { searchQuery.value = it },
-                                onSearchClear = {
-                                    searchQuery.value = TextFieldValue("")
-                                    searchKeyword.value = ""
-                                    runCatching { searchFieldFocus.requestFocus() }
-                                    keyboardController?.show()
-                                },
-                                searchMorphFraction = searchMorph,
-                                searchExpanded = searchExpanded.value,
-                                coverMotion = coverMotion
-                            )
-                        }
-                        }
-                    }
-
-                    // 平板（≥600dp）：形变搜索框插在头部下方单独一行 —— 宽屏操作行被
-                    // 两个 NormalButton 占满，塞不下满宽输入框，这里退化为「折叠态不占位
-                    // （入口在头部圆钮）、展开态占一整行」。
-                    if (isWideScreen && searchEnabled && searchMorph.value > 0.01f) {
-                        item("WideSearchField") {
-                            WideSearchFieldRow(
-                                query = searchQuery.value,
-                                onQueryChange = { searchQuery.value = it },
-                                onClear = {
-                                    searchQuery.value = TextFieldValue("")
-                                    searchKeyword.value = ""
-                                    runCatching { searchFieldFocus.requestFocus() }
-                                    keyboardController?.show()
-                                },
-                                contentColor = contentColor,
-                                focusRequester = searchFieldFocus
-                            )
-                        }
-                    }
-
-                    if (!editAllowed && CollectedPlaylistsObject.error.value != null) {
-                        item("CollectionRetry") {
-                            TextButton(
-                                enabled = !CollectedPlaylistsObject.loading.value && !collectionBusy,
-                                onClick = { CollectedPlaylistsObject.ensureLoaded(force = true) }
-                            ) { Text(stringResource(R.string.playlist_collect_load_failed), color = contentColor) }
-                        }
-                    }
-
-                    // 挂起歌单同步状态 banner（创建中 / 创建失败可重试）；绑定完成后自动消失
-                    if (isPendingPlaylist && pendingEntry.value?.isBound != true) {
-                        item("PendingBanner") {
-                            val entry = pendingEntry.value
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = if (entry?.failed == true) {
-                                        stringResource(id = R.string.online_playlist_pending_failed)
-                                    } else {
-                                        stringResource(id = R.string.online_playlist_pending_creating)
-                                    },
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    // 彩色底上不再用 onSurfaceVariant / primary（会与底色脏）
-                                    color = if (entry?.failed == true) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        LocalContentColor.current
-                                    },
-                                    modifier = Modifier.alpha(if (entry?.failed == true) 1f else 0.7f)
-                                )
-                                if (entry?.failed == true) {
-                                    Text(
-                                        text = stringResource(id = R.string.online_playlist_pending_retry),
-                                        fontSize = 14.sp,
-                                        color = LocalContentColor.current,
-                                        modifier = Modifier
-                                            .padding(top = 6.dp)
-                                            .clickable {
-                                                scope.launch {
-                                                    PendingPlaylistStore.retryCreate(entry.localId)
-                                                        .onSuccess {
-                                                            pendingEntry.value =
-                                                                PendingPlaylistStore.get(entry.localId)
-                                                        }
-                                                        .onFailure { e ->
-                                                            status.value = "error:${e.message}"
-                                                        }
-                                                }
-                                            }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (status.value.startsWith("error:")) {
-                        item("TracksRetry") {
-                            TextButton(onClick = { loadTracks() }) {
-                                Text(stringResource(R.string.artist_detail_retry), color = contentColor)
-                            }
-                        }
-                    }
-                    item("Status") {
-                        if (status.value == "empty" && displayTracks.isEmpty()) {
-                            // 空歌单：资料库同款图标 + 提示文字，居中（高度收敛）。
-                            // 视觉组件与搜索结果「无匹配歌曲」空态同源（PlaylistEmptyState）。
-                            Box(
-                                modifier = Modifier
-                                    .fillParentMaxWidth()
-                                    .fillParentMaxHeight(0.32f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                PlaylistEmptyState(
-                                    text = stringResource(id = R.string.online_playlist_songs_empty)
-                                )
-                            }
-                        } else if (searching && visibleTracks.isEmpty()) {
-                            // 搜索无匹配：同一个图标与布局，只换文案
-                            Box(
-                                modifier = Modifier
-                                    .fillParentMaxWidth()
-                                    .fillParentMaxHeight(0.32f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                PlaylistEmptyState(
-                                    text = stringResource(id = R.string.online_playlist_search_no_match)
-                                )
-                            }
-                        } else {
-                            OnlineStatusItem(
-                                status = status.value,
-                                loadingText = loadProgress.value.ifEmpty { loadingBaseText },
-                                emptyText = stringResource(id = R.string.online_playlist_songs_empty),
-                                contentColor = contentColor
-                            )
-                        }
-                    }
-
-                    // 分割线仅在非空列表渲染；空歌单只有图标+文字，不要分割线
-                    if (status.value != "empty" && !(searching && visibleTracks.isEmpty())) {
-                        item {
-                            OnlineDetailDivider()
-                        }
-                    }
-
-                    // 骨架：行高与 MusicList 的 64dp 严格对齐，移除瞬间内容正好补位、不跳动。
-                    // lazy item 纵向排列不重叠，做不了"骨架叠在内容上淡出"（淡出期间内容会被
-                    // 推出屏幕），所以这里靠「位置零跳动 + 内容淡入」达到同样的观感。
-                    if (showSkeleton) {
-                        item("Skeleton") {
-                            DetailSongsSkeleton(shimmer = shimmer, rows = 6)
-                        }
-                    }
-
-                    // 歌曲行：保留封面小图（52dp）的统一歌曲行；
-                    // 宽屏（≥600dp）三列：歌名（左半）+ 歌手（起于屏幕中央）+ 时长（贴右）。
-                    // 点击 → 全部歌曲进队列，从被点击歌曲开始播放；自有歌单支持长按移除。
-                    //
-                    // 搜索时渲染 filtered(visibleTracks)，但每行带着**原索引**：
-                    // 播放队列始终是完整歌单，点击按原位置播放。分隔线判据也必须用
-                    // visibleTracks 的长度，否则会与渲染行数不一致。
-                    itemsIndexed(
-                        visibleTracks,
-                        key = { index, _ -> visibleKeys.getOrElse(index) { "oob_$index" } },
-                        contentType = { _, _ -> "online_playlist_track" }
-                    ) { index, pair ->
-                        val sortedIndex = pair.first
-                        val originalIndex = pair.second.first
-                        val track = pair.second.second
-                        key(visibleKeys.getOrElse(index) { "oob_$index" }) {
-                            // alpha 走页面级共享曲线：所有可见行同时渐入，
-                            // 动画结束后恒 1f，后续补页的新行不会重新淡入。
-                            Box(
-                                Modifier
-                                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                                    .graphicsLayer {
-                                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                                        alpha = contentAlpha()
-                                    }
-                            ) {
-                                if (isWideScreen) {
-                                    DetailSongRowWide(
-                                        music = KugouRepository.toDisplayMediaItem(track),
-                                        onDelete = removeAt?.let { cb -> { cb(originalIndex) } },
-                                        enableSwipeRight = true,
-                                        enableSwipeLeft = swipeRemoveTrack != null,
-                                        onSwipeRemove = swipeRemoveTrack?.let { cb -> { cb(track) } }
-                                    ) {
-                                        playAt(sortedIndex)
-                                    }
-                                } else {
-                                    MusicList(
-                                        music = KugouRepository.toDisplayMediaItem(track),
-                                        itemClick = { playAt(sortedIndex) },
-                                        onLongClick = removeAt?.let { cb -> { cb(originalIndex) } },
-                                        enableSwipeRight = true,
-                                        enableSwipeLeft = swipeRemoveTrack != null,
-                                        onSwipeRemove = swipeRemoveTrack?.let { cb -> { cb(track) } }
-                                    )
-                                }
-                            }
-                        }
-
-                        key("divider_$index") {
-                            if (index < visibleTracks.size - 1) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        // 缩进对齐封面右缘（行 padding 22 + 封面 52 + 间距 14 = 88dp）
-                                        .padding(start = 88.dp, end = 16.dp)
-                                        // 颜色 alpha 代替 Modifier.alpha(0.15f)：实心矩形不需要离屏层，
-                                        // 后者每行每帧一次 saveLayer（trace: "alpha caused saveLayer 1169x2"）。
-                                        .height(0.5.dp)
-                                        .background(LocalContentColor.current.copy(alpha = 0.15f))
-                                )
-                            }
-                        }
-                    }
-
-                    if (status.value != "empty" && !(searching && visibleTracks.isEmpty())) {
-                        item {
-                            OnlineDetailDivider()
-                        }
-                    }
-
-                    // 末尾统计行（与专辑页「N 首歌曲, 约 M 分钟」一致）。
-                    // 搜索时统计的是命中的曲目，跟列表同步。
-                    if (visibleTracks.isNotEmpty()) {
-                        item("PlaylistOthers") {
-                            val footerColor = rememberBackdropSecondaryTextStyle(
-                                defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
-                            ).color
-                            Text(
-                                text = stringResource(
-                                    id = R.string.page_library_album_info_others,
-                                    visibleTracks.size,
-                                    (visibleTracks.sumOf { it.second.second.durationMs } / 60000).toInt()
-                                ),
-                                fontSize = 15.sp,
-                                color = footerColor,
-                                modifier = Modifier
-                                    .padding(horizontal = 18.dp)
-                                    .padding(top = 18.dp)
-                            )
-                        }
-                    }
-
-                    item("navbar") {
-                        Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
-                    }
+                    PlaylistMenuItemDivider()
                 }
-                // 转圈锚点 = 列表内容上沿（TitleBar 下沿）；颜色跟随封面取色文字色
-                MochiRefreshIndicator(
-                    refresh,
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 54.dp),
-                    color = contentColor.copy(alpha = 0.75f),
-                    scrollAway = {
-                        if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat()
-                        else Float.MAX_VALUE
+                LiquidGlassDropdownMenuItem(
+                    text = stringResource(
+                        id = if (collected) R.string.album_more_collected
+                        else R.string.album_more_collect
+                    ),
+                    onClick = {
+                        toggleCollect()
+                        menuOpen.value = false
+                    },
+                    icon = {
+                        Icon(
+                            painter = painterResource(
+                                id = if (collected) R.drawable.ic_song_menu_star
+                                else R.drawable.ic_song_menu_star_outline
+                            ),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = playlistMenuTextColor()
+                        )
                     },
                 )
+                PlaylistMenuItemDivider()
+                DetailSortMenuItems(
+                    sortOptions = listOf(
+                        SettingsLibrary.PlaylistDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_default),
+                        SettingsLibrary.PlaylistDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
+                        SettingsLibrary.PlaylistDetailSortEnum.ARTIST.ordinal to stringResource(id = R.string.normal_button_sort_by_artist),
+                    ),
+                    selectedSort = SettingsLibrary.OnlinePlaylistDetailSort,
+                    onSelectSort = { SettingsLibrary.OnlinePlaylistDetailSort = it },
+                    descending = SettingsLibrary.OnlinePlaylistDetailDescending,
+                    onSelectDescending = { SettingsLibrary.OnlinePlaylistDetailDescending = it },
+                    divider = { PlaylistMenuItemDivider() },
+                )
             }
-
-            // 顶栏：滚动离屏浮现小标题 + 模糊；返回键/右上图标着色跟随页面文字色
-            TitleBar(
-                title = playlistName,
-                // 搜索展开时，顶栏返回键与系统返回键同样只收起搜索，不退页
-                onBack = if (showBackButton) {
-                    { if (searchExpanded.value) dismissSearch() else navController.popBackStackSafely() }
-                } else null,
-                showSmallTitle = showSmallTitle,
-                backdrop = titleBackdrop,
-                barBackgroundVisible = barBackgroundVisible,
-                backIconTint = contentColor,
-                rightBarIcon = {
-                    // 本体化玻璃菜单（NexioSchedule 1.6.5）：与专辑页同款接线
-                    TitleBarGlassMenu(
-                        expanded = menuOpen.value,
-                        onExpand = { menuOpen.value = true },
-                        onDismiss = { menuOpen.value = false },
-                        triggerIcon = Icons.Rounded.MoreHoriz,
-                        modifier = Modifier.padding(end = 10.dp),
-                        // 玻璃开启时材质与底栏胶囊同源（固定表面色 + 本页封面提取色 tint，
-                        // 由 LocalTitleBarAccentTint 下发）；contentColor 只在关闭玻璃时生效。
-                        contentColor = contentColor,
-                        // 圆底未出现（未滚动）时图标压在封面底色上：用页面文字色自适应
-                        idleIconTint = contentColor,
-                    ) {
-                        // 菜单项视觉对齐歌曲行「三个点」菜单：行首 20dp 图标 + 项间分割线，
-                        // 图标与分割线跟随菜单自身文字色（不跟页面封面色底）。
-                        //
-                        // 「添加歌曲」：原来在操作行第三格，那格让给了搜索钮（仅自有歌单）。
-                        if (editAllowed) {
-                            LiquidGlassDropdownMenuItem(
-                                text = stringResource(id = R.string.online_playlist_add_songs),
-                                onClick = {
-                                    // 先弹层再关菜单：面板先收起会盖住按压遮罩的渲染
-                                    showAddDialog.value = true
-                                    menuOpen.value = false
-                                },
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_song_menu_plus_circle),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = playlistMenuTextColor()
-                                    )
-                                },
-                            )
-                            PlaylistMenuItemDivider()
-                        }
-                        // 「收藏」：原来在非自有歌单的操作行第三格，现在那格也是搜索钮，
-                        // 所以所有歌单的收藏都挪到这里（与专辑页一致）。
-                        // 不设 enabled=false：菜单按压高亮由面板手势层按 enabled 过滤，
-                        // 禁用时连遮罩都不会画（见 DropdownPanelDragSelect.hitTest）。
-                        LiquidGlassDropdownMenuItem(
-                            text = stringResource(
-                                id = if (collected) R.string.album_more_collected
-                                else R.string.album_more_collect
-                            ),
-                            // 先执行再关菜单：反过来面板会先收起，
-                            // 这一项的按压遮罩来不及渲染
-                            onClick = {
-                                toggleCollect()
-                                menuOpen.value = false
-                            },
-                            icon = {
-                                Icon(
-                                    painter = painterResource(
-                                        id = if (collected) R.drawable.ic_song_menu_star
-                                        else R.drawable.ic_song_menu_star_outline
-                                    ),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = playlistMenuTextColor()
-                                )
-                            },
-                        )
-                        PlaylistMenuItemDivider()
-                        DetailSortMenuItems(
-                            sortOptions = listOf(
-                                SettingsLibrary.PlaylistDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_default),
-                                SettingsLibrary.PlaylistDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
-                                SettingsLibrary.PlaylistDetailSortEnum.ARTIST.ordinal to stringResource(id = R.string.normal_button_sort_by_artist),
-                            ),
-                            selectedSort = SettingsLibrary.OnlinePlaylistDetailSort,
-                            onSelectSort = { SettingsLibrary.OnlinePlaylistDetailSort = it },
-                            descending = SettingsLibrary.OnlinePlaylistDetailDescending,
-                            onSelectDescending = { SettingsLibrary.OnlinePlaylistDetailDescending = it },
-                            divider = { PlaylistMenuItemDivider() },
-                        )
-                    }
-                }
-            )
-
+        },
+        overlayContent = {
             if (showIndexBar) {
-                val tracksStartIndex = 2 +
-                    (if (isWideScreen && searchEnabled && searchMorph.value > 0.01f) 1 else 0) +
+                val tracksStartIndex = 1 +
                     (if (!editAllowed && CollectedPlaylistsObject.error.value != null) 1 else 0) +
                     (if (isPendingPlaylist && pendingEntry.value?.isBound != true) 1 else 0) +
+                    (if (status.value.startsWith("error:")) 1 else 0) +
+                    1 +
                     (if (status.value != "empty" && !(searching && visibleTracks.isEmpty())) 1 else 0) +
                     (if (showSkeleton) 1 else 0)
                 MochiIndexBar(
@@ -1399,7 +970,7 @@ fun OnlinePlaylistDetail(
                             state.scrollToIndexedItem(tracksStartIndex + target, topBarHeightPx)
                         }
                     },
-                    accentColor = contentColor,
+                    accentColor = LocalContentColor.current,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .statusBarsPadding()
@@ -1407,11 +978,312 @@ fun OnlinePlaylistDetail(
                         .padding(top = 54.dp, bottom = 110.dp, end = 2.dp),
                 )
             }
+        },
+        heroOverlayContent = { colors, _, _ ->
+            val contentColor = LocalContentColor.current
+            DetailHeroTitle(title = playlistName)
 
-            // 页面级弹层宿主：弹层渲染在列表与顶栏之上（与专辑页同位置）
-            TitleOverlayHostSlot(overlayHost)
-        }
-    }
+            Spacer(Modifier.height(6.dp))
+            DetailHeroMetaLine(
+                text = "$displayCount " +
+                    stringResource(id = R.string.online_playlists_song_unit) +
+                    " · PLAYLIST",
+                colors = colors,
+                useTrackGradient = useTrackGradient,
+            )
+
+            val pillBg = if (useTrackGradient) contentColor else colors.playPillBg
+            val pillFg = if (useTrackGradient) {
+                if (isDark) Color(0xFF161616) else Color.White
+            } else colors.playPillFg
+            val roundBg = if (useTrackGradient) contentColor.copy(alpha = 0.14f) else colors.roundButtonBg
+            val roundFg = if (useTrackGradient) contentColor else colors.roundButtonFg
+            val roundBorder = if (useTrackGradient) Color.White.copy(alpha = 0.14f) else colors.roundButtonBorder
+
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxWidth()
+                    .height(
+                        SearchFieldExpandedHeight +
+                            ActionRowTopPadding +
+                            ActionRowBottomPadding +
+                            ActionRowBlurBleed * 2
+                    )
+                    .padding(
+                        top = ActionRowTopPadding + ActionRowBlurBleed,
+                        bottom = ActionRowBottomPadding + ActionRowBlurBleed
+                    )
+            ) {
+                if (searchEnabled) {
+                    PlayActionRowMotion(
+                        fraction = searchMorph,
+                        foregroundColor = contentColor,
+                        playEnabled = displayTracks.isNotEmpty(),
+                        onShuffle = {
+                            val list = currentQueue()
+                            if (list.isNotEmpty()) {
+                                MediaController.mediaControl?.shuffleModeEnabled = true
+                                playAt(list.indices.random())
+                            }
+                        },
+                        onPlayAll = {
+                            MediaController.mediaControl?.shuffleModeEnabled = false
+                            playAt(0)
+                        },
+                        searchQuery = searchQuery.value,
+                        onSearchQueryChange = { searchQuery.value = it },
+                        onSearchClear = {
+                            searchQuery.value = TextFieldValue("")
+                            searchKeyword.value = ""
+                            runCatching { searchFieldFocus.requestFocus() }
+                            keyboardController?.show()
+                        },
+                        searchFocus = searchFieldFocus,
+                        searchExpanded = searchExpanded.value,
+                        onOpenSearch = { openSearch() },
+                        playPillContainerColor = pillBg,
+                        playPillContentColor = pillFg,
+                        roundContainerColor = roundBg,
+                        roundIconTint = roundFg,
+                        roundBorderColor = roundBorder,
+                    )
+                } else {
+                    CompactPlayActionRow(
+                        foregroundColor = contentColor,
+                        playEnabled = displayTracks.isNotEmpty(),
+                        onShuffle = {
+                            val list = currentQueue()
+                            if (list.isNotEmpty()) {
+                                MediaController.mediaControl?.shuffleModeEnabled = true
+                                playAt(list.indices.random())
+                            }
+                        },
+                        onPlayAll = {
+                            MediaController.mediaControl?.shuffleModeEnabled = false
+                            playAt(0)
+                        },
+                        playPillContainerColor = pillBg,
+                        playPillContentColor = pillFg,
+                        roundContainerColor = roundBg,
+                        roundIconTint = roundFg,
+                        roundBorderColor = roundBorder,
+                    )
+                }
+            }
+
+            playlistIntro?.takeIf { it.isNotBlank() }?.let { text ->
+                val lightBg = if (useTrackGradient) !isDark else !colors.isDarkPage
+                DetailIntro(
+                    text = text,
+                    lightBackdrop = lightBg,
+                    modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 12.dp)
+                )
+            }
+        },
+        listContent = { colors, _ ->
+            if (!editAllowed && CollectedPlaylistsObject.error.value != null) {
+                item("CollectionRetry") {
+                    TextButton(
+                        enabled = !CollectedPlaylistsObject.loading.value && !collectionBusy,
+                        onClick = { CollectedPlaylistsObject.ensureLoaded(force = true) }
+                    ) {
+                        Text(
+                            stringResource(R.string.playlist_collect_load_failed),
+                            color = LocalContentColor.current
+                        )
+                    }
+                }
+            }
+
+            if (isPendingPlaylist && pendingEntry.value?.isBound != true) {
+                item("PendingBanner") {
+                    val entry = pendingEntry.value
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (entry?.failed == true) {
+                                stringResource(id = R.string.online_playlist_pending_failed)
+                            } else {
+                                stringResource(id = R.string.online_playlist_pending_creating)
+                            },
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = if (entry?.failed == true) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                LocalContentColor.current
+                            },
+                            modifier = Modifier.alpha(if (entry?.failed == true) 1f else 0.7f)
+                        )
+                        if (entry?.failed == true) {
+                            Text(
+                                text = stringResource(id = R.string.online_playlist_pending_retry),
+                                fontSize = 14.sp,
+                                color = LocalContentColor.current,
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .clickable {
+                                        scope.launch {
+                                            PendingPlaylistStore.retryCreate(entry.localId)
+                                                .onSuccess {
+                                                    pendingEntry.value =
+                                                        PendingPlaylistStore.get(entry.localId)
+                                                }
+                                                .onFailure { e ->
+                                                    status.value = "error:${e.message}"
+                                                }
+                                        }
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (status.value.startsWith("error:")) {
+                item("TracksRetry") {
+                    TextButton(onClick = { loadTracks() }) {
+                        Text(stringResource(R.string.artist_detail_retry), color = LocalContentColor.current)
+                    }
+                }
+            }
+
+            item("Status") {
+                if (status.value == "empty" && displayTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillParentMaxWidth()
+                            .fillParentMaxHeight(0.32f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlaylistEmptyState(
+                            text = stringResource(id = R.string.online_playlist_songs_empty)
+                        )
+                    }
+                } else if (searching && visibleTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillParentMaxWidth()
+                            .fillParentMaxHeight(0.32f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlaylistEmptyState(
+                            text = stringResource(id = R.string.online_playlist_search_no_match)
+                        )
+                    }
+                } else {
+                    OnlineStatusItem(
+                        status = status.value,
+                        loadingText = loadProgress.value.ifEmpty { loadingBaseText },
+                        emptyText = stringResource(id = R.string.online_playlist_songs_empty),
+                        contentColor = LocalContentColor.current
+                    )
+                }
+            }
+
+            if (status.value != "empty" && !(searching && visibleTracks.isEmpty())) {
+                item("TopDivider") {
+                    DetailTintedDivider(colors = colors, useTrackGradient = useTrackGradient)
+                }
+            }
+
+            if (showSkeleton) {
+                item("Skeleton") {
+                    DetailSongsSkeleton(shimmer = shimmer, rows = 6)
+                }
+            }
+
+            val effectiveShowFavoriteStar = showFavoriteStar &&
+                !(source == PlaylistSelection.Source.User && KugouRepository.isMyFavoritePlaylistId(playlistId))
+
+            itemsIndexed(
+                visibleTracks,
+                key = { index, _ -> visibleKeys.getOrElse(index) { "oob_$index" } },
+                contentType = { _, _ -> "online_playlist_track" }
+            ) { index, pair ->
+                val sortedIndex = pair.first
+                val originalIndex = pair.second.first
+                val track = pair.second.second
+                key(visibleKeys.getOrElse(index) { "oob_$index" }) {
+                    Box(
+                        Modifier
+                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                alpha = contentAlpha()
+                            }
+                    ) {
+                        if (isWideScreen) {
+                            DetailSongRowWide(
+                                music = KugouRepository.toDisplayMediaItem(track),
+                                onDelete = removeAt?.let { cb -> { cb(originalIndex) } },
+                                enableSwipeRight = true,
+                                enableSwipeLeft = swipeRemoveTrack != null,
+                                onSwipeRemove = swipeRemoveTrack?.let { cb -> { cb(track) } },
+                                showFavoriteStar = effectiveShowFavoriteStar,
+                            ) {
+                                playAt(sortedIndex)
+                            }
+                        } else {
+                            MusicList(
+                                music = KugouRepository.toDisplayMediaItem(track),
+                                itemClick = { playAt(sortedIndex) },
+                                onLongClick = removeAt?.let { cb -> { cb(originalIndex) } },
+                                enableSwipeRight = true,
+                                enableSwipeLeft = swipeRemoveTrack != null,
+                                onSwipeRemove = swipeRemoveTrack?.let { cb -> { cb(track) } },
+                                showFavoriteStar = effectiveShowFavoriteStar,
+                            )
+                        }
+                    }
+                }
+
+                key("divider_$index") {
+                    if (index < visibleTracks.size - 1) {
+                        DetailTintedDivider(
+                            colors = colors,
+                            useTrackGradient = useTrackGradient,
+                            startPadding = 88.dp,
+                            endPadding = 16.dp,
+                        )
+                    }
+                }
+            }
+
+            if (status.value != "empty" && !(searching && visibleTracks.isEmpty())) {
+                item("BottomDivider") {
+                    DetailTintedDivider(colors = colors, useTrackGradient = useTrackGradient)
+                }
+            }
+
+            if (visibleTracks.isNotEmpty()) {
+                item("PlaylistOthers") {
+                    val footerColor = rememberBackdropSecondaryTextStyle(
+                        defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                    ).color
+                    Text(
+                        text = stringResource(
+                            id = R.string.page_library_album_info_others,
+                            visibleTracks.size,
+                            (visibleTracks.sumOf { it.second.second.durationMs } / 60000).toInt()
+                        ),
+                        fontSize = 15.sp,
+                        color = footerColor,
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 18.dp)
+                    )
+                }
+            }
+
+            item("navbar") {
+                Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
+            }
+        },
+    )
 
     // 删歌确认弹层（长按歌曲行触发，仅自有歌单）
     removeTarget.value?.takeIf { editAllowed }?.let { target ->
@@ -1440,9 +1312,12 @@ fun OnlinePlaylistDetail(
                             else {
                                 tracks.value = tracks.value.filter { it.hash != t.hash }
                                 status.value = if (tracks.value.isEmpty()) "empty" else "ok"
-                                // 删歌后覆写首屏缓存，避免 12h 内读到旧列表
+                                // 删歌后异步覆写首屏缓存，避免 12h 内读到旧列表且不阻塞主线程
                                 if (tracks.value.isNotEmpty()) {
-                                    OnlinePlaylistCache.write(context, pageCacheKey, tracks.value)
+                                    val snapshotTracks = tracks.value
+                                    scope.launch(Dispatchers.IO) {
+                                        OnlinePlaylistCache.write(context, pageCacheKey, snapshotTracks)
+                                    }
                                 }
                                 // 歌单内容变了，封面缓存作废；封面随后按剩余曲目就地重算
                                 PlaylistCoverCache.invalidate(playlistId.orEmpty())
@@ -1528,189 +1403,6 @@ internal fun OnlineDetailDivider(modifier: Modifier = Modifier) =
             .height(0.5.dp)
             .background(LocalContentColor.current.copy(alpha = 0.2f))
     )
-
-/**
- * 手机（<600dp）居中头部：与在线专辑详情页同款
- * （居中大封面 + 歌单名 + 「N 首 · PLAYLIST」+ 随机/播放/添加 圆钮 + 可展开简介）。
- * 平板宽屏使用共享 DetailPageHeader。
- */
-@Composable
-@OptIn(ExperimentalSharedTransitionApi::class)
-private fun PlaylistHeaderCompact(
-    playlistName: String,
-    displayCount: Int,
-    coverUrl: String,
-    coverSharedElementKey: String?,
-    sharedTransitionScope: SharedTransitionScope?,
-    animatedVisibilityScope: AnimatedVisibilityScope?,
-    intro: String?,
-    lightBackdrop: Boolean,
-    contentColor: Color,
-    playEnabled: Boolean,
-    onPlayAll: () -> Unit,
-    onShuffle: () -> Unit,
-    // 页内搜索（仅自有歌单）：非 null 时操作行右侧那颗圆钮就是搜索入口，
-    // 点击后它在原地形变成输入框（形变由 PlaylistSearch.MorphSearchField 负责）。
-    onSearch: (() -> Unit)?,
-    searchFieldFocus: FocusRequester,
-    searchQuery: TextFieldValue,
-    onSearchQueryChange: (TextFieldValue) -> Unit,
-    onSearchClear: () -> Unit,
-    searchMorphFraction: State<Float>,
-    searchExpanded: Boolean,
-    // 封面滚动动效（模糊 / 下沉 / 缩放 / 淡出），由调用方按同一个 LazyListState 创建
-    coverMotion: CoverScrollMotionState
-) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 9.5.dp)
-            .padding(horizontal = 18.dp)
-            .statusBarsPadding()
-            // 头部整体上抬 20dp。用 layout 而不是 offset：offset 只改绘制位置，
-            // 条目仍占原高度，下方歌曲列表不会跟着上移、会多出 20dp 空白。
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                val shift = 20.dp.roundToPx()
-                layout(placeable.width, (placeable.height - shift).coerceAtLeast(0)) {
-                    placeable.place(0, -shift)
-                }
-            },
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // 大封面：与专辑页同款 ShadowImage 规范，URL 为空时组件内部显示占位图。
-        // 注意：aspectRatio 必须由 ShadowImage 自己按**缩进后的宽度**算，不能写在 padding 外面。
-        val coverModifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 50.dp)
-            .then(
-                if (sharedTransitionScope != null && animatedVisibilityScope != null && coverSharedElementKey != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(coverSharedElementKey),
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
-                    }
-                } else Modifier
-            )
-            // 滚动动效只挂封面这一层（挂到外层 Column 会把标题/按钮一起糊掉）
-            .coverScrollMotion(coverMotion)
-        Box(coverModifier) {
-            ShadowImage(
-                modifier = Modifier.fillMaxWidth(),
-                dataLambda = { coverUrl.takeIf { it.isNotEmpty() } },
-                contentDescription = null,
-                // 转场中圆角从来源封面值渐变到 7dp，静止恒为 7dp
-                cornerRadius = enterCoverCorner(animatedVisibilityScope, 7.dp),
-                imageQuality = ImageQuality.RAW,
-                // RAW 只是"按源图尺寸解码"，源图档位仍是 400；这张封面宽 838 物理像素，
-                // 不升高清档就是 2.1 倍放大（用户反馈"歌单封面糊"）。
-                hiresCover = true,
-                shadowType = ShadowType.Medium
-            )
-        }
-
-        // 只有「标题区」（歌单名 / meta）参与淡出。
-        // 播放控件与简介是常驻内容，不随封面退场。
-        // 封面必须排除在外（alpha 会乘到所有子孙上，封面会被叠两次）。
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .coverTitleFade(coverMotion),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-        // 封面与文字间距 10dp
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Text(
-            text = playlistName,
-            fontSize = 20.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 26.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // 数量 / 类型合并成一行（对齐专辑页 meta 行）：12.5sp
-        val metaColor = rememberBackdropSecondaryTextStyle(
-            defaultColor = LocalContentColor.current.copy(alpha = 0.6f)
-        ).color
-        Text(
-            text = "$displayCount " +
-                stringResource(id = R.string.online_playlists_song_unit) +
-                " · PLAYLIST",
-            fontSize = 12.5.sp,
-            lineHeight = 16.sp,
-            color = metaColor,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-        } // 标题区淡出层结束：以下的操作行与简介常驻，不参与淡出
-
-        // 操作行：随机圆钮（左）· 实心播放胶囊（中，剩余空间的 2/3）· 尾部槽位（右）。
-        // 三个控件全部由页面文字色派生，浅色封面上翻成深色、深色封面上保持白色。
-        //
-        // 自有歌单的尾部槽位就是搜索入口：MorphSearchField 折叠态与那颗 42dp 圆钮逐像素
-        // 同构，所以槽位里只放一个同尺寸 Spacer 占位 —— **必须真的占 42dp**，
-        // 传空 lambda 会让 Row 少一格宽度、整行重新居中，搜索框就会压到播放胶囊上。
-        // 展开时搜索框越过随机钮与胶囊铺满整行，那两个按钮同步淡出。
-        //
-        // 外层再套一层固定高度的 Box：搜索框用 layout{} 按绝对坐标摆放，而 LazyColumn 条目
-        // 给的高度是无界的（Int.MAX_VALUE），无界约束下它算不出可视高度、会把输入框摆到
-        // 条目外面去（表现为「只剩键盘，看不见输入框」）。有界之后定位就是确定的。
-        //
-        // 高度 = 上下 padding + 内容行高，且必须放在 padding **之前**：
-        // 写在 padding 之后的话，44dp 会被当成扣除 padding 后的内容高度，操作行被压扁。
-        //
-        // 另留 ActionRowBlurBleed × 2 给模糊扩散：内层 PlayActionRowMotion 的模糊图层
-        // 必须比内容大出一圈，模糊才能真的散开（否则四边被图层边界硬切成方框，
-        // 用户三个方向都看得到）。这份余量加进 padding，内容在屏幕上的位置不变。
-        BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
-                .height(
-                    SearchFieldExpandedHeight +
-                        ActionRowTopPadding +
-                        ActionRowBottomPadding +
-                        ActionRowBlurBleed * 2
-                )
-                .padding(
-                    top = ActionRowTopPadding + ActionRowBlurBleed,
-                    bottom = ActionRowBottomPadding + ActionRowBlurBleed
-                )
-        ) {
-            if (onSearch != null) {
-                // 自有歌单：三个控件由同一个 fraction 逐控件驱动（挤压铺满 + 景深模糊）
-                PlayActionRowMotion(
-                    fraction = searchMorphFraction,
-                    foregroundColor = contentColor,
-                    playEnabled = playEnabled,
-                    onShuffle = onShuffle,
-                    onPlayAll = onPlayAll,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = onSearchQueryChange,
-                    onSearchClear = onSearchClear,
-                    searchFocus = searchFieldFocus,
-                    searchExpanded = searchExpanded,
-                    onOpenSearch = onSearch
-                )
-            }
-        }
-
-        // 简介：常驻在三个按钮下方（仅推荐歌单携带 intro）；超过两行行尾接「…更多」
-        intro?.takeIf { it.isNotBlank() }?.let { text ->
-            DetailIntro(
-                text = text,
-                lightBackdrop = lightBackdrop,
-                modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 12.dp)
-            )
-        }
-    }
-}
 
 /**
  * 添加歌曲弹层：关键词搜索在线歌曲 → 点按加入歌单。

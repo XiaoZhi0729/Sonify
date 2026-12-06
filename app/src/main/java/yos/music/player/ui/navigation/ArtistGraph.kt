@@ -5,7 +5,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
-import androidx.navigation.compose.composable
+import yos.music.player.ui.navigation.cirro.composable
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.discovery.OnlineAlbumDetail
 import yos.music.player.ui.pages.library.artists.ArtistAlbumsDetail
@@ -27,7 +27,7 @@ import yos.music.player.ui.pages.library.artists.ArtistSongsDetail
 @OptIn(ExperimentalAnimationApi::class, ExperimentalSharedTransitionApi::class)
 fun NavGraphBuilder.artistGraph(
     navController: NavHostController,
-    sharedTransitionScope: SharedTransitionScope
+    sharedTransitionScope: SharedTransitionScope? = null
 ) {
     composable(route = UI.ArtistDetailPattern, arguments = artistDetailArguments()) { entry ->
         ArtistDetail(
@@ -35,9 +35,9 @@ fun NavGraphBuilder.artistGraph(
             entryId = entry.id,
             artistId = entry.arguments?.getString(UI.ArtistDetailIdArg).orEmpty(),
             artistName = entry.arguments?.getString(UI.ArtistDetailNameArg).orEmpty(),
-            scrimTransition = scrimTransition(),
+            scrimTransition = cirroScrimTransition(),
             sharedTransitionScope = sharedTransitionScope,
-            animatedVisibilityScope = this@composable
+            animatedVisibilityScope = null
         )
     }
     composable(route = UI.ArtistSongsPattern, arguments = artistDetailArguments()) { entry ->
@@ -46,7 +46,7 @@ fun NavGraphBuilder.artistGraph(
             navController = navController,
             entryId = entry.id,
             artistId = artistId,
-            scrimTransition = scrimTransition()
+            scrimTransition = cirroScrimTransition()
         ) {
             ArtistSongsDetail(
                 navController = navController,
@@ -61,7 +61,7 @@ fun NavGraphBuilder.artistGraph(
             navController = navController,
             entryId = entry.id,
             artistId = artistId,
-            scrimTransition = scrimTransition()
+            scrimTransition = cirroScrimTransition()
         ) {
             ArtistHotSongsDetail(
                 navController = navController,
@@ -76,14 +76,14 @@ fun NavGraphBuilder.artistGraph(
             navController = navController,
             entryId = entry.id,
             artistId = artistId,
-            scrimTransition = scrimTransition()
+            scrimTransition = cirroScrimTransition()
         ) {
             ArtistAlbumsDetail(
                 navController = navController,
                 artistId = artistId,
                 artistName = entry.arguments?.getString(UI.ArtistDetailNameArg).orEmpty(),
                 sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = this@composable
+                animatedVisibilityScope = null
             )
         }
     }
@@ -102,9 +102,9 @@ fun NavGraphBuilder.artistGraph(
             albumId = entry.arguments?.getString(UI.OnlineAlbumIdArg).orEmpty(),
             sourceArtistId = sourceArtistId,
             sharedTransitionScope = sharedTransitionScope,
-            animatedVisibilityScope = this@composable,
+            animatedVisibilityScope = null,
             entryId = entry.id,
-            scrimTransition = scrimTransition()
+            scrimTransition = cirroScrimTransition()
         )
     }
 }

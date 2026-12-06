@@ -310,6 +310,17 @@ object SettingsLibrary {
         initialValue = false
     )
 
+    private val lyricsMotionSettings = LyricsMotionSettings(SettingsSaver)
+
+    /**
+     * 歌词动画档位（柔和 KASUMI / 迅捷 LYRICS_X，稳定键 settings_lyrics_motion_style）
+     */
+    var LyricsMotionStyle: com.mocharealm.accompanist.lyrics.ui.motion.LyricsMotionStyle
+        get() = lyricsMotionSettings.style
+        set(value) {
+            lyricsMotionSettings.style = value
+        }
+
     /**
      * 歌词模糊效果
      */
@@ -414,6 +425,24 @@ object SettingsLibrary {
         dataSaverInterface = SettingsSaver,
         key = "settings_performance_lyric_timing_offset",
         initialValue = 0
+    )
+
+    /**
+     * 歌词卡片导出：Android 14+ 默认是否优先导出 Ultra HDR (JPEG/R)
+     */
+    var LyricsShareUltraHdr by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_lyrics_share_ultra_hdr",
+        initialValue = true
+    )
+
+    /**
+     * 歌词卡片导出：是否使用 2K (2160px) 超清分辨率
+     */
+    var LyricsShareHighRes by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_lyrics_share_high_res",
+        initialValue = false
     )
 
     /**
@@ -583,6 +612,28 @@ object SettingsLibrary {
     )
 
     /**
+     * 黑胶唱片封面：全链路（迷你条 / 播放页 / 顶栏小图 / 横屏 / 形变转场）呈现智能彩胶旋转唱片，
+     * 与 [NowplayingStaticFullScreenAlbum] 互斥。
+     */
+    var NowplayingVinylCover by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_nowplaying_vinyl_cover",
+        initialValue = false
+    )
+
+    val nowPlayingCoverStyle: NowPlayingCoverStyle
+        get() = resolveNowPlayingCoverStyle(
+            fullScreen = NowplayingStaticFullScreenAlbum,
+            vinyl = NowplayingVinylCover,
+        )
+
+    fun setNowPlayingCoverStyle(style: NowPlayingCoverStyle) {
+        val (fullScreen, vinyl) = coverStyleFlagsFor(style)
+        NowplayingStaticFullScreenAlbum = fullScreen
+        NowplayingVinylCover = vinyl
+    }
+
+    /**
      * 专辑动态封面：在线歌曲存在官方 MP4 动态封面时，在播放页大封面上静音循环播放。
      */
     var NowPlayingDynamicCover by mutableDataSaverStateOf(
@@ -607,6 +658,15 @@ object SettingsLibrary {
         dataSaverInterface = SettingsSaver,
         key = "settings_performance_ui_blur_effect",
         initialValue = false
+    )
+
+    /**
+     * 滑动页面时自动收缩底栏与迷你播放条（仅手机端生效）。
+     */
+    var AutoCollapseBottomBar by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_auto_collapse_bottom_bar",
+        initialValue = true
     )
 
     /**
@@ -972,6 +1032,7 @@ object SettingsLibrary {
         LyricDuetAlignment = true
         LyricShowPhonetic = false
         LyricBlurEffect = false
+        lyricsMotionSettings.reset()
         LyricHdrEffect = false
         LyricHdrStrength = 0.6f
         NotificationLyricEnabled = true
@@ -998,9 +1059,11 @@ object SettingsLibrary {
         NowPlayingAutoHideStatusBar = false
         TrackBackdropGradient = false
         NowplayingStaticFullScreenAlbum = false
+        NowplayingVinylCover = false
         NowPlayingDynamicCover = true
         NowPlayingDynamicCoverMobile = false
         BarBlurEffect = false
+        AutoCollapseBottomBar = true
         GlassBlurScale = 1.0f
         FrostedBlurScale = 1.0f
         NotificationEnableIcon = true

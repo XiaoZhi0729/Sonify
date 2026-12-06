@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_motion_title">歌词动画</string>
+    <string name="lyrics_motion_gentle">柔和</string>
+    <string name="lyrics_motion_snappy">迅捷</string>
+    <string name="lyrics_motion_preview">预览</string>
+    <string name="lyrics_motion_play">播放</string>
+    <string name="lyrics_motion_pause">暂停</string>
+    <string name="lyrics_motion_replay">重播</string>
+</resources>

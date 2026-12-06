@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -140,12 +141,17 @@ fun TitleBarGlassMenu(
         }
     }
 
+    val menuExpandedOrAnimating by remember(fraction) {
+        derivedStateOf { fraction.value > 0.001f }
+    }
+    val needsFullBackdrop = expanded || menuExpandedOrAnimating
+
     val host = LocalTitleOverlayHost.current
     if (host != null) {
         val slotKey = remember(host) { Any() }
         val currentLayer by rememberUpdatedState(layer)
         SideEffect {
-            host.set(slotKey) { currentLayer() }
+            host.set(slotKey, needsFullBackdrop = needsFullBackdrop) { currentLayer() }
         }
         DisposableEffect(slotKey) {
             onDispose { host.remove(slotKey) }

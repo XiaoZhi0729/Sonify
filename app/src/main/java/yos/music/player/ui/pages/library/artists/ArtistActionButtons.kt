@@ -74,6 +74,7 @@ internal fun ArtistRoundActionButton(
     motionEffects: Boolean = true,
     dimWhenDisabled: Boolean = true,
     containerColor: Color? = null,
+    borderColor: Color? = null,
     onClick: () -> Unit
 ) {
     ArtistRoundShell(
@@ -83,6 +84,7 @@ internal fun ArtistRoundActionButton(
         dimWhenDisabled = dimWhenDisabled,
         containerColor = containerColor,
         highlightContainerColor = highlightContainerColor,
+        borderColor = borderColor,
         onClick = onClick
     ) { dim ->
         Icon(
@@ -152,6 +154,7 @@ private fun ArtistRoundShell(
     dimWhenDisabled: Boolean,
     containerColor: Color?,
     highlightContainerColor: Color?,
+    borderColor: Color? = null,
     onClick: () -> Unit,
     content: @Composable BoxScope.(dim: Float) -> Unit
 ) {
@@ -167,16 +170,17 @@ private fun ArtistRoundShell(
         highlighted -> highlightContainerColor ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         else -> containerColor ?: Color.White.copy(alpha = if (isDark) 0.12f else 0.22f)
     }
+    val resolvedBorder = borderColor ?: Color.White.copy(alpha = 0.10f)
     Box(
         modifier = Modifier
             .then(if (motionEffects) Modifier.graphicsLayer { scaleX = scale; scaleY = scale } else Modifier)
             .size(42.dp)
             .clip(CircleShape)
             .background(container.copy(alpha = container.alpha * dim))
-            // 圆钮高光：上下同强的纯色白描边（用户定版 alpha 0.1）
+            // 圆钮高光：上下同强的纯色白描边（默认 alpha 0.1）
             .border(
                 width = 0.75.dp,
-                color = Color.White.copy(alpha = 0.10f * dim),
+                color = resolvedBorder.copy(alpha = resolvedBorder.alpha * dim),
                 shape = CircleShape
             )
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
@@ -262,12 +266,15 @@ internal fun CompactPlayActionRow(
     onPlayAll: () -> Unit,
     modifier: Modifier = Modifier,
     shuffleEnabled: Boolean = playEnabled,
+    playPillContainerColor: Color = foregroundColor,
+    playPillContentColor: Color = artworkContentColor(foregroundColor),
+    roundContainerColor: Color = foregroundColor.copy(alpha = 0.18f),
+    roundIconTint: Color = foregroundColor,
+    roundBorderColor: Color? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
     val gap = 13.dp
     val buttonSize = 42.dp
-    // 圆钮统一材质：文字色 18% 透明底（与平板 DetailPageHeader 同值）
-    val roundContainer = foregroundColor.copy(alpha = 0.18f)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val trailingWidth = if (trailing != null) buttonSize + gap else 0.dp
         val remaining = maxWidth - buttonSize - gap - trailingWidth
@@ -281,19 +288,20 @@ internal fun CompactPlayActionRow(
             ArtistRoundActionButton(
                 icon = R.drawable.button_icon_shuffle,
                 contentDescription = stringResource(id = R.string.normal_button_shuffle),
-                iconTint = foregroundColor,
+                iconTint = roundIconTint,
                 highlighted = false,
                 iconSize = 24.dp,
                 enabled = shuffleEnabled,
-                containerColor = roundContainer,
+                containerColor = roundContainerColor,
+                borderColor = roundBorderColor,
                 onClick = onShuffle
             )
             Spacer(Modifier.width(gap))
             PlayPillButton(
                 label = stringResource(id = R.string.normal_button_play),
                 enabled = playEnabled,
-                containerColor = foregroundColor,
-                contentColor = artworkContentColor(foregroundColor),
+                containerColor = playPillContainerColor,
+                contentColor = playPillContentColor,
                 modifier = Modifier.width(pillWidth),
                 onClick = onPlayAll
             )

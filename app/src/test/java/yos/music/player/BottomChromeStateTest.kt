@@ -1,0 +1,221 @@
+package yos.music.player
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import yos.music.player.ui.navigation.HouseId
+
+class BottomChromeStateTest {
+    @Test
+    fun originTracksNonRightHousesAndSanitizesWhenTabsHide() {
+        val scope = CoroutineScope(Job())
+        try {
+            val allHouses = listOf(HouseId.Home, HouseId.Favorites, HouseId.Library, HouseId.Search)
+            val state = BottomChromeState(scope, HouseId.Library)
+            assertEquals(0f, state.progress, 0f)
+            assertEquals(HouseId.Library, state.origin)
+            state.recordHouse(HouseId.Search, allHouses)
+            assertEquals(HouseId.Library, state.origin)
+            state.recordHouse(HouseId.Favorites, allHouses)
+            assertEquals(HouseId.Favorites, state.origin)
+            state.recordHouse(HouseId.Home, allHouses)
+            state.recordHouse(HouseId.Search, allHouses)
+            assertEquals(HouseId.Home, state.origin)
+            assertEquals(HouseId.Home, BottomChromeState(scope, HouseId.Search).origin)
+
+            // When Home is hidden and Search is hidden, right falls back to last visible (Library),
+            // so origin sanitizes to Favorites.
+            val reduced = listOf(HouseId.Favorites, HouseId.Library)
+            assertEquals(HouseId.Library, compactRightHouse(reduced))
+            state.sanitizeOrigin(reduced)
+            assertEquals(HouseId.Favorites, state.origin)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun touchSlopRejectsTapsAndLocksHorizontalGesturesForTheirLifetime() {
+        val vertical = BottomChromeScrollIntent(touchSlop = 8f)
+        assertNull(vertical.dragBy(Offset(1f, -7f)))
+        assertEquals(true, vertical.dragBy(Offset(0f, -2f)))
+        assertNull(
+            "Continuing upward must not repeatedly restart the spring",
+            vertical.dragBy(Offset(0f, -40f))
+        )
+
+        val horizontal = BottomChromeScrollIntent(touchSlop = 8f)
+        assertNull(horizontal.dragBy(Offset(9f, 2f)))
+        assertNull(
+            "A horizontal gesture cannot become a chrome drag later",
+            horizontal.dragBy(Offset(0f, -100f))
+        )
+    }
+
+    @Test
+    fun aHeldVerticalGestureReversesPastSlopMeasuredFromItsLatestExtreme() {
+        val intent = BottomChromeScrollIntent(touchSlop = 8f)
+        assertTrue(requireNotNull(intent.dragBy(Offset(0f, -9f))))
+        assertNull(intent.dragBy(Offset(0f, -12f)))
+        assertNull(intent.dragBy(Offset(0f, 5f)))
+        assertNull(intent.dragBy(Offset(0f, -2f)))
+        assertFalse(
+            "Small jitter must not erase the accumulated reverse travel",
+            requireNotNull(intent.dragBy(Offset(0f, 6f)))
+        )
+        assertNull(intent.dragBy(Offset(0f, 20f)))
+        assertTrue(requireNotNull(intent.dragBy(Offset(0f, -9f))))
+    }
+
+    @Test
+    fun pageScrollTrackerIgnoresNestedScrollZeroOuterDeltaAndFling() {
+        val tracker = BottomChromePageScrollTracker(touchSlop = 8f)
+        // Nested list consumes scroll while outer page stays still -> deltaY == 0f.
+        assertNull(tracker.onPageScrolled(0f, NestedScrollSource.UserInput, enabled = true))
+        assertNull(tracker.onPageScrolled(0f, NestedScrollSource.UserInput, enabled = true))
+        // Even if nested list hits its edge during fling and transfers residual SideEffect delta,
+        // without prior UserInput scroll on the outer page it must not collapse the bottom bar.
+        assertNull(tracker.onPageScrolled(-40f, NestedScrollSource.SideEffect, enabled = true))
+        tracker.onGestureFinished()
+    }
+
+    @Test
+    fun pageScrollTrackerRespondsToOuterPageScrollReversalAndFastFlick() {
+        val tracker = BottomChromePageScrollTracker(touchSlop = 8f)
+        // Outer page scrolls down past touchSlop -> collapses.
+        assertNull(tracker.onPageScrolled(-5f, NestedScrollSource.UserInput, enabled = true))
+        assertEquals(true, tracker.onPageScrolled(-5f, NestedScrollSource.UserInput, enabled = true))
+        // Reversing direction mid-gesture expands.
+        assertEquals(false, tracker.onPageScrolled(10f, NestedScrollSource.UserInput, enabled = true))
+        tracker.onGestureFinished()
+
+        // Fast flick: short UserInput scroll below touchSlop followed by SideEffect fling.
+        assertNull(tracker.onPageScrolled(-4f, NestedScrollSource.UserInput, enabled = true))
+        assertEquals(true, tracker.onPageScrolled(-20f, NestedScrollSource.SideEffect, enabled = true))
+
+        // Catching the active fling with a new UserInput drag resets the gesture cleanly.
+        assertNull(tracker.onPageScrolled(5f, NestedScrollSource.UserInput, enabled = true))
+        assertEquals(false, tracker.onPageScrolled(5f, NestedScrollSource.UserInput, enabled = true))
+        tracker.onGestureFinished()
+    }
+
+    @Test
+    fun pageScrollTrackerResetsWhenDisabledMidGesture() {
+        val tracker = BottomChromePageScrollTracker(touchSlop = 8f)
+        assertNull(tracker.onPageScrolled(-6f, NestedScrollSource.UserInput, enabled = true))
+        assertNull(tracker.onPageScrolled(-6f, NestedScrollSource.UserInput, enabled = false))
+        // Re-enabling starts fresh, so a small 4px nudge does not inherit the old 6px travel.
+        assertNull(tracker.onPageScrolled(-4f, NestedScrollSource.UserInput, enabled = true))
+        assertEquals(true, tracker.onPageScrolled(-5f, NestedScrollSource.UserInput, enabled = true))
+    }
+
+    @Test
+    fun computeLazyScrollDeltaDistinguishesUnchangedAnchorFromRealScroll() {
+        // Outer page did not move (nested list scrolled) -> exact 0f.
+        assertEquals(
+            0f,
+            computeLazyScrollDelta(
+                beforeFirstKey = "a",
+                beforeFirstOffset = -10,
+                beforeLastKey = "c",
+                beforeLastOffset = 190,
+                beforeFirstIndex = 0,
+                beforeFirstScrollOffset = 10,
+                afterFirstIndex = 0,
+                afterFirstScrollOffset = 10,
+                afterFirstMatchOffset = -10,
+                afterLastMatchOffset = 190,
+                consumedY = -45f,
+                reverseLayout = false,
+            ),
+            0f,
+        )
+
+        // Normal scroll down by 24px -> negative deltaY.
+        assertEquals(
+            -24f,
+            computeLazyScrollDelta(
+                beforeFirstKey = "a",
+                beforeFirstOffset = -10,
+                beforeLastKey = "c",
+                beforeLastOffset = 190,
+                beforeFirstIndex = 0,
+                beforeFirstScrollOffset = 10,
+                afterFirstIndex = 0,
+                afterFirstScrollOffset = 34,
+                afterFirstMatchOffset = -34,
+                afterLastMatchOffset = 166,
+                consumedY = -24f,
+                reverseLayout = false,
+            ),
+            0f,
+        )
+
+        // First item scrolled off viewport; last item anchor still gives exact displacement.
+        assertEquals(
+            -120f,
+            computeLazyScrollDelta(
+                beforeFirstKey = "a",
+                beforeFirstOffset = -10,
+                beforeLastKey = "c",
+                beforeLastOffset = 190,
+                beforeFirstIndex = 0,
+                beforeFirstScrollOffset = 10,
+                afterFirstIndex = 1,
+                afterFirstScrollOffset = 30,
+                afterFirstMatchOffset = null,
+                afterLastMatchOffset = 70,
+                consumedY = -120f,
+                reverseLayout = false,
+            ),
+            0f,
+        )
+
+        // Extreme single-frame jump where neither anchor remains visible falls back to index sign.
+        assertEquals(
+            -600f,
+            computeLazyScrollDelta(
+                beforeFirstKey = "a",
+                beforeFirstOffset = 0,
+                beforeLastKey = "c",
+                beforeLastOffset = 200,
+                beforeFirstIndex = 0,
+                beforeFirstScrollOffset = 0,
+                afterFirstIndex = 10,
+                afterFirstScrollOffset = 0,
+                afterFirstMatchOffset = null,
+                afterLastMatchOffset = null,
+                consumedY = -600f,
+                reverseLayout = false,
+            ),
+            0f,
+        )
+
+        // Reverse layout flips sign cleanly.
+        assertEquals(
+            -15f,
+            computeLazyScrollDelta(
+                beforeFirstKey = "a",
+                beforeFirstOffset = 10,
+                beforeLastKey = "c",
+                beforeLastOffset = 210,
+                beforeFirstIndex = 0,
+                beforeFirstScrollOffset = 10,
+                afterFirstIndex = 0,
+                afterFirstScrollOffset = 25,
+                afterFirstMatchOffset = 25,
+                afterLastMatchOffset = 225,
+                consumedY = -15f,
+                reverseLayout = true,
+            ),
+            0f,
+        )
+    }
+}

@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -42,47 +43,58 @@ import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
+import yos.music.player.data.libraries.NowPlayingCoverStyle
 import yos.music.player.ui.theme.AppAccentColors
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 
 /**
- * 封面样式双图选择器（「居中卡片」vs「全屏铺满」），
- * 采用与「浅色 / 深色」主题选择器一致的 Apple 图示语言，替代生硬的布尔开关。
+ * 封面样式三图选择器（「居中卡片」vs「全屏铺满」vs「黑胶唱片」），
+ * 采用与「浅色 / 深色」主题选择器一致的 Apple 图示语言。
  */
 @Composable
 fun CoverStyleOptions(
-    isFullScreenProvider: () -> Boolean,
-    onFullScreenChange: (Boolean) -> Unit,
+    styleProvider: () -> NowPlayingCoverStyle,
+    onStyleChange: (NowPlayingCoverStyle) -> Unit,
 ) {
-    val isFullScreen = isFullScreenProvider()
+    val currentStyle = styleProvider()
     val context = LocalContext.current
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, bottom = 14.dp),
-        horizontalArrangement = Arrangement.Center,
+            .padding(top = 16.dp, bottom = 14.dp, start = 12.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
     ) {
         CoverStyleOption(
-            selected = !isFullScreen,
-            fullScreen = false,
+            selected = currentStyle == NowPlayingCoverStyle.Card,
+            style = NowPlayingCoverStyle.Card,
             label = stringResource(id = R.string.settings_playback_cover_style_card),
             onSelect = {
-                if (isFullScreen) {
+                if (currentStyle != NowPlayingCoverStyle.Card) {
                     Vibrator.click(context)
-                    onFullScreenChange(false)
+                    onStyleChange(NowPlayingCoverStyle.Card)
                 }
             }
         )
-        Spacer(modifier = Modifier.width(36.dp))
         CoverStyleOption(
-            selected = isFullScreen,
-            fullScreen = true,
+            selected = currentStyle == NowPlayingCoverStyle.FullScreen,
+            style = NowPlayingCoverStyle.FullScreen,
             label = stringResource(id = R.string.settings_playback_cover_style_fullscreen),
             onSelect = {
-                if (!isFullScreen) {
+                if (currentStyle != NowPlayingCoverStyle.FullScreen) {
                     Vibrator.click(context)
-                    onFullScreenChange(true)
+                    onStyleChange(NowPlayingCoverStyle.FullScreen)
+                }
+            }
+        )
+        CoverStyleOption(
+            selected = currentStyle == NowPlayingCoverStyle.Vinyl,
+            style = NowPlayingCoverStyle.Vinyl,
+            label = stringResource(id = R.string.settings_playback_cover_style_vinyl),
+            onSelect = {
+                if (currentStyle != NowPlayingCoverStyle.Vinyl) {
+                    Vibrator.click(context)
+                    onStyleChange(NowPlayingCoverStyle.Vinyl)
                 }
             }
         )
@@ -92,7 +104,7 @@ fun CoverStyleOptions(
 @Composable
 private fun CoverStyleOption(
     selected: Boolean,
-    fullScreen: Boolean,
+    style: NowPlayingCoverStyle,
     label: String,
     onSelect: () -> Unit,
 ) {
@@ -107,6 +119,7 @@ private fun CoverStyleOption(
     )
     val frameShape = remember { ContinuousRoundedRectangle(14.dp) }
     val playTriangle = remember { Path() }
+    val isFullScreen = style == NowPlayingCoverStyle.FullScreen
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -131,30 +144,82 @@ private fun CoverStyleOption(
                 val padX = w * 0.16f
                 val innerW = w - padX * 2f
 
-                if (fullScreen) {
-                    // 全屏铺满：上半部无缝撑满并渐变融入底色
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to accent.copy(alpha = 0.78f),
-                            0.55f to accent.copy(alpha = 0.42f),
-                            1f to Color.Transparent
-                        ),
-                        topLeft = Offset.Zero,
-                        size = Size(w, h * 0.64f)
-                    )
-                } else {
-                    // 居中卡片：圆角方正封面
-                    drawRoundRect(
-                        color = accent.copy(alpha = 0.72f),
-                        topLeft = Offset(padX, h * 0.14f),
-                        size = Size(innerW, innerW),
-                        cornerRadius = CornerRadius(w * 0.10f)
-                    )
+                when (style) {
+                    NowPlayingCoverStyle.FullScreen -> {
+                        // 全屏铺满：上半部无缝撑满并渐变融入底色
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to accent.copy(alpha = 0.78f),
+                                0.55f to accent.copy(alpha = 0.42f),
+                                1f to Color.Transparent
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(w, h * 0.64f)
+                        )
+                    }
+
+                    NowPlayingCoverStyle.Card -> {
+                        // 居中卡片：圆角方正封面
+                        drawRoundRect(
+                            color = accent.copy(alpha = 0.72f),
+                            topLeft = Offset(padX, h * 0.14f),
+                            size = Size(innerW, innerW),
+                            cornerRadius = CornerRadius(w * 0.10f)
+                        )
+                    }
+
+                    NowPlayingCoverStyle.Vinyl -> {
+                        // 黑胶唱片：圆盘主体 + 同心纹路 + 中心圆标
+                        val discRadius = innerW * 0.51f
+                        val discCenter = Offset(w * 0.5f, h * 0.14f + innerW * 0.5f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = 0.84f),
+                                    accent.copy(alpha = 0.62f),
+                                    if (dark) Color(0xFF14151B) else Color(0xFF282B36),
+                                ),
+                                center = discCenter,
+                                radius = discRadius * 1.15f,
+                            ),
+                            radius = discRadius,
+                            center = discCenter,
+                        )
+                        val grooveColor = Color.White.copy(alpha = if (dark) 0.18f else 0.24f)
+                        drawCircle(
+                            color = grooveColor,
+                            radius = discRadius * 0.80f,
+                            center = discCenter,
+                            style = Stroke(width = w * 0.012f),
+                        )
+                        drawCircle(
+                            color = grooveColor.copy(alpha = 0.12f),
+                            radius = discRadius * 0.60f,
+                            center = discCenter,
+                            style = Stroke(width = w * 0.010f),
+                        )
+                        drawCircle(
+                            color = if (dark) Color(0xFFF3F4F8) else Color.White,
+                            radius = discRadius * 0.37f,
+                            center = discCenter,
+                        )
+                        drawCircle(
+                            color = accent.copy(alpha = 0.85f),
+                            radius = discRadius * 0.32f,
+                            center = discCenter,
+                        )
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.22f),
+                            radius = discRadius * 0.37f,
+                            center = discCenter,
+                            style = Stroke(width = w * 0.010f),
+                        )
+                    }
                 }
 
                 // 歌名/进度条/播放按钮占位
-                val textAlpha = if (dark || fullScreen) 0.72f else 0.45f
-                val barColor = if (fullScreen && !dark) Color(0xFF20222A).copy(alpha = 0.55f) else onSurface.copy(alpha = textAlpha)
+                val textAlpha = if (dark || isFullScreen) 0.72f else 0.45f
+                val barColor = if (isFullScreen && !dark) Color(0xFF20222A).copy(alpha = 0.55f) else onSurface.copy(alpha = textAlpha)
                 drawRoundRect(
                     color = barColor,
                     topLeft = Offset(padX, h * 0.64f),
@@ -183,7 +248,7 @@ private fun CoverStyleOption(
 
         Text(
             text = label,
-            fontSize = 14.5.sp,
+            fontSize = 14.sp,
             lineHeight = 16.sp,
             color = onSurface
         )

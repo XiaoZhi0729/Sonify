@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +48,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
@@ -54,24 +58,26 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.LabelItem
+import yos.music.player.ui.pages.settings.ListFooter
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SelectItem
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.widgets.basic.OptionDialog
 import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.Title
+import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.navigation.popBackStackSafely
 
 /** 音频缓存上限档位（MB），与 [SettingsLibrary.AudioCacheCapMb] 配对。 */
-private val AUDIO_CAP_LABELS = listOf("256 MB", "512 MB", "1 GB", "2 GB")
-private val AUDIO_CAP_VALUES = listOf(256, 512, 1024, 2048)
+internal val AUDIO_CAP_LABELS = listOf("1 GB", "2 GB", "5 GB", "10 GB")
+internal val AUDIO_CAP_VALUES = listOf(1024, 2048, 5120, 10240)
 
 /** 图片缓存上限档位（MB），与 [SettingsLibrary.ImageCacheCapMb] 配对。 */
-private val IMAGE_CAP_LABELS = listOf("128 MB", "256 MB", "512 MB", "1 GB")
-private val IMAGE_CAP_VALUES = listOf(128, 256, 512, 1024)
+internal val IMAGE_CAP_LABELS = listOf("512 MB", "1 GB", "2 GB", "5 GB")
+internal val IMAGE_CAP_VALUES = listOf(512, 1024, 2048, 5120)
 
 /** 把当前 MB 值映射到最接近的档位标签（防设置值与档位表漂移时显示为空）。 */
-private fun capLabel(labels: List<String>, values: List<Int>, mb: Int): String {
+internal fun capLabel(labels: List<String>, values: List<Int>, mb: Int): String {
     var best = 0
     var bestDiff = Int.MAX_VALUE
     values.forEachIndexed { i, v ->
@@ -106,9 +112,11 @@ fun DataStorage(navController: NavController) =
         var refreshing by remember { mutableStateOf(false) }
         var showClearAll by remember { mutableStateOf(false) }
         var pendingClear by remember { mutableStateOf<AppStorage.Category?>(null) }
+        var refreshJob by remember { mutableStateOf<Job?>(null) }
 
         fun refresh() {
-            scope.launch {
+            refreshJob?.cancel()
+            refreshJob = scope.launch {
                 refreshing = true
                 val result = withContext(Dispatchers.IO) {
                     val u = AppStorage.usage(context)
@@ -131,7 +139,10 @@ fun DataStorage(navController: NavController) =
                 if (event == Lifecycle.Event.ON_RESUME) refresh()
             }
             lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                refreshJob?.cancel()
+            }
         }
 
         fun sizeText(bytes: Long?) =
@@ -152,6 +163,12 @@ fun DataStorage(navController: NavController) =
             titleHorizontalPadding = 34.5.dp,
             onRefresh = { refresh() },
             refreshing = refreshing,
+            rightBarIcon = {
+                TitleBarIcon(
+                    icon = Icons.Rounded.Refresh,
+                    onBack = { refresh() },
+                )
+            },
             content = {
                 item("storage") {
                     Column(Modifier.fillMaxSize()) {
@@ -237,7 +254,7 @@ fun DataStorage(navController: NavController) =
                                 }
                             )
                         }
-                        ListHeader(stringResource(id = R.string.settings_storage_cap_restart_hint))
+                        ListFooter(stringResource(id = R.string.settings_storage_cap_restart_hint))
 
                         GroupSpacer()
 
@@ -463,6 +480,7 @@ private fun StorageInfoRow(
             lineHeight = 16.sp,
             textAlign = TextAlign.End,
             color = content,
+            style = TextStyle(fontFeatureSettings = "tnum"),
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .weight(1f)

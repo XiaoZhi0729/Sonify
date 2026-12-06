@@ -49,10 +49,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
+import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.LibraryLayoutStore
 import yos.music.player.data.libraries.LibrarySectionId
 import yos.music.player.data.libraries.MusicLibrary
@@ -69,6 +71,8 @@ import yos.music.player.data.objects.KugouCollectedAlbum
 import yos.music.player.data.objects.KugouProfileState
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.KugouVipState
+import yos.music.player.data.objects.LibraryObject
+import yos.music.player.data.objects.LocalDailyRecommendObject
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.objects.PersonalFmObject
@@ -82,8 +86,14 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.LocalPageGradient
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.PlaylistSelection
+import yos.music.player.ui.navigation.cirro.LocalNavigationCallerLauncher
+import yos.music.player.ui.navigation.cirro.NavigationCaller
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
+import yos.music.player.ui.navigation.preloadLocalAlbumBackdropColor
 import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
+import yos.music.player.ui.theme.placeholderPlaylistDefaultRes
+import kotlin.random.Random
 import yos.music.player.ui.navigation.rememberPageData
 import yos.music.player.ui.pages.discovery.RecentListeningRail
 import yos.music.player.ui.pages.library.playlists.sharedPlaylistCoverKey
@@ -118,6 +128,38 @@ private sealed interface CollectionEntry {
         val resolvedSongs: List<YosMediaItem>,
         override val gridItem: LibraryGridItem,
     ) : CollectionEntry
+
+    data class LocalAlbumEntry(
+        val albumName: String,
+        val songs: List<YosMediaItem>,
+        override val gridItem: LibraryGridItem,
+    ) : CollectionEntry
+}
+
+/**
+ * 构建本地漫游扇形画廊队列：优先选取不同专辑且带封面的曲目，保证扇形叠放的 5 张封面各具色彩，
+ * 随后补齐其余曲目；相同 seed 下确定性稳定，避免重组时扇形乱跳。
+ */
+private fun buildLocalRoamDeck(songs: List<YosMediaItem>, seed: Int, limit: Int = 30): List<YosMediaItem> {
+    if (songs.isEmpty()) return emptyList()
+    val shuffled = songs.shuffled(Random(seed))
+    val result = ArrayList<YosMediaItem>(songs.size.coerceAtMost(limit))
+    val seenAlbums = HashSet<String>()
+    val leftovers = ArrayList<YosMediaItem>()
+    for (song in shuffled) {
+        val albKey = song.album?.takeIf { it.isNotBlank() } ?: song.thumb?.toString()
+        if (song.thumb != null && albKey != null && seenAlbums.add(albKey)) {
+            result.add(song)
+            if (result.size >= limit) return result
+        } else {
+            leftovers.add(song)
+        }
+    }
+    for (song in leftovers) {
+        if (result.size >= limit) break
+        result.add(song)
+    }
+    return result
 }
 
 private fun parsePinnedSet(raw: String): Set<String> =
@@ -166,6 +208,13 @@ fun NewLibrary(
     val heroPagerState = rememberPagerState(pageCount = { 3 })
     val recentListState = rememberLazyListState()
     val artistsListState = rememberLazyListState()
+    val localHeroPagerState = rememberPagerState(pageCount = { 3 })
+    val localPillsListState = rememberLazyListState()
+    val localRecentListState = rememberLazyListState()
+    val localArtistsListState = rememberLazyListState()
+    var localRoamSeed by rememberPageData("NewLibrary_local_roam_seed") { 1 }
+    var localRoamIndex by rememberPageData("NewLibrary_local_roam_index") { 0 }
+    var localScanning by remember { mutableStateOf(false) }
 
     val showLocal = SettingsLibrary.ShowLocalLibrary
     var selectedTab by rememberPageData("NewLibrary_selected_tab") { LibrarySourceTab.Online }
@@ -331,9 +380,76 @@ fun NewLibrary(
     val onlineEntryByKey = remember(onlineCollectionEntries) { onlineCollectionEntries.associateBy { it.gridItem.pinKey } }
 
     val localSongs = MusicLibrary.songs
+    val localAlbums = MusicLibrary.albums
+    val localArtists = MusicLibrary.artists
+    val localFavorites = FavPlayListLibrary.favPlayList
+    val localFavoritesCount = localFavorites.size
     val localByUri = remember(localSongs) { localSongs.associateBy { it.uri } }
-    val localPlaylistEntries = remember(PlayListLibrary.playList, localByUri, pinnedSet, context) {
-        PlayListLibrary.playList.map { pl ->
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == LibrarySourceTab.Local) {
+            LocalDailyRecommendObject.ensureToday()
+        }
+    }
+    val localDailyDay = LocalDailyRecommendObject.dayStamp.intValue
+    val localDailySalt = LocalDailyRecommendObject.refreshSalt.intValue
+    val localDailyRev = LocalDailyRecommendObject.revision.value
+    val localDailySongs = remember(localSongs, localFavorites, recentSongsRaw, localDailyDay, localDailySalt, localDailyRev) {
+        LocalDailyRecommendObject.generate(
+            allLocalSongs = localSongs,
+            favorites = localFavorites,
+            recentlyPlayed = recentSongsRaw,
+            day = localDailyDay,
+            salt = localDailySalt
+        )
+    }
+
+    val localRoamSongs = remember(localSongs, localRoamSeed) {
+        buildLocalRoamDeck(localSongs, seed = localRoamSeed)
+    }
+    LaunchedEffect(localRoamSongs.size) {
+        if (localRoamSongs.isEmpty()) {
+            localRoamIndex = 0
+        } else if (localRoamIndex !in localRoamSongs.indices) {
+            localRoamIndex = 0
+        }
+    }
+
+    val localRecentAddedSongs = remember(localSongs) {
+        localSongs
+            .sortedByDescending { it.addDate ?: it.modifiedDate ?: 0L }
+            .take(15)
+    }
+
+    val localRecentPlayedSongs = remember(recentSongsRaw, localByUri) {
+        recentSongsRaw
+            .asSequence()
+            .filter { item ->
+                item.mediaId?.startsWith("kugou-online-") != true &&
+                    item.uri != null &&
+                    item.uri in localByUri
+            }
+            .take(10)
+            .toList()
+    }
+
+    val localArtistPreviews = remember(localArtists, localSongs) {
+        localArtists
+            .mapNotNull { artistName ->
+                val songs = MusicLibrary.Artist[artistName]
+                if (songs.isEmpty()) return@mapNotNull null
+                LocalArtistPreview(
+                    name = artistName,
+                    coverThumb = songs.firstOrNull { it.thumb != null }?.thumb ?: songs.firstOrNull()?.thumb,
+                    songCount = songs.size
+                )
+            }
+            .sortedByDescending { it.songCount }
+            .take(20)
+    }
+
+    val localCollectionEntries = remember(PlayListLibrary.playList, localAlbums, localByUri, pinnedSet, context) {
+        val plEntries = PlayListLibrary.playList.map { pl ->
             val resolved = pl.songDataList.mapNotNull { localByUri[it] }
             val key = "lpl:${pl.listID}"
             CollectionEntry.LocalPlaylistEntry(
@@ -343,21 +459,70 @@ fun NewLibrary(
                     pinKey = key,
                     title = pl.name,
                     subtitle = if (resolved.isNotEmpty()) {
-                        context.getString(R.string.page_library_album_desc, resolved.size)
-                    } else "",
-                    coverData = resolved.firstOrNull()?.thumb,
+                        context.getString(R.string.library_local_playlist_sub_fmt, resolved.size)
+                    } else {
+                        context.getString(R.string.page_library_playlists)
+                    },
+                    coverData = resolved.firstOrNull { it.thumb != null }?.thumb ?: resolved.firstOrNull()?.thumb,
                     isPinned = key in pinnedSet,
                     canRemove = true
                 )
             )
-        }.sortedByDescending { it.gridItem.isPinned }
+        }
+        val albEntries = localAlbums.mapNotNull { albumName ->
+            val songs = MusicLibrary.Album[albumName]
+            if (songs.isEmpty()) return@mapNotNull null
+            val key = "lalb:$albumName"
+            val artist = songs.firstOrNull()?.artists?.takeIf { it.isNotBlank() }
+            val subtitle = if (artist != null) {
+                "$artist · ${context.getString(R.string.page_library_album_desc, songs.size)}"
+            } else {
+                context.getString(R.string.page_library_album_desc, songs.size)
+            }
+            CollectionEntry.LocalAlbumEntry(
+                albumName = albumName,
+                songs = songs,
+                gridItem = LibraryGridItem(
+                    pinKey = key,
+                    title = albumName,
+                    subtitle = subtitle,
+                    coverData = songs.firstOrNull { it.thumb != null }?.thumb ?: songs.firstOrNull()?.thumb,
+                    isPinned = key in pinnedSet,
+                    canRemove = false,
+                    sharedCoverKey = "album/local/$albumName"
+                )
+            )
+        }
+        (plEntries + albEntries).sortedByDescending { it.gridItem.isPinned }
     }
-    val localGridItems = remember(localPlaylistEntries) { localPlaylistEntries.map { it.gridItem } }
+    val localGridItems = remember(localCollectionEntries) { localCollectionEntries.map { it.gridItem } }
     val localGridRows = remember(localGridItems, gridColumns) { localGridItems.chunked(gridColumns) }
-    val localEntryByKey = remember(localPlaylistEntries) { localPlaylistEntries.associateBy { it.gridItem.pinKey } }
+    val localEntryByKey = remember(localCollectionEntries) { localCollectionEntries.associateBy { it.gridItem.pinKey } }
+
+    fun triggerLocalRescan() {
+        if (localScanning) return
+        localScanning = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    runCatching { MusicLibrary.scanMedia(context) }
+                }
+                val size = MusicLibrary.songs.size
+                val msg = if (size == 0) {
+                    context.getString(R.string.tip_no_song)
+                } else {
+                    context.getString(R.string.tip_scan_finished, size)
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } finally {
+                localScanning = false
+            }
+        }
+    }
 
     suspend fun resolveTracks(entry: CollectionEntry): List<YosMediaItem> = when (entry) {
         is CollectionEntry.LocalPlaylistEntry -> entry.resolvedSongs
+        is CollectionEntry.LocalAlbumEntry -> entry.songs
         is CollectionEntry.CollectedAlbumEntry -> {
             val albumId = CollectedAlbumsObject.resolveAlbumId(entry.album)
             if (albumId.isNullOrBlank()) emptyList()
@@ -419,37 +584,66 @@ fun NewLibrary(
         }
     }
 
-    fun openEntry(entry: CollectionEntry) {
+    val callerLauncher = LocalNavigationCallerLauncher.current
+
+    fun openEntry(entry: CollectionEntry, caller: NavigationCaller? = null) {
         when (entry) {
             is CollectionEntry.LocalPlaylistEntry -> {
                 navController.navigate(UI.localPlaylistDetailRoute(entry.playlist.listID))
             }
+            is CollectionEntry.LocalAlbumEntry -> {
+                val albumName = entry.albumName
+                val key = entry.gridItem.sharedCoverKey ?: "album/local/$albumName"
+                val navigateAction = {
+                    SharedCoverStyle.lastSourceCorner = 7.dp
+                    LibraryObject.setTargetAlbumName(albumName)
+                    NavGuard.run {
+                        navController.toUI(UI.AlbumInfo)
+                    }
+                }
+                if (caller != null && callerLauncher != null) {
+                    callerLauncher.openFromCaller(caller, key, navigateAction)
+                } else {
+                    navigateAction()
+                }
+            }
             is CollectionEntry.CollectedAlbumEntry -> {
                 val album = entry.album
-                scope.launch {
-                    val albumId = CollectedAlbumsObject.resolveAlbumId(album)
-                    if (albumId.isNullOrBlank()) {
-                        Toast.makeText(context, R.string.album_open_failed, Toast.LENGTH_SHORT).show()
-                        return@launch
-                    }
-                    SharedCoverStyle.lastSourceCorner = 7.dp
-                    OnlineAlbumObject.setSharedCoverKey(albumId, "album/collected/$albumId")
-                    OnlineAlbumObject.setSelected(
-                        KugouNewAlbum(
-                            albumId = albumId,
-                            name = album.name,
-                            singerName = "",
-                            coverUrl = album.coverUrl,
-                            songCount = album.songCount,
-                            publishTime = null
+                fun launchAlbum(albumId: String) {
+                    val key = "album/collected/$albumId"
+                    val navigateAction = {
+                        SharedCoverStyle.lastSourceCorner = 7.dp
+                        OnlineAlbumObject.setSharedCoverKey(albumId, key)
+                        OnlineAlbumObject.setSelected(
+                            KugouNewAlbum(
+                                albumId = albumId,
+                                name = album.name,
+                                singerName = "",
+                                coverUrl = album.coverUrl,
+                                songCount = album.songCount,
+                                publishTime = null
+                            )
                         )
-                    )
-                    coroutineScope {
-                        launch { preloadRawCover(context, album.coverUrl) }
-                        launch { preloadAlbumBackdropColor(context, albumId, album.coverUrl) }
+                        NavGuard.run {
+                            navController.navigate(UI.onlineAlbumRoute(albumId))
+                        }
                     }
-                    NavGuard.run {
-                        navController.navigate(UI.onlineAlbumRoute(albumId))
+                    if (caller != null && callerLauncher != null) {
+                        callerLauncher.openFromCaller(caller, key, navigateAction)
+                    } else {
+                        navigateAction()
+                    }
+                }
+                if (album.albumId.isNotBlank()) {
+                    launchAlbum(album.albumId)
+                } else {
+                    scope.launch {
+                        val resolved = CollectedAlbumsObject.resolveAlbumId(album)
+                        if (resolved.isNullOrBlank()) {
+                            Toast.makeText(context, R.string.album_open_failed, Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        launchAlbum(resolved)
                     }
                 }
             }
@@ -457,19 +651,9 @@ fun NewLibrary(
                 val pl = entry.playlist
                 val playlistId = onlinePlaylistKey(pl)
                 val isLocalPending = pl.listid.startsWith("local_")
-                SharedCoverStyle.lastSourceCorner = 7.dp
-                scope.launch {
-                    coroutineScope {
-                        launch { preloadRawCover(context, pl.coverUrl) }
-                        launch {
-                            preloadPlaylistBackdropColor(
-                                context = context,
-                                source = PlaylistSelection.Source.User.name,
-                                playlistId = playlistId,
-                                coverUrl = pl.coverUrl
-                            )
-                        }
-                    }
+                val key = entry.gridItem.sharedCoverKey ?: "playlist/${PlaylistSelection.Source.User.name}/$playlistId"
+                val navigateAction = {
+                    SharedCoverStyle.lastSourceCorner = 7.dp
                     onOpenOnlinePlaylist(
                         PlaylistSelection(
                             source = PlaylistSelection.Source.User,
@@ -483,6 +667,11 @@ fun NewLibrary(
                         )
                     )
                 }
+                if (caller != null && callerLauncher != null) {
+                    callerLauncher.openFromCaller(caller, key, navigateAction)
+                } else {
+                    navigateAction()
+                }
             }
         }
     }
@@ -490,6 +679,7 @@ fun NewLibrary(
     fun removeEntry(entry: CollectionEntry) {
         when (entry) {
             is CollectionEntry.LocalPlaylistEntry -> PlayListLibrary.remove(entry.playlist)
+            is CollectionEntry.LocalAlbumEntry -> Unit
             is CollectionEntry.CollectedAlbumEntry -> {
                 scope.launch {
                     val album = entry.album
@@ -552,11 +742,24 @@ fun NewLibrary(
             onRefresh = {
                 refreshing.value = true
                 scope.launch {
-                    DiscoveryObject.refreshAll()
-                    if (isLoggedIn) {
-                        KugouSyncCoordinator.refreshAllAsync()
+                    if (selectedTab == LibrarySourceTab.Local && showLocal) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { MusicLibrary.scanMedia(context) }
+                        }
+                        val size = MusicLibrary.songs.size
+                        val msg = if (size == 0) {
+                            context.getString(R.string.tip_no_song)
+                        } else {
+                            context.getString(R.string.tip_scan_finished, size)
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    } else {
+                        DiscoveryObject.refreshAll()
+                        if (isLoggedIn) {
+                            KugouSyncCoordinator.refreshAllAsync()
+                        }
+                        delay(450)
                     }
-                    delay(450)
                     refreshing.value = false
                 }
             },
@@ -604,59 +807,261 @@ fun NewLibrary(
             }
 
             if (selectedTab == LibrarySourceTab.Local && showLocal) {
-                item("local_nav_rows", contentType = "local_nav_rows") {
-                    LibraryLocalNavRows(
-                        songCount = localSongs.size,
-                        albumCount = MusicLibrary.albums.size,
-                        artistCount = MusicLibrary.artists.size,
-                        onSongsClick = {
-                            navController.toUI(UI.NormalMusic)
-                        },
-                        onAlbumsClick = { navController.toUI(UI.LocalAlbums) },
-                        onArtistsClick = { navController.toUI(UI.LocalArtists) }
-                    )
-                }
-
-                item("local_playlists_header", contentType = "section_header") {
-                    Spacer(Modifier.height(22.dp))
-                    LibrarySectionHeader(
-                        title = stringResource(id = R.string.library_local_playlists_title),
-                        showChevron = true,
-                        onTitleClick = { navController.toUI(UI.PlayLists) }
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-
-                if (localPlaylistEntries.isEmpty()) {
-                    item("local_playlists_empty", contentType = "empty_text") {
-                        Text(
-                            text = stringResource(id = R.string.library_local_playlists_empty),
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                if (localSongs.isEmpty() && localCollectionEntries.isEmpty()) {
+                    item("local_empty_card", contentType = "local_empty_card") {
+                        LocalLibraryEmptyCard(
+                            scanning = localScanning,
+                            onScanNow = ::triggerLocalRescan,
+                            onOpenSettings = { navController.toUI(UI.Settings.LibraryOverview) }
                         )
                     }
                 } else {
-                    itemsIndexed(
-                        items = localGridRows,
-                        key = { _, row -> "local_row_${row.first().pinKey}" },
-                        contentType = { _, _ -> "library_collection_row" }
-                    ) { rowIndex, rowItems ->
-                        LibraryCollectionGridRow(
-                            items = rowItems,
-                            columns = gridColumns,
-                            coverSizePx = gridCoverSizePx,
-                            isLastRow = rowIndex == localGridRows.lastIndex,
-                            isItemPlaying = { pinKey ->
-                                MediaViewModelObject.isPlaying.value && activeCollectionPlayKey == pinKey
+                    // 1. 顶部氛围三卡片：本地每日推荐 + 本地漫游扇形画廊 + 最近添加杂志卡（与在线页同构同高）
+                    item("local_hero_widget_rail", contentType = "local_hero_widget_rail") {
+                        LocalLibraryHeroWidgetRail(
+                            containerWidth = containerWidth,
+                            pagerState = localHeroPagerState,
+                            dailySongs = localDailySongs,
+                            roamSongs = localRoamSongs,
+                            roamIndex = localRoamIndex,
+                            recentAddedSongs = localRecentAddedSongs,
+                            totalSongCount = localSongs.size,
+                            totalAlbumCount = localAlbums.size,
+                            nowPlayingProvider = { MediaController.musicPlaying.value },
+                            isGlobalPlayingProvider = { MediaViewModelObject.isPlaying.value },
+                            onPlayDailyToggle = {
+                                if (localDailySongs.isNotEmpty()) {
+                                    val playing = MediaController.musicPlaying.value
+                                    val isActive = playing != null && localDailySongs.any { isSameLocalSong(it, playing) }
+                                    if (isActive) {
+                                        if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
+                                        else MediaController.mediaControl?.fadePlay()
+                                    } else {
+                                        activeCollectionPlayKey = null
+                                        val queue = localDailySongs
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(queue.first(), queue)
+                                        }
+                                    }
+                                }
                             },
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            placeholderRes = R.drawable.placeholder_playlist_default,
-                            onItemClick = { grid -> localEntryByKey[grid.pinKey]?.let(::openEntry) },
-                            onItemPlayClick = { grid -> localEntryByKey[grid.pinKey]?.let(::playEntryNow) },
-                            onItemLongClick = { grid -> contextEntry.value = localEntryByKey[grid.pinKey] }
+                            onPlayDailySongAt = { index ->
+                                if (index in localDailySongs.indices) {
+                                    activeCollectionPlayKey = null
+                                    val song = localDailySongs[index]
+                                    if (isSameLocalSong(song, MediaController.musicPlaying.value)) {
+                                        if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
+                                        else MediaController.mediaControl?.fadePlay()
+                                    } else {
+                                        val queue = localDailySongs
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(queue[index], queue)
+                                        }
+                                    }
+                                }
+                            },
+                            onOpenDailyDetail = { navController.toUI(UI.LocalEverydayRecommendDetail) },
+                            onSwitchRoam = { nextIdx ->
+                                if (nextIdx in localRoamSongs.indices) {
+                                    activeCollectionPlayKey = null
+                                    localRoamIndex = nextIdx
+                                    val queue = localRoamSongs
+                                    scope.launch(Dispatchers.IO) {
+                                        MediaController.prepare(queue[nextIdx], queue)
+                                    }
+                                }
+                            },
+                            onPlayCurrentRoamToggle = {
+                                if (localRoamSongs.isEmpty()) {
+                                    navController.toUI(UI.NormalMusic)
+                                } else {
+                                    activeCollectionPlayKey = null
+                                    val idx = localRoamIndex.coerceIn(0, localRoamSongs.lastIndex)
+                                    val song = localRoamSongs[idx]
+                                    val isSame = isSameLocalSong(song, MediaController.musicPlaying.value)
+                                    if (isSame) {
+                                        if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
+                                        else MediaController.mediaControl?.fadePlay()
+                                    } else {
+                                        val queue = localRoamSongs
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(queue[idx], queue)
+                                        }
+                                    }
+                                }
+                            },
+                            onShuffleRoam = {
+                                if (localSongs.isNotEmpty()) {
+                                    activeCollectionPlayKey = null
+                                    val nextSeed = localRoamSeed + 1
+                                    localRoamSeed = nextSeed
+                                    localRoamIndex = 0
+                                    val nextDeck = buildLocalRoamDeck(localSongs, seed = nextSeed)
+                                    if (nextDeck.isNotEmpty()) {
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(nextDeck.first(), nextDeck)
+                                        }
+                                    }
+                                }
+                            },
+                            onOpenAllSongs = { navController.toUI(UI.NormalMusic) },
+                            onPlayRecentAddedToggle = {
+                                if (localRecentAddedSongs.isNotEmpty()) {
+                                    val playing = MediaController.musicPlaying.value
+                                    val isActive = playing != null && localRecentAddedSongs.any { isSameLocalSong(it, playing) }
+                                    if (isActive) {
+                                        if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
+                                        else MediaController.mediaControl?.fadePlay()
+                                    } else {
+                                        activeCollectionPlayKey = null
+                                        val queue = localRecentAddedSongs
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(queue.first(), queue)
+                                        }
+                                    }
+                                }
+                            },
+                            onPlayRecentAddedAt = { index ->
+                                if (index in localRecentAddedSongs.indices) {
+                                    activeCollectionPlayKey = null
+                                    val song = localRecentAddedSongs[index]
+                                    if (isSameLocalSong(song, MediaController.musicPlaying.value)) {
+                                        if (MediaViewModelObject.isPlaying.value) MediaController.mediaControl?.fadePause()
+                                        else MediaController.mediaControl?.fadePlay()
+                                    } else {
+                                        val queue = localRecentAddedSongs
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(queue[index], queue)
+                                        }
+                                    }
+                                }
+                            }
                         )
+                    }
+
+                    // 2. 轻量横向快捷胶囊入口栏（呼吸感高，不抢顶部大卡片视觉主角）
+                    item("local_quick_nav_pills", contentType = "local_quick_nav_pills") {
+                        Spacer(Modifier.height(22.dp))
+                        LocalQuickNavPillsRow(
+                            songCount = localSongs.size,
+                            favoriteCount = localFavoritesCount,
+                            albumCount = localAlbums.size,
+                            artistCount = localArtists.size,
+                            playlistCount = PlayListLibrary.playList.size,
+                            onSongsClick = { navController.toUI(UI.NormalMusic) },
+                            onFavoritesClick = { navController.toUI(UI.LocalFavorites) },
+                            onAlbumsClick = { navController.toUI(UI.LocalAlbums) },
+                            onArtistsClick = { navController.toUI(UI.LocalArtists) },
+                            onPlaylistsClick = { navController.toUI(UI.PlayLists) },
+                            listState = localPillsListState
+                        )
+                    }
+
+                    // 3. 最近播放（仅筛选本地有效曲目，复用在线同款横向吸附封面栏）
+                    if (localRecentPlayedSongs.isNotEmpty()) {
+                        item("local_recent_songs_section", contentType = "recent_songs_section") {
+                            Spacer(Modifier.height(22.dp))
+                            LibrarySectionHeader(
+                                title = stringResource(id = R.string.library_recent_played),
+                                showChevron = true,
+                                onTitleClick = { navController.toUI(UI.RecentPlayedDetail) }
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            RecentListeningRail(
+                                songs = localRecentPlayedSongs,
+                                listState = localRecentListState,
+                                onSongClick = { music, queue ->
+                                    activeCollectionPlayKey = null
+                                    scope.launch(Dispatchers.IO) {
+                                        MediaController.prepare(music, queue)
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    // 4. 本地艺人横向圆形头像墙（按本地曲目数排序，与在线关注艺人同款手感）
+                    if (localArtistPreviews.isNotEmpty()) {
+                        item("local_artists_section", contentType = "local_artists_section") {
+                            Spacer(Modifier.height(22.dp))
+                            LibrarySectionHeader(
+                                title = stringResource(id = R.string.library_local_artists_title),
+                                showChevron = true,
+                                onTitleClick = { navController.toUI(UI.LocalArtists) }
+                            )
+                            Spacer(Modifier.height(11.dp))
+                            LibraryLocalArtistsRail(
+                                artists = localArtistPreviews,
+                                containerWidth = containerWidth,
+                                listState = localArtistsListState,
+                                onArtistClick = { artist ->
+                                    navController.navigate(UI.localArtistSongsRoute(artist.name))
+                                }
+                            )
+                        }
+                    }
+
+                    // 5. 本地歌单与专辑合并大封面网格（与在线「歌单与收藏专辑」100% 对称）
+                    item("local_collection_header", contentType = "section_header") {
+                        Spacer(Modifier.height(22.dp))
+                        LibrarySectionHeader(
+                            title = stringResource(id = R.string.library_local_collection_title),
+                            showChevron = true,
+                            onTitleClick = {
+                                if (PlayListLibrary.playList.isNotEmpty()) {
+                                    navController.toUI(UI.PlayLists)
+                                } else {
+                                    navController.toUI(UI.LocalAlbums)
+                                }
+                            }
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+
+                    if (localCollectionEntries.isEmpty()) {
+                        item("local_playlists_empty", contentType = "empty_text") {
+                            Text(
+                                text = stringResource(id = R.string.library_local_playlists_empty),
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = localGridRows,
+                            key = { _, row -> "local_row_${row.first().pinKey}" },
+                            contentType = { _, _ -> "library_collection_row" }
+                        ) { rowIndex, rowItems ->
+                            LaunchedEffect(rowItems) {
+                                rowItems.forEach { grid ->
+                                    val e = localEntryByKey[grid.pinKey]
+                                    if (e is CollectionEntry.LocalAlbumEntry) {
+                                        val coverThumb = e.songs.firstOrNull { it.thumb != null }?.thumb
+                                            ?: e.songs.firstOrNull()?.thumb
+                                        launch { preloadLocalAlbumBackdropColor(context, e.albumName, coverThumb) }
+                                    }
+                                }
+                            }
+                            LibraryCollectionGridRow(
+                                items = rowItems,
+                                columns = gridColumns,
+                                coverSizePx = gridCoverSizePx,
+                                isLastRow = rowIndex == localGridRows.lastIndex,
+                                isItemPlaying = { pinKey ->
+                                    MediaViewModelObject.isPlaying.value && activeCollectionPlayKey == pinKey
+                                },
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                placeholderRes = placeholderMusicArtworkRes(),
+                                onItemClick = { grid -> localEntryByKey[grid.pinKey]?.let { openEntry(it) } },
+                                onItemClickFromCaller = { grid, caller ->
+                                    localEntryByKey[grid.pinKey]?.let { openEntry(it, caller) }
+                                },
+                                onItemPlayClick = { grid -> localEntryByKey[grid.pinKey]?.let(::playEntryNow) },
+                                onItemLongClick = { grid -> contextEntry.value = localEntryByKey[grid.pinKey] }
+                            )
+                        }
                     }
                 }
             } else {
@@ -903,6 +1308,30 @@ fun NewLibrary(
                                         key = { _, row -> "online_row_${row.first().pinKey}" },
                                         contentType = { _, _ -> "library_collection_row" }
                                     ) { rowIndex, rowItems ->
+                                        // 卡片进入视口时提前预热封面 HCT 色板，保证卡片展开首帧零延迟命中主题色
+                                        LaunchedEffect(rowItems) {
+                                            rowItems.forEach { grid ->
+                                                when (val e = onlineEntryByKey[grid.pinKey]) {
+                                                    is CollectionEntry.CollectedAlbumEntry -> {
+                                                        if (e.album.albumId.isNotBlank()) {
+                                                            launch { preloadAlbumBackdropColor(context, e.album.albumId, e.album.coverUrl) }
+                                                        }
+                                                    }
+                                                    is CollectionEntry.OnlinePlaylistEntry -> {
+                                                        val pid = onlinePlaylistKey(e.playlist)
+                                                        launch {
+                                                            preloadPlaylistBackdropColor(
+                                                                context = context,
+                                                                source = PlaylistSelection.Source.User.name,
+                                                                playlistId = pid,
+                                                                coverUrl = e.playlist.coverUrl
+                                                            )
+                                                        }
+                                                    }
+                                                    else -> Unit
+                                                }
+                                            }
+                                        }
                                         LibraryCollectionGridRow(
                                             items = rowItems,
                                             columns = gridColumns,
@@ -913,7 +1342,10 @@ fun NewLibrary(
                                             },
                                             sharedTransitionScope = sharedTransitionScope,
                                             animatedVisibilityScope = animatedVisibilityScope,
-                                            onItemClick = { grid -> onlineEntryByKey[grid.pinKey]?.let(::openEntry) },
+                                            onItemClick = { grid -> onlineEntryByKey[grid.pinKey]?.let { openEntry(it) } },
+                                            onItemClickFromCaller = { grid, caller ->
+                                                onlineEntryByKey[grid.pinKey]?.let { openEntry(it, caller) }
+                                            },
                                             onItemPlayClick = { grid -> onlineEntryByKey[grid.pinKey]?.let(::playEntryNow) },
                                             onItemLongClick = { grid -> contextEntry.value = onlineEntryByKey[grid.pinKey] }
                                         )

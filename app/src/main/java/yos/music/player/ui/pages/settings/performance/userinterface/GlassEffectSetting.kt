@@ -16,7 +16,7 @@ import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.LabelItem
-import yos.music.player.ui.pages.settings.ListHeader
+import yos.music.player.ui.pages.settings.ListFooter
 import yos.music.player.ui.pages.settings.SelectItem
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.widgets.basic.RoundColumn
@@ -103,10 +103,10 @@ private fun GlassEffectSettingContent() {
             }
         }
 
-        ListHeader(content = stringResource(id = R.string.settings_performance_ui_glass_effect_desc))
+        ListFooter(content = stringResource(id = R.string.settings_performance_ui_glass_effect_desc))
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            ListHeader(content = stringResource(id = R.string.settings_performance_ui_glass_effect_unsupported))
+            ListFooter(content = stringResource(id = R.string.settings_performance_ui_glass_effect_unsupported))
         }
 
         GroupSpacer()

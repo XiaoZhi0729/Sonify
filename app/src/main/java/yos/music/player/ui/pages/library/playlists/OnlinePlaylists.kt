@@ -456,21 +456,6 @@ fun OnlinePlaylists(
             }
             val isLocalPending = pl.listid.startsWith("local_")
             val pendingEntry = if (isLocalPending) journal.value.firstOrNull { it.localId == pl.listid } else null
-            val coverKey = sharedPlaylistCoverKey(PlaylistSelection.Source.User, playlistId)
-            // 圆角保持列表自身的 3.5dp；转场中的圆角渐变由详情端依据 SharedCoverStyle 完成
-            // 固定正方形外壳承载 shared element；点击先预加载详情 RAW 原图，避免首帧放大占位图
-            val coverModifier = Modifier
-                .size(52.dp)
-                .then(
-                    if (sharedTransitionScope != null && animatedVisibilityScope != null && coverKey != null) {
-                        with(sharedTransitionScope) {
-                            Modifier.sharedElement(
-                                sharedContentState = rememberSharedContentState(key = coverKey),
-                                animatedVisibilityScope = animatedVisibilityScope
-                            )
-                        }
-                    } else Modifier
-                )
             Row(
                 modifier = Modifier
                     .animateItem(fadeInSpec = null, fadeOutSpec = null)
@@ -478,33 +463,19 @@ fun OnlinePlaylists(
                     .fillMaxWidth()
                     .combinedClickable(
                         onClick = {
-                            // 挂起行（local_ id）也可进入详情页（挂起模式，加删歌暂存补发）
                             SharedCoverStyle.lastSourceCorner = 3.5.dp
-                            scope.launch {
-                                coroutineScope {
-                                    launch { preloadRawCover(context, pl.coverUrl) }
-                                    launch {
-                                        preloadPlaylistBackdropColor(
-                                            context = context,
-                                            source = PlaylistSelection.Source.User.name,
-                                            playlistId = playlistId,
-                                            coverUrl = pl.coverUrl
-                                        )
-                                    }
-                                }
-                                openOnlinePlaylist(
-                                    PlaylistSelection(
-                                        source = PlaylistSelection.Source.User,
-                                        id = playlistId,
-                                        name = pl.name,
-                                        cover = pl.coverUrl,
-                                        songCount = pl.songCount,
-                                        sourceGid = pl.sourceGid.takeIf { it.isNotBlank() },
-                                        canEditTracks = pl.canEditTracks || isLocalPending,
-                                        ownerUserid = if (pl.isCollectedPlaylist) pl.listCreateUserid else accountUserid
-                                    )
+                            openOnlinePlaylist(
+                                PlaylistSelection(
+                                    source = PlaylistSelection.Source.User,
+                                    id = playlistId,
+                                    name = pl.name,
+                                    cover = pl.coverUrl,
+                                    songCount = pl.songCount,
+                                    sourceGid = pl.sourceGid.takeIf { it.isNotBlank() },
+                                    canEditTracks = pl.canEditTracks || isLocalPending,
+                                    ownerUserid = if (pl.isCollectedPlaylist) pl.listCreateUserid else accountUserid
                                 )
-                            }
+                            )
                         },
                         // 长按删除：系统歌单（is_def != 0）不响应
                         onLongClick = { if (pl.isCollectedPlaylist || (pl.isDef == 0 && pl.canEditTracks)) deleteTarget.value = pl }
@@ -512,7 +483,7 @@ fun OnlinePlaylists(
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(coverModifier) {
+                Box(Modifier.size(52.dp)) {
                     ShadowImageWithCache(
                         dataLambda = { pl.coverUrl.takeIf { it.isNotEmpty() } },
                         contentDescription = null,

@@ -95,9 +95,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -142,6 +144,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -213,6 +216,8 @@ import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.LibraryObject
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.data.objects.OnlineAlbumObject
+import yos.music.player.data.objects.SearchDisplayMode
+import yos.music.player.data.objects.SearchObject
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.AppNavigator
@@ -253,11 +258,14 @@ import yos.music.player.ui.pages.settings.performance.userinterface.UserInterfac
 import yos.music.player.ui.theme.YosMusicTheme
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.BottomNavigator
+import yos.music.player.ui.widgets.basic.CompactBottomNavigation
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.NavItem
+import yos.music.player.ui.widgets.basic.SearchMorphSpec
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.effects.CoverArtworkCameraDistance
@@ -277,8 +285,14 @@ import yos.music.player.ui.widgets.effects.YosFloatingLight
 import yos.music.player.ui.widgets.effects.progressiveblur.ProgressiveBlurConfig
 import yos.music.player.ui.widgets.effects.progressiveblur.ProgressiveBlurMath
 import yos.music.player.ui.widgets.effects.progressiveblur.ProgressiveVideoBlurBackground
+import androidx.compose.foundation.shape.CircleShape
 import yos.music.player.ui.widgets.effects.progressiveblur.warmUpProgressiveBlurCover
 import yos.music.player.ui.widgets.basic.YosWrapper
+import yos.music.player.ui.widgets.vinyl.LocalPlayerVinylState
+import yos.music.player.ui.widgets.vinyl.PlayerVinylArtworkState
+import yos.music.player.ui.widgets.vinyl.PreparePlayerVinylArtwork
+import yos.music.player.ui.widgets.vinyl.VinylDiscArtwork
+import yos.music.player.ui.widgets.vinyl.drawVinylPainterInRect
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -501,8 +515,11 @@ class MainActivity : BaseActivity() {
             YosMusicTheme {
                 ProvideRawWindowInsets {
                     val mochiToastState = yos.music.player.ui.widgets.mochi.rememberMochiToastState()
+                    val playerVinylState = remember { PlayerVinylArtworkState() }
+                    PlayerVinylHost(state = playerVinylState)
                     CompositionLocalProvider(
-                        yos.music.player.ui.widgets.mochi.LocalMochiToast provides mochiToastState
+                        yos.music.player.ui.widgets.mochi.LocalMochiToast provides mochiToastState,
+                        LocalPlayerVinylState provides playerVinylState,
                     ) {
                         yos.music.player.ui.widgets.mochi.MochiToastHost(state = mochiToastState)
                         val ltToast = yos.music.player.data.listentogether.ListenTogetherObject.toastEvent
@@ -641,12 +658,8 @@ class MainActivity : BaseActivity() {
                     val screenCornerPx = rememberUpdatedState(with(density) { effectiveScreenCorner.toPx() })
                     val bottomBarWidthPx = remember("MainActivity_bottomBarWidthPx") { mutableIntStateOf(0) }
                     val height = remember("MainActivity_height") { mutableIntStateOf(0) }
-                    val lastPlayerAnchor = remember("MainActivity_lastPlayerAnchor") {
-                        mutableStateOf(0f)
-                    }
                     // progress 的分母：offsetY 实际被写入过的上界（即 offsetY.updateBounds
-                    // 时使用的那个锚点）。与 lastPlayerAnchor 同步维护。
-                    // 动画与拖拽都用它作边界，因此 offsetY 永远不会超过它，
+                    // 时使用的那个锚点）。动画与拖拽都用它作边界，因此 offsetY 永远不会超过它，
                     // 用它作分母时展开完成 p 精确等于 1。
                     val expandedAnchorPxSnapshot = remember("MainActivity_progressDenom") {
                         mutableFloatStateOf(0f)
@@ -696,9 +709,18 @@ class MainActivity : BaseActivity() {
                     // 取 screenWidthDp 而不是父容器实测宽：后者首帧为 0，会让平板闪一帧 43dp 的条；
                     // Configuration 在首次组合就是确定值。同一个判据也用来选迷你内容分支（见 isWideMiniBar），
                     // 保证“壳高度”与“内容分支”永不错位。
-                    val isWideMiniBar = LocalConfiguration.current.screenWidthDp.dp >= 600.dp
+                    val miniBarConfiguration = LocalConfiguration.current
+                    val isPhoneBottomChrome =
+                        supportsCompactBottomChrome(miniBarConfiguration.smallestScreenWidthDp)
+                    val isWideMiniBar = miniBarConfiguration.screenWidthDp.dp >= 600.dp
                     val miniPlayerHeight = if (isWideMiniBar) 62.dp else 43.dp
                     val miniPlayerHeightPx = with(density) { miniPlayerHeight.toPx() }
+                    val compactMiniHeight = bottomChromeCompactHeight(
+                        expanded = miniPlayerHeight,
+                        phone = isPhoneBottomChrome,
+                        landscape = miniBarConfiguration.screenWidthDp > miniBarConfiguration.screenHeightDp,
+                    )
+                    val compactMiniHeightPx = with(density) { compactMiniHeight.toPx() }
                     // 封面 morph 的几何来源：迷你封面节点与全屏 Album 封面节点的
                     // 窗口矩形，以及 morph 层自身的窗口原点。存的是不可变值而非
                     // LayoutCoordinates——后者每次回调都是同一实例，写进 MutableState
@@ -768,6 +790,18 @@ class MainActivity : BaseActivity() {
                         val selectedHouse = rememberSaveable(key = "MainActivity_selectedHouse") {
                             mutableStateOf(BottomBarLayoutStore.resolveLaunchHouse())
                         }
+                        val bottomChrome = rememberBottomChromeState(remember { selectedHouse.value })
+                        val scrollChromeEnabled =
+                            SettingsLibrary.AutoCollapseBottomBar && isPhoneBottomChrome
+                        val scrollChromeEnabledState = rememberUpdatedState(scrollChromeEnabled)
+                        val bottomChromeProgress = remember(bottomChrome, scrollChromeEnabled) {
+                            { if (scrollChromeEnabled) bottomChrome.progress else 0f }
+                        }
+                        val miniSecondaryControlsEnabled = remember(bottomChromeProgress) {
+                            derivedStateOf { bottomChromeProgress() < 0.5f }
+                        }
+                        val chromeWindowOrigin = remember { mutableStateOf(Offset.Zero) }
+                        val expandedNavigationBounds = remember { mutableStateOf<Rect?>(null) }
                         val activeHouseController = when (selectedHouse.value) {
                             HouseId.Home -> homeNavController
                             HouseId.Library -> libraryNavController
@@ -808,9 +842,10 @@ class MainActivity : BaseActivity() {
                         }
                         // 进入「自定义底栏」页时：真实底栏向下淡出退场，迷你播放器同步平稳下移到
                         // 手势栏安全区上方（仍保持可见与可展开），避免与顶部实时预览产生双底栏干扰或误触。
+                        val resolvedActiveEntryId = ArtistPageAppearance.resolveEntryId(activeEntry.value?.id)
                         val hideBottomBarOnly = LayoutCustomizationTabState.shouldHideBottomBar(
                             route = activeEntry.value?.destination?.route,
-                            entryId = activeEntry.value?.id,
+                            entryId = resolvedActiveEntryId,
                         )
                         val hideBottomBarOnlyState = rememberUpdatedState(hideBottomBarOnly)
                         val bottomBarVisibilityState = animateFloatAsState(
@@ -821,6 +856,45 @@ class MainActivity : BaseActivity() {
                         val bottomBarVisibilitySettled by remember(bottomBarVisibilityState) {
                             derivedStateOf {
                                 bottomBarVisibilityState.value == (if (hideBottomBarOnlyState.value) 0f else 1f)
+                            }
+                        }
+                        // 搜索输入态（底部搜索框）：平滑隐藏底栏、迷你播放器与底部渐变遮罩，直至退出搜索输入态。
+                        // 独立于 hideAppChrome（不把搜索页浅色状态栏强改白色），也独立于 hideBottomBarOnly
+                        // （不触发迷你播放器下沉重算 expandedAnchorPx）。
+                        // 用 derivedStateOf 折叠 BROWSE↔RESULTS 等非 INPUT 态切换，避免触发 MainActivity 顶层重组。
+                        val hideChromeForSearchInput by remember(activeEntry) {
+                            derivedStateOf {
+                                selectedHouse.value == HouseId.Search &&
+                                    activeEntry.value?.destination?.route == UI.Search &&
+                                    SearchObject.displayMode.value == SearchDisplayMode.INPUT
+                            }
+                        }
+                        val hideChromeForSearchInputState = rememberUpdatedState(hideChromeForSearchInput)
+                        val searchChromeVisibilityState = animateFloatAsState(
+                            targetValue = if (hideChromeForSearchInput) 0f else 1f,
+                            animationSpec = SearchMorphSpec,
+                            label = "MainActivity_searchChromeVisibility"
+                        )
+                        // 所有依赖 120Hz 动画值的门禁一律经 derivedStateOf 折叠为边界阈值，
+                        // 确保退场/进场中间帧不触发 MainActivity 顶层、NavPageVisual、NavBottomVisual 与 PlayerShell 重组。
+                        val searchChromeHiddenSettled by remember(searchChromeVisibilityState) {
+                            derivedStateOf {
+                                hideChromeForSearchInputState.value && searchChromeVisibilityState.value <= 0.01f
+                            }
+                        }
+                        val searchChromeAnimatingOrHidden by remember(searchChromeVisibilityState) {
+                            derivedStateOf {
+                                hideChromeForSearchInputState.value || searchChromeVisibilityState.value < 0.999f
+                            }
+                        }
+                        val searchChromeAnimatingOrHiddenState = rememberUpdatedState(searchChromeAnimatingOrHidden)
+                        val searchChromeGlassFrozen = remember("MainActivity_searchChromeGlassFrozen") {
+                            { hideChromeForSearchInputState.value }
+                        }
+                        val hideBottomBarFullyByAnim by remember(bottomBarVisibilityState, searchChromeVisibilityState) {
+                            derivedStateOf {
+                                (hideBottomBarOnlyState.value || hideChromeForSearchInputState.value) &&
+                                    (bottomBarVisibilityState.value * searchChromeVisibilityState.value) <= 0.01f
                             }
                         }
                         GlassDiagnostics.state(
@@ -864,9 +938,28 @@ class MainActivity : BaseActivity() {
                             "artist=${ArtistPageAppearance.hasTransitioningRegistration()} nav=${navigationSettling.value}"
                         )
                         androidx.compose.runtime.SideEffect {
+                            bottomChrome.recordHouse(selectedHouse.value, visibleHouses)
+                            bottomChrome.sanitizeOrigin(visibleHouses)
+                            if (!scrollChromeEnabled || hideAppChrome) {
+                                bottomChrome.setCollapsed(false)
+                            }
                             ArtistPageAppearance.activeEntryId.value = if (rootEntry.value?.destination?.route == "shared_empty") {
-                                activeEntry.value?.id
+                                resolvedActiveEntryId
                             } else null
+                        }
+                        LaunchedEffect(bottomBarVisibilitySettled, hideBottomBarOnly) {
+                            if (bottomBarVisibilitySettled && hideBottomBarOnly) {
+                                bottomChrome.setCollapsed(false)
+                            }
+                        }
+                        LaunchedEffect(searchChromeHiddenSettled) {
+                            if (searchChromeHiddenSettled) {
+                                bottomChrome.setCollapsed(false)
+                            }
+                        }
+                        val activeRouteEntryId = activeEntry.value?.id
+                        LaunchedEffect(activeRouteEntryId) {
+                            bottomChrome.setCollapsed(false)
                         }
                         val defaultScrimColor = rememberUpdatedState(Color.White withNight Color.Black)
                         // tint 通道与遮罩同源同进度（见 ArtistPageAppearance.blendedTintColor）：
@@ -917,6 +1010,8 @@ class MainActivity : BaseActivity() {
                         val appNavigator = remember {
                             AppNavigator(
                                 switchHouseAction = { house ->
+                                    bottomChrome.recordHouse(house, BottomBarLayoutStore.visibleHouses())
+                                    bottomChrome.setCollapsed(false)
                                     rootNavController.popBackStack("shared_empty", false)
                                     selectedHouse.value = house
                                     when (house) {
@@ -962,31 +1057,45 @@ class MainActivity : BaseActivity() {
                             visibilityThreshold = 1f
                         )
 
-                        // 显示控制区域
+                        // 显示控制区域：miniRectState 作为收起态四边与高度的唯一几何来源
+                        val miniRectState = remember(
+                            bottomChromeProgress,
+                            density,
+                            navBarBottomInsetPx,
+                            miniPlayerHeightPx,
+                            compactMiniHeightPx,
+                            isSplitMode,
+                            bottomBarVisibilityState,
+                        ) {
+                            derivedStateOf {
+                                bottomChromeMiniRect(
+                                    width = parentWidth.intValue.toFloat(),
+                                    height = parentHeight.intValue.toFloat(),
+                                    expandedNavigationWidth = bottomBarWidthPx.intValue.toFloat(),
+                                    expandedNavigationHeight = height.intValue.toFloat(),
+                                    navigationInset = navBarBottomInsetPx.toFloat(),
+                                    miniHeight = miniPlayerHeightPx,
+                                    split = isSplitMode,
+                                    gap = with(density) { 5.dp.toPx() },
+                                    compactGap = with(density) { 8.dp.toPx() },
+                                    progress = bottomChromeProgress(),
+                                    compactHeight = compactMiniHeightPx,
+                                    splitBarFraction = 0.30f,
+                                    bottomBarVisibility = bottomBarVisibilityState.value,
+                                )
+                            }
+                        }
                         val yosBottomSheetConfig = object {
+                            val miniRect: Rect get() = miniRectState.value
                             // 收起态壳底边（手机/竖屏）= parentHeight - bottomBar - inset - 5dp（与底栏顶 5dp 间隙对齐）
                             // 收起态壳底边（split 模式）= parentHeight - navBarBottomInset（与底栏底边对齐，迷你条与底栏共用底边）
                             // 收起态壳顶边 = collapsedBottomPx - 迷你条高度（宽屏 62dp / 窄屏 43dp）
                             // split 模式：迷你条在左 70%，底栏在右 30%；水平 5dp 间距在 shellRightInsetPx；
                             // 竖向不再扣除底栏自身高度。
                             val collapsedBottomPx: Float
-                                get() = with(density) {
-                                    if (parentHeight.intValue == 0) return@with 0f
-                                    if (isSplitMode) {
-                                        // 左右并排：shell 与底栏共用底边。
-                                        // navigationBarsPadding() 使底栏内容底边位于 parentHeight - bottom inset。
-                                        return@with parentHeight.intValue.toFloat() - navBarBottomInsetPx
-                                    }
-                                    val bottomBarReservedPx =
-                                        (height.intValue + 5.dp.toPx()) * bottomBarVisibilityState.value
-                                    parentHeight.intValue.toFloat() -
-                                            (bottomBarReservedPx + navBarBottomInsetPx)
-                                }
+                                get() = if (parentHeight.intValue == 0) 0f else miniRect.bottom
                             val collapsedTopPx: Float
-                                get() = with(density) {
-                                    if (parentHeight.intValue == 0) return@with 0f
-                                    (collapsedBottomPx - miniPlayerHeightPx).coerceAtLeast(0f)
-                                }
+                                get() = if (parentHeight.intValue == 0) 0f else miniRect.top.coerceAtLeast(0f)
                             // 展开态：底边从 collapsedBottomPx 插值到 parentHeight，
                             // 顶边同步从 collapsedTopPx 移动到屏幕顶端。
                             // 这就是"当前几何下"的理论锚点，会随底栏高度/手势栏 inset
@@ -1053,46 +1162,16 @@ class MainActivity : BaseActivity() {
                                 get() = parentHeight.intValue.toFloat() - currentBottomPx
                             val shellHeightPx: Float
                                 get() = (parentHeight.intValue.toFloat() - shellTopPx - shellBottomInset)
-                                    .coerceAtLeast(miniPlayerHeightPx)
+                                    .coerceAtLeast(miniRect.height)
 
                             val shellWidthPx: Float
                                 get() = parentWidth.intValue.toFloat() - shellLeftInsetPx - shellRightInsetPx
                             val shellLeftInsetPx: Float
-                                get() = with(density) {
-                                    val screen = parentWidth.intValue.toFloat()
-                                    if (screen <= 0f) return@with 0f
-                                    if (!isSplitMode) {
-                                        if (bottomBarWidthPx.intValue <= 0) return@with 0f
-                                        val collapsedHorizontal =
-                                            ((screen - bottomBarWidthPx.intValue) / 2f).coerceAtLeast(0f)
-                                        return@with collapsedHorizontal * (1f - insetProgress)
-                                    }
-                                    // split：shell 左边 = splitRegionStart
-                                    val splitRegion = screen * 0.93f
-                                    val splitRegionStart = (screen - splitRegion) / 2f
-                                    splitRegionStart * (1f - insetProgress)
-                                }
+                                get() = if (parentWidth.intValue <= 0) 0f
+                                    else miniRect.left * (1f - insetProgress)
                             val shellRightInsetPx: Float
-                                get() = with(density) {
-                                    val screen = parentWidth.intValue.toFloat()
-                                    if (screen <= 0f) return@with 0f
-                                    if (!isSplitMode) {
-                                        if (bottomBarWidthPx.intValue <= 0) return@with 0f
-                                        val collapsedHorizontal =
-                                            ((screen - bottomBarWidthPx.intValue) / 2f).coerceAtLeast(0f)
-                                        return@with collapsedHorizontal * (1f - insetProgress)
-                                    }
-                                    // split：shell 右边 = splitRegionEnd - (bottomBarWidth + gap) * bottomBarVisibility
-                                    // 进入「自定义底栏」页时，底栏向右侧退场，迷你条右缘平滑延伸至 splitRegionEnd。
-                                    val splitRegion = screen * 0.93f
-                                    val splitRegionStart = (screen - splitRegion) / 2f
-                                    val splitRegionEnd = splitRegionStart + splitRegion
-                                    val bottomBarWidth = splitRegion * 0.30f
-                                    val gap = 15.dp.toPx()
-                                    val collapsedRight =
-                                        (bottomBarWidth + gap) * bottomBarVisibilityState.value + (screen - splitRegionEnd)
-                                    collapsedRight * (1f - insetProgress)
-                                }
+                                get() = if (parentWidth.intValue <= 0) 0f
+                                    else (parentWidth.intValue - miniRect.right) * (1f - insetProgress)
                             val shellHorizontalInsetPx: Float
                                 get() = shellLeftInsetPx + shellRightInsetPx
 
@@ -1103,7 +1182,7 @@ class MainActivity : BaseActivity() {
                                 get() = with(density) {
                                     val target = shellRadiusPx(
                                         progress = progress,
-                                        collapsedRadiusPx = miniPlayerHeightPx / 2f - 0.5f.dp.toPx(),
+                                        collapsedRadiusPx = miniRect.height / 2f - 0.5f.dp.toPx(),
                                         screenCornerPx = screenCornerPx.value,
                                         dragActive = dragActive.value,
                                         motionJobActive = playerMotionJob.value != null,
@@ -1117,6 +1196,17 @@ class MainActivity : BaseActivity() {
                                 }
                         }
                         val bottomSheetConfigState = rememberUpdatedState(yosBottomSheetConfig)
+
+                        fun syncBottomChromePlayerBusy() {
+                            bottomChrome.setPlayerBusy(
+                                dragActive.value || playerMotionJob.value != null || offsetY.value > 0.5f
+                            )
+                        }
+                        LaunchedEffect(bottomChrome) {
+                            snapshotFlow {
+                                dragActive.value || playerMotionJob.value != null || offsetY.value > 0.5f
+                            }.collect { bottomChrome.setPlayerBusy(it) }
+                        }
 
                         suspend fun waitForMorphHandoff(target: Float) {
                             var previousRect: Rect? = null
@@ -1166,6 +1256,7 @@ class MainActivity : BaseActivity() {
                             initialVelocity: Float = 0f,
                             startOffset: Float? = null
                         ) {
+                            bottomChrome.setPlayerBusy(true)
                             playerMotionJob.value?.cancel()
                             morphProgressOverride.value = null
                             morphHandoffRect.value = null
@@ -1214,6 +1305,7 @@ class MainActivity : BaseActivity() {
                                         morphProgressOverride.value = null
                                         morphHandoffRect.value = null
                                         playerMotionJob.value = null
+                                        syncBottomChromePlayerBusy()
                                     }
                                 }
                             }
@@ -1428,10 +1520,22 @@ class MainActivity : BaseActivity() {
                         // 读到最新值（否则切页后门禁永远停在首次组合的结果）。
                         val hideAppChromeState = rememberUpdatedState(hideAppChrome)
                         val miniContentInteractive = remember("MainActivity_miniContentInteractive") {
-                            // 全屏沉浸页（音乐画廊）隐藏了迷你条：即使 progress 恰好在收起区间，
-                            // 也不能让不可见的迷你条继续吃掉点击（它会盖住画廊底部药丸）。
+                            // 全屏沉浸页（音乐画廊）或搜索输入态隐藏了迷你条：即使 progress 恰好在收起区间，
+                            // 也不能让不可见的迷你条继续吃掉点击。
                             derivedStateOf {
-                                yosBottomSheetConfig.progress < 0.10f && !hideAppChromeState.value
+                                yosBottomSheetConfig.progress < 0.10f &&
+                                    !hideAppChromeState.value &&
+                                    !hideChromeForSearchInputState.value
+                            }
+                        }
+                        val compactNavigationInteractive = remember("MainActivity_compactNavigationInteractive") {
+                            derivedStateOf {
+                                !dragActive.value &&
+                                    playerMotionJob.value == null &&
+                                    bottomSheetConfigState.value.progress <= 0.001f &&
+                                    !hideAppChromeState.value &&
+                                    !hideBottomBarOnlyState.value &&
+                                    !hideChromeForSearchInputState.value
                             }
                         }
                         val pageScale = remember("MainActivity_pageScale") {
@@ -1562,6 +1666,14 @@ class MainActivity : BaseActivity() {
                         val mvLaunchState = remember("MainActivity_mvLaunchState") {
                             yos.music.player.ui.widgets.mochi.MochiMvLaunchState()
                         }
+                        val navigationContentVisible = remember("MainActivity_navigationContentVisible") {
+                            derivedStateOf {
+                                (bottomSheetConfigState.value.progress < 0.99f ||
+                                    dragActive.value ||
+                                    playerMotionJob.value != null) &&
+                                    !mvLaunchState.isFullyCovered
+                            }
+                        }
                         YosWrapper {
                             val isNight = isFlamingoInDarkMode()
                             val mvPlayerOpen = mvLaunchState.canPop
@@ -1625,6 +1737,23 @@ class MainActivity : BaseActivity() {
                         val nowLabel = rememberSaveable(key = "MainActivity_nowLabel") {
                             mutableStateOf(defaultHome)
                         }
+                        val onHouseReselected: (HouseId) -> Unit = { house ->
+                            when (house) {
+                                HouseId.Home -> homeNavController.popBackStack(UI.HomePage, false)
+                                HouseId.Library -> libraryNavController.popBackStack(UI.Library, false)
+                                HouseId.Search -> searchNavController.popBackStack(UI.Search, false)
+                                HouseId.Favorites -> favoritesNavController.popBackStack(UI.Favorites, false)
+                            }
+                            when (house) {
+                                HouseId.Home -> KugouSyncCoordinator.notifyDiscoveryChanged()
+                                HouseId.Favorites -> KugouSyncCoordinator.notifyFavoritesChanged()
+                                HouseId.Library -> {
+                                    KugouSyncCoordinator.notifyPlaylistsChanged()
+                                    KugouSyncCoordinator.notifyArtistsChanged()
+                                }
+                                HouseId.Search -> Unit
+                            }
+                        }
 
                         // 以下为实际显示
 
@@ -1646,6 +1775,9 @@ class MainActivity : BaseActivity() {
                                 // 全屏沉浸页（音乐画廊）隐藏了底栏与迷你条：遮罩必须同步归零，
                                 // 否则画廊底部仍被压暗一块，且 LocalBottomOverlayHeight 会
                                 // 把下拉弹层错误地抬高。
+                                // 注意：搜索输入态退场期间不再在组合期乘以 searchChromeVisibilityState.value，
+                                // 否则 120Hz 每帧修改 bottomScrimHeight 会连带触发 MainActivity / NavPageVisual /
+                                // LocalBottomOverlayHeight 整树重组。遮罩的渐隐由 NavPageVisual 在 drawBehind 绘制期直读。
                                 val bottomScrimHeight = with(density) {
                                     if (hideAppChrome || height.intValue <= 0) 0.dp
                                     else (
@@ -1655,6 +1787,7 @@ class MainActivity : BaseActivity() {
                                                     navBarBottomInsetPx
                                             ).toDp()
                                 }
+                                val bottomOverlayHeight = if (hideChromeForSearchInput) 0.dp else bottomScrimHeight
                                 val playerFullyCoversScreen = remember("MainActivity_playerFullyCoversScreen") {
                                     {
                                         val cfg = bottomSheetConfigState.value
@@ -1666,7 +1799,22 @@ class MainActivity : BaseActivity() {
                                 }
                                 val mvBackdropRecordFrozen = remember("MainActivity_mvBackdropRecordFrozen") {
                                     {
-                                        mvLaunchState.isTransitioning && navBackdrop.contentVersion > 0
+                                        (mvLaunchState.isTransitioning ||
+                                            hideChromeForSearchInputState.value ||
+                                            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
+                                            navBackdrop.contentVersion > 0
+                                    }
+                                }
+                                val bottomChromeScrollHost = remember(bottomChrome) {
+                                    BottomChromeScrollHost(bottomChrome) {
+                                        scrollChromeEnabledState.value &&
+                                            !hideAppChromeState.value &&
+                                            !hideBottomBarOnlyState.value &&
+                                            !hideChromeForSearchInputState.value &&
+                                            !mvLaunchState.canPop &&
+                                            !dragActive.value &&
+                                            playerMotionJob.value == null &&
+                                            bottomSheetConfigState.value.progress <= 0.001f
                                     }
                                 }
                                 CompositionLocalProvider(
@@ -1682,13 +1830,18 @@ class MainActivity : BaseActivity() {
                                     // 渐隐段 = 迷你条自身高度：屏幕底到迷你条底边是
                                     // 纯 65% 不透明，再在迷你条高度内渐隐到顶边为 0。
                                     bottomScrimFadeHeight = miniPlayerHeight,
+                                    chromeProgress = bottomChromeProgress,
+                                    compactScrimHeight = with(density) { (compactMiniHeightPx + navBarBottomInsetPx).toDp() },
+                                    searchChromeVisibility = searchChromeVisibilityState,
+                                    scrimPointerEnabled = !hideChromeForSearchInput,
                                     backdropSuppressed = playerFullyCoversScreen,
                                     backdropRecordFrozen = mvBackdropRecordFrozen
                                 ) {
                                     // 下拉的定位/高度上限要避开迷你条 + 底栏：把实测的底部
                                     // 遮罩高度传给房子内的所有 LiquidDropdown。
                                     CompositionLocalProvider(
-                                        LocalBottomOverlayHeight provides bottomScrimHeight,
+                                        LocalBottomOverlayHeight provides bottomOverlayHeight,
+                                        LocalBottomChromeScrollHost provides bottomChromeScrollHost,
                                         yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
                                     ) {
                                         AppTabsShell(
@@ -1712,50 +1865,53 @@ class MainActivity : BaseActivity() {
                                 CompositionLocalProvider(
                                     yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
                                 ) {
+                                val hideBottomBarFully = hideAppChrome || hideBottomBarFullyByAnim
                                 NavBottomVisual(
+                                    bottomChrome = bottomChrome,
+                                    chromeProgress = bottomChromeProgress,
+                                    expandedNavigationBounds = expandedNavigationBounds,
+                                    compactTargetBounds = {
+                                        bottomChromeMiniRect(
+                                            width = parentWidth.intValue.toFloat(),
+                                            height = parentHeight.intValue.toFloat(),
+                                            expandedNavigationWidth = bottomBarWidthPx.intValue.toFloat(),
+                                            expandedNavigationHeight = height.intValue.toFloat(),
+                                            navigationInset = navBarBottomInsetPx.toFloat(),
+                                            miniHeight = miniPlayerHeightPx,
+                                            split = isSplitMode,
+                                            gap = with(density) { 5.dp.toPx() },
+                                            compactGap = with(density) { 8.dp.toPx() },
+                                            progress = 1f,
+                                            compactHeight = compactMiniHeightPx,
+                                            splitBarFraction = 0.30f,
+                                            bottomBarVisibility = 1f,
+                                        ).translate(chromeWindowOrigin.value)
+                                    },
                                     // 全屏沉浸页（画廊）层叠修正：画廊路由在 Library house
                                     // （AppTabsShell 内），与底栏的命中测试竞争发生在本根节点与
                                     // NavPageVisual 这对兄弟之间。隐藏期把底栏整棵子树沉到
                                     // NavPageVisual 之下——画廊全屏内容在上，底栏（含
                                     // appChromePointerGate）退出命中路径，不再吞掉底部药丸的
                                     // 指针事件；非隐藏时 zIndex=0，组合顺序原样，层叠不变。
-                                    // 自定义底栏页：退场动画期间保持 zIndex=0f 使退场可见，
+                                    // 自定义底栏页 / 搜索输入态：退场动画期间保持 zIndex=0f 使退场可见，
                                     // 彻底淡出（<= 0.01f）后再沉到下方并停止绘制。
                                     // 方向性位移淡出层按实际几何（竖屏向下 / 横屏向右）紧贴在 BottomNavigator 节点上，
                                     // 避免把整屏 NavBottomVisual Box 包进离屏 graphicsLayer。
                                     chromeGate = Modifier
-                                        .zIndex(
-                                            if (hideAppChrome || (hideBottomBarOnly && bottomBarVisibilityState.value <= 0.01f)) -1f
-                                            else 0f
-                                        )
-                                        .appChromeGate(
-                                            hideAppChrome || (hideBottomBarOnly && bottomBarVisibilityState.value <= 0.01f)
-                                        ),
-                                    chromePointerGate = Modifier.appChromePointerGate(hideAppChrome || hideBottomBarOnly),
+                                        .zIndex(if (hideBottomBarFully) -1f else 0f)
+                                        .appChromeGate(hideBottomBarFully),
+                                    chromePointerGate = Modifier.appChromePointerGate(
+                                        hideAppChrome || hideBottomBarOnly || hideChromeForSearchInput
+                                    ),
                                     navBackdrop = navBackdrop,
                                     visibleHouses = visibleHouses,
                                     bottomBarVisibility = bottomBarVisibilityState,
-                                    hideBottomBarOnly = hideBottomBarOnly,
+                                    searchChromeVisibility = searchChromeVisibilityState,
+                                    hideBottomBarOnly = hideBottomBarOnly || hideChromeForSearchInput,
                                     navBarBottomInsetPx = navBarBottomInsetPx.toFloat(),
                                     selectedHouse = { selectedHouse.value },
                                     onHouseSelected = { house -> appNavigator.switchHouse(house) },
-                                    onHouseReselected = { house ->
-                                        when (house) {
-                                            HouseId.Home -> homeNavController.popBackStack(UI.HomePage, false)
-                                            HouseId.Library -> libraryNavController.popBackStack(UI.Library, false)
-                                            HouseId.Search -> searchNavController.popBackStack(UI.Search, false)
-                                            HouseId.Favorites -> favoritesNavController.popBackStack(UI.Favorites, false)
-                                        }
-                                        when (house) {
-                                            HouseId.Home -> KugouSyncCoordinator.notifyDiscoveryChanged()
-                                            HouseId.Favorites -> KugouSyncCoordinator.notifyFavoritesChanged()
-                                            HouseId.Library -> {
-                                                KugouSyncCoordinator.notifyPlaylistsChanged()
-                                                KugouSyncCoordinator.notifyArtistsChanged()
-                                            }
-                                            HouseId.Search -> Unit
-                                        }
-                                    },
+                                    onHouseReselected = onHouseReselected,
                                     nowLabel = nowLabel,
                                     defaultHome = defaultHome,
                                     defaultLibrary = defaultLibrary,
@@ -1768,6 +1924,7 @@ class MainActivity : BaseActivity() {
                                     parentWidth = parentWidth,
                                     glassProbe = glassProbe,
                                     occluded = playerFullyCoversScreen,
+                                    freezeSample = searchChromeGlassFrozen,
                                 )
                                 }
                                 }
@@ -1808,29 +1965,35 @@ class MainActivity : BaseActivity() {
                             // 底栏经 navigationBarsPadding 抬离手势栏，播放条的上移量
                             // 必须同样包含手势栏高度，否则会盖住底栏顶部
                             val navBarBottomInset = rawNavigationBarsBottomPx()
+                            val playerCollapsedForSearch by remember {
+                                derivedStateOf { bottomSheetConfigState.value.progress < 0.01f }
+                            }
+                            val searchHidingMiniPlayer =
+                                hideChromeForSearchInput &&
+                                    !showNowPlaying.value &&
+                                    playerCollapsedForSearch
+                            val hidePlayerChromeFully =
+                                hideAppChrome || (searchHidingMiniPlayer && searchChromeHiddenSettled)
+                            val applyMiniSearchExitLayer =
+                                searchChromeAnimatingOrHidden && playerCollapsedForSearch
+                            val applyMiniSearchExitLayerState =
+                                rememberUpdatedState(applyMiniSearchExitLayer)
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    // 全屏沉浸页（画廊）层叠修正：本 Box 与 Surface 是兄弟，
-                                    // 组合在后=命中测试压过一切。隐藏期沉到 Surface 之下，
-                                    // 壳底带 pointerGate 退出命中路径，不吞画廊底部药丸的
-                                    // 指针事件；非隐藏时 zIndex=0，迷你条/播放页照常压在
-                                    // 内容之上，层叠不变。
-                                    .zIndex(if (hideAppChrome) -1f else 0f)
-                                    // 全屏沉浸页（音乐画廊）：播放壳（迷你条 + 全屏播放页）整棵
-                                    // 不绘制。保持组合、只停绘制——销毁会丢 NowPlaying 的滚动/
-                                    // 页面状态，重新展开时还得重建玻璃 producer。
-                                    //
-                                    // 这里**只停绘制、不加指针门禁**：本节点是 fillMaxSize，
-                                    // 在 Initial 阶段消费会让整屏收不到指针事件，画廊的横向
-                                    // 翻页手势会直接失效。命中测试的门禁挂在下面那个
-                                    // 「布局高度 = 壳高度」的壳节点上。
-                                    .appChromeGate(hideAppChrome)
+                                    // 全屏沉浸页（画廊）与搜索输入态层叠修正：隐藏落定后沉到 Surface 之下，
+                                    // 壳底带 pointerGate 退出命中路径，不吞底部搜索框或画廊药丸的指针事件；
+                                    // 非隐藏时 zIndex=0，迷你条/播放页照常压在内容之上，层叠不变。
+                                    .zIndex(if (hidePlayerChromeFully) -1f else 0f)
+                                    // 全屏沉浸页（音乐画廊）或搜索输入态彻底淡出后：播放壳整棵不绘制，
+                                    // 保持组合状态不销毁、零玻璃 producer 录制开销。
+                                    .appChromeGate(hidePlayerChromeFully)
                                     .onSizeChanged {
                                         parentHeight.intValue = it.height
                                         parentWidth.intValue = it.width
-                                    },
+                                    }
+                                    .onGloballyPositioned { chromeWindowOrigin.value = it.localToWindow(Offset.Zero) },
                                 contentAlignment = Alignment.BottomCenter
                             ) {
                                 YosWrapper {
@@ -1847,24 +2010,19 @@ class MainActivity : BaseActivity() {
                                         parentHeight.intValue,
                                         height.intValue,
                                         navBarBottomInsetPx,
+                                        miniPlayerHeightPx,
+                                        compactMiniHeightPx,
+                                        isSplitMode,
                                         bottomBarVisibilitySettled
                                     ) {
                                         if (!bottomBarVisibilitySettled) return@LaunchedEffect
                                         val newAnchor = yosBottomSheetConfig.expandedAnchorPx
                                         if (newAnchor <= 0f) return@LaunchedEffect
-                                        val oldAnchor = lastPlayerAnchor.value
-                                        val currentProgress = if (oldAnchor > 0f) {
-                                            (offsetY.value / oldAnchor).coerceIn(0f, 1f)
-                                        } else {
-                                            0f
-                                        }
-                                        lastPlayerAnchor.value = newAnchor
-                                        // progress 的分母只在**静止**时跟随新锚点更新：
-                                        // 运动中出现的新锚点还没被写进 offsetY，用它作分母会
-                                        // 让 p 立刻偏离 1。静止时更新是安全的——offsetY 会被
-                                        // 下面的 snapTo 同步换算到新锚点，二者一致。
-                                        if (!dragActive.value && playerMotionJob.value == null) {
-                                            expandedAnchorPxSnapshot.floatValue = newAnchor
+                                        val committed = expandedAnchorPxSnapshot.floatValue
+                                        val currentProgress = when {
+                                            offsetY.value <= 0.5f || committed <= 0f -> 0f
+                                            offsetY.value >= committed - 0.5f -> 1f
+                                            else -> (offsetY.value / committed).coerceIn(0f, 1f)
                                         }
                                         // 运动进行中绝不能 snap：snapTo 会取消正在跑的
                                         // animateTo，把动画直接钉死在半途。真机实测：
@@ -1872,13 +2030,13 @@ class MainActivity : BaseActivity() {
                                         // 触发 snapTo → 动画被取消 → progress 永久停在
                                         // 0.9723（offsetY=2281.25 / anchor=2346.25），
                                         // 播放器差 65px 没铺满，封面交回静态节点时往上跳一下。
-                                        // 运动期间只更新 anchor 记录与 bounds，位移由
-                                        // animatePlayerTo / settleFromDrag 结尾的落位校正
-                                        // 用当前 anchor 统一收敛到精确端点。
+                                        // 运动期间只更新 bounds，位移由 animatePlayerTo / settleFromDrag
+                                        // 结尾的落位校正用当前 anchor 统一收敛到精确端点。
                                         if (dragActive.value || playerMotionJob.value != null) {
                                             offsetY.updateBounds(0f, newAnchor)
                                             return@LaunchedEffect
                                         }
+                                        expandedAnchorPxSnapshot.floatValue = newAnchor
                                         offsetY.updateBounds(0f, newAnchor)
                                         offsetY.snapTo(currentProgress * newAnchor)
                                     }
@@ -2006,6 +2164,7 @@ class MainActivity : BaseActivity() {
                                             // true，而 shellRadius 的落位判据把 !dragActive 当作
                                             // 必要条件——卡住就等于全屏永远不切直角。
                                             dragActive.value = false
+                                            syncBottomChromePlayerBusy()
                                             return
                                         }
                                         val finalOffset = dragOffsetY.floatValue.coerceIn(0f, anchor)
@@ -2033,6 +2192,7 @@ class MainActivity : BaseActivity() {
                                                     (target == 1f && finalOffset >= anchor)
                                         if (pinnedAtTarget) {
                                             dragActive.value = false
+                                            syncBottomChromePlayerBusy()
                                             return
                                         }
 
@@ -2067,6 +2227,7 @@ class MainActivity : BaseActivity() {
                                                 // 的 finally 会发现 value 已换成新 Job 而跳过清理。
                                                 if (playerMotionJob.value === coroutineContext[Job]) {
                                                     playerMotionJob.value = null
+                                                    syncBottomChromePlayerBusy()
                                                 }
                                             }
                                         }
@@ -2201,18 +2362,95 @@ class MainActivity : BaseActivity() {
                                         LocalTitleOverlayHost provides playerOverlayHost,
                                         LocalTrackArtworkTransition provides trackArtworkTransition,
                                     ) {
+                                    if (scrollChromeEnabled) {
+                                        val compactAlignModifier = Modifier.align(Alignment.BottomCenter)
+                                        YosWrapper {
+                                            val compactNavItems = remember(
+                                                visibleHouses,
+                                                defaultHome,
+                                                defaultFavorites,
+                                                defaultLibrary,
+                                                defaultSearch,
+                                            ) {
+                                                visibleHouses.map { house ->
+                                                    houseNavItem(
+                                                        house = house,
+                                                        defaultHome = defaultHome,
+                                                        defaultFavorites = defaultFavorites,
+                                                        defaultLibrary = defaultLibrary,
+                                                        defaultSearch = defaultSearch,
+                                                    )
+                                                }
+                                            }
+                                            CompactBottomNavigation(
+                                                items = compactNavItems,
+                                                backdrop = navBackdrop,
+                                                chromeProgress = bottomChromeProgress,
+                                                compactOriginIndex = {
+                                                    visibleHouses.indexOf(bottomChrome.origin).coerceAtLeast(0)
+                                                },
+                                                compactRightIndex = {
+                                                    val rightHouse = compactRightHouse(visibleHouses)
+                                                    rightHouse?.let { visibleHouses.indexOf(it) }?.takeIf { it >= 0 }
+                                                        ?: visibleHouses.lastIndex.coerceAtLeast(0)
+                                                },
+                                                selectedIndex = { visibleHouses.indexOf(selectedHouse.value) },
+                                                onCompactSelected = { index ->
+                                                    visibleHouses.getOrNull(index)?.let { house ->
+                                                        bottomChrome.setCollapsed(false)
+                                                        bottomChrome.recordHouse(house, visibleHouses)
+                                                        nowLabel.value = compactNavItems.getOrNull(index)?.label ?: defaultHome
+                                                        if (house == selectedHouse.value) {
+                                                            onHouseReselected(house)
+                                                        } else {
+                                                            appNavigator.switchHouse(house)
+                                                        }
+                                                    }
+                                                },
+                                                expandedNavigationBounds = { expandedNavigationBounds.value },
+                                                compactButtonSize = compactMiniHeight,
+                                                enabled = compactNavigationInteractive.value,
+                                                containerGlassEnabled = glassProbe.navContainerGlass,
+                                                containerTintProvider = tintColorProvider,
+                                                freezeSample = searchChromeGlassFrozen,
+                                                modifier = compactAlignModifier
+                                                    .navigationBarsPadding()
+                                                    .fillMaxWidth(0.93f)
+                                                    .graphicsLayer {
+                                                        val vis = bottomBarVisibilityState.value *
+                                                            searchChromeVisibilityState.value
+                                                        if (vis < 0.999f ||
+                                                            hideBottomBarOnlyState.value ||
+                                                            hideChromeForSearchInputState.value
+                                                        ) {
+                                                            alpha = vis
+                                                            translationY = (1f - vis) * (
+                                                                compactMiniHeightPx +
+                                                                    navBarBottomInsetPx +
+                                                                    12.dp.toPx()
+                                                                )
+                                                        } else {
+                                                            alpha = 1f
+                                                            translationY = 0f
+                                                        }
+                                                    }
+                                                    .drawWithContent {
+                                                        if (navigationContentVisible.value && !hideBottomBarFullyByAnim) {
+                                                            drawContent()
+                                                        }
+                                                    }
+                                            )
+                                        }
+                                    }
+
                                     // 单一 PlayerShell：唯一 bounds、shape、Backdrop 和裁剪边界。
                                     // 顶边由 progress 驱动，底边按底部 inset 保持与导航栏的间隙。
                                     Box(
                                         Modifier
-                                            // 全屏沉浸页（音乐画廊）：壳的命中测试门禁。
-                                            // 本节点布局高度 = 壳高度（收起态 43dp），不是全屏，
-                                            // 因此在 Initial 阶段消费只吃掉底部这条带——画廊底部
-                                            // 药丸正好落在带内，不关的话点它会命中下面看不见的
-                                            // 播放控件；画廊自己的横向翻页手势在整屏范围内不受影响。
-                                            .appChromePointerGate(hideAppChrome)
                                             // 将 shellWidth / shellHeight / leftInset / rightInset / bottomInset
                                             // 全部下沉到 Layout 阶段测量与放置：offsetY 120Hz 动画不再触发整棵壳重组。
+                                            // 报告高度包含底部留白（bottomInsetPx），确保 RenderNode 裁剪边界、
+                                            // 脏区刷新与无障碍命中框完整包住外壳像素（无负 Y 越界）。
                                             .layout { measurable, constraints ->
                                                 val cfg = bottomSheetConfigState.value
                                                 val totalWidth = if (constraints.hasBoundedWidth) {
@@ -2223,23 +2461,45 @@ class MainActivity : BaseActivity() {
                                                 val leftInsetPx = cfg.shellLeftInsetPx.roundToInt().coerceAtLeast(0)
                                                 val rightInsetPx = cfg.shellRightInsetPx.roundToInt().coerceAtLeast(0)
                                                 val innerWidth = (totalWidth - leftInsetPx - rightInsetPx).coerceAtLeast(0)
-                                                val heightPx = cfg.shellHeightPx.roundToInt()
-                                                    .coerceIn(constraints.minHeight, constraints.maxHeight)
                                                 val bottomInsetPx = cfg.shellBottomInset.roundToInt()
+                                                    .coerceIn(0, constraints.maxHeight)
+                                                val maxInnerHeight = (constraints.maxHeight - bottomInsetPx).coerceAtLeast(0)
+                                                val heightPx = cfg.shellHeightPx.roundToInt()
+                                                    .coerceIn(0, maxInnerHeight)
                                                 val placeable = measurable.measure(
                                                     Constraints.fixed(innerWidth, heightPx)
                                                 )
-                                                layout(totalWidth, heightPx) {
-                                                    placeable.placeRelative(leftInsetPx, -bottomInsetPx)
+                                                layout(
+                                                    totalWidth,
+                                                    (heightPx + bottomInsetPx)
+                                                        .coerceIn(constraints.minHeight, constraints.maxHeight)
+                                                ) {
+                                                    placeable.placeRelative(leftInsetPx, 0)
                                                 }
                                             }
                                             .graphicsLayer {
-                                                // 这个 modifier 必须位于材质节点之前：Compose modifier
-                                                // 链的前项包住后项，才能裁掉 Haze/backdrop 的离屏输出。
-                                                // 收起态=RectangleShape，clip 仍为 true 以裁剪 Ken Burns 缩放光效。
-                                                shape = shellShapeProvider()
-                                                clip = true
+                                                // 搜索输入态平滑退场/进场：仅承载 alpha/translationY，不在此处 clip，
+                                                // 否则 drawBackdrop 内的 Shadow.Default 外投影会被提前裁掉（与底栏/收缩态圆钮不同步）。
+                                                // 外形裁剪延后至 ios27GlassEdge 之后，既保留外投影，又完整裁剪壳内内容与全屏态 Ken Burns。
+                                                // 必须位于 .layout 之后（边界严格贴合迷你条自身 innerWidth × heightPx），
+                                                // 避免挂在 .layout 之前时 alpha < 1f 触发的离屏层把负偏移放置的迷你条整块裁掉。
+                                                if (applyMiniSearchExitLayerState.value) {
+                                                    val vis = searchChromeVisibilityState.value
+                                                    alpha = vis
+                                                    translationY = (1f - vis) * (
+                                                        miniPlayerHeightPx +
+                                                            bottomSheetConfigState.value.shellBottomInset +
+                                                            12.dp.toPx()
+                                                        )
+                                                } else {
+                                                    alpha = 1f
+                                                    translationY = 0f
+                                                }
                                             }
+                                            // 全屏沉浸页（音乐画廊）与搜索输入态：壳的命中测试门禁。
+                                            // 位于 .layout 与退场 graphicsLayer 之后，命中区域严格贴合迷你条真实几何
+                                            // 并随退场位移移出画面，避免在底部死区误拦截搜索框触控。
+                                            .appChromePointerGate(hideAppChrome || searchHidingMiniPlayer)
                                             .then(
                                                 // 落位静止（radius==0，RectangleShape）时不能挂
                                                 // backdrop：其形状蒙版只在节点尺寸变化时重录，动画
@@ -2262,6 +2522,10 @@ class MainActivity : BaseActivity() {
                                                             // 只值 0-2ms，故运动期照留——模糊质感不丢。
                                                             val animating = shellAnimatingForDraw
                                                             val cfg = bottomSheetConfigState.value
+                                                            // 与底栏/收缩态圆钮保持一致的效果链顺序：vibrancy → blur → lens。
+                                                            if (!animating) {
+                                                                vibrancy()
+                                                            }
                                                             if (glassProbe.shellBlur) {
                                                                 // 玻璃模糊强度倍率：在本体量过大的组合体里改在
                                                                 // effects 内读（库对 effects 内读取走 observeReads，
@@ -2271,16 +2535,23 @@ class MainActivity : BaseActivity() {
                                                                             yos.music.player.ui.widgets.liquid.glassBlurScale
                                                                 )
                                                             }
-                                                            if (!animating) {
-                                                                vibrancy()
-                                                                if (glassProbe.shellLens &&
-                                                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                                                                ) {
-                                                                    lens(
-                                                                        minOf(16.dp.toPx() * (1f - cfg.opticFade), cfg.shellRadius),
-                                                                        32.dp.toPx() * (1f - cfg.opticFade)
-                                                                    )
-                                                                }
+                                                            if (!animating &&
+                                                                glassProbe.shellLens &&
+                                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                                            ) {
+                                                                // 43dp 迷你条对齐同高度的收缩态圆钮（8dp/24dp），
+                                                                // 62dp 宽屏迷你条对齐完整底栏（16dp/32dp），避免 43dp
+                                                                // 窄条被过强折射卷入底部深色内容而显得发浑偏暗。
+                                                                val tallFraction = (
+                                                                    (cfg.miniRect.height - 43.dp.toPx()) /
+                                                                        (62.dp.toPx() - 43.dp.toPx())
+                                                                    ).coerceIn(0f, 1f)
+                                                                val baseRefractionHeight = lerp(8.dp.toPx(), 16.dp.toPx(), tallFraction)
+                                                                val baseRefractionAmount = lerp(24.dp.toPx(), 32.dp.toPx(), tallFraction)
+                                                                lens(
+                                                                    minOf(baseRefractionHeight * (1f - cfg.opticFade), cfg.shellRadius),
+                                                                    baseRefractionAmount * (1f - cfg.opticFade)
+                                                                )
                                                             }
                                                         },
                                                         // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层。
@@ -2289,6 +2560,7 @@ class MainActivity : BaseActivity() {
                                                             val progress = bottomSheetConfigState.value.progress
                                                             if (!glassProbe.shellShadow ||
                                                                 shellDecorOffForDraw ||
+                                                                searchChromeAnimatingOrHiddenState.value ||
                                                                 progress >= 0.5f
                                                             ) null
                                                             else com.kyant.backdrop.shadow.Shadow.Default.copy(
@@ -2315,7 +2587,8 @@ class MainActivity : BaseActivity() {
                                                                     drawRect(shellAccent.copy(alpha = shellAccent.alpha * (1f - progress)))
                                                                 }
                                                             }
-                                                        }
+                                                        },
+                                                        freezeSample = searchChromeGlassFrozen
                                                     )
                                                 } else if (!SettingsLibrary.BarBlurEffect && shellHasRadius.value) {
                                                     // 关闭工具栏液态玻璃时，与底栏使用同一个 Kyant
@@ -2347,6 +2620,7 @@ class MainActivity : BaseActivity() {
                                                         shadow = {
                                                             val progress = bottomSheetConfigState.value.progress
                                                             if (shellDecorOffForDraw ||
+                                                                searchChromeAnimatingOrHiddenState.value ||
                                                                 progress >= 0.5f
                                                             ) null
                                                             else com.kyant.backdrop.shadow.Shadow.Default.copy(
@@ -2364,7 +2638,8 @@ class MainActivity : BaseActivity() {
                                                                     drawRect(shellAccent.copy(alpha = shellAccent.alpha * (1f - progress)))
                                                                 }
                                                             }
-                                                        }
+                                                        },
+                                                        freezeSample = searchChromeGlassFrozen
                                                     )
                                                 } else {
                                                     Modifier.background(color, RectangleShape)
@@ -2446,6 +2721,13 @@ class MainActivity : BaseActivity() {
                                                     )
                                                 } else Modifier
                                             )
+                                            // 外形裁剪放在 drawBackdrop + ios27GlassEdge 之后（与底栏 .clip(Capsule()) 一致）：
+                                            // drawBackdrop 自身已按轮廓裁剪玻璃面并让 Shadow.Default 画在轮廓外，
+                                            // 此处负责裁剪壳内子内容与全屏态（RectangleShape）的 Ken Burns 缩放光效。
+                                            .graphicsLayer {
+                                                shape = shellShapeProvider()
+                                                clip = true
+                                            }
                                             // 外壳内容坐标系：迷你封面与全屏封面都相对它换算。
                                             .onGloballyPositioned {
                                                 coverGeometry.shell = it
@@ -2463,7 +2745,8 @@ class MainActivity : BaseActivity() {
                                                 // 否则它会先吃掉画廊的横向手势（竖直 slop 被 shell 认领后
                                                 // 横向位移才到画廊，手感是"拖一下没反应"）。
                                                 enabled = !controlGestureActive.value &&
-                                                        !hideAppChromeState.value,
+                                                        !hideAppChromeState.value &&
+                                                        !hideChromeForSearchInputState.value,
                                                 onDragStarted = {
                                                     if (BuildConfig.DEBUG) {
                                                         android.util.Log.d(
@@ -2480,7 +2763,18 @@ class MainActivity : BaseActivity() {
                                                         dragSkipFirstDelta.value = false
                                                     } else {
                                                         gestureVetoed.value = false
-                                                        playerMotionJob.value?.cancel()
+                                                        bottomChrome.setPlayerBusy(true)
+                                                        val interrupted = playerMotionJob.value
+                                                        playerMotionJob.value = null
+                                                        interrupted?.cancel()
+                                                        morphProgressOverride.value = null
+                                                        morphHandoffRect.value = null
+                                                        if (offsetY.value <= 0.5f) {
+                                                            val liveAnchor = bottomSheetConfigState.value.expandedAnchorPx
+                                                            if (liveAnchor > 0f) {
+                                                                expandedAnchorPxSnapshot.floatValue = liveAnchor
+                                                            }
+                                                        }
                                                         dragOffsetY.floatValue = offsetY.value
                                                         // 丢掉起步过冲量（见 dragSkipFirstDelta）
                                                         dragSkipFirstDelta.value = true
@@ -2663,7 +2957,14 @@ class MainActivity : BaseActivity() {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(miniPlayerHeight)
+                                                .layout { measurable, constraints ->
+                                                    val miniHeight = miniRectState.value.height.roundToInt()
+                                                        .coerceIn(constraints.minHeight, constraints.maxHeight)
+                                                    val content = measurable.measure(
+                                                        constraints.copy(minHeight = miniHeight, maxHeight = miniHeight)
+                                                    )
+                                                    layout(content.width, content.height) { content.place(0, 0) }
+                                                }
                                                 .align(Alignment.TopCenter)
                                                 .graphicsLayer {
                                                     compositingStrategy =
@@ -2689,6 +2990,7 @@ class MainActivity : BaseActivity() {
                                             if (isWideMiniBar) {
                                                 // 平板扩展：Apple Music 风格扁平工具条（左侧 5 传输键 + 中部封面/标题/歌手 + 右侧歌词/队列入口）
                                                 TabletMiniContent(
+                                                    modifier = Modifier.fillMaxHeight(),
                                                     progressGate = miniContentInteractive.value,
                                                     animatePlayerTo = { animatePlayerTo(it) },
                                                     onLyrics = {
@@ -2713,7 +3015,7 @@ class MainActivity : BaseActivity() {
                                                 // 手机/竖屏：紧凑迷你条（43dp），尺寸按参考图实测值定。
                                                 Row(
                                                     Modifier
-                                                        .height(miniPlayerHeight)
+                                                        .fillMaxHeight()
                                                         .fillMaxWidth()
                                                         // 胶囊左边到封面左边：参考图 29/923 屏宽 = 12.4dp（原版 8dp）
                                                         .padding(
@@ -2723,7 +3025,7 @@ class MainActivity : BaseActivity() {
                                                 ) {
                                                     Row(
                                                         Modifier
-                                                            .height(miniPlayerHeight)
+                                                            .fillMaxHeight()
                                                             .weight(1f),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
@@ -2733,25 +3035,42 @@ class MainActivity : BaseActivity() {
                                                         // （12+11=23dp）高出约 3dp。
                                                         val miniCoverSize = 26.dp
                                                         YosWrapper {
-                                                            ShadowImageWithCache(
-                                                                dataLambda = { MediaViewModelObject.bitmap.value },
-                                                                contentDescription = null,
-                                                                modifier = Modifier
-                                                                    .size(miniCoverSize)
-                                                                    .graphicsLayer {
-                                                                        // morph 期间由外壳单封面层绘制，本节点在图层面隐藏；
-                                                                        // 读 State 只失效图层，不触发重组、不改布局。
-                                                                        alpha =
-                                                                            if (coverLayerActive.value) 0f else 1f
-                                                                    }
-                                                                    .onGloballyPositioned {
-                                                                        coverGeometry.mini = it
-                                                                        coverGeometry.refreshReady()
-                                                                    },
-                                                                cornerRadius = 4.dp,
-                                                                shadowAlpha = 0f,
-                                                                imageQuality = ImageQuality.LOW
-                                                            )
+                                                            if (SettingsLibrary.NowplayingVinylCover) {
+                                                                VinylDiscArtwork(
+                                                                    data = MediaViewModelObject.bitmap.value,
+                                                                    highRes = false,
+                                                                    modifier = Modifier
+                                                                        .size(miniCoverSize)
+                                                                        .graphicsLayer {
+                                                                            alpha =
+                                                                                if (coverLayerActive.value) 0f else 1f
+                                                                        }
+                                                                        .onGloballyPositioned {
+                                                                            coverGeometry.mini = it
+                                                                            coverGeometry.refreshReady()
+                                                                        },
+                                                                )
+                                                            } else {
+                                                                ShadowImageWithCache(
+                                                                    dataLambda = { MediaViewModelObject.bitmap.value },
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier
+                                                                        .size(miniCoverSize)
+                                                                        .graphicsLayer {
+                                                                            // morph 期间由外壳单封面层绘制，本节点在图层面隐藏；
+                                                                            // 读 State 只失效图层，不触发重组、不改布局。
+                                                                            alpha =
+                                                                                if (coverLayerActive.value) 0f else 1f
+                                                                        }
+                                                                        .onGloballyPositioned {
+                                                                            coverGeometry.mini = it
+                                                                            coverGeometry.refreshReady()
+                                                                        },
+                                                                    cornerRadius = 4.dp,
+                                                                    shadowAlpha = 0f,
+                                                                    imageQuality = ImageQuality.LOW
+                                                                )
+                                                            }
                                                         }
                                                         Column(
                                                             // 封面右缘到文字：参考图 19/923 屏宽 = 8.1dp（原版 10dp）
@@ -2797,17 +3116,39 @@ class MainActivity : BaseActivity() {
                                                             boxSize = 30.dp,
                                                             iconSize = 24.dp
                                                         )
-                                                        Spacer(modifier = Modifier.width(9.dp))
-                                                        TransportIconButton(
-                                                            iconRes = R.drawable.ic_nowplaying_mp_fforward,
-                                                            contentDescription = "Next",
-                                                            enabled = miniContentInteractive.value,
-                                                            boxSize = 30.dp,
-                                                            iconSize = 24.dp,
-                                                            onClick = {
-                                                                MediaController.userSkipNext()
+                                                        YosWrapper {
+                                                            val secondaryEnabled = miniSecondaryControlsEnabled.value
+                                                            Row(
+                                                                Modifier
+                                                                    .clipToBounds()
+                                                                    .then(
+                                                                        if (secondaryEnabled) Modifier
+                                                                        else Modifier.clearAndSetSemantics {}
+                                                                    )
+                                                                    .layout { measurable, constraints ->
+                                                                        val child = measurable.measure(constraints.copy(minWidth = 0))
+                                                                        layout(
+                                                                            (child.width * (1f - bottomChromeProgress())).roundToInt(),
+                                                                            child.height
+                                                                        ) {
+                                                                            if (bottomChromeProgress() < 1f) child.place(0, 0)
+                                                                        }
+                                                                    }
+                                                                    .graphicsLayer { alpha = 1f - bottomChromeProgress() }
+                                                            ) {
+                                                                Spacer(modifier = Modifier.width(9.dp))
+                                                                TransportIconButton(
+                                                                    iconRes = R.drawable.ic_nowplaying_mp_fforward,
+                                                                    contentDescription = "Next",
+                                                                    enabled = miniContentInteractive.value && secondaryEnabled,
+                                                                    boxSize = 30.dp,
+                                                                    iconSize = 24.dp,
+                                                                    onClick = {
+                                                                        MediaController.userSkipNext()
+                                                                    }
+                                                                )
                                                             }
-                                                        )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2921,6 +3262,7 @@ class MainActivity : BaseActivity() {
 
     @Composable
     private fun NavPageVisual(
+        modifier: Modifier = Modifier,
         navBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
         pageScale: State<Float>,
         pageCorner: State<androidx.compose.ui.unit.Dp>,
@@ -2928,6 +3270,10 @@ class MainActivity : BaseActivity() {
         scrimColorProvider: () -> Color,
         bottomScrimHeight: Dp,
         bottomScrimFadeHeight: Dp,
+        chromeProgress: () -> Float = { 0f },
+        compactScrimHeight: Dp = bottomScrimHeight,
+        searchChromeVisibility: State<Float>,
+        scrimPointerEnabled: Boolean = true,
         backdropSuppressed: () -> Boolean = { false },
         backdropRecordFrozen: () -> Boolean = { false },
         content: @Composable () -> Unit
@@ -2935,8 +3281,18 @@ class MainActivity : BaseActivity() {
         // This host remains in full-screen coordinates; scaling belongs to its child.
         // 生产者的 LayoutCoordinates 决定玻璃消费端（底栏/迷你条）的采样映射，
         // 因此它必须留在全屏坐标系里；缩放只作用于其子节点。
-        val navBackdropEnabled = remember(bottomScrimHeight, backdropSuppressed, backdropRecordFrozen) {
-            { !backdropSuppressed() && !backdropRecordFrozen() && bottomScrimHeight > 0.dp }
+        val navBackdropEnabled = remember(
+            bottomScrimHeight,
+            backdropSuppressed,
+            backdropRecordFrozen,
+            searchChromeVisibility
+        ) {
+            {
+                !backdropSuppressed() &&
+                    !backdropRecordFrozen() &&
+                    bottomScrimHeight > 0.dp &&
+                    searchChromeVisibility.value > 0.01f
+            }
         }
         val navBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
             bottomScrimHeight
@@ -2952,7 +3308,7 @@ class MainActivity : BaseActivity() {
             }
         }
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxSize()
                 .drawWithContent {
                     if (!backdropSuppressed()) {
@@ -3040,20 +3396,33 @@ class MainActivity : BaseActivity() {
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(bottomScrimHeight)
-                            .pointerInput(Unit) {
-                                // 拦截底栏/迷你条区域缝隙（左右边距、手势栏、胶囊间距等）的触摸事件，
-                                // 防止误触穿透到下方的页面内容产生点击反馈。
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
+                            .graphicsLayer {
+                                translationY = (bottomScrimHeight - compactScrimHeight).toPx() *
+                                    chromeProgress().coerceIn(0f, 1f)
                             }
+                            .then(
+                                if (scrimPointerEnabled) {
+                                    Modifier.pointerInput(Unit) {
+                                        // 拦截底栏/迷你条区域缝隙（左右边距、手势栏、胶囊间距等）的触摸事件，
+                                        // 防止误触穿透到下方的页面内容产生点击反馈。
+                                        // 注意：搜索输入态必须整段摘除 pointerInput 节点，不能仅跳过 consume()——
+                                        // Compose 兄弟节点只要挂着 pointerInput 就会截断命中测试，导致下层搜索页收不到点击。
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .drawBehind {
                                 // Read the registered animated State in draw, not composition:
                                 // the artist's existing color animation directly drives each frame.
                                 val effectiveAlpha = scrimAlpha *
+                                    searchChromeVisibility.value *
                                     yos.music.player.ui.navigation.ArtistPageAppearance.bottomScrimAlphaScale()
                                 if (effectiveAlpha > 0.002f) {
                                     val scrimColor = scrimColorProvider()
@@ -3074,13 +3443,31 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    private fun houseNavItem(
+        house: HouseId,
+        defaultHome: String,
+        defaultFavorites: String,
+        defaultLibrary: String,
+        defaultSearch: String,
+    ): NavItem = when (house) {
+        HouseId.Home -> NavItem(defaultHome, R.drawable.ic_uitabbar_home)
+        HouseId.Favorites -> NavItem(defaultFavorites, R.drawable.ic_uitabbar_favorites)
+        HouseId.Library -> NavItem(defaultLibrary, R.drawable.ic_uitabbar_library)
+        HouseId.Search -> NavItem(defaultSearch, R.drawable.ic_uitabbar_search)
+    }
+
     @Composable
     private fun NavBottomVisual(
+        bottomChrome: BottomChromeState,
+        chromeProgress: () -> Float,
+        expandedNavigationBounds: androidx.compose.runtime.MutableState<Rect?>,
+        compactTargetBounds: () -> Rect?,
         chromeGate: Modifier = Modifier,
         chromePointerGate: Modifier = Modifier,
         navBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
         visibleHouses: List<HouseId>,
         bottomBarVisibility: State<Float>,
+        searchChromeVisibility: State<Float>,
         hideBottomBarOnly: Boolean,
         navBarBottomInsetPx: Float,
         selectedHouse: () -> HouseId,
@@ -3098,6 +3485,7 @@ class MainActivity : BaseActivity() {
         glassProbe: yos.music.player.code.utils.others.GlassProbe,
         containerTintProvider: () -> Color,
         occluded: () -> Boolean = { false },
+        freezeSample: (() -> Boolean)? = null,
     ) {
 YosWrapper {
     val density = LocalDensity.current
@@ -3113,7 +3501,13 @@ YosWrapper {
         // 防御：保底 1.dp，避免 constraints.maxWidth=0 让 LiquidBottomTabs 内部 coerceIn 抛错。
         maxOf(1.dp, (parentWidth.intValue * 0.93f * 0.30f).toDp())
     }
-    val applyExitLayer = hideBottomBarOnly || bottomBarVisibility.value < 0.999f
+    val hideBottomBarOnlyState = rememberUpdatedState(hideBottomBarOnly)
+    val applyExitLayer by remember(bottomBarVisibility, searchChromeVisibility) {
+        derivedStateOf {
+            hideBottomBarOnlyState.value ||
+                (bottomBarVisibility.value * searchChromeVisibility.value) < 0.999f
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -3144,22 +3538,27 @@ YosWrapper {
                 defaultFavorites
             ) {
                 visibleHouses.map { house ->
-                    when (house) {
-                        HouseId.Home -> NavItem(defaultHome, R.drawable.ic_uitabbar_home)
-                        HouseId.Favorites -> NavItem(defaultFavorites, R.drawable.ic_uitabbar_favorites)
-                        HouseId.Library -> NavItem(defaultLibrary, R.drawable.ic_uitabbar_library)
-                        HouseId.Search -> NavItem(defaultSearch, R.drawable.ic_uitabbar_search)
-                    }
+                    houseNavItem(
+                        house = house,
+                        defaultHome = defaultHome,
+                        defaultFavorites = defaultFavorites,
+                        defaultLibrary = defaultLibrary,
+                        defaultSearch = defaultSearch,
+                    )
                 }
             }
             val externalIndex: () -> Int = {
                 visibleHouses.indexOf(selectedHouse())
             }
-            // 注：关闭"工具栏液态玻璃"时，BottomNavigator 内部会退回 flamingo 原始扁平底栏。
+            // 注：关闭"工具栏液态玻璃"时，BottomNavigator 内部会退回磨砂胶囊底栏。
             BottomNavigator(
-                initialIndex = externalIndex(),
+                chromeProgress = chromeProgress,
+                compactTargetBounds = compactTargetBounds,
+                onExpandedNavigationBounds = { expandedNavigationBounds.value = it },
+                initialIndex = remember { externalIndex().coerceAtLeast(0) },
                 externalIndex = externalIndex,
                 onIndexChange = { index ->
+                    bottomChrome.setCollapsed(false)
                     val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
                     nowLabel.value = navItems.getOrNull(index)?.label ?: nowLabel.value
                     if (house == selectedHouse()) {
@@ -3169,6 +3568,7 @@ YosWrapper {
                     }
                 },
                 onTabReselected = { index ->
+                    bottomChrome.setCollapsed(false)
                     val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
                     if (house == selectedHouse()) {
                         onHouseReselected(house)
@@ -3179,10 +3579,11 @@ YosWrapper {
                 hiddenProducerEnabled = glassProbe.navHiddenProducer,
                 tabGlassEnabled = glassProbe.navTabGlass,
                 containerTintProvider = containerTintProvider,
+                freezeSample = freezeSample,
                 modifier = (
                         if (applyExitLayer) {
                             Modifier.graphicsLayer {
-                                val vis = bottomBarVisibility.value
+                                val vis = bottomBarVisibility.value * searchChromeVisibility.value
                                 alpha = vis
                                 if (effectiveSplitMode) {
                                     val exitDistanceX =
@@ -3851,6 +4252,16 @@ private fun lerpRect(a: Rect, b: Rect, t: Float): Rect = Rect(
  * 独立的 Compose 倾斜接力节点，彻底消除两层切换的空窗、边框/高光截断与逐帧重排。
  */
 @Composable
+private fun PlayerVinylHost(state: PlayerVinylArtworkState) {
+    PreparePlayerVinylArtwork(
+        state = state,
+        enabled = SettingsLibrary.NowplayingVinylCover,
+        artworkData = MediaViewModelObject.bitmap.value,
+        playing = MediaViewModelObject.isPlaying.value,
+    )
+}
+
+@Composable
 private fun CoverMorphLayer(
     progress: () -> Float,
     pageProgress: () -> Float,
@@ -3867,6 +4278,8 @@ private fun CoverMorphLayer(
     val density = LocalDensity.current
     val context = LocalContext.current
     val url = bitmap()
+    val vinylMode = SettingsLibrary.NowplayingVinylCover
+    val vinylState = LocalPlayerVinylState.current
     // 全屏静态封面端点模式：设置开且竖屏时，Album 页的真实封面节点是
     // FullScreenStaticCover 的 1.12×层宽出血方图（顶边贴屏、圆角 0、无阴影、
     // 无描边）。morph 层的 album 端点必须按这套样式插值，否则接管/交回的
@@ -3875,7 +4288,8 @@ private fun CoverMorphLayer(
     // 严格一致（screenWidthDp > screenHeightDp 即横屏）；横屏的 NowPlayingLandscape
     // 不渲染 FullScreenStaticCover，恒走卡片端点。
     val configuration = LocalConfiguration.current
-    val fullScreenEndpoint = SettingsLibrary.NowplayingStaticFullScreenAlbum &&
+    val fullScreenEndpoint = !vinylMode &&
+            SettingsLibrary.NowplayingStaticFullScreenAlbum &&
             configuration.screenWidthDp <= configuration.screenHeightDp
     val baseWidth = morphBaseMaxWidth.coerceAtMost(
         with(density) { configuration.screenWidthDp.dp }
@@ -3925,15 +4339,16 @@ private fun CoverMorphLayer(
     // 唯一的例外是倾斜接力节点（见下方 tiltNodeActive）：它必须是个真实节点
     // 才能拿到 graphicsLayer 的 3D 能力，因此显式用 requiredSize + 手动偏移
     // 定位，绕开"超出父容器被居中"这条规则。
+    val placeholderRes = placeholderMusicArtworkRes()
     val painter = coil.compose.rememberAsyncImagePainter(
-        model = remember(url) {
+        model = remember(url, placeholderRes) {
             coil.request.ImageRequest.Builder(context)
                 .data(url)
                 // morph 进度由手势驱动，crossfade 会与它叠加出二次淡入，故关闭。
                 .crossfade(false)
-                .error(R.drawable.placeholder_music_default_artwork)
-                .fallback(R.drawable.placeholder_music_default_artwork)
-                .placeholder(R.drawable.placeholder_music_default_artwork)
+                .error(placeholderRes)
+                .fallback(placeholderRes)
+                .placeholder(placeholderRes)
                 // 与全屏 Album 封面同缓存槽（cover|RAW），命中同一份位图；
                 // LOW 槽作占位，RAW 未就绪时先显示迷你条那张，不闪空图。
                 .memoryCacheKey(coverCacheKey(url, ImageQuality.RAW))
@@ -4022,10 +4437,11 @@ private fun CoverMorphLayer(
             // 页面封面档圆角随 frame.pageT 在「顶栏 69dp 5dp ↔ 大封面档」间插值，
             // 再与迷你档 4dp 按 p 插值，保证三个静止端点交接时圆角都逐像素一致。
             // 全屏端点模式下大封面档圆角为 0（真实满屏封面无圆角）。
+            val drawVinylMode = SettingsLibrary.NowplayingVinylCover
             val albumCornerDp = if (fullScreenEndpoint) 0f else morphCornerEndDp
             val pageCornerDp = morphCornerBarDp + (albumCornerDp - morphCornerBarDp) * frame.pageT
             val radiusDp = morphCornerStartDp + (pageCornerDp - morphCornerStartDp) * p
-            val shape = cornerShapeCache.get(radiusDp)
+            val shape: Shape = if (drawVinylMode) CircleShape else cornerShapeCache.get(radiusDp)
             val frameRect = Rect(Offset(frame.left, frame.top), Size(side, side))
             // createOutline 生成的轮廓永远位于坐标原点 (0,0)，而封面画在
             // frame.left / frame.top 处。非全屏分支在 translate(frame.left, frame.top) 内绘制，
@@ -4064,7 +4480,7 @@ private fun CoverMorphLayer(
             // 与 ShadowImageWithCache 一致：先按圆角裁剪，再画内容与单道 12px 描边（Color.Gray 0.2f）。
             // 全屏端点模式下真实满屏封面无描边（rimHighlight=false）：描边随 p·pageT
             // 淡出——迷你端点（p=0）全量、全屏端点（p=1 且 pageT=1）归零，两端交接一致。
-            val strokeFade = if (fullScreenEndpoint) 1f - p * frame.pageT else 1f
+            val strokeFade = if (fullScreenEndpoint || drawVinylMode) 1f - p * frame.pageT else 1f
             // 全屏端点底边淡出的几何（屏幕坐标）：真实节点是一条 DstIn 线性渐变，
             // 长度 = FadeFraction×边长、终点在 side+延伸段（nodeHeight 含 10dp 延伸段）。
             // 按用户模型：这条渐变**盖在封面（含描边）之上、动画全程不消失**——
@@ -4075,7 +4491,29 @@ private fun CoverMorphLayer(
             }
             val fadeEndY = frame.top + side + extPx
             val fadeStartY = fadeEndY - fadeLen
-            if (!fullScreenEndpoint) {
+            if (drawVinylMode && vinylState != null) {
+                // 黑胶端点（迷你 26/40dp ↔ 顶栏 69dp ↔ 居中大黑胶）：
+                // 纹理与预裁中心圆标自带透明外圈，直接按屏幕坐标绘制，零嵌套 clipPath / inset。
+                val vinylPainter = vinylState.painterFor(url, highRes = true)
+                drawVinylPainterInRect(
+                    painter = vinylPainter,
+                    left = frame.left,
+                    top = frame.top,
+                    side = side,
+                )
+                if (effectActive.value) {
+                    translate(frame.left, frame.top) {
+                        clipPath(clipPath) {
+                            drawCoverArtworkOverlays(
+                                state = coverState,
+                                faceSize = Size(side, side),
+                                outline = outline,
+                                rimHighlight = false
+                            )
+                        }
+                    }
+                }
+            } else if (!fullScreenEndpoint) {
                 // 卡片端点（迷你/顶栏/普通大封面）：整块不透明 + 单道 0.2f 灰描边 + 交互高光/涟漪。
                 translate(frame.left, frame.top) {
                     clipPath(clipPath) {
@@ -4437,6 +4875,7 @@ private fun PlayPauseButton(
 // 从左到右：随机播放 | 上一首 | 播放/暂停 | 下一首 | 循环模式 | 封面 | 歌曲(标题/歌手) | 歌词 | 播放列表
 @Composable
 private fun TabletMiniContent(
+    modifier: Modifier = Modifier.height(miniPlayerHeightDp),
     progressGate: Boolean,
     animatePlayerTo: (Float) -> Unit,
     onLyrics: () -> Unit,
@@ -4456,8 +4895,7 @@ private fun TabletMiniContent(
     val repeatModeState = MediaViewModelObject.repeatMode
 
     Row(
-        modifier = Modifier
-            .height(miniPlayerHeightDp)
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -4502,21 +4940,36 @@ private fun TabletMiniContent(
         // --- 中：封面 + 标题/歌手 ---
         Spacer(modifier = Modifier.width(16.dp))
         YosWrapper {
-            ShadowImageWithCache(
-                dataLambda = { MediaViewModelObject.bitmap.value },
-                contentDescription = null,
-                                                                modifier = Modifier.size(40.dp)
-                                                                    .graphicsLayer {
-                                                                        alpha =
-                                                                            if (coverSuppressed()) 0f else 1f
-                                                                    }
-                                                                    .onGloballyPositioned {
-                                                                        coverCoordsOnChanged(it)
-                                                                    },
-                                                                cornerRadius = 4.dp,
-                shadowAlpha = 0f,
-                imageQuality = ImageQuality.LOW
-            )
+            if (SettingsLibrary.NowplayingVinylCover) {
+                VinylDiscArtwork(
+                    data = MediaViewModelObject.bitmap.value,
+                    highRes = false,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .graphicsLayer {
+                            alpha = if (coverSuppressed()) 0f else 1f
+                        }
+                        .onGloballyPositioned {
+                            coverCoordsOnChanged(it)
+                        },
+                )
+            } else {
+                ShadowImageWithCache(
+                    dataLambda = { MediaViewModelObject.bitmap.value },
+                    contentDescription = null,
+                                                                    modifier = Modifier.size(40.dp)
+                                                                        .graphicsLayer {
+                                                                            alpha =
+                                                                                if (coverSuppressed()) 0f else 1f
+                                                                        }
+                                                                        .onGloballyPositioned {
+                                                                            coverCoordsOnChanged(it)
+                                                                        },
+                                                                    cornerRadius = 4.dp,
+                    shadowAlpha = 0f,
+                    imageQuality = ImageQuality.LOW
+                )
+            }
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(

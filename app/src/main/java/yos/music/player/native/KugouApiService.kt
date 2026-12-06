@@ -2355,6 +2355,147 @@ class KugouApiService private constructor() {
     }
 
     /**
+     * 供同包扩展模块复用的本地 Rust 服务启动保障。
+     */
+    internal suspend fun ensureLocalServer(): Boolean = ensureServer()
+
+    /**
+     * 供同包扩展模块复用的本地 Rust 服务 GET 封装。
+     *
+     * @param bypassCache 是否附带 `x-apicache-bypass: 1` 绕开 Rust 2 分钟内存缓存
+     * @param allowNonOkBizJson 若为 true，非 2xx 时若响应体是带 error_code/status 的 JSON 也按成功解析返回
+     * @param redactLog 为 true 时不打印敏感 query 参数（如评论/私信正文）
+     */
+    internal suspend fun localGetJson(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        extraHeaders: Map<String, String> = emptyMap(),
+        bypassCache: Boolean = false,
+        allowNonOkBizJson: Boolean = false,
+        retryCount: Int = 3,
+        redactLog: Boolean = false
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(IOException("Server not running"))
+            val headers = buildMap {
+                if (bypassCache) put("x-apicache-bypass", "1")
+                putAll(extraHeaders)
+            }
+            if (retryCount <= 0) {
+                val (code, body) = httpGetOnce(path, params, headers, redactLog = redactLog, singleAttempt = true)
+                return@withContext parseLocalJsonResponse(path, code, body, allowNonOkBizJson)
+            }
+            retryResult(retryCount) {
+                try {
+                    val (code, body) = httpGetOnce(path, params, headers, redactLog = redactLog)
+                    parseLocalJsonResponse(path, code, body, allowNonOkBizJson)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "localGetJson $path exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 供同包扩展模块复用的本地 Rust 服务 POST JSON 封装。
+     */
+    internal suspend fun localPostJson(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        bodyJson: String = "{}",
+        extraHeaders: Map<String, String> = emptyMap(),
+        bypassCache: Boolean = true,
+        allowNonOkBizJson: Boolean = true
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(IOException("Server not running"))
+            val auth = authSnapshot()
+            val urlBuilder = KugouNativeBridge.getBaseUrl().toHttpUrl().newBuilder()
+            path.trimStart('/').split('/').filter { it.isNotEmpty() }.forEach { urlBuilder.addPathSegment(it) }
+            params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+            val rb = Request.Builder()
+                .url(urlBuilder.build())
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .addHeader("Cookie", "KUGOU_API_PLATFORM=$KUGOU_PLATFORM")
+            if (bypassCache) rb.header("x-apicache-bypass", "1")
+            auth.header()?.let { rb.addHeader("Authorization", it) }
+            extraHeaders.forEach { (k, v) -> rb.header(k, v) }
+            val (code, body) = mutationClient.newCall(rb.build()).awaitResponseBody()
+            parseLocalJsonResponse(path, code, body, allowNonOkBizJson)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "localPostJson $path exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 供同包扩展模块复用的本地 Rust 服务 POST 二进制封装（如云盘文件上传、PCM 处理）。
+     */
+    internal suspend fun localPostBinary(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        bytes: ByteArray,
+        contentType: String = "application/octet-stream",
+        extraHeaders: Map<String, String> = emptyMap(),
+        bypassCache: Boolean = true,
+        allowNonOkBizJson: Boolean = true
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(IOException("Server not running"))
+            val auth = authSnapshot()
+            val urlBuilder = KugouNativeBridge.getBaseUrl().toHttpUrl().newBuilder()
+            path.trimStart('/').split('/').filter { it.isNotEmpty() }.forEach { urlBuilder.addPathSegment(it) }
+            params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
+            val rb = Request.Builder()
+                .url(urlBuilder.build())
+                .post(bytes.toRequestBody(contentType.toMediaType()))
+                .addHeader("Cookie", "KUGOU_API_PLATFORM=$KUGOU_PLATFORM")
+            if (bypassCache) rb.header("x-apicache-bypass", "1")
+            auth.header()?.let { rb.addHeader("Authorization", it) }
+            extraHeaders.forEach { (k, v) -> rb.header(k, v) }
+            val (code, body) = audioMatchClient.newCall(rb.build()).awaitResponseBody()
+            parseLocalJsonResponse(path, code, body, allowNonOkBizJson)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "localPostBinary $path exception", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseLocalJsonResponse(
+        path: String,
+        code: Int,
+        body: String,
+        allowNonOkBizJson: Boolean
+    ): Result<JSONObject> {
+        val json = if (body.isNotEmpty()) runCatching { JSONObject(body) }.getOrNull() else null
+        if (allowNonOkBizJson && json != null && (json.has("error_code") || json.has("status"))) {
+            return Result.success(json)
+        }
+        if (code !in 200..299) {
+            return Result.failure(IOException("$path HTTP $code: ${body.take(200)}"))
+        }
+        if (body.isEmpty()) {
+            return Result.failure(IOException("$path empty response body"))
+        }
+        return if (json != null) {
+            Result.success(json)
+        } else {
+            Result.failure(IOException("$path invalid JSON body"))
+        }
+    }
+
+    /**
      * Simple test connection to verify server is responding.
      */
     suspend fun testConnection(): Boolean = withContext(Dispatchers.IO) {

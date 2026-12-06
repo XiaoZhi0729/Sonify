@@ -46,6 +46,10 @@ import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.NavGuard
+import yos.music.player.ui.navigation.cirro.LocalNavigationCallerLauncher
+import yos.music.player.ui.navigation.cirro.NavigationCaller
+import yos.music.player.ui.navigation.cirro.navigationCaller
+import yos.music.player.ui.navigation.cirro.rememberNavigationCaller
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.pages.discovery.StatusFooter
 import yos.music.player.ui.pages.library.LibrarySortMenuButton
@@ -219,42 +223,51 @@ fun CollectedAlbums(
                             preloadAlbumBackdropColor(context, album.albumId, album.coverUrl)
                         }
                     }
+                    val callerLauncher = LocalNavigationCallerLauncher.current
                     CollectedAlbumCard(
                         album = album,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope
-                    ) {
-                        scope.launch {
-                            val albumId = CollectedAlbumsObject.resolveAlbumId(album)
-                            if (albumId.isNullOrBlank()) {
-                                Toast.makeText(
-                                    context,
-                                    R.string.album_open_failed,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                return@launch
-                            }
-                            SharedCoverStyle.lastSourceCorner = 7.dp
-                            // 与详情页配对：详情页只接受以 "/{albumId}" 结尾的来源 key
-                            OnlineAlbumObject.setSharedCoverKey(albumId, "album/collected/$albumId")
-                            OnlineAlbumObject.setSelected(
-                                KugouNewAlbum(
-                                    albumId = albumId,
-                                    name = album.name,
-                                    // 歌手名条目里没有；详情接口返回后自动补全
-                                    singerName = "",
-                                    coverUrl = album.coverUrl,
-                                    songCount = album.songCount,
-                                    publishTime = null
+                    ) { caller ->
+                        fun openAlbumWithId(albumId: String) {
+                            val key = "album/collected/$albumId"
+                            val navigateAction = {
+                                SharedCoverStyle.lastSourceCorner = 7.dp
+                                OnlineAlbumObject.setSharedCoverKey(albumId, key)
+                                OnlineAlbumObject.setSelected(
+                                    KugouNewAlbum(
+                                        albumId = albumId,
+                                        name = album.name,
+                                        singerName = "",
+                                        coverUrl = album.coverUrl,
+                                        songCount = album.songCount,
+                                        publishTime = null
+                                    )
                                 )
-                            )
-                            coroutineScope {
-                                launch { preloadRawCover(context, album.coverUrl) }
-                                launch { preloadAlbumBackdropColor(context, albumId, album.coverUrl) }
+                                NavGuard.run {
+                                    navController.navigate(UI.onlineAlbumRoute(albumId))
+                                }
                             }
-                            // 单层防抖：组件内部不设，只在这里包一次
-                            NavGuard.run {
-                                navController.navigate(UI.onlineAlbumRoute(albumId))
+                            if (caller != null && callerLauncher != null) {
+                                callerLauncher.openFromCaller(caller, key, navigateAction)
+                            } else {
+                                navigateAction()
+                            }
+                        }
+                        if (album.albumId.isNotBlank()) {
+                            openAlbumWithId(album.albumId)
+                        } else {
+                            scope.launch {
+                                val resolved = CollectedAlbumsObject.resolveAlbumId(album)
+                                if (resolved.isNullOrBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.album_open_failed,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@launch
+                                }
+                                openAlbumWithId(resolved)
                             }
                         }
                     }
@@ -270,8 +283,15 @@ private fun LazyGridItemScope.CollectedAlbumCard(
     album: KugouCollectedAlbum,
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
-    onClick: () -> Unit
+    onClick: (NavigationCaller?) -> Unit
 ) {
+    val callerKey = album.albumId.takeIf { it.isNotBlank() }
+        ?.let { "album/collected/$it" }
+        ?: "album/collected/name/${album.name}"
+    val caller = rememberNavigationCaller(
+        cornerRadius = 7.dp,
+        key = callerKey,
+    )
     Column(
         Modifier
             .animateItem(fadeInSpec = null, fadeOutSpec = null)
@@ -279,27 +299,15 @@ private fun LazyGridItemScope.CollectedAlbumCard(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = onClick
+                onClick = { onClick(caller) }
             )
     ) {
-        // 固定正方形外壳承载 shared element；ShadowImage 只在外壳内部绘制。
-        // albumId 缺失的条目拿不到稳定 key，直接不挂共享元素（否则 key 会撞成同一串）。
-        val sharedKey = album.albumId.takeIf { it.isNotBlank() }
-            ?.let { "album/collected/$it" }
-        val coverModifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .then(
-                if (sharedTransitionScope != null && animatedVisibilityScope != null && sharedKey != null) {
-                    with(sharedTransitionScope) {
-                        Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(sharedKey),
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
-                    }
-                } else Modifier
-            )
-        Box(coverModifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .navigationCaller(caller)
+        ) {
             ShadowImage(
                 dataLambda = { album.coverUrl.takeIf { it.isNotEmpty() } },
                 contentDescription = album.name,

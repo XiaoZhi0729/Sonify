@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
@@ -60,6 +61,7 @@ import androidx.navigation.get
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.NavGuard
 import yos.music.player.ui.navigation.resetBackPopThrottle
 
@@ -198,6 +200,7 @@ private class PageTransition(
     var ready by mutableStateOf(false)
     var composed = false
     var targetProgress by mutableFloatStateOf(1f)
+    var transitionEpoch by mutableIntStateOf(0)
     val isTransitioning = mutableStateOf(initialProgress != 1f)
     val background = mutableStateOf<ColorProducer?>(null)
     var callerGestureActive by mutableStateOf(false)
@@ -276,13 +279,16 @@ fun CirroNavHost(
         true
     }
 
-    val backStack by cirroNavigator.backStack.collectAsState()
+    val collectedBackStack by cirroNavigator.backStack.collectAsState()
+    // 订阅 StateFlow 变更驱动重组，调和始终读取实时 StateFlow.value：
+    // 避免 triggerReopen() 同步 push 并修改 retainedSlots/targetProgress 后，在 collectAsState()
+    // 协程派发前发生重组时读到旧栈，把刚重开的槽位误判为 poppedSlots 打回 targetProgress=0f 导致半途冻死。
+    val backStack = cirroNavigator.backStack.value.also { collectedBackStack }
     val transitionsInProgress by cirroNavigator.transitionsInProgress.collectAsState()
     val continuousTransitionsEnabled by rememberUpdatedState(LocalContinuousTransitionsEnabled.current)
     val graphicsContext = LocalGraphicsContext.current
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    val navigationScope = rememberCoroutineScope()
     val pageCorners = rememberCirroDeviceCornerSpec()
     val defaultPageBg = MaterialTheme.colorScheme.background
 
@@ -301,26 +307,34 @@ fun CirroNavHost(
                 if (entryToSlotId[bound.id] == removed.slotId) {
                     entryToSlotId.remove(bound.id)
                 }
+                ArtistPageAppearance.unbindEntryAlias(bound.id, removed.slotId)
             }
             removed.transition.caller?.dispose()
         }
     }
 
-    fun finishReturnsTo(parentSlotId: String) {
+    fun finishReturnsTo(parentSlotId: String, visited: MutableSet<String> = mutableSetOf()) {
+        if (!visited.add(parentSlotId)) return
         val returningSlots = retainedSlots.filter { slot ->
-            slot.transition.parentSlotId == parentSlotId && slot.transition.targetProgress == 0f
+            slot.slotId != parentSlotId &&
+                slot.transition.parentSlotId == parentSlotId &&
+                slot.transition.targetProgress == 0f
         }
         returningSlots.forEach { slot ->
-            finishReturnsTo(slot.slotId)
+            finishReturnsTo(slot.slotId, visited)
             releaseSlot(slot)
         }
     }
+
+    fun isSlotInLiveBackStack(slotId: String): Boolean =
+        cirroNavigator.backStack.value.any { entry -> (entryToSlotId[entry.id] ?: entry.id) == slotId }
 
     fun triggerReopen(exitingSlot: PageSlot): Boolean {
         val t = exitingSlot.transition
         val snapshot = t.caller ?: return false
         val reopenAction = t.reopenAction ?: return false
         if (t.callerSideExit != null || t.callerReturnTargetLost) return false
+        if (isSlotInLiveBackStack(exitingSlot.slotId)) return false
         if (exitingSlot.hostEntry.lifecycle.currentState == Lifecycle.State.DESTROYED) return false
 
         val originTopId = cirroNavigator.backStack.value.lastOrNull()?.id
@@ -331,7 +345,8 @@ fun CirroNavHost(
         val newTop = liveStack.lastOrNull()
         if (newTop == null || newTop.id == originTopId) return false
 
-        val parentSlotId = liveStack.getOrNull(liveStack.lastIndex - 1)?.id?.let { entryToSlotId[it] ?: it }
+        val rawParentSlotId = liveStack.getOrNull(liveStack.lastIndex - 1)?.id?.let { entryToSlotId[it] ?: it }
+        val parentSlotId = rawParentSlotId?.takeIf { it != exitingSlot.slotId } ?: t.parentSlotId
         val activeSibling = retainedSlots.asReversed().firstOrNull { candidate ->
             candidate.slotId != exitingSlot.slotId &&
                 candidate.transition.parentSlotId == parentSlotId
@@ -345,9 +360,11 @@ fun CirroNavHost(
         )
         t.callerReturnStarted = false
         t.callerReturnTargetLost = false
+        t.callerGestureActive = false
         t.parentSlotId = parentSlotId
         t.pendingUnderlayStart = activeSibling?.transition?.underlayProgress?.value
         t.targetProgress = 1f
+        t.transitionEpoch++
         t.isTransitioning.value = true
         snapshot.takeOver()
 
@@ -358,6 +375,7 @@ fun CirroNavHost(
             if (entryToSlotId[prevActive.id] == exitingSlot.slotId) {
                 entryToSlotId.remove(prevActive.id)
             }
+            ArtistPageAppearance.unbindEntryAlias(prevActive.id, exitingSlot.slotId)
             exitingSlot.boundEntries.removeAll { it.id == prevActive.id }
         }
         exitingSlot.activeEntry = newTop
@@ -365,6 +383,7 @@ fun CirroNavHost(
             exitingSlot.boundEntries += newTop
         }
         entryToSlotId[newTop.id] = exitingSlot.slotId
+        ArtistPageAppearance.bindEntryAlias(newTop.id, exitingSlot.slotId)
         retainedSlots = retainedSlots.filterNot { it.slotId == exitingSlot.slotId } + exitingSlot
         return true
     }
@@ -434,6 +453,25 @@ fun CirroNavHost(
                     if (slot.activeEntry.id != entry.id) {
                         slot.activeEntry = entry
                     }
+                    val t = slot.transition
+                    // 在栈条目绝不应处于退出态：若因极端时序被压回 targetProgress=0f，立刻原地恢复展开。
+                    if (t.targetProgress != 1f) {
+                        val hostSize = hostCoordinates?.takeIf { it.isAttached }?.size?.toSize() ?: Size.Zero
+                        t.caller?.resumeOpen(
+                            progress = t.progress.value,
+                            scaleProgress = t.callerScaleProgress?.value ?: t.progress.value,
+                            clipProgress = t.callerClipProgress?.value ?: t.progress.value,
+                            pageSize = hostSize,
+                        )
+                        t.callerSideExit = null
+                        t.callerReturnStarted = false
+                        t.callerReturnTargetLost = false
+                        t.callerGestureActive = false
+                        t.targetProgress = 1f
+                        t.transitionEpoch++
+                        t.isTransitioning.value = true
+                        t.caller?.takeOver()
+                    }
                 }
             }
         }
@@ -461,8 +499,10 @@ fun CirroNavHost(
                     releaseSlot(popped)
                 } else {
                     t.targetProgress = 0f
+                    t.transitionEpoch++
                     t.callerReturnStarted = false
                     t.callerReturnTargetLost = false
+                    t.callerGestureActive = false
                     t.isTransitioning.value = true
                     t.caller?.takeOver()
                 }
@@ -492,6 +532,9 @@ fun CirroNavHost(
             slotsById.values.forEach { slot ->
                 slot.transition.caller?.dispose()
             }
+            entryToSlotId.forEach { (entryId, slotId) ->
+                ArtistPageAppearance.unbindEntryAlias(entryId, slotId)
+            }
             slotsById.clear()
             entryToSlotId.clear()
         }
@@ -503,11 +546,14 @@ fun CirroNavHost(
                 onNavigate()
                 return@NavigationCallerLauncher
             }
-            // 若同卡片对应的退出页仍在返回途中，零冷重组原地反转重开
+            // 若同卡片对应的退出页仍在返回途中（且确实已不在实时返回栈中），零冷重组原地反转重开
+            val liveBackStackSlotIds = cirroNavigator.backStack.value.mapTo(HashSet()) {
+                entryToSlotId[it.id] ?: it.id
+            }
             val exitingMatch = retainedSlots.lastOrNull { slot ->
                 val t = slot.transition
-                t.destinationKey == destinationKey &&
-                    t.targetProgress == 0f &&
+                slot.slotId !in liveBackStackSlotIds &&
+                    t.destinationKey == destinationKey &&
                     t.callerSideExit == null &&
                     !t.callerReturnTargetLost
             }
@@ -550,12 +596,8 @@ fun CirroNavHost(
             ) {
                 pendingLaunchHolder.value = null
                 snapshot.dispose()
-            } else {
-                // 后台异步将快照固化为静态 Bitmap，抵御后续 Lazy 列表滑出视口导致的图层释放
-                navigationScope.launch {
-                    snapshot.bakeStaticBitmap(density, direction)
-                }
             }
+            // 静态位图固化延后至展开弹簧落定后执行（见槽位转场协程），避免点击首帧 GPU 回读抢帧。
         }
     }
 
@@ -613,30 +655,32 @@ fun CirroNavHost(
         )
 
         val rootSlotId = backStack.firstOrNull()?.let { entryToSlotId[it.id] ?: it.id }
-        val visibleSlots = run {
-            val ids = mutableSetOf<String>()
-            // 根页（发现/资料库/搜索/喜爱）始终保活在组合内，被静止全屏页盖住时跳过绘制（0 GPU 开销），
-            // 返回时省去整页冷重组与 Lazy 列表重测，0ms 直接起跑 Cirro 缩回弹簧。
-            rootSlotId?.let { ids += it }
-            currentTopSlotId?.let { ids += it }
+        val activeSlotIds = buildSet {
+            currentTopSlotId?.let { add(it) }
             slotsById.forEach { (id, slot) ->
                 val t = slot.transition
                 if (t.isTransitioning.value ||
                     (t.callerReturnTargetLost && t.callerGestureActive)
                 ) {
-                    ids += id
-                    t.parentSlotId?.let { ids += it }
+                    add(id)
+                    t.parentSlotId?.let { add(it) }
                 }
             }
-            retainedSlots.filter { slot ->
-                slot.slotId in ids &&
-                    slot.slotId in slotsById &&
-                    slot.hostEntry.lifecycle.currentState != Lifecycle.State.DESTROYED
-            }
+        }
+        val visibleSlots = retainedSlots.filter { slot ->
+            // 根页（发现/资料库/搜索/喜爱）始终保活在组合内，非当前活跃/转场参与页时跳过绘制（0 GPU 开销），
+            // 既避免二级页继续跳转三级页时根页从缩放底页背后意外露底，又保证返回根页时 0ms 直接起跑弹簧。
+            (slot.slotId in activeSlotIds || slot.slotId == rootSlotId) &&
+                slot.slotId in slotsById &&
+                slot.hostEntry.lifecycle.currentState != Lifecycle.State.DESTROYED
         }
         val anyTransitioning = slotsById.values.any { it.transition.isTransitioning.value }
         val anyCallerTransitioning = slotsById.values.any {
             it.transition.isTransitioning.value && it.transition.caller != null
+        }
+        val anyCallerScalingUnderlay = slotsById.values.any {
+            val t = it.transition
+            t.isTransitioning.value && t.caller != null && t.callerSideExit == null
         }
         DisposableEffect(anyCallerTransitioning) {
             if (anyCallerTransitioning) {
@@ -703,7 +747,11 @@ fun CirroNavHost(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    if (anyTransitioning) {
+                    if (anyCallerScalingUnderlay) {
+                        // 卡片景深缩放转场期间，被压暗缩小的圆角底页背后固定铺纯黑（scrimColor）舞台，
+                        // 衬出底页设备圆角与层次感，避免透出下层保活根页或底页同色边缝。
+                        if (scrimColor.alpha > 0f) drawRect(scrimColor)
+                    } else if (anyTransitioning) {
                         val underlayId = visibleSlots.lastOrNull()?.transition?.parentSlotId
                         val bg = slotsById[underlayId]?.transition?.background?.value?.invoke() ?: defaultPageBg
                         if (bg.alpha > 0f) drawRect(bg)
@@ -739,9 +787,11 @@ fun CirroNavHost(
                         }
                     }
 
+                    val transitionEpoch = transition.transitionEpoch
                     LaunchedEffect(
                         transition,
                         transition.targetProgress,
+                        transitionEpoch,
                         callerSideExit,
                         transition.callerReturnTargetLost,
                     ) {
@@ -751,6 +801,11 @@ fun CirroNavHost(
                         }.first { it }
 
                         val targetProgress = transition.targetProgress
+                        if (transition.transitionEpoch != transitionEpoch ||
+                            slotsById[slot.slotId]?.transition !== transition
+                        ) {
+                            return@LaunchedEffect
+                        }
                         if (targetProgress == 0f && transition.callerReturnTargetLost) {
                             transition.progress.snapTo(0f)
                             transition.callerScaleProgress?.snapTo(0f)
@@ -760,9 +815,13 @@ fun CirroNavHost(
                             transition.callerReturnStarted = false
                             transition.caller?.release()
                             snapshotFlow {
-                                !transition.callerGestureActive || transition.targetProgress != targetProgress
+                                !transition.callerGestureActive ||
+                                    transition.targetProgress != targetProgress ||
+                                    transition.transitionEpoch != transitionEpoch
                             }.first { it }
                             if (transition.targetProgress == targetProgress &&
+                                transition.transitionEpoch == transitionEpoch &&
+                                !isSlotInLiveBackStack(slot.slotId) &&
                                 slotsById[slot.slotId]?.transition === transition
                             ) {
                                 releaseSlot(slot)
@@ -885,6 +944,12 @@ fun CirroNavHost(
                                     )
                                 }
                             }
+                            if (transition.targetProgress != targetProgress ||
+                                transition.transitionEpoch != transitionEpoch ||
+                                slotsById[slot.slotId]?.transition !== transition
+                            ) {
+                                return@LaunchedEffect
+                            }
                             if (callerSideExit == null) {
                                 transition.progress.snapTo(targetProgress)
                                 transition.callerScaleProgress?.snapTo(targetProgress)
@@ -896,19 +961,37 @@ fun CirroNavHost(
                         if (targetProgress == 0f) {
                             snapshotFlow {
                                 !transition.callerGestureActive ||
-                                    transition.targetProgress != targetProgress
+                                    transition.targetProgress != targetProgress ||
+                                    transition.transitionEpoch != transitionEpoch
                             }.first { it }
                         }
 
                         if (transition.targetProgress != targetProgress ||
+                            transition.transitionEpoch != transitionEpoch ||
                             slotsById[slot.slotId]?.transition !== transition
                         ) {
                             return@LaunchedEffect
                         }
 
+                        // 展开动画完全落定后、释放父页离屏之前再固化静态位图：
+                        // 既彻底避免 375ms 展开期间的 GPU 回读冲刷，又保证非根页（如收藏专辑页）
+                        // 在移出 visibleSlots 前完成快照固化，抵御后续 Lazy 列表回收。
+                        if (targetProgress == 1f) {
+                            transition.caller?.bakeStaticBitmap(density, direction)
+                            if (transition.targetProgress != targetProgress ||
+                                transition.transitionEpoch != transitionEpoch ||
+                                slotsById[slot.slotId]?.transition !== transition
+                            ) {
+                                return@LaunchedEffect
+                            }
+                        }
+
                         transition.isTransitioning.value = false
                         transition.caller?.release()
-                        if (targetProgress == 0f && (callerSideExit != null || transition.progress.value == 0f)) {
+                        if (targetProgress == 0f &&
+                            !isSlotInLiveBackStack(slot.slotId) &&
+                            (callerSideExit != null || transition.progress.value == 0f)
+                        ) {
                             releaseSlot(slot)
                         }
                     }
@@ -917,10 +1000,12 @@ fun CirroNavHost(
                     LaunchedEffect(
                         transition,
                         transition.targetProgress,
+                        transitionEpoch,
                         callerSideExit,
                         transition.callerReturnStarted,
                     ) {
                         if (transition.targetProgress != 0f ||
+                            transition.transitionEpoch != transitionEpoch ||
                             callerSideExit != null ||
                             !transition.callerReturnStarted
                         ) {
@@ -933,6 +1018,7 @@ fun CirroNavHost(
                             if (!caller.hasVisibleCaller()) break
                         }
                         if (transition.targetProgress == 0f &&
+                            transition.transitionEpoch == transitionEpoch &&
                             slotsById[slot.slotId]?.transition === transition
                         ) {
                             transition.callerReturnTargetLost = true
@@ -940,23 +1026,35 @@ fun CirroNavHost(
                     }
 
                     val hasCaller = transition.caller != null
-                    val isCoveredBySettledTop = isRoot &&
-                        !anyTransitioning &&
-                        currentTopSlotId != null &&
-                        currentTopSlotId != slot.slotId
+                    val isHiddenKeepAliveRoot = isHiddenKeepAliveRootSlot(
+                        isRoot = isRoot,
+                        slotId = slot.slotId,
+                        activeSlotIds = activeSlotIds,
+                    )
+                    val shouldClipUnderlayCorners: () -> Boolean = {
+                        shouldClipCallerUnderlayCorners(
+                            isHiddenKeepAliveRoot = isHiddenKeepAliveRoot,
+                            underlayReturnsToCaller = underlayReturnsToCaller,
+                            isSelfCallerAnimating = hasCaller &&
+                                (transition.isTransitioning.value || transition.progress.value < 1f),
+                            underlayDriverTransitioning = underlayDriver?.isTransitioning?.value == true,
+                            underlayDriverProgress = underlayDriver?.underlayProgress?.value ?: 0f,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .navigationPageReady { transition.ready = true }
                             .graphicsLayer {
                                 alpha = when {
-                                    isCoveredBySettledTop -> 0f
+                                    isHiddenKeepAliveRoot -> 0f
                                     transition.callerReturnTargetLost -> 0f
                                     callerSideExit != null -> (1f - callerSideExit.progress.value).coerceIn(0f, 1f)
                                     !isRoot && !hasCaller -> transition.progress.value.coerceIn(0f, 1f)
                                     else -> 1f
                                 }
                                 val scale = when {
+                                    isHiddenKeepAliveRoot -> 1f
                                     callerSideExit != null -> {
                                         1f - 0.04f * callerSideExit.progress.value.coerceIn(0f, 1f)
                                     }
@@ -970,18 +1068,23 @@ fun CirroNavHost(
                                 scaleY = scale
                             }
                             .drawWithContent {
-                                if (!isCoveredBySettledTop) drawContent()
+                                if (!isHiddenKeepAliveRoot) drawContent()
                             }
                             .graphicsLayer {
                                 compositingStrategy = if (
-                                    (hasCaller && transition.isTransitioning.value) ||
-                                    (underlayReturnsToCaller && underlayDriver.isTransitioning.value)
+                                    (!isHiddenKeepAliveRoot && hasCaller &&
+                                        (transition.isTransitioning.value || transition.progress.value < 1f)) ||
+                                    shouldClipUnderlayCorners()
                                 ) {
                                     CompositingStrategy.Offscreen
                                 } else {
                                     CompositingStrategy.Auto
                                 }
                             }
+                            .cirroCornerMaskClipInLayer(
+                                corners = pageCorners,
+                                enabled = shouldClipUnderlayCorners,
+                            )
                             .then(
                                 transition.caller?.let { snapshot ->
                                     rememberNavigationCallerTransition(
@@ -997,6 +1100,7 @@ fun CirroNavHost(
                                         returning = transition.targetProgress == 0f && callerSideExit == null,
                                         gestureActive = transition.callerGestureActive,
                                         followDistance = callerFollowDistance,
+                                        initialPageSize = IntSize(hostWidthPx, hostHeightPx),
                                         underlayDriverProgress = parentUnderlayDriver?.underlayProgress?.asState(),
                                     )
                                 } ?: Modifier,
@@ -1060,7 +1164,10 @@ fun CirroNavHost(
                                     LocalNavigationCallerLauncher provides callerLauncher,
                                 ) {
                                     val destination = slot.hostEntry.destination as? CirroComposeNavigator.Destination
-                                    destination?.content?.invoke(slot.hostEntry)
+                                    CirroDestinationContent(
+                                        entry = slot.hostEntry,
+                                        destination = destination,
+                                    )
                                 }
                             }
                         }
@@ -1079,8 +1186,9 @@ fun CirroNavHost(
                         }
                     }
 
-                    // 卡片展开时的底页暗幕（置于底页与旧退出兄弟之上、当前展开页之下）
+                    // 卡片展开时的底页暗幕（置于底页与旧退出兄弟之上、当前展开页之下；仅在转场期绘制，避免静止中间页多余全屏重绘）
                     if (index > 0 && hasCaller && callerSideExit == null &&
+                        transition.isTransitioning.value &&
                         scrimAlpha > 0f && underlayDrivers[transition.parentSlotId] === transition
                     ) {
                         Box(
@@ -1097,6 +1205,31 @@ fun CirroNavHost(
             }
         }
     }
+}
+
+internal fun isHiddenKeepAliveRootSlot(
+    isRoot: Boolean,
+    slotId: String,
+    activeSlotIds: Set<String>,
+): Boolean = isRoot && slotId !in activeSlotIds
+
+internal fun shouldClipCallerUnderlayCorners(
+    isHiddenKeepAliveRoot: Boolean,
+    underlayReturnsToCaller: Boolean,
+    isSelfCallerAnimating: Boolean,
+    underlayDriverTransitioning: Boolean,
+    underlayDriverProgress: Float,
+): Boolean = !isHiddenKeepAliveRoot &&
+    underlayReturnsToCaller &&
+    !isSelfCallerAnimating &&
+    (underlayDriverTransitioning || underlayDriverProgress > 0f)
+
+@Composable
+private fun CirroDestinationContent(
+    entry: NavBackStackEntry,
+    destination: CirroComposeNavigator.Destination?,
+) {
+    destination?.content?.invoke(entry)
 }
 
 private fun Modifier.navigationPageReady(onReady: () -> Unit): Modifier =

@@ -60,6 +60,8 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.pages.library.LibrarySortMenuButton
 import yos.music.player.ui.pages.library.sortAndIndexLibraryItems
 import yos.music.player.ui.theme.YosRoundedCornerShape
+import yos.music.player.ui.theme.placeholderPlaylistDefaultRes
+import yos.music.player.ui.theme.placeholderPlaylistNewRes
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.SonifyDialog
@@ -243,7 +245,7 @@ private fun LazyItemScope.PlayListItem(playList: PlayList, itemClick: () -> Unit
         val shape = YosRoundedCornerShape(4.dp)
         val density = LocalDensity.current
 
-        Image(painter = painterResource(id = R.drawable.placeholder_playlist_default),
+        Image(painter = painterResource(id = placeholderPlaylistDefaultRes()),
             contentDescription = null,
             modifier = Modifier
                 .size(64.dp)
@@ -316,7 +318,7 @@ private fun LazyItemScope.PlayListItem(playListType: PlayListType, title: String
         val shape = YosRoundedCornerShape(4.dp)
         val density = LocalDensity.current
 
-        Image(painter = painterResource(id = if (playListType == PlayListType.Add) R.drawable.placeholder_playlist_new else R.drawable.placeholder_playlist_default),
+        Image(painter = painterResource(id = if (playListType == PlayListType.Add) placeholderPlaylistNewRes() else placeholderPlaylistDefaultRes()),
             contentDescription = null,
             modifier = Modifier
                 .size(64.dp)

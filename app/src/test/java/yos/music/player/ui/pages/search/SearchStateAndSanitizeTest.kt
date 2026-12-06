@@ -11,6 +11,7 @@ import org.junit.Test
 import yos.music.player.data.objects.SearchDisplayMode
 import yos.music.player.data.objects.SearchObject
 import yos.music.player.data.repositories.KugouMvItem
+import yos.music.player.ui.widgets.basic.evaluateTitleBarTintAlpha
 import yos.music.player.ui.widgets.basic.sanitizeSearchFieldValue
 import yos.music.player.ui.widgets.basic.sanitizeSearchInput
 
@@ -139,5 +140,33 @@ class SearchStateAndSanitizeTest {
             composition = TextRange(0, 3)
         )
         assertEquals(unchanged, sanitizeSearchFieldValue(unchanged))
+    }
+
+    @Test
+    fun `shouldShowSearchEmptyState returns true only when keyword is blank`() {
+        assertTrue(shouldShowSearchEmptyState(""))
+        assertTrue(shouldShowSearchEmptyState("   "))
+        assertTrue(shouldShowSearchEmptyState("\t\n"))
+        assertFalse(shouldShowSearchEmptyState("周杰伦"))
+        assertFalse(shouldShowSearchEmptyState(" a "))
+    }
+
+    @Test
+    fun `evaluateTitleBarTintAlpha preserves default curve and strengthens results header tint`() {
+        // Default Title bar curve (u^2, max 0.8)
+        assertEquals(0.8f, evaluateTitleBarTintAlpha(0f, 0.8f, 0f, 2f), 0.001f)
+        assertEquals(0.0f, evaluateTitleBarTintAlpha(1f, 0.8f, 0f, 2f), 0.001f)
+        val defaultAtPills = evaluateTitleBarTintAlpha(0.70f, 0.8f, 0f, 2f)
+        assertTrue("Default curve at t=0.70 should remain subtle, got $defaultAtPills", defaultAtPills < 0.06f)
+
+        // Search Results header curve (hold until 0.35, max 0.92, exp 1.15)
+        assertEquals(0.92f, evaluateTitleBarTintAlpha(0.00f, 0.92f, 0.35f, 1.15f), 0.001f)
+        assertEquals(0.92f, evaluateTitleBarTintAlpha(0.29f, 0.92f, 0.35f, 1.15f), 0.001f)
+        assertEquals(0.92f, evaluateTitleBarTintAlpha(0.35f, 0.92f, 0.35f, 1.15f), 0.001f)
+        val searchBarBottom = evaluateTitleBarTintAlpha(0.54f, 0.92f, 0.35f, 1.15f)
+        val pillsCenter = evaluateTitleBarTintAlpha(0.70f, 0.92f, 0.35f, 1.15f)
+        assertTrue("Search bar bottom tint should be substantial, got $searchBarBottom", searchBarBottom > 0.65f)
+        assertTrue("Pills center tint should be visibly stronger than default, got $pillsCenter", pillsCenter in 0.30f..0.45f)
+        assertEquals(0.0f, evaluateTitleBarTintAlpha(1.00f, 0.92f, 0.35f, 1.15f), 0.001f)
     }
 }

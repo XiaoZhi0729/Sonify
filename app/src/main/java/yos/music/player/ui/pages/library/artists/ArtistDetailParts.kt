@@ -62,6 +62,10 @@ import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.navigation.artistSecondaryTextStyle
+import yos.music.player.ui.navigation.cirro.LocalNavigationCallerLauncher
+import yos.music.player.ui.navigation.cirro.NavigationCaller
+import yos.music.player.ui.navigation.cirro.navigationCaller
+import yos.music.player.ui.navigation.cirro.rememberNavigationCaller
 import yos.music.player.ui.navigation.preloadAlbumBackdropColor
 import yos.music.player.ui.pages.discovery.DiscoveryRailSnapDistance
 import yos.music.player.ui.pages.discovery.NewAlbumCard
@@ -115,10 +119,15 @@ internal fun ArtistSectionHeader(
         )
         if (onClick != null) {
             Spacer(Modifier.width(4.dp))
+            val chevronStyle = yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle(
+                defaultAlpha = 0.35f
+            )
             Icon(
                 painterResource(R.drawable.ic_chevron_right), contentDescription = null,
-                modifier = Modifier.size(24.dp).alpha(0.35f),
-                tint = LocalContentColor.current
+                modifier = Modifier
+                    .size(24.dp)
+                    .then(if (chevronStyle.useOverlayEffect) Modifier.overlayEffect() else Modifier),
+                tint = chevronStyle.color
             )
         }
     }
@@ -251,7 +260,6 @@ internal fun SongsPagerSection(
         val startInset = 20.dp
         val endInset = 39.dp
         val pageWidth = ((maxWidth - startInset - endInset) / safeColumns).coerceAtLeast(1.dp)
-        val columnEndGap = if (safeColumns > 1) 14.dp else 0.dp
         HorizontalPager(
             state = pagerState,
             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -259,7 +267,8 @@ internal fun SongsPagerSection(
                 pagerSnapDistance = PagerSnapDistance.atMost(Int.MAX_VALUE)
             ),
             pageSize = PageSize.Fixed(pageWidth),
-            contentPadding = PaddingValues(start = startInset, end = endInset),
+            // 同 DiscoveryPagedSongColumns：左侧 20dp 内移进每列 MusicList 作为星标槽，零裁切零偏移
+            contentPadding = PaddingValues(start = 0.dp, end = startInset + endInset),
             verticalAlignment = Alignment.Top,
             key = { page -> pageKeys.getOrElse(page) { "artist-page-$page-empty" } },
             // 0 而非 1：每页 4 行 MusicList（每行带 ShadowImage 离屏层），预组合前后各一页
@@ -272,7 +281,6 @@ internal fun SongsPagerSection(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(end = columnEndGap)
                     .measureProbe("Page$page")
                     .drawProbe("Page$page")
             ) {
@@ -284,12 +292,13 @@ internal fun SongsPagerSection(
                     ) {
                         MusicList(
                             item,
-                            horizontalPadding = 0.dp,
+                            startPadding = startInset,
+                            endPadding = 0.dp,
                             enableSwipeRight = false
                         ) { onPlayAt(index) }
                     }
                     if (row < safeRows - 1 && index + 1 < songs.size) {
-                        OnlineListItemDivider(startPadding = 66.dp, endPadding = 16.dp)
+                        OnlineListItemDivider(startPadding = 88.dp, endPadding = 12.dp)
                     }
                 }
             }
@@ -494,23 +503,13 @@ private fun rememberAlbumDateText(publishTime: String?): String? = remember(publ
 private fun ArtistLatestAlbumCover(
     album: KugouNewAlbum,
     coverSize: Dp,
-    sharedTransitionScope: SharedTransitionScope?,
-    animatedVisibilityScope: AnimatedVisibilityScope?
+    caller: NavigationCaller,
 ) {
-    // 封面外壳承载 sharedElement：进入专辑详情时封面连续放大
-    val coverModifier = Modifier
-        .size(coverSize)
-        .then(
-            if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-                with(sharedTransitionScope) {
-                    Modifier.sharedElement(
-                        sharedContentState = rememberSharedContentState("album/latest/${album.albumId}"),
-                        animatedVisibilityScope = animatedVisibilityScope
-                    )
-                }
-            } else Modifier
-        )
-    Box(coverModifier) {
+    Box(
+        Modifier
+            .size(coverSize)
+            .navigationCaller(caller)
+    ) {
         ShadowImage(
             modifier = Modifier.fillMaxSize(),
             dataLambda = { album.coverUrl.takeIf { it.isNotEmpty() } },
@@ -533,10 +532,10 @@ private fun ArtistLatestAlbumMetaColumn(
     onCardSurface: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // 次级文字色（日期/歌曲数）：带胶囊卡片时走高质感卡片档（28.0），无胶囊横屏版走温和裸底档（16.0）。
+    // 次级文字色（日期/歌曲数）：带胶囊卡片时走高质感卡片档（36.0），无胶囊横屏版走裸底档（28.0）。
     val metaStyle = artistSecondaryTextStyle(
         surfaceColor = surfaceColor,
-        maxChroma = if (onCardSurface) 28.0 else 16.0,
+        maxChroma = if (onCardSurface) 36.0 else 28.0,
         onCardSurface = onCardSurface
     )
     val secondaryText = metaStyle.color
@@ -587,6 +586,9 @@ internal fun ArtistLatestAlbumCard(
         preloadAlbumBackdropColor(context, album.albumId, album.coverUrl)
     }
     val dateText = rememberAlbumDateText(album.publishTime)
+    val callerKey = "album/latest/${album.albumId}"
+    val caller = rememberNavigationCaller(cornerRadius = 10.dp, key = callerKey)
+    val callerLauncher = LocalNavigationCallerLauncher.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -606,23 +608,18 @@ internal fun ArtistLatestAlbumCard(
                 shape = shape
             )
             .clickable(role = Role.Button) {
-                // 来源封面圆角 10dp：目标端封面转场时从这里渐变到自身 7dp
                 SharedCoverStyle.lastSourceCorner = 10.dp
-                // 本卡用独立来源 key：与下方专辑横排的 album/online/{id} 区分开，
-                // 两处同专辑同屏时不再争抢；详情页按此 key 与本卡封面配对
-                OnlineAlbumObject.setSharedCoverKey(album.albumId, "album/latest/${album.albumId}")
-                prefetchScope.launch {
-                    coroutineScope {
-                        launch { preloadRawCover(context, album.coverUrl) }
-                        launch { preloadAlbumBackdropColor(context, album.albumId, album.coverUrl) }
-                    }
+                OnlineAlbumObject.setSharedCoverKey(album.albumId, callerKey)
+                if (callerLauncher != null) {
+                    callerLauncher.openFromCaller(caller, callerKey) { onOpen(album) }
+                } else {
                     onOpen(album)
                 }
             }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ArtistLatestAlbumCover(album, 92.dp, sharedTransitionScope, animatedVisibilityScope)
+        ArtistLatestAlbumCover(album, 92.dp, caller)
         Spacer(Modifier.width(16.dp))
         val cardOverlay = Color.White.copy(alpha = if (isDark) 0.12f else 0.22f)
         val cardSurfaceColor = cardOverlay.compositeOver(underlayColor)
@@ -668,6 +665,9 @@ internal fun ArtistLandscapeFeaturedAlbum(
             .drawProbe(probeName)
     ) {
         val coverSize = minOf(targetHeight, maxWidth * 0.62f).coerceAtLeast(92.dp)
+        val callerKey = "album/latest/${album.albumId}"
+        val caller = rememberNavigationCaller(cornerRadius = 10.dp, key = callerKey)
+        val callerLauncher = LocalNavigationCallerLauncher.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -677,18 +677,16 @@ internal fun ArtistLandscapeFeaturedAlbum(
                     role = Role.Button
                 ) {
                     SharedCoverStyle.lastSourceCorner = 10.dp
-                    OnlineAlbumObject.setSharedCoverKey(album.albumId, "album/latest/${album.albumId}")
-                    prefetchScope.launch {
-                        coroutineScope {
-                            launch { preloadRawCover(context, album.coverUrl) }
-                            launch { preloadAlbumBackdropColor(context, album.albumId, album.coverUrl) }
-                        }
+                    OnlineAlbumObject.setSharedCoverKey(album.albumId, callerKey)
+                    if (callerLauncher != null) {
+                        callerLauncher.openFromCaller(caller, callerKey) { onOpen(album) }
+                    } else {
                         onOpen(album)
                     }
                 },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ArtistLatestAlbumCover(album, coverSize, sharedTransitionScope, animatedVisibilityScope)
+            ArtistLatestAlbumCover(album, coverSize, caller)
             Spacer(Modifier.width(16.dp))
             ArtistLatestAlbumMetaColumn(
                 dateText = dateText,

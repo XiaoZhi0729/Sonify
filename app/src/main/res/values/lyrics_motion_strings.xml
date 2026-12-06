@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_motion_title">Lyric Animation</string>
+    <string name="lyrics_motion_gentle">Gentle</string>
+    <string name="lyrics_motion_snappy">Snappy</string>
+    <string name="lyrics_motion_preview">Preview</string>
+    <string name="lyrics_motion_play">Play</string>
+    <string name="lyrics_motion_pause">Pause</string>
+    <string name="lyrics_motion_replay">Replay</string>
+</resources>

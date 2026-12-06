@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
@@ -35,9 +38,14 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
@@ -102,6 +110,8 @@ fun LiquidBottomTabs(
      * 绘制期读取：页面转场逐帧只失效重绘，不重组。透明时等于没画。
      */
     containerTintProvider: (() -> Color)? = null,
+    /** 退场动画期冻结背景玻璃采样，直接复用已缓存折射纹理，避免 120Hz 逐帧重跑模糊/透镜。 */
+    freezeSample: (() -> Boolean)? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     // 主题判定必须走应用内主题（isFlamingoInDarkMode），不能读 isSystemInDarkTheme：
@@ -321,6 +331,90 @@ fun LiquidBottomTabs(
         val panelTranslationLayer: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(density) {
             { translationX = panelOffset }
         }
+        val latestIsPressingTabs = rememberUpdatedState(isPressingTabs)
+        val latestContainerGlassEnabled = rememberUpdatedState(containerGlassEnabled)
+        val hiddenProducerEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+            remember(dampedDragAnimation, glassScale) {
+                {
+                    if (latestIsPressingTabs.value || !latestContainerGlassEnabled.value) {
+                        val progress = dampedDragAnimation.pressProgress
+                        vibrancy()
+                        blur(4f.dp.toPx() * glassScale)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            lens(
+                                16f.dp.toPx() * progress,
+                                32f.dp.toPx() * progress
+                            )
+                        }
+                    }
+                }
+            }
+        val pressDynamicHighlight: () -> Highlight? = remember(dampedDragAnimation) {
+            {
+                val progress = dampedDragAnimation.pressProgress
+                if (progress <= 0.001f) null else Highlight.Default.copy(alpha = progress)
+            }
+        }
+        val hiddenProducerSurfaceDraw: DrawScope.() -> Unit = remember(containerColor) {
+            {
+                if (latestIsPressingTabs.value || !latestContainerGlassEnabled.value) {
+                    drawRect(containerColor)
+                }
+            }
+        }
+        val tabIndicatorEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+            remember(dampedDragAnimation) {
+                {
+                    val progress = dampedDragAnimation.pressProgress
+                    lens(
+                        10f.dp.toPx() * progress,
+                        14f.dp.toPx() * progress,
+                        chromaticAberration = true
+                    )
+                }
+            }
+        val tabIndicatorShadow: () -> Shadow? = remember(dampedDragAnimation) {
+            {
+                val progress = dampedDragAnimation.pressProgress
+                if (progress <= 0.001f) null else Shadow(alpha = progress)
+            }
+        }
+        val tabIndicatorInnerShadow: () -> InnerShadow? = remember(dampedDragAnimation) {
+            {
+                val progress = dampedDragAnimation.pressProgress
+                if (progress <= 0.001f) null else InnerShadow(
+                    radius = 8f.dp * progress,
+                    alpha = progress
+                )
+            }
+        }
+        val tabIndicatorLayerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit =
+            remember(dampedDragAnimation) {
+                {
+                    scaleX = dampedDragAnimation.scaleX
+                    scaleY = dampedDragAnimation.scaleY
+                    val velocity = dampedDragAnimation.velocity / 10f
+                    scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                    scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                }
+            }
+        val tabIndicatorSurfaceDraw: DrawScope.() -> Unit =
+            remember(dampedDragAnimation, isLightTheme) {
+                {
+                    val progress = dampedDragAnimation.pressProgress
+                    drawRect(
+                        if (isLightTheme) Color.Black.copy(0.1f)
+                        else Color.White.copy(0.1f),
+                        alpha = 1f - progress
+                    )
+                    drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                    // 提取色 tint 与容器玻璃同源：指示器是选中态的强调元素，
+                    // 直接用全浓度（不再另乘系数），随页面转场同步混色。
+                    latestContainerTintProvider.value?.invoke()?.let { tint ->
+                        if (tint.alpha > 0.005f) drawRect(tint)
+                    }
+                }
+            }
 
         CompositionLocalProvider(
             LocalGlassContentColor provides null
@@ -350,7 +444,8 @@ fun LiquidBottomTabs(
                                     highlight = containerHighlight,
                                     shadow = solidShadow,
                                     innerShadow = noInnerShadow,
-                                    onDrawSurface = solidCapsuleSurfaceDraw
+                                    onDrawSurface = solidCapsuleSurfaceDraw,
+                                    freezeSample = freezeSample
                                 )
                                     .then(containerHighlightOverlay)
                             }
@@ -374,13 +469,15 @@ fun LiquidBottomTabs(
                                     // 采样 + 记录（探针关掉采样时连 record 一起停）。
                                     exportedBackdrop = containerSurfaceBackdrop,
                                     onDrawBackdrop = containerOnDrawBackdrop,
-                                    onDrawSurface = containerSurfaceDraw
+                                    onDrawSurface = containerSurfaceDraw,
+                                    freezeSample = freezeSample
                                 )
                                 // 白色提亮高光覆盖层：定义见函数顶部 containerHighlightOverlay
                                 // （磨砂/玻璃两分支共用，保证关玻璃材质与迷你条一致）。
                                 .then(containerHighlightOverlay)
                             }
                         )
+                        .clip(Capsule())
                         .then(if (enableInteractiveHighlight) interactiveHighlight.modifier else Modifier)
                         .height(58f.dp)
                         .fillMaxWidth()
@@ -401,41 +498,26 @@ fun LiquidBottomTabs(
                     .clearAndSetSemantics {}
                     .alpha(0f)
                     .then(
-                        if (hiddenProducerEnabled && !solidCapsule) Modifier.layerBackdrop(tabsBackdrop)
-                        else Modifier
+                        if (hiddenProducerEnabled && !solidCapsule) {
+                            Modifier.layerBackdrop(
+                                backdrop = tabsBackdrop,
+                                enabled = { freezeSample?.invoke() != true || tabsBackdrop.contentVersion == 0 }
+                            )
+                        } else Modifier
                     )
-                    .graphicsLayer {
-                        translationX = panelOffset
-                    }
+                    .graphicsLayer(panelTranslationLayer)
                     .then(
                         if (hiddenProducerEnabled && !solidCapsule) Modifier.drawBackdrop(
                             backdrop = if (!isPressingTabs && containerGlassEnabled) containerSurfaceBackdrop else backdrop,
-                            shape = { Capsule() },
-                            effects = {
-                                if (isPressingTabs || !containerGlassEnabled) {
-                                    val progress = dampedDragAnimation.pressProgress
-                                    vibrancy()
-                                    blur(4f.dp.toPx() * glassScale)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        lens(
-                                            16f.dp.toPx() * progress,
-                                            32f.dp.toPx() * progress
-                                        )
-                                    }
-                                }
-                            },
-                            highlight = {
-                                val progress = dampedDragAnimation.pressProgress
-                                if (progress <= 0.001f) null else Highlight.Default.copy(alpha = progress)
-                            },
+                            shape = containerCapsuleShape,
+                            effects = hiddenProducerEffects,
+                            highlight = pressDynamicHighlight,
                             onDrawBackdrop = containerOnDrawBackdrop,
-                            onDrawSurface = {
-                                if (isPressingTabs || !containerGlassEnabled) {
-                                    drawRect(containerColor)
-                                }
-                            }
+                            onDrawSurface = hiddenProducerSurfaceDraw,
+                            freezeSample = freezeSample
                         ) else Modifier
                     )
+                    .clip(Capsule())
                     .then(if (enableInteractiveHighlight) interactiveHighlight.modifier else Modifier)
                     .height(50f.dp)
                     .fillMaxWidth()
@@ -498,55 +580,199 @@ fun LiquidBottomTabs(
                     // 库内依旧每帧 record 离屏层，所以 navtab 要连它一起摘掉。
                     else if (!tabGlassEnabled) Modifier else Modifier.drawBackdrop(
                     backdrop = if (isPressingTabs || !containerGlassEnabled) combinedTabBackdrop else tabsBackdrop,
-                    shape = { Capsule() },
-                    effects = {
-                        val progress = dampedDragAnimation.pressProgress
-                        lens(
-                            10f.dp.toPx() * progress,
-                            14f.dp.toPx() * progress,
-                            chromaticAberration = true
-                        )
-                    },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (progress <= 0.001f) null else Highlight.Default.copy(alpha = progress)
-                    },
-                    shadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (progress <= 0.001f) null else Shadow(alpha = progress)
-                    },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (progress <= 0.001f) null else InnerShadow(
-                            radius = 8f.dp * progress,
-                            alpha = progress
-                        )
-                    },
-                    layerBlock = {
-                        scaleX = dampedDragAnimation.scaleX
-                        scaleY = dampedDragAnimation.scaleY
-                        val velocity = dampedDragAnimation.velocity / 10f
-                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                    },
-                    onDrawSurface = {
-                        val progress = dampedDragAnimation.pressProgress
-                        drawRect(
-                            if (isLightTheme) Color.Black.copy(0.1f)
-                            else Color.White.copy(0.1f),
-                            alpha = 1f - progress
-                        )
-                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
-                        // 提取色 tint 与容器玻璃同源：指示器是选中态的强调元素，
-                        // 直接用全浓度（不再另乘系数），随页面转场同步混色。
-                        containerTintProvider?.invoke()?.let { tint ->
-                            if (tint.alpha > 0.005f) drawRect(tint)
-                        }
-                    }
+                    shape = containerCapsuleShape,
+                    effects = tabIndicatorEffects,
+                    highlight = pressDynamicHighlight,
+                    shadow = tabIndicatorShadow,
+                    innerShadow = tabIndicatorInnerShadow,
+                    layerBlock = tabIndicatorLayerBlock,
+                    onDrawSurface = tabIndicatorSurfaceDraw,
+                    freezeSample = freezeSample
                     )
                 )
                 .height(50f.dp)
                 .fillMaxWidth(1f / safeTabsCount)
         )
+    }
+}
+
+/** A compact chrome action shares the full navigation container's material recipe. */
+@Composable
+fun LiquidCompactNavigationButton(
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    solidCapsule: Boolean = false,
+    containerGlassEnabled: Boolean = true,
+    containerTintProvider: (() -> Color)? = null,
+    freezeSample: (() -> Boolean)? = null,
+    content: @Composable () -> Unit
+) {
+    val isLightTheme = !isFlamingoInDarkMode()
+    val interactionSource = remember { MutableInteractionSource() }
+    val hapticFeedback = LocalHapticFeedback.current
+    val animationScope = rememberCoroutineScope()
+    val latestOnClick = rememberUpdatedState(onClick)
+    val latestEnabled = rememberUpdatedState(enabled)
+    val performClick = {
+        if (latestEnabled.value) {
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+            latestOnClick.value()
+        }
+    }
+    val interactiveHighlight = remember(animationScope, isLightTheme) {
+        InteractiveHighlight(
+            animationScope = animationScope,
+            onTap = performClick,
+            isDarkMode = !isLightTheme,
+        )
+    }
+    val surface = rememberCompactNavigationContainerSurface(
+        backdrop = backdrop,
+        solidCapsule = solidCapsule,
+        containerGlassEnabled = containerGlassEnabled,
+        containerTintProvider = containerTintProvider,
+        freezeSample = freezeSample,
+    )
+    key(solidCapsule) {
+        Box(
+            modifier
+                // Mirror LiquidTopBarButton motion: circle grows by +6dp and follows 5% of finger drag.
+                .graphicsLayer {
+                    val progress = interactiveHighlight.pressProgress
+                    val scale = 1f + 6.dp.toPx() / size.height.coerceAtLeast(1f) * progress
+                    scaleX = scale
+                    scaleY = scale
+                    val offset = interactiveHighlight.offset
+                    val dragGain = size.minDimension * 0.05f / size.maxDimension.coerceAtLeast(1f)
+                    translationX = dragGain * offset.x
+                    translationY = dragGain * offset.y
+                }
+                .then(if (!containerGlassEnabled && !solidCapsule) Modifier.clip(Capsule()) else Modifier)
+                .then(surface)
+                .clip(Capsule())
+                .drawBehind {
+                    drawCircle(Color.Black.copy(alpha = 0.03f * interactiveHighlight.pressProgress))
+                }
+                .then(interactiveHighlight.modifier)
+                .then(
+                    // Disabled clickable nodes still consume down before checking enabled in
+                    // Compose. Remove the input node while the full tabs own the gesture.
+                    if (enabled) Modifier
+                        .semantics {
+                            onClick { performClick(); true }
+                        }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                            // Pointer taps belong only to onTap; clickable keeps native Role.Button without double firing.
+                            onClick = {},
+                        )
+                        .then(interactiveHighlight.gestureModifier)
+                    else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+    }
+}
+
+/** Shared compact circular chrome material matching Sonify's full navigation bar recipe. */
+@Composable
+private fun rememberCompactNavigationContainerSurface(
+    backdrop: Backdrop,
+    solidCapsule: Boolean,
+    containerGlassEnabled: Boolean,
+    containerTintProvider: (() -> Color)?,
+    freezeSample: (() -> Boolean)?,
+): Modifier {
+    val isLightTheme = !isFlamingoInDarkMode()
+    val containerColor =
+        if (isLightTheme) Color.White.copy(0.5f)
+        else Color(0xFF1C1C1E).copy(0.5f)
+    val solidCapsuleColor =
+        if (isLightTheme) Color.White.copy(0.85f)
+        else Color(0xFF1C1C1E).copy(0.55f)
+    val latestContainerTintProvider = rememberUpdatedState(containerTintProvider)
+    val containerSurfaceDraw: DrawScope.() -> Unit = remember(containerColor) {
+        {
+            drawRect(containerColor)
+            latestContainerTintProvider.value?.invoke()?.let { tint ->
+                if (tint.alpha > 0.005f) drawRect(tint)
+            }
+        }
+    }
+    val solidCapsuleSurfaceDraw: DrawScope.() -> Unit = remember(solidCapsuleColor) {
+        {
+            drawRect(solidCapsuleColor)
+            latestContainerTintProvider.value?.invoke()?.let { tint ->
+                if (tint.alpha > 0.005f) drawRect(tint)
+            }
+        }
+    }
+    val containerHighlightOverlay = remember {
+        Modifier.ios27GlassEdge(
+            shape = { Capsule() },
+            enabled = { GlassProbe.current.navContainerHighlight },
+            drawSurfaceShading = true,
+        )
+    }
+    val glassScale = glassBlurScale
+    val frostedScale = frostedBlurScale
+    val containerCapsuleShape: () -> com.kyant.shapes.RoundedRectangularShape = remember { { Capsule() } }
+    val containerHighlight: () -> Highlight? = remember { { null } }
+    val solidEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
+        { blur(12.dp.toPx() * frostedScale) }
+    }
+    val solidShadow: () -> Shadow? = remember { { Shadow.Default } }
+    val noInnerShadow: () -> InnerShadow? = remember { { null } }
+    val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(glassScale) {
+        {
+            if (GlassProbe.current.navContainerEffects) {
+                vibrancy()
+                blur(4f.dp.toPx() * glassScale)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // 43dp circle matches LiquidTopBarButton lens (8dp/24dp) so refraction never overwhelms the disc.
+                    lens(8f.dp.toPx(), 24f.dp.toPx())
+                }
+            }
+        }
+    }
+    val glassShadow: () -> Shadow? = remember {
+        { if (GlassProbe.current.navContainerShadow) Shadow.Default else null }
+    }
+    val containerFallbackDraw: DrawScope.() -> Unit = remember(containerSurfaceDraw) {
+        { containerSurfaceDraw() }
+    }
+
+    return when {
+        solidCapsule -> Modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = containerCapsuleShape,
+                effects = solidEffects,
+                highlight = containerHighlight,
+                shadow = solidShadow,
+                innerShadow = noInnerShadow,
+                onDrawSurface = solidCapsuleSurfaceDraw,
+                freezeSample = freezeSample,
+            )
+            .then(containerHighlightOverlay)
+        !containerGlassEnabled -> Modifier.drawBehind(containerFallbackDraw)
+        else -> Modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = containerCapsuleShape,
+                effects = glassEffects,
+                highlight = containerHighlight,
+                shadow = glassShadow,
+                onDrawBackdrop = NavContainerOnDrawBackdrop,
+                onDrawSurface = containerSurfaceDraw,
+                freezeSample = freezeSample,
+            )
+            .then(containerHighlightOverlay)
     }
 }

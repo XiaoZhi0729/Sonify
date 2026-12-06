@@ -184,6 +184,9 @@ interface UI {
         // 每日推荐（主页顶部入口卡；登录可见，未登录走通用推荐）
         const val EverydayRecommendDetail = "EverydayRecommendDetail"
 
+        // 本地每日推荐（资料库›本地音乐顶部首卡进入；基于本地曲库按日生成）
+        const val LocalEverydayRecommendDetail = "LocalEverydayRecommendDetail"
+
         // 一起听广场页（入口位于资料库顶部第 3 张大卡；房间播放由原生 NowPlaying 直接接管）
         const val ListenTogether = "ListenTogether"
         const val ListenTogetherActionArg = "action"
@@ -296,6 +299,7 @@ interface UI {
             const val MediaCodec = "MediaCodec"
 
             const val LyricSetting = "LyricSetting"
+            const val LyricMotion = "LyricMotion"
             const val UserInterfaceSetting = "UserInterfaceSetting"
             const val HomeLayoutSetting = "HomeLayoutSetting"
             const val LibraryLayoutSetting = "LibraryLayoutSetting"

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,11 +63,19 @@ import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.defaultTitle
+import yos.music.player.ui.navigation.PageScrimTransition
+import yos.music.player.ui.navigation.localAlbumPaletteKey
+import yos.music.player.ui.navigation.rememberBackdropSecondaryTextStyle
+import yos.music.player.ui.navigation.rememberDetailCoverPalette
 import yos.music.player.ui.pages.library.AlbumTrackRow
-import yos.music.player.ui.pages.library.DetailPageHeader
+import yos.music.player.ui.pages.library.DetailHeroMetaLine
+import yos.music.player.ui.pages.library.DetailHeroTitle
 import yos.music.player.ui.pages.library.DetailSongRowWide
 import yos.music.player.ui.pages.library.DetailSortMenuItems
+import yos.music.player.ui.pages.library.DetailTintedDivider
+import yos.music.player.ui.pages.library.FullScreenDetailScaffold
 import yos.music.player.ui.pages.library.buildAlphabetIndexedItems
+import yos.music.player.ui.pages.library.artists.CompactPlayActionRow
 import yos.music.player.data.libraries.artistsList
 import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultArtists
@@ -104,12 +113,13 @@ import yos.music.player.ui.navigation.popBackStackSafely
 fun AlbumInfo(
     navController: NavController,
     sharedTransitionScope: SharedTransitionScope? = null,
-    animatedContentScope: AnimatedContentScope
+    animatedContentScope: AnimatedContentScope? = null,
+    entryId: String = "",
+    scrimTransition: PageScrimTransition? = null,
 ) =
     Box(
         Modifier
             .fillMaxSize()
-        /*.statusBarsPadding()*/
     ) {
         val albumName = rememberSaveable(key = "AlbumInfo_albumName") {
             mutableStateOf(LibraryObject.getTargetAlbumName())
@@ -162,21 +172,13 @@ fun AlbumInfo(
 
             val state = rememberLazyListState()
             val topBarHeightPx = rememberIndexScrollOffsetPx()
-            // 封面滚动动效（模糊 / 下沉 / 缩放 / 淡出），与顶栏折叠共用同一个 LazyListState
-            val coverMotion = rememberCoverScrollMotion(state)
-            // blit=true：本页无自带背景层，底色即 shell 的主题白/黑，与种子色严格相等，
-            // 录制层可直接上屏，省掉整页内容的第二遍绘制。
-            val titleBackdrop = rememberTitleBackdrop(blit = true)
-            val overlayHost = remember { TitleOverlayHost() }
             val menuOpen = remember { mutableStateOf(false) }
-            val showSmallTitle = rememberShowSmallTitle(rememberAlpha(state), state)
-            val barBackgroundVisible = rememberBarBackgroundVisible(state)
 
             val mainArtists = rememberSaveable(key = "AlbumInfo_mainArtists") {
-                mutableStateOf(rawSongs.first().artistsList ?: defaultArtists)
+                mutableStateOf(rawSongs.firstOrNull()?.artistsList ?: defaultArtists)
             }
             val mainArtistsName = rememberSaveable(key = "AlbumInfo_mainArtistsName") {
-                mutableStateOf(rawSongs.first().artistsName ?: defaultArtistsName)
+                mutableStateOf(rawSongs.firstOrNull()?.artistsName ?: defaultArtistsName)
             }
 
             val (songCount, totalMinutes) = remember(rawSongs) {
@@ -187,295 +189,52 @@ fun AlbumInfo(
             }
 
             val scope = rememberCoroutineScope()
-
-            // 平板（≥600dp）启用 Apple Music 式头部与三列歌曲行；手机保持旧版布局
             val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
-
-            CompositionLocalProvider(
-                LocalTitlePageBackdrop provides titleBackdrop,
-                LocalTitleOverlayHost provides overlayHost,
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = state,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .layerBackdrop(titleBackdrop)
-                            .overScrollVertical(),
-                        flingBehavior = rememberOverscrollFlingBehavior { state },
-                        contentPadding = PaddingValues(
-                            bottom = 18.dp,
-                            top = 54.dp,
-                        )
-                    ) {
-                item("AlbumInfo") {
-                    if (isWideScreen) {
-                        // 平板（≥600dp）：Apple Music 式头部（歌手行保持旧样式）
-                        DetailPageHeader(
-                            title = albumName.value,
-                            coverData = { songs.getOrNull(0)?.thumb },
-                            tag = "ALBUM",
-                            coverSharedElementKey = "album/local/${albumName.value}",
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedContentScope,
-                            extraLines = {
-                                Text(
-                                    text = mainArtistsName.value,
-                                    fontSize = 17.5.sp,
-                                    lineHeight = 23.5.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                            },
-                            onPlayAll = {
-                                // 「播放」= 顺序播放：显式关闭随机（随机为进程级粘性，必须关）
-                                MediaController.mediaControl?.shuffleModeEnabled = false
-                                scope.launch(Dispatchers.IO) {
-                                    MediaController.prepare(
-                                        songs.first(),
-                                        songs
-                                    )
-                                }
-                            },
-                            onShuffle = {
-                                MediaController.mediaControl?.shuffleModeEnabled = true
-                                scope.launch(Dispatchers.IO) {
-                                    MediaController.prepare(
-                                        songs.random(),
-                                        songs
-                                    )
-                                }
-                            }
-                        )
-                    } else {
-                    // 手机：保持旧版居中头部
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 9.5.dp)
-                            .padding(horizontal = 18.dp)
-                            .statusBarsPadding(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // 固定正方形外壳承载 shared element；ShadowImage 只在外壳内部绘制
-                        val coverModifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 54.5.dp)
-                            .aspectRatio(1f)
-                            .then(
-                                if (sharedTransitionScope != null) {
-                                    with(sharedTransitionScope) {
-                                        Modifier.sharedElement(
-                                            sharedContentState = rememberSharedContentState(
-                                                key = "album/local/${albumName.value}"
-                                            ),
-                                            animatedVisibilityScope = animatedContentScope
-                                        )
-                                    }
-                                } else Modifier
-                            )
-                            // 滚动动效只挂封面：挂到外层会把标题/按钮一起模糊掉
-                            .coverScrollMotion(coverMotion)
-                        Box(coverModifier) {
-                            ShadowImage(
-                                modifier = Modifier.fillMaxSize(),
-                                dataLambda = { songs.getOrNull(0)?.thumb },
-                                contentDescription = null,
-                                // 转场中圆角从来源封面值渐变到 7dp，静止恒为 7dp
-                                cornerRadius = enterCoverCorner(animatedContentScope, 7.dp),
-                                imageQuality = ImageQuality.RAW,
-                                // 专辑大封面 926 物理像素，400 源要放大 2.3 倍。
-                                hiresCover = true,
-                                shadowType = ShadowType.Medium
-                            )
-                        }
-
-                        // 只有「标题区」（专辑名 / 歌手 / 类型）参与淡出。
-                        // 播放控件是常驻操作，不随封面退场。
-                        // 封面必须排除在外（alpha 会乘到所有子孙上，封面会被叠两次）。
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .coverTitleFade(coverMotion),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Text(
-                            text = albumName.value,
-                            fontSize = 20.sp,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 26.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        Text(
-                            text = mainArtistsName.value,
-                            fontSize = 17.5.sp,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 23.5.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-
-                        Text(
-                            text = "ALBUM",
-                            fontSize = 11.5.sp,
-                            modifier = Modifier
-                                .alpha(0.4f)
-                                .padding(top = 2.dp)
-                        )
-                        } // 标题区淡出层结束：以下的操作行常驻，不参与淡出
-
-                        YosWrapper {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp, bottom = 15.dp)
-                            ) {
-
-                                NormalButton(
-                                    icon = painterResource(id = R.drawable.button_icon_play),
-                                    label = stringResource(id = R.string.normal_button_play),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    MediaController.mediaControl?.shuffleModeEnabled = false
-                                    scope.launch(Dispatchers.IO) {
-                                        MediaController.prepare(
-                                            songs.first(),
-                                            songs
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(15.dp))
-                                NormalButton(
-                                    icon = painterResource(id = R.drawable.button_icon_shuffle),
-                                    label = stringResource(id = R.string.normal_button_shuffle),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    MediaController.mediaControl?.shuffleModeEnabled = true
-                                    scope.launch(Dispatchers.IO) {
-                                        MediaController.prepare(
-                                            songs.random(),
-                                            songs
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    }
-                }
-
-                item {
-                    AlbumDivider()
-                }
-
-                itemsIndexed(
-                    songs,
-                    key = { _, music -> music },
-                    contentType = { _, _ -> "AlbumInfo_item" }
-                ) { index, music ->
-                    key(music) {
-                        Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
-                            if (isWideScreen) {
-                                DetailSongRowWide(music = music) {
-                                    scope.launch(Dispatchers.IO) {
-                                        MediaController.prepare(
-                                            music,
-                                            songs
-                                        )
-                                    }
-                                }
-                            } else {
-                                AlbumTrackRow(
-                                    music = music,
-                                    trackNumber = music.trackNumber,
-                                    mainArtists = mainArtists.value
-                                ) {
-                                    scope.launch(Dispatchers.IO) {
-                                        MediaController.prepare(
-                                            music,
-                                            songs
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    key(index) {
-                        val needDivider = index < songs.size - 1
-                        if (needDivider) {
-                            Spacer(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    // 宽屏行有封面列，缩进 88dp 对齐；窄屏行无封面保持 50dp
-                                    .padding(
-                                        start = if (isWideScreen) 88.dp else 50.dp,
-                                        end = 16.dp
-                                    )
-                                    .alpha(if (isWideScreen) 0.15f else 0.25f)
-                                    .height(0.5.dp)
-                                    .background(Color.Black withNight Color.White)
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    AlbumDivider()
-                }
-
-                item("AlbumInfo_others") {
-                    Text(
-                        text = stringResource(
-                            id = R.string.page_library_album_info_others,
-                            songCount,
-                            totalMinutes
-                        ), fontSize = 15.sp, modifier = Modifier
-                            .alpha(0.4f)
-                            .padding(horizontal = 18.dp)
-                            .padding(top = 18.dp)
-                    )
-                }
-
-                item("navbar") {
-                    Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
-                }
+            val coverThumb = rawSongs.firstOrNull()?.thumb
+            val albumPaletteKey = remember(albumName.value, coverThumb) {
+                if (coverThumb != null) localAlbumPaletteKey(albumName.value, coverThumb.toString()) else ""
             }
+            val (paletteSeed, detailColors) = rememberDetailCoverPalette(
+                entityKey = "local-album:${albumName.value}",
+                paletteKey = albumPaletteKey,
+                imageData = coverThumb,
+            )
 
-                    // 顶栏：滚动离屏浮现小标题 + 模糊，几何与参考页 TitleBar 一致
-                    TitleBar(
-                        title = albumName.value,
-                        onBack = { navController.popBackStackSafely() },
-                        showSmallTitle = showSmallTitle,
-                        backdrop = titleBackdrop,
-                        barBackgroundVisible = barBackgroundVisible,
-                        rightBarIcon = {
-                            TitleBarGlassMenu(
-                                expanded = menuOpen.value,
-                                onExpand = { menuOpen.value = true },
-                                onDismiss = { menuOpen.value = false },
-                                triggerIcon = Icons.Rounded.MoreHoriz,
-                                modifier = Modifier.padding(end = 10.dp),
-                            ) {
-                                DetailSortMenuItems(
-                                    sortOptions = listOf(
-                                        SettingsLibrary.AlbumDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_by_track_number),
-                                        SettingsLibrary.AlbumDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
-                                    ),
-                                    selectedSort = SettingsLibrary.AlbumDetailSort,
-                                    onSelectSort = { SettingsLibrary.AlbumDetailSort = it },
-                                    descending = SettingsLibrary.AlbumDetailDescending,
-                                    onSelectDescending = { SettingsLibrary.AlbumDetailDescending = it },
-                                )
-                            }
-                        }
-                    )
-
+            FullScreenDetailScaffold(
+                title = albumName.value,
+                identityKey = "local-album:${albumName.value}",
+                coverModel = coverThumb,
+                paletteSeed = paletteSeed,
+                resolvedColors = detailColors,
+                listState = state,
+                entryId = entryId,
+                scrimTransition = scrimTransition,
+                onBack = { navController.popBackStackSafely() },
+                fallbackIconRes = R.drawable.ic_library_link_icon_album,
+                rightBarIcon = {
+                    val contentColor = LocalContentColor.current
+                    TitleBarGlassMenu(
+                        expanded = menuOpen.value,
+                        onExpand = { menuOpen.value = true },
+                        onDismiss = { menuOpen.value = false },
+                        triggerIcon = Icons.Rounded.MoreHoriz,
+                        modifier = Modifier.padding(end = 10.dp),
+                        contentColor = contentColor,
+                        idleIconTint = contentColor,
+                    ) {
+                        DetailSortMenuItems(
+                            sortOptions = listOf(
+                                SettingsLibrary.AlbumDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_by_track_number),
+                                SettingsLibrary.AlbumDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
+                            ),
+                            selectedSort = SettingsLibrary.AlbumDetailSort,
+                            onSelectSort = { SettingsLibrary.AlbumDetailSort = it },
+                            descending = SettingsLibrary.AlbumDetailDescending,
+                            onSelectDescending = { SettingsLibrary.AlbumDetailDescending = it },
+                        )
+                    }
+                },
+                overlayContent = {
                     if (showIndexBar) {
                         MochiIndexBar(
                             labels = indexedResult.labels,
@@ -485,6 +244,7 @@ fun AlbumInfo(
                                     state.scrollToIndexedItem(2 + target, topBarHeightPx)
                                 }
                             },
+                            accentColor = LocalContentColor.current,
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .statusBarsPadding()
@@ -492,10 +252,127 @@ fun AlbumInfo(
                                 .padding(top = 54.dp, bottom = 110.dp, end = 2.dp),
                         )
                     }
+                },
+                heroOverlayContent = { colors, _, _ ->
+                    val contentColor = LocalContentColor.current
+                    DetailHeroTitle(title = albumName.value)
 
-                    TitleOverlayHostSlot(overlayHost)
-                }
-            }
+                    if (mainArtistsName.value.isNotBlank()) {
+                        Text(
+                            text = mainArtistsName.value,
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.sp,
+                            color = colors.secondaryTextColor,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+
+                    val songUnit = stringResource(id = R.string.online_playlists_song_unit)
+                    Spacer(Modifier.height(5.dp))
+                    DetailHeroMetaLine(
+                        text = "$songCount $songUnit · ALBUM",
+                        colors = colors,
+                    )
+
+                    CompactPlayActionRow(
+                        foregroundColor = contentColor,
+                        playEnabled = songs.isNotEmpty(),
+                        onShuffle = {
+                            if (songs.isNotEmpty()) {
+                                MediaController.mediaControl?.shuffleModeEnabled = true
+                                scope.launch(Dispatchers.IO) {
+                                    MediaController.prepare(songs.random(), songs)
+                                }
+                            }
+                        },
+                        onPlayAll = {
+                            if (songs.isNotEmpty()) {
+                                MediaController.mediaControl?.shuffleModeEnabled = false
+                                scope.launch(Dispatchers.IO) {
+                                    MediaController.prepare(songs.first(), songs)
+                                }
+                            }
+                        },
+                        playPillContainerColor = colors.playPillBg,
+                        playPillContentColor = colors.playPillFg,
+                        roundContainerColor = colors.roundButtonBg,
+                        roundIconTint = colors.roundButtonFg,
+                        roundBorderColor = colors.roundButtonBorder,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 14.dp),
+                    )
+                },
+                listContent = { colors, _ ->
+                    item("TopDivider") {
+                        DetailTintedDivider(colors = colors)
+                    }
+
+                    itemsIndexed(
+                        songs,
+                        key = { _, music -> music },
+                        contentType = { _, _ -> "AlbumInfo_item" }
+                    ) { index, music ->
+                        key(music) {
+                            Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
+                                if (isWideScreen) {
+                                    DetailSongRowWide(music = music) {
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(music, songs)
+                                        }
+                                    }
+                                } else {
+                                    AlbumTrackRow(
+                                        music = music,
+                                        trackNumber = music.trackNumber,
+                                        mainArtists = mainArtists.value
+                                    ) {
+                                        scope.launch(Dispatchers.IO) {
+                                            MediaController.prepare(music, songs)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        key(index) {
+                            if (index < songs.size - 1) {
+                                DetailTintedDivider(
+                                    colors = colors,
+                                    startPadding = if (isWideScreen) 88.dp else 50.dp,
+                                    endPadding = 16.dp,
+                                )
+                            }
+                        }
+                    }
+
+                    item("BottomDivider") {
+                        DetailTintedDivider(colors = colors)
+                    }
+
+                    item("AlbumInfo_others") {
+                        val footerColor = rememberBackdropSecondaryTextStyle(
+                            defaultColor = LocalContentColor.current.copy(alpha = 0.4f)
+                        ).color
+                        Text(
+                            text = stringResource(
+                                id = R.string.page_library_album_info_others,
+                                songCount,
+                                totalMinutes
+                            ),
+                            fontSize = 15.sp,
+                            color = footerColor,
+                            modifier = Modifier
+                                .padding(horizontal = 18.dp)
+                                .padding(top = 18.dp)
+                        )
+                    }
+
+                    item("navbar") {
+                        Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
+                    }
+                },
+            )
         }
     }
 

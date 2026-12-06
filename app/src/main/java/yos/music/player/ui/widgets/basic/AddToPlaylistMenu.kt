@@ -58,7 +58,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -126,7 +128,19 @@ private val AddToPlaylistFadeSpec = tween<Float>(180, easing = FastOutSlowInEasi
 private enum class AddToPlaylistPage { Actions, Playlists }
 
 private class SongMenuAnchor {
-    var bounds: IntRect = IntRect.Zero
+    var coords: LayoutCoordinates? = null
+    var openedAccount: String? = null
+
+    fun currentBounds(): IntRect {
+        val c = coords?.takeIf { it.isAttached } ?: return IntRect.Zero
+        val pos = c.positionInWindow()
+        return IntRect(
+            left = pos.x.toInt(),
+            top = pos.y.toInt(),
+            right = pos.x.toInt() + c.size.width,
+            bottom = pos.y.toInt() + c.size.height,
+        )
+    }
 }
 
 /**
@@ -167,13 +181,12 @@ fun SongAddToPlaylistButton(
     // 锚点仍由外层未变换的 Box 捕获，变换只作用在内层图标。
     val follow = rememberLiquidDropdownFollowState()
 
-    val menuAccount = KugouAccountState.userid
     var expanded by remember { mutableStateOf(false) }
     var retainedForExit by remember { mutableStateOf(false) }
     val menuActive = expanded || retainedForExit
-    val artistName = music.artistsList?.firstOrNull()?.trim().orEmpty()
-    val artistNavigator = LocalArtistNavigator.current
-    val canOpenArtist = artistNavigator != null &&
+    val artistName = if (menuActive) music.artistsList?.firstOrNull()?.trim().orEmpty() else ""
+    val artistNavigator = if (menuActive) LocalArtistNavigator.current else null
+    val canOpenArtist = menuActive && artistNavigator != null &&
         artistName.isNotEmpty() && artistName != defaultArtistsName
     // 宿主使用独立组合树；状态在菜单存活期间由调用方读取后传入。
     val isFavorite = menuActive && FavoriteRepository.isFavorite(music)
@@ -191,14 +204,22 @@ fun SongAddToPlaylistButton(
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
     val heightCap = if (menuActive) rememberAddToPlaylistHeightCap(anchorBounds) else 290.dp
 
-    LaunchedEffect(menuAccount) {
-        expanded = false
-        retainedForExit = false
+    // 仅在菜单存活期间观察账号切换，闲置行零 LaunchedEffect 协程与状态订阅
+    if (menuActive) {
+        val menuAccount = KugouAccountState.userid
+        if (menuAccount != anchor.openedAccount) {
+            LaunchedEffect(menuAccount) {
+                expanded = false
+                retainedForExit = false
+            }
+        }
     }
 
-    // 打开菜单时后台加载黑名单状态（歌单列表由面板自己按需加载）
-    LaunchedEffect(expanded) {
-        if (expanded && isOnline) BlacklistState.ensureLoaded()
+    // 仅在真正展开在线歌曲菜单时后台加载黑名单状态，闲置行零 LaunchedEffect 分配
+    if (expanded && isOnline) {
+        LaunchedEffect(Unit) {
+            BlacklistState.ensureLoaded()
+        }
     }
 
     // 跟手滑选：面板级**单一竖轴状态 + 二维命中**——顶排横钮靠 X 区间区分、
@@ -209,7 +230,8 @@ fun SongAddToPlaylistButton(
     val openMenu: () -> Unit = {
         // 每次打开都回到一级页，避免上次停在歌单列表
         page = AddToPlaylistPage.Actions
-        anchorBounds = anchor.bounds
+        anchor.openedAccount = KugouAccountState.userid
+        anchorBounds = anchor.currentBounds()
         retainedForExit = true
         expanded = true
     }
@@ -217,17 +239,23 @@ fun SongAddToPlaylistButton(
     Box(
         modifier = modifier
             .size(40.dp)
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInWindow()
-                val bounds = IntRect(
-                    left = pos.x.toInt(),
-                    top = pos.y.toInt(),
-                    right = pos.x.toInt() + coords.size.width,
-                    bottom = pos.y.toInt() + coords.size.height,
-                )
-                anchor.bounds = bounds
-                if (menuActive) anchorBounds = bounds
-            },
+            .onPlaced { coords ->
+                anchor.coords = coords
+            }
+            .then(
+                if (menuActive) {
+                    Modifier.onGloballyPositioned { coords ->
+                        anchor.coords = coords
+                        val pos = coords.positionInWindow()
+                        anchorBounds = IntRect(
+                            left = pos.x.toInt(),
+                            top = pos.y.toInt(),
+                            right = pos.x.toInt() + coords.size.width,
+                            bottom = pos.y.toInt() + coords.size.height,
+                        )
+                    }
+                } else Modifier
+            ),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -265,121 +293,123 @@ fun SongAddToPlaylistButton(
         // 跟手滑选：面板级**单一竖轴状态 + 二维命中**——顶排横钮靠 X 区间区分、
         // 下方行靠 Y 区间区分，一次手势可跨区域自由滑选；歌单列表页置 null 让行回 clickable。
         // 状态在触发区那一层创建并与本弹层共享（长按展开后不停手滑选）。
-        LiquidDropdownLayout(
-            expanded = expanded,
-            anchorBounds = anchorBounds,
-            onDismissRequest = { expanded = false },
-            onDismissFinished = { retainedForExit = false },
-            backdrop = LocalTitlePageBackdrop.current,
-            onFractionProgress = follow::onProgress,
-            dragSelectState = if (page == AddToPlaylistPage.Actions) dragSelect else null,
-        ) {
-            AddToPlaylistPanel(
-                page = page,
-                heightCap = heightCap,
-                song = music,
-                canOpenArtist = canOpenArtist,
-                isFavorite = isFavorite,
-                showNotInterested = isOnline,
-                notInterested = notInterested,
-                isNextInQueue = isNextInQueue,
-                onBack = { page = AddToPlaylistPage.Actions },
-                onOpenPicker = { page = AddToPlaylistPage.Playlists },
-                onOpenArtist = {
-                    expanded = false
-                    artistNavigator?.invoke(music)
-                },
-                onToggleFavorite = {
-                    expanded = false
-                    val removing = isFavorite
-                    scope.launch {
-                        val result = if (removing) {
-                            FavoriteRepository.removeFavorite(music)
-                        } else {
-                            FavoriteRepository.addFavorite(music)
-                        }
-                        result.onFailure { e ->
-                            Toast.makeText(
-                                context,
-                                e.message ?: context.getString(R.string.song_menu_favorite_failed),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                },
-                onPlay = {
-                    expanded = false
-                    onPlay()
-                },
-                onPlayNext = {
-                    expanded = false
-                    scope.launch {
-                        // playNext 自己吞掉并记录异常，只有协程取消才会抛出——那不是失败
-                        val outcome = MediaController.playNext(music)
-                        val message = when (outcome) {
-                            MediaController.PlayNextOutcome.Added ->
-                                R.string.swipe_toast_play_next
-                            MediaController.PlayNextOutcome.Cancelled ->
-                                R.string.song_menu_play_next_cancelled
-                            MediaController.PlayNextOutcome.StartedPlayback ->
-                                R.string.song_menu_play_next_started
-                            MediaController.PlayNextOutcome.Failed ->
-                                R.string.song_menu_play_next_failed
-                        }
-                        if (mochiToast != null) {
-                            val nextTint = Color(0xFF7357FF)
-                            mochiToast.show(
-                                title = context.getString(message),
-                                subtitle = if (outcome == MediaController.PlayNextOutcome.Failed) null else songTitle,
-                                icon = { _ ->
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_swipe_play_next),
-                                        contentDescription = null,
-                                        tint = nextTint,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                            )
-                        } else {
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                },
-                onNotInterested = {
-                    val onlineHash = hash ?: return@AddToPlaylistPanel
-                    // 可切换：已标记则取消；点完自动收起菜单
-                    expanded = false
-                    val target = !notInterested
-                    scope.launch {
-                        KugouRepository.setNotInterested(onlineHash, "$songArtist - $songTitle", target)
-                            .onSuccess {
-                                BlacklistState.applyLocal(onlineHash, target)
-                                Toast.makeText(
-                                    context,
-                                    if (target) R.string.song_menu_not_interested_done
-                                    else R.string.song_menu_not_interested_removed,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                            .onFailure { e ->
-                                Toast.makeText(
-                                    context,
-                                    e.message ?: context.getString(
-                                        R.string.song_menu_not_interested_failed
-                                    ),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                    }
-                },
-                onDelete = onDelete?.let { delete ->
-                    {
+        if (menuActive) {
+            LiquidDropdownLayout(
+                expanded = expanded,
+                anchorBounds = anchorBounds,
+                onDismissRequest = { expanded = false },
+                onDismissFinished = { retainedForExit = false },
+                backdrop = LocalTitlePageBackdrop.current,
+                onFractionProgress = follow::onProgress,
+                dragSelectState = if (page == AddToPlaylistPage.Actions) dragSelect else null,
+            ) {
+                AddToPlaylistPanel(
+                    page = page,
+                    heightCap = heightCap,
+                    song = music,
+                    canOpenArtist = canOpenArtist,
+                    isFavorite = isFavorite,
+                    showNotInterested = isOnline,
+                    notInterested = notInterested,
+                    isNextInQueue = isNextInQueue,
+                    onBack = { page = AddToPlaylistPage.Actions },
+                    onOpenPicker = { page = AddToPlaylistPage.Playlists },
+                    onOpenArtist = {
                         expanded = false
-                        delete()
-                    }
-                },
-                onDismiss = { expanded = false },
-            )
+                        artistNavigator?.invoke(music)
+                    },
+                    onToggleFavorite = {
+                        expanded = false
+                        val removing = isFavorite
+                        scope.launch {
+                            val result = if (removing) {
+                                FavoriteRepository.removeFavorite(music)
+                            } else {
+                                FavoriteRepository.addFavorite(music)
+                            }
+                            result.onFailure { e ->
+                                Toast.makeText(
+                                    context,
+                                    e.message ?: context.getString(R.string.song_menu_favorite_failed),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    onPlay = {
+                        expanded = false
+                        onPlay()
+                    },
+                    onPlayNext = {
+                        expanded = false
+                        scope.launch {
+                            // playNext 自己吞掉并记录异常，只有协程取消才会抛出——那不是失败
+                            val outcome = MediaController.playNext(music)
+                            val message = when (outcome) {
+                                MediaController.PlayNextOutcome.Added ->
+                                    R.string.swipe_toast_play_next
+                                MediaController.PlayNextOutcome.Cancelled ->
+                                    R.string.song_menu_play_next_cancelled
+                                MediaController.PlayNextOutcome.StartedPlayback ->
+                                    R.string.song_menu_play_next_started
+                                MediaController.PlayNextOutcome.Failed ->
+                                    R.string.song_menu_play_next_failed
+                            }
+                            if (mochiToast != null) {
+                                val nextTint = Color(0xFF7357FF)
+                                mochiToast.show(
+                                    title = context.getString(message),
+                                    subtitle = if (outcome == MediaController.PlayNextOutcome.Failed) null else songTitle,
+                                    icon = { _ ->
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_swipe_play_next),
+                                            contentDescription = null,
+                                            tint = nextTint,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    },
+                                )
+                            } else {
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onNotInterested = {
+                        val onlineHash = hash ?: return@AddToPlaylistPanel
+                        // 可切换：已标记则取消；点完自动收起菜单
+                        expanded = false
+                        val target = !notInterested
+                        scope.launch {
+                            KugouRepository.setNotInterested(onlineHash, "$songArtist - $songTitle", target)
+                                .onSuccess {
+                                    BlacklistState.applyLocal(onlineHash, target)
+                                    Toast.makeText(
+                                        context,
+                                        if (target) R.string.song_menu_not_interested_done
+                                        else R.string.song_menu_not_interested_removed,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .onFailure { e ->
+                                    Toast.makeText(
+                                        context,
+                                        e.message ?: context.getString(
+                                            R.string.song_menu_not_interested_failed
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                        }
+                    },
+                    onDelete = onDelete?.let { delete ->
+                        {
+                            expanded = false
+                            delete()
+                        }
+                    },
+                    onDismiss = { expanded = false },
+                )
+            }
         }
     }
 }
