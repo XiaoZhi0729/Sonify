@@ -1,0 +1,1109 @@
+package yos.music.player.ui.navigation.cirro
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.LocalOwnersProvider
+import androidx.navigation.createGraph
+import androidx.navigation.get
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import yos.music.player.ui.navigation.NavGuard
+import yos.music.player.ui.navigation.resetBackPopThrottle
+
+private const val DefaultRevealProgress = 0.995f
+internal const val CirroCallerUnderlayScale = 0.92f
+internal const val CirroCallerFollowDistance = 0.25f
+internal const val CirroScrimAlpha = 0.6f
+
+/**
+ * 轻量级全局计数器：指示是否有任意 [CirroNavHost] 正在执行卡片连续缩放转场。
+ * 供 `MainActivity.NavPageVisual` 在绘制期冻结全屏 `navBackdrop` 录制与底栏玻璃重采样，
+ * 消除 375ms 展开/缩回动画期间每帧额外的全屏离屏录制与 AGSL 折射负担（零重组）。
+ */
+object CirroTransitionTracker {
+    private val activeCallerTransitionCount = mutableIntStateOf(0)
+
+    val isCallerTransitioning: Boolean
+        get() = activeCallerTransitionCount.intValue > 0
+
+    internal fun acquire() {
+        activeCallerTransitionCount.intValue++
+    }
+
+    internal fun release() {
+        activeCallerTransitionCount.intValue = (activeCallerTransitionCount.intValue - 1).coerceAtLeast(0)
+    }
+}
+
+/**
+ * 当前页面的进出场状态，通过 [LocalPageTransitionState] 下发给页面子树。
+ *
+ * 1:1 对齐 Cirro `PageTransitionState`：
+ * - `awaitNearlySettled()` 跳过弹簧尾部剩余 0.5% 的微弱收尾位移，避免曲目列表或倒影烘焙
+ *   在 375ms 展开动画中途落盘抢帧。
+ * - 同时暴露 `underlayProgress`，供 `cirroScrimTransition()` 驱动底栏玻璃与渐变遮罩逐帧同步。
+ */
+@Stable
+class PageTransitionState internal constructor(
+    val progress: State<Float>,
+    val underlayProgress: State<Float>,
+    val isTransitioning: State<Boolean>,
+    val slideDistancePx: Float,
+    val isReopen: Boolean = false,
+) {
+    suspend fun awaitSettled() {
+        snapshotFlow { isTransitioning.value }.first { !it }
+    }
+
+    suspend fun awaitNearlySettled(
+        remainingDistancePx: Float = (1f - DefaultRevealProgress) * slideDistancePx,
+    ) {
+        val threshold = remainingDistancePx.coerceAtLeast(0f)
+        snapshotFlow {
+            isTransitioning.value && (1f - progress.value) * slideDistancePx > threshold
+        }.first { !it }
+    }
+}
+
+val LocalPageTransitionState = staticCompositionLocalOf<PageTransitionState?> { null }
+
+private val LocalPageBackground = staticCompositionLocalOf<MutableState<ColorProducer?>?> { null }
+
+/**
+ * 向外层 [CirroNavHost] 上报当前页面的背景色：
+ * 当本页作为底页被缩放到 `0.92f` 时，宿主用该颜色衬底，消除四边漏黑/漏白缝。
+ */
+@Composable
+fun ReportNavigationBackground(color: ColorProducer) {
+    val background = LocalPageBackground.current
+    val currentColor by rememberUpdatedState(color)
+    DisposableEffect(background) {
+        background?.value = ColorProducer { currentColor() }
+        onDispose { background?.value = null }
+    }
+}
+
+/**
+ * 供卡片组件触发 Cirro 连续卡片缩放导航的发射器，经 [LocalNavigationCallerLauncher] 注入。
+ */
+@Stable
+class NavigationCallerLauncher internal constructor(
+    private val launchAction: (
+        caller: NavigationCaller,
+        destinationKey: Any,
+        onNavigate: () -> Unit,
+    ) -> Unit,
+) {
+    fun openFromCaller(
+        caller: NavigationCaller,
+        destinationKey: Any,
+        onNavigate: () -> Unit,
+    ) {
+        launchAction(caller, destinationKey, onNavigate)
+    }
+}
+
+val LocalNavigationCallerLauncher = staticCompositionLocalOf<NavigationCallerLauncher?> { null }
+
+private class CallerSideExit(
+    pageProgress: Float,
+    scaleProgress: Float,
+    clipProgress: Float,
+) {
+    val progress = Animatable(0f)
+    val pageProgress: State<Float> = mutableStateOf(pageProgress)
+    val scaleProgress: State<Float> = mutableStateOf(scaleProgress)
+    val clipProgress: State<Float> = mutableStateOf(clipProgress)
+}
+
+private class PendingCallerLaunch(
+    val snapshot: NavigationCallerSnapshot,
+    val destinationKey: Any,
+    val reopenAction: () -> Unit,
+)
+
+private class PendingLaunchHolder {
+    var value: PendingCallerLaunch? = null
+}
+
+private class PageTransition(
+    initialProgress: Float,
+    initialScaleProgress: Float,
+    initialClipProgress: Float,
+    initialUnderlayProgress: Float,
+    parentSlotId: String?,
+    caller: NavigationCallerSnapshot? = null,
+    val destinationKey: Any? = null,
+    val reopenAction: (() -> Unit)? = null,
+) {
+    var caller by mutableStateOf(caller)
+    val progress = Animatable(initialProgress)
+    var callerScaleProgress = caller?.let { Animatable(initialScaleProgress) }
+    var callerClipProgress = caller?.let { Animatable(initialClipProgress) }
+    val underlayProgress = Animatable(initialUnderlayProgress)
+    var parentSlotId by mutableStateOf(parentSlotId)
+    var ready by mutableStateOf(false)
+    var composed = false
+    var targetProgress by mutableFloatStateOf(1f)
+    val isTransitioning = mutableStateOf(initialProgress != 1f)
+    val background = mutableStateOf<ColorProducer?>(null)
+    var callerGestureActive by mutableStateOf(false)
+    var callerReturnStarted by mutableStateOf(false)
+    var callerReturnTargetLost by mutableStateOf(false)
+    var callerSideExit by mutableStateOf<CallerSideExit?>(null)
+    var pendingUnderlayStart: Float? = null
+    val callers = mutableMapOf<Any, NavigationCallerVisibility>()
+}
+
+/**
+ * 稳定页面槽位：以首次入栈的 `slotId` 作为 Compose `key`，
+ * 使返回途中重开同一卡片时直接把新入栈的 [NavBackStackEntry] 绑定到旧槽位，
+ * 零冷重组、零 ViewModel 重建、零旧树销毁，与 Cirro `Navigator.reopen` 体验 1:1 对齐。
+ */
+private class PageSlot(
+    val slotId: String,
+    val hostEntry: NavBackStackEntry,
+    activeEntry: NavBackStackEntry,
+    val transition: PageTransition,
+) {
+    var activeEntry by mutableStateOf(activeEntry)
+    val boundEntries = mutableListOf(hostEntry)
+}
+
+/**
+ * 1:1 移植 Cirro 连续卡片缩放导航引擎的 Jetpack Navigation 宿主。
+ *
+ * - **卡片发起的跳转（[NavigationCaller]）**：完全复刻 Cirro `NavigationHost` 的三弹簧物理、
+ *   顶左等比放大、G3 超椭圆圆角渐变（卡圆角 → 设备真实屏幕圆角）、底页 0.92x 景深缩放 + 0.6 黑幕、
+ *   返回期共享手势实时追随卡片矩阵、半途轻点无缝反转重开、卡片滚出屏幕时平滑退场降级。
+ * - **普通非卡片跳转**：保持 Sonify 原有 `fadeIn/fadeOut` 淡入淡出风格与曲线。
+ */
+@Composable
+fun CirroNavHost(
+    navController: NavHostController,
+    startDestination: String,
+    modifier: Modifier = Modifier,
+    callerUnderlayScale: Float = CirroCallerUnderlayScale,
+    callerFollowDistance: Float = CirroCallerFollowDistance,
+    scrimColor: Color = Color.Black,
+    scrimAlpha: Float = CirroScrimAlpha,
+    builder: NavGraphBuilder.() -> Unit,
+) {
+    require(callerUnderlayScale > 0f && callerUnderlayScale <= 1f)
+    require(callerFollowDistance.isFinite() && callerFollowDistance >= 0f)
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val viewModelStoreOwner = LocalViewModelStoreOwner.current
+
+    // 确保当前 NavHostController 已绑定 LifecycleOwner / ViewModelStore 并注册 CirroComposeNavigator
+    val cirroNavigator = remember(navController) {
+        runCatching {
+            navController.navigatorProvider[CirroComposeNavigator::class]
+        }.getOrElse {
+            CirroComposeNavigator().also { navController.navigatorProvider.addNavigator(it) }
+        }
+    }
+
+    remember(navController, lifecycleOwner, viewModelStoreOwner) {
+        navController.setLifecycleOwner(lifecycleOwner)
+        if (viewModelStoreOwner != null) {
+            runCatching { navController.setViewModelStore(viewModelStoreOwner.viewModelStore) }
+        }
+        navController.enableOnBackPressed(false)
+        true
+    }
+
+    val graph = remember(navController, startDestination) {
+        navController.createGraph(startDestination = startDestination, builder = builder)
+    }
+    remember(navController, graph) {
+        if (runCatching { navController.graph }.getOrNull() != graph) {
+            navController.graph = graph
+        }
+        true
+    }
+
+    val backStack by cirroNavigator.backStack.collectAsState()
+    val transitionsInProgress by cirroNavigator.transitionsInProgress.collectAsState()
+    val continuousTransitionsEnabled by rememberUpdatedState(LocalContinuousTransitionsEnabled.current)
+    val graphicsContext = LocalGraphicsContext.current
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val navigationScope = rememberCoroutineScope()
+    val pageCorners = rememberCirroDeviceCornerSpec()
+    val defaultPageBg = MaterialTheme.colorScheme.background
+
+    var hostCoordinates by remember(navController) { mutableStateOf<LayoutCoordinates?>(null) }
+    val pendingLaunchHolder = remember(navController) { PendingLaunchHolder() }
+    var retainedSlots by remember(navController) { mutableStateOf<List<PageSlot>>(emptyList()) }
+    val slotsById = remember(navController) { mutableMapOf<String, PageSlot>() }
+    val entryToSlotId = remember(navController) { mutableMapOf<String, String>() }
+    val composedSlotIds = remember(navController) { mutableSetOf<String>() }
+    val saveableStateHolder = rememberSaveableStateHolder()
+
+    fun releaseSlot(slot: PageSlot) {
+        retainedSlots = retainedSlots.filterNot { it.slotId == slot.slotId }
+        slotsById.remove(slot.slotId)?.let { removed ->
+            removed.boundEntries.forEach { bound ->
+                if (entryToSlotId[bound.id] == removed.slotId) {
+                    entryToSlotId.remove(bound.id)
+                }
+            }
+            removed.transition.caller?.dispose()
+        }
+    }
+
+    fun finishReturnsTo(parentSlotId: String) {
+        val returningSlots = retainedSlots.filter { slot ->
+            slot.transition.parentSlotId == parentSlotId && slot.transition.targetProgress == 0f
+        }
+        returningSlots.forEach { slot ->
+            finishReturnsTo(slot.slotId)
+            releaseSlot(slot)
+        }
+    }
+
+    fun triggerReopen(exitingSlot: PageSlot): Boolean {
+        val t = exitingSlot.transition
+        val snapshot = t.caller ?: return false
+        val reopenAction = t.reopenAction ?: return false
+        if (t.callerSideExit != null || t.callerReturnTargetLost) return false
+        if (exitingSlot.hostEntry.lifecycle.currentState == Lifecycle.State.DESTROYED) return false
+
+        val originTopId = cirroNavigator.backStack.value.lastOrNull()?.id
+        navController.resetBackPopThrottle()
+        NavGuard.allowImmediate { reopenAction() }
+
+        val liveStack = cirroNavigator.backStack.value
+        val newTop = liveStack.lastOrNull()
+        if (newTop == null || newTop.id == originTopId) return false
+
+        val parentSlotId = liveStack.getOrNull(liveStack.lastIndex - 1)?.id?.let { entryToSlotId[it] ?: it }
+        val activeSibling = retainedSlots.asReversed().firstOrNull { candidate ->
+            candidate.slotId != exitingSlot.slotId &&
+                candidate.transition.parentSlotId == parentSlotId
+        }
+        val hostSize = hostCoordinates?.takeIf { it.isAttached }?.size?.toSize() ?: Size.Zero
+        snapshot.resumeOpen(
+            progress = t.progress.value,
+            scaleProgress = t.callerScaleProgress?.value ?: t.progress.value,
+            clipProgress = t.callerClipProgress?.value ?: t.progress.value,
+            pageSize = hostSize,
+        )
+        t.callerReturnStarted = false
+        t.callerReturnTargetLost = false
+        t.parentSlotId = parentSlotId
+        t.pendingUnderlayStart = activeSibling?.transition?.underlayProgress?.value
+        t.targetProgress = 1f
+        t.isTransitioning.value = true
+        snapshot.takeOver()
+
+        // 零冷重组槽位接管：将新入栈的壳条目直接绑定到原 PageSlot，保持 key(slotId)、
+        // Compose 子树、ViewModel 与全部 Animatable 原地存活（与 Cirro Navigator.reopen 1:1 等价）。
+        val prevActive = exitingSlot.activeEntry
+        if (prevActive.id != exitingSlot.hostEntry.id && prevActive.id != newTop.id) {
+            if (entryToSlotId[prevActive.id] == exitingSlot.slotId) {
+                entryToSlotId.remove(prevActive.id)
+            }
+            exitingSlot.boundEntries.removeAll { it.id == prevActive.id }
+        }
+        exitingSlot.activeEntry = newTop
+        if (exitingSlot.boundEntries.none { it.id == newTop.id }) {
+            exitingSlot.boundEntries += newTop
+        }
+        entryToSlotId[newTop.id] = exitingSlot.slotId
+        retainedSlots = retainedSlots.filterNot { it.slotId == exitingSlot.slotId } + exitingSlot
+        return true
+    }
+
+    // ---------- 同步调和 NavBackStack → retainedSlots & PageTransition ----------
+    val currentTop = backStack.lastOrNull()
+    val currentTopSlotId = currentTop?.let { entryToSlotId[it.id] ?: it.id }
+
+    if (backStack.isNotEmpty()) {
+        // 1) 登记新增入栈的条目（已通过 triggerReopen 绑定到旧槽位的条目直接跳过，零新建）
+        val wasEmpty = retainedSlots.isEmpty()
+        var updatedRetained = retainedSlots
+        backStack.forEachIndexed { idx, entry ->
+            if (entry.id !in entryToSlotId) {
+                val parentSlotId = backStack.getOrNull(idx - 1)?.id?.let { entryToSlotId[it] ?: it }
+                val claimed = if (!wasEmpty && idx == backStack.lastIndex) {
+                    pendingLaunchHolder.value?.also { pendingLaunchHolder.value = null }
+                } else null
+
+                val transition = if (wasEmpty) {
+                    PageTransition(
+                        initialProgress = 1f,
+                        initialScaleProgress = 1f,
+                        initialClipProgress = 1f,
+                        initialUnderlayProgress = 1f,
+                        parentSlotId = parentSlotId,
+                    )
+                } else if (claimed != null) {
+                    val interruptedSibling = updatedRetained.asReversed().firstOrNull { candidate ->
+                        candidate.transition.parentSlotId == parentSlotId
+                    }
+                    val initUnderlay = interruptedSibling?.transition?.underlayProgress?.value ?: 0f
+                    claimed.snapshot.takeOver()
+                    PageTransition(
+                        initialProgress = 0f,
+                        initialScaleProgress = 0f,
+                        initialClipProgress = 0f,
+                        initialUnderlayProgress = initUnderlay,
+                        parentSlotId = parentSlotId,
+                        caller = claimed.snapshot,
+                        destinationKey = claimed.destinationKey,
+                        reopenAction = claimed.reopenAction,
+                    )
+                } else {
+                    PageTransition(
+                        initialProgress = 0f,
+                        initialScaleProgress = 0f,
+                        initialClipProgress = 0f,
+                        initialUnderlayProgress = 0f,
+                        parentSlotId = parentSlotId,
+                    )
+                }
+                val slot = PageSlot(
+                    slotId = entry.id,
+                    hostEntry = entry,
+                    activeEntry = entry,
+                    transition = transition,
+                )
+                slotsById[slot.slotId] = slot
+                entryToSlotId[entry.id] = slot.slotId
+                if (updatedRetained.none { it.slotId == slot.slotId }) {
+                    updatedRetained = updatedRetained + slot
+                }
+            } else {
+                val mappedSlotId = entryToSlotId.getValue(entry.id)
+                slotsById[mappedSlotId]?.let { slot ->
+                    if (slot.activeEntry.id != entry.id) {
+                        slot.activeEntry = entry
+                    }
+                }
+            }
+        }
+        if (updatedRetained !== retainedSlots) {
+            retainedSlots = updatedRetained
+        }
+
+        // 2) 检测刚刚被 pop 出栈的槽位
+        val backStackSlotIds = backStack.mapTo(HashSet(backStack.size)) { entryToSlotId[it.id] ?: it.id }
+        val poppedSlots = retainedSlots.filter { slot ->
+            slot.slotId !in backStackSlotIds && slot.transition.targetProgress != 0f
+        }
+        if (poppedSlots.isNotEmpty()) {
+            val resolvedTopSlotId = currentTop?.let { entryToSlotId[it.id] ?: it.id }
+            // 倒序处理（栈顶先于中间页），使批量弹出跨过隐藏中间页时正确重挂 parentSlotId
+            poppedSlots.asReversed().forEach { popped ->
+                val t = popped.transition
+                finishReturnsTo(popped.slotId)
+                if (!t.composed || popped.hostEntry.lifecycle.currentState == Lifecycle.State.DESTROYED) {
+                    slotsById.values.forEach { candidate ->
+                        if (candidate.transition.parentSlotId == popped.slotId) {
+                            candidate.transition.parentSlotId = resolvedTopSlotId
+                        }
+                    }
+                    releaseSlot(popped)
+                } else {
+                    t.targetProgress = 0f
+                    t.callerReturnStarted = false
+                    t.callerReturnTargetLost = false
+                    t.isTransitioning.value = true
+                    t.caller?.takeOver()
+                }
+            }
+        }
+    }
+
+    val destroyedSlots = retainedSlots.filter { slot ->
+        slot.hostEntry.lifecycle.currentState == Lifecycle.State.DESTROYED
+    }
+    if (destroyedSlots.isNotEmpty()) {
+        val resolvedTopSlotId = currentTop?.let { entryToSlotId[it.id] ?: it.id }
+        destroyedSlots.forEach { dead ->
+            slotsById.values.forEach { candidate ->
+                if (candidate.transition.parentSlotId == dead.slotId) {
+                    candidate.transition.parentSlotId = resolvedTopSlotId
+                }
+            }
+            releaseSlot(dead)
+        }
+    }
+
+    DisposableEffect(slotsById) {
+        onDispose {
+            pendingLaunchHolder.value?.snapshot?.dispose()
+            pendingLaunchHolder.value = null
+            slotsById.values.forEach { slot ->
+                slot.transition.caller?.dispose()
+            }
+            slotsById.clear()
+            entryToSlotId.clear()
+        }
+    }
+
+    val callerLauncher = remember(navController) {
+        NavigationCallerLauncher { caller, destinationKey, onNavigate ->
+            if (!continuousTransitionsEnabled) {
+                onNavigate()
+                return@NavigationCallerLauncher
+            }
+            // 若同卡片对应的退出页仍在返回途中，零冷重组原地反转重开
+            val exitingMatch = retainedSlots.lastOrNull { slot ->
+                val t = slot.transition
+                t.destinationKey == destinationKey &&
+                    t.targetProgress == 0f &&
+                    t.callerSideExit == null &&
+                    !t.callerReturnTargetLost
+            }
+            if (exitingMatch != null && triggerReopen(exitingMatch)) {
+                return@NavigationCallerLauncher
+            }
+
+            val originId = cirroNavigator.backStack.value.lastOrNull()?.id
+            val originSlotId = originId?.let { entryToSlotId[it] ?: it }
+            if (originSlotId != null && slotsById[originSlotId]?.transition?.destinationKey == destinationKey) {
+                return@NavigationCallerLauncher
+            }
+
+            // 0ms 瞬时同步抓拍：直接以显示列表起跑，不等待 GPU 回读，
+            // 让「卡片 A 返回半途点击卡片 B」立刻进入 A 缩回 + B 展开的流畅并行动画。
+            caller.isCapturing = true
+            val snapshot = try {
+                caller.captureImmediate(hostCoordinates, graphicsContext, density, direction)
+            } finally {
+                caller.isCapturing = false
+            }
+            if (snapshot == null) {
+                navController.resetBackPopThrottle()
+                NavGuard.allowImmediate { onNavigate() }
+                return@NavigationCallerLauncher
+            }
+
+            pendingLaunchHolder.value?.snapshot?.dispose()
+            pendingLaunchHolder.value = PendingCallerLaunch(
+                snapshot = snapshot,
+                destinationKey = destinationKey,
+                reopenAction = onNavigate,
+            )
+            navController.resetBackPopThrottle()
+            NavGuard.allowImmediate { onNavigate() }
+
+            // 若 onNavigate 未产生新条目，避免遗留悬空 snapshot
+            if (cirroNavigator.backStack.value.lastOrNull()?.id == originId &&
+                pendingLaunchHolder.value?.snapshot === snapshot
+            ) {
+                pendingLaunchHolder.value = null
+                snapshot.dispose()
+            } else {
+                // 后台异步将快照固化为静态 Bitmap，抵御后续 Lazy 列表滑出视口导致的图层释放
+                navigationScope.launch {
+                    snapshot.bakeStaticBitmap(density, direction)
+                }
+            }
+        }
+    }
+
+    // 系统返回键 / 侧滑返回交给当前 house 的 NavHostController
+    BackHandler(enabled = backStack.size > 1) {
+        navController.popBackStack()
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { hostCoordinates = it },
+    ) {
+        val hostWidthPx = constraints.maxWidth.takeIf { it in 1 until Int.MAX_VALUE } ?: 0
+        val hostHeightPx = constraints.maxHeight.takeIf { it in 1 until Int.MAX_VALUE } ?: 0
+
+        // Cirro 精确三弹簧参数
+        val resolvedAnimationSpec: AnimationSpec<Float> = CirroSprings.smooth(
+            durationMillis = 350,
+            extraBounce = 0.0,
+            visibilityThreshold = if (hostWidthPx > 0) 1f / hostWidthPx else 1f,
+        )
+        val callerEnterTranslationSpec: AnimationSpec<Float> = CirroSprings.smooth(
+            durationMillis = 375,
+            extraBounce = 0.0,
+            visibilityThreshold = if (hostWidthPx > 0) 1f / hostWidthPx else 1f,
+        )
+        val callerEnterScaleSpec: AnimationSpec<Float> = CirroSprings.smooth(
+            durationMillis = 350,
+            extraBounce = 0.0,
+            visibilityThreshold = if (hostWidthPx > 0) 1f / hostWidthPx else 1f,
+        )
+        val callerReturnVisibilityThreshold = 0.05f / maxOf(hostWidthPx, hostHeightPx, 1)
+        val callerReturnTranslationSpec: AnimationSpec<Float> = CirroSprings.smooth(
+            durationMillis = 350,
+            extraBounce = 0.1,
+            visibilityThreshold = callerReturnVisibilityThreshold,
+        )
+        val callerReturnScaleSpec: AnimationSpec<Float> = CirroSprings.smooth(
+            durationMillis = 350,
+            extraBounce = 0.1,
+            visibilityThreshold = callerReturnVisibilityThreshold,
+        )
+        // 返回阶段底边裁剪与底页回弹使用同精度阈值，避免底边/圆角提前停住产生尾段跳变
+        val callerReturnClipSpec: AnimationSpec<Float> = CirroSprings.smooth(
+            durationMillis = 350,
+            extraBounce = 0.0,
+            visibilityThreshold = callerReturnVisibilityThreshold,
+        )
+        // 普通非卡片页保持 Sonify 原有淡入淡出曲线（与 Jetpack NavHost fadeIn/fadeOut 一致）
+        val plainFadeSpec: AnimationSpec<Float> = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+            visibilityThreshold = 0.01f,
+        )
+
+        val rootSlotId = backStack.firstOrNull()?.let { entryToSlotId[it.id] ?: it.id }
+        val visibleSlots = run {
+            val ids = mutableSetOf<String>()
+            // 根页（发现/资料库/搜索/喜爱）始终保活在组合内，被静止全屏页盖住时跳过绘制（0 GPU 开销），
+            // 返回时省去整页冷重组与 Lazy 列表重测，0ms 直接起跑 Cirro 缩回弹簧。
+            rootSlotId?.let { ids += it }
+            currentTopSlotId?.let { ids += it }
+            slotsById.forEach { (id, slot) ->
+                val t = slot.transition
+                if (t.isTransitioning.value ||
+                    (t.callerReturnTargetLost && t.callerGestureActive)
+                ) {
+                    ids += id
+                    t.parentSlotId?.let { ids += it }
+                }
+            }
+            retainedSlots.filter { slot ->
+                slot.slotId in ids &&
+                    slot.slotId in slotsById &&
+                    slot.hostEntry.lifecycle.currentState != Lifecycle.State.DESTROYED
+            }
+        }
+        val anyTransitioning = slotsById.values.any { it.transition.isTransitioning.value }
+        val anyCallerTransitioning = slotsById.values.any {
+            it.transition.isTransitioning.value && it.transition.caller != null
+        }
+        DisposableEffect(anyCallerTransitioning) {
+            if (anyCallerTransitioning) {
+                CirroTransitionTracker.acquire()
+                onDispose { CirroTransitionTracker.release() }
+            } else {
+                onDispose { }
+            }
+        }
+
+        // 仅在槽位完全移出组合（或中间已替代的壳条目不再被任何活跃槽位持有）后通知 NavController 结束转场，
+        // 避免 hostEntry 在槽位存活期被提前 DESTROY 导致 LocalOwnersProvider 访问已销毁 ViewModelStore。
+        val pinnedEntryIds = buildSet(retainedSlots.size * 2) {
+            retainedSlots.forEach { slot ->
+                add(slot.hostEntry.id)
+                add(slot.activeEntry.id)
+            }
+            composedSlotIds.forEach { slotId ->
+                slotsById[slotId]?.let { slot ->
+                    add(slot.hostEntry.id)
+                    add(slot.activeEntry.id)
+                }
+            }
+        }
+        val composedSnapshot = composedSlotIds.toSet()
+        LaunchedEffect(
+            cirroNavigator,
+            transitionsInProgress,
+            pinnedEntryIds,
+            composedSnapshot,
+            anyTransitioning,
+        ) {
+            val liveBackStackIds = cirroNavigator.backStack.value.mapTo(HashSet()) { it.id }
+            transitionsInProgress.toList().forEach { entry ->
+                if (entry.id !in liveBackStackIds) {
+                    if (entry.id !in pinnedEntryIds) {
+                        cirroNavigator.onTransitionComplete(entry)
+                    }
+                } else {
+                    val mappedSlot = entryToSlotId[entry.id]?.let { slotsById[it] }
+                    if (!anyTransitioning && mappedSlot?.transition?.isTransitioning?.value != true) {
+                        cirroNavigator.onTransitionComplete(entry)
+                    }
+                }
+            }
+        }
+
+        // 若关闭了连续转场，清理已静止页残留的 snapshot
+        LaunchedEffect(continuousTransitionsEnabled, anyTransitioning) {
+            if (!continuousTransitionsEnabled) {
+                slotsById.values.forEach { slot ->
+                    val t = slot.transition
+                    if (!t.isTransitioning.value && t.caller != null) {
+                        t.caller?.dispose()
+                        t.caller = null
+                        t.callerScaleProgress = null
+                        t.callerClipProgress = null
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    if (anyTransitioning) {
+                        val underlayId = visibleSlots.lastOrNull()?.transition?.parentSlotId
+                        val bg = slotsById[underlayId]?.transition?.background?.value?.invoke() ?: defaultPageBg
+                        if (bg.alpha > 0f) drawRect(bg)
+                    }
+                },
+        ) {
+            val underlayDrivers = mutableMapOf<String, PageTransition>()
+            visibleSlots.asReversed().forEach { candidate ->
+                val candidateTransition = candidate.transition
+                val parentId = candidateTransition.parentSlotId ?: return@forEach
+                if (parentId !in underlayDrivers) {
+                    underlayDrivers[parentId] = candidateTransition
+                }
+            }
+
+            visibleSlots.forEachIndexed { index, slot ->
+                key(slot.slotId) {
+                    val isRoot = slot.slotId == rootSlotId
+                    val transition = slot.transition
+                    val underlayDriver = underlayDrivers[slot.slotId]
+                    val parentUnderlayDriver = transition.parentSlotId?.let { underlayDrivers[it] }
+                    val callerSideExit = transition.callerSideExit
+                    val underlayReturnsToCaller =
+                        underlayDriver?.caller != null && underlayDriver.callerSideExit == null
+
+                    DisposableEffect(slot.slotId, transition) {
+                        transition.composed = true
+                        composedSlotIds += slot.slotId
+                        onDispose {
+                            transition.composed = false
+                            transition.ready = false
+                            composedSlotIds -= slot.slotId
+                        }
+                    }
+
+                    LaunchedEffect(
+                        transition,
+                        transition.targetProgress,
+                        callerSideExit,
+                        transition.callerReturnTargetLost,
+                    ) {
+                        snapshotFlow {
+                            transition.ready &&
+                                (slotsById[transition.parentSlotId]?.transition?.ready != false)
+                        }.first { it }
+
+                        val targetProgress = transition.targetProgress
+                        if (targetProgress == 0f && transition.callerReturnTargetLost) {
+                            transition.progress.snapTo(0f)
+                            transition.callerScaleProgress?.snapTo(0f)
+                            transition.callerClipProgress?.snapTo(0f)
+                            transition.underlayProgress.snapTo(0f)
+                            transition.isTransitioning.value = false
+                            transition.callerReturnStarted = false
+                            transition.caller?.release()
+                            snapshotFlow {
+                                !transition.callerGestureActive || transition.targetProgress != targetProgress
+                            }.first { it }
+                            if (transition.targetProgress == targetProgress &&
+                                slotsById[slot.slotId]?.transition === transition
+                            ) {
+                                releaseSlot(slot)
+                            }
+                            return@LaunchedEffect
+                        }
+
+                        if (targetProgress == 0f && callerSideExit == null) {
+                            transition.caller?.let { caller ->
+                                if (!caller.hasVisibleCaller()) {
+                                    // Lazy 列表项坐标回调可能晚于 placement 一帧
+                                    withFrameNanos { }
+                                }
+                                if (!caller.hasVisibleCaller()) {
+                                    transition.callerSideExit = CallerSideExit(
+                                        transition.progress.value,
+                                        checkNotNull(transition.callerScaleProgress).value,
+                                        checkNotNull(transition.callerClipProgress).value,
+                                    )
+                                    return@LaunchedEffect
+                                }
+                                caller.beginReturn(
+                                    progress = transition.progress.value,
+                                    scaleProgress = transition.callerScaleProgress?.value ?: transition.progress.value,
+                                    clipProgress = transition.callerClipProgress?.value ?: transition.progress.value,
+                                    pageSize = Size(hostWidthPx.toFloat(), hostHeightPx.toFloat()),
+                                )
+                                transition.callerReturnStarted = true
+                            }
+                        }
+
+                        transition.pendingUnderlayStart?.let { startUnderlay ->
+                            transition.pendingUnderlayStart = null
+                            transition.underlayProgress.snapTo(startUnderlay)
+                        }
+
+                        val isCallerTransition = transition.caller != null
+                        if (
+                            transition.progress.value != targetProgress ||
+                            transition.callerScaleProgress?.let { it.value != targetProgress } == true ||
+                            transition.callerClipProgress?.let { it.value != targetProgress } == true ||
+                            callerSideExit?.progress?.value?.let { it != 1f } == true ||
+                            transition.underlayProgress.value != targetProgress
+                        ) {
+                            coroutineScope {
+                                launch {
+                                    if (callerSideExit != null) {
+                                        callerSideExit.progress.animateTo(1f, plainFadeSpec)
+                                    } else {
+                                        val startVel = dampOpposingVelocityNearBoundary(
+                                            value = transition.progress.value,
+                                            target = targetProgress,
+                                            velocity = transition.progress.velocity,
+                                        )
+                                        transition.progress.animateTo(
+                                            targetValue = targetProgress,
+                                            animationSpec = when {
+                                                !isCallerTransition -> plainFadeSpec
+                                                targetProgress == 0f -> callerReturnTranslationSpec
+                                                else -> callerEnterTranslationSpec
+                                            },
+                                            initialVelocity = startVel,
+                                        )
+                                    }
+                                }
+                                transition.callerScaleProgress?.let { scaleProgress ->
+                                    if (callerSideExit == null) {
+                                        launch {
+                                            val startVel = dampOpposingVelocityNearBoundary(
+                                                value = scaleProgress.value,
+                                                target = targetProgress,
+                                                velocity = scaleProgress.velocity,
+                                            )
+                                            scaleProgress.animateTo(
+                                                targetValue = targetProgress,
+                                                animationSpec = if (targetProgress == 0f) {
+                                                    callerReturnScaleSpec
+                                                } else {
+                                                    callerEnterScaleSpec
+                                                },
+                                                initialVelocity = startVel,
+                                            )
+                                        }
+                                    }
+                                }
+                                transition.callerClipProgress?.let { clipProgress ->
+                                    if (callerSideExit == null) {
+                                        launch {
+                                            val startVel = dampOpposingVelocityNearBoundary(
+                                                value = clipProgress.value,
+                                                target = targetProgress,
+                                                velocity = clipProgress.velocity,
+                                            )
+                                            clipProgress.animateTo(
+                                                targetValue = targetProgress,
+                                                animationSpec = if (targetProgress == 0f) {
+                                                    callerReturnClipSpec
+                                                } else {
+                                                    resolvedAnimationSpec
+                                                },
+                                                initialVelocity = startVel,
+                                            )
+                                        }
+                                    }
+                                }
+                                launch {
+                                    val startVel = dampOpposingVelocityNearBoundary(
+                                        value = transition.underlayProgress.value,
+                                        target = targetProgress,
+                                        velocity = transition.underlayProgress.velocity,
+                                    )
+                                    transition.underlayProgress.animateTo(
+                                        targetValue = targetProgress,
+                                        animationSpec = when {
+                                            !isCallerTransition -> plainFadeSpec
+                                            targetProgress == 0f -> callerReturnClipSpec
+                                            else -> resolvedAnimationSpec
+                                        },
+                                        initialVelocity = startVel,
+                                    )
+                                }
+                            }
+                            if (callerSideExit == null) {
+                                transition.progress.snapTo(targetProgress)
+                                transition.callerScaleProgress?.snapTo(targetProgress)
+                                transition.callerClipProgress?.snapTo(targetProgress)
+                            }
+                            transition.underlayProgress.snapTo(targetProgress)
+                        }
+
+                        if (targetProgress == 0f) {
+                            snapshotFlow {
+                                !transition.callerGestureActive ||
+                                    transition.targetProgress != targetProgress
+                            }.first { it }
+                        }
+
+                        if (transition.targetProgress != targetProgress ||
+                            slotsById[slot.slotId]?.transition !== transition
+                        ) {
+                            return@LaunchedEffect
+                        }
+
+                        transition.isTransitioning.value = false
+                        transition.caller?.release()
+                        if (targetProgress == 0f && (callerSideExit != null || transition.progress.value == 0f)) {
+                            releaseSlot(slot)
+                        }
+                    }
+
+                    // 返回动画期间监测原卡片是否被用户滑出视口（含单帧防抖，杜绝瞬态布局重组误判截断返回）
+                    LaunchedEffect(
+                        transition,
+                        transition.targetProgress,
+                        callerSideExit,
+                        transition.callerReturnStarted,
+                    ) {
+                        if (transition.targetProgress != 0f ||
+                            callerSideExit != null ||
+                            !transition.callerReturnStarted
+                        ) {
+                            return@LaunchedEffect
+                        }
+                        val caller = transition.caller ?: return@LaunchedEffect
+                        while (true) {
+                            snapshotFlow { caller.hasVisibleCaller() }.first { !it }
+                            withFrameNanos { }
+                            if (!caller.hasVisibleCaller()) break
+                        }
+                        if (transition.targetProgress == 0f &&
+                            slotsById[slot.slotId]?.transition === transition
+                        ) {
+                            transition.callerReturnTargetLost = true
+                        }
+                    }
+
+                    val hasCaller = transition.caller != null
+                    val isCoveredBySettledTop = isRoot &&
+                        !anyTransitioning &&
+                        currentTopSlotId != null &&
+                        currentTopSlotId != slot.slotId
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationPageReady { transition.ready = true }
+                            .graphicsLayer {
+                                alpha = when {
+                                    isCoveredBySettledTop -> 0f
+                                    transition.callerReturnTargetLost -> 0f
+                                    callerSideExit != null -> (1f - callerSideExit.progress.value).coerceIn(0f, 1f)
+                                    !isRoot && !hasCaller -> transition.progress.value.coerceIn(0f, 1f)
+                                    else -> 1f
+                                }
+                                val scale = when {
+                                    callerSideExit != null -> {
+                                        1f - 0.04f * callerSideExit.progress.value.coerceIn(0f, 1f)
+                                    }
+                                    underlayReturnsToCaller -> {
+                                        1f - (1f - callerUnderlayScale) *
+                                            checkNotNull(underlayDriver).underlayProgress.value.coerceIn(0f, 1f)
+                                    }
+                                    else -> 1f
+                                }
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .drawWithContent {
+                                if (!isCoveredBySettledTop) drawContent()
+                            }
+                            .graphicsLayer {
+                                compositingStrategy = if (
+                                    (hasCaller && transition.isTransitioning.value) ||
+                                    (underlayReturnsToCaller && underlayDriver.isTransitioning.value)
+                                ) {
+                                    CompositingStrategy.Offscreen
+                                } else {
+                                    CompositingStrategy.Auto
+                                }
+                            }
+                            .then(
+                                transition.caller?.let { snapshot ->
+                                    rememberNavigationCallerTransition(
+                                        source = snapshot,
+                                        progress = callerSideExit?.pageProgress
+                                            ?: transition.progress.asState(),
+                                        scaleProgress = callerSideExit?.scaleProgress
+                                            ?: checkNotNull(transition.callerScaleProgress).asState(),
+                                        clipProgress = callerSideExit?.clipProgress
+                                            ?: checkNotNull(transition.callerClipProgress).asState(),
+                                        isTransitioning = transition.isTransitioning,
+                                        pageCorners = pageCorners,
+                                        returning = transition.targetProgress == 0f && callerSideExit == null,
+                                        gestureActive = transition.callerGestureActive,
+                                        followDistance = callerFollowDistance,
+                                        underlayDriverProgress = parentUnderlayDriver?.underlayProgress?.asState(),
+                                    )
+                                } ?: Modifier,
+                            )
+                            .then(
+                                if (hasCaller && transition.targetProgress == 0f &&
+                                    callerSideExit == null
+                                ) {
+                                    Modifier.navigationCallerReturnInput(
+                                        onGestureActiveChanged = {
+                                            transition.callerGestureActive = it
+                                        },
+                                    ) {
+                                        if (transition.targetProgress == 0f) {
+                                            triggerReopen(slot)
+                                        }
+                                    }
+                                } else Modifier,
+                            )
+                            .zIndex(index.toFloat()),
+                    ) {
+                        // 仅普通非卡片页加默认底色衬底；卡片展开页自身拥有完整背景，避免 0..0.3 交叉淡入泛白/泛黑且省掉一层全屏过度绘制
+                        if (!hasCaller) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(defaultPageBg),
+                            )
+                        }
+
+                        if (!isRoot) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(slot.slotId) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                awaitPointerEvent()
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+
+                        if (slot.hostEntry.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+                            slot.hostEntry.LocalOwnersProvider(saveableStateHolder) {
+                                val pageTransitionState = remember(transition, hostWidthPx) {
+                                    PageTransitionState(
+                                        progress = transition.progress.asState(),
+                                        underlayProgress = transition.underlayProgress.asState(),
+                                        isTransitioning = transition.isTransitioning,
+                                        slideDistancePx = hostWidthPx.toFloat(),
+                                        isReopen = false,
+                                    )
+                                }
+                                CompositionLocalProvider(
+                                    LocalLifecycleOwner provides slot.activeEntry,
+                                    LocalPageBackground provides transition.background,
+                                    LocalNavigationCallers provides transition.callers,
+                                    LocalPageTransitionState provides pageTransitionState,
+                                    LocalNavigationCallerLauncher provides callerLauncher,
+                                ) {
+                                    val destination = slot.hostEntry.destination as? CirroComposeNavigator.Destination
+                                    destination?.content?.invoke(slot.hostEntry)
+                                }
+                            }
+                        }
+
+                        if (hasCaller && transition.targetProgress == 0f) {
+                            // 退出中的页面拦截自身按钮点击，但不消耗共享给底层列表的滑动事件。
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .pointerInput(slot.slotId) {
+                                        awaitPointerEventScope {
+                                            while (true) awaitPointerEvent()
+                                        }
+                                    },
+                            )
+                        }
+                    }
+
+                    // 卡片展开时的底页暗幕（置于底页与旧退出兄弟之上、当前展开页之下）
+                    if (index > 0 && hasCaller && callerSideExit == null &&
+                        scrimAlpha > 0f && underlayDrivers[transition.parentSlotId] === transition
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .zIndex(index - 0.5f)
+                                .graphicsLayer {
+                                    alpha = transition.underlayProgress.value.coerceIn(0f, 1f)
+                                }
+                                .background(scrimColor.copy(alpha = scrimAlpha)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.navigationPageReady(onReady: () -> Unit): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) {
+            placeable.place(0, 0)
+            onReady()
+        }
+    }

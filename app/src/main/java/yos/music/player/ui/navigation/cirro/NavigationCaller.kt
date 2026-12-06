@@ -1,0 +1,895 @@
+package yos.music.player.ui.navigation.cirro
+
+import android.os.Trace
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsContext
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.UnplacedAwareModifierNode
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.util.lerp
+import com.kyant.shapes.RoundedRectangularShape
+import kotlinx.coroutines.flow.first
+import kotlin.math.abs
+import kotlin.math.atan2
+
+private const val PageContentRevealFraction = 0.3f
+
+internal class NavigationCallerVisibility {
+    var owner: NavigationCallerSnapshot? by mutableStateOf(null)
+    var coordinates: LayoutCoordinates? by mutableStateOf(null)
+    var boundsInHost: Rect? by mutableStateOf(null)
+    var visibleBoundsInHost: Rect? by mutableStateOf(null)
+
+    fun updateCoordinates(coordinates: LayoutCoordinates) {
+        this.coordinates = coordinates
+        owner?.let {
+            boundsInHost = it.boundsInHost(coordinates)
+            visibleBoundsInHost = it.visibleBoundsInHost(coordinates)
+        }
+    }
+}
+
+internal val LocalNavigationCallers =
+    staticCompositionLocalOf<MutableMap<Any, NavigationCallerVisibility>?> { null }
+
+/**
+ * 1:1 移植自 Cirro (`com.nevoit.material.navigation.NavigationCaller`)。
+ */
+@Stable
+class NavigationCaller internal constructor(
+    internal val layer: GraphicsLayer,
+    internal val corners: CirroCornerSpec,
+    internal val backgroundColor: Color,
+    internal val visibility: NavigationCallerVisibility,
+    internal val enabled: Boolean,
+) {
+    internal var coordinates: LayoutCoordinates? = null
+    internal var isCapturing by mutableStateOf(false)
+
+    /** 当前卡片是否已被转场快照接管（原卡片隐身期间为 true，可供叠加按钮同步隐身防残影）。 */
+    val isTakenOver: Boolean
+        get() = visibility.owner != null
+
+    /** 当前卡片是否处于抓拍或转场接管期（用于立刻抑制外层按压形变，防坐标与矩阵被污染）。 */
+    val isBusy: Boolean
+        get() = isTakenOver || isCapturing
+
+    /**
+     * 0ms 瞬时同步抓拍：直接将卡片当前离屏图层录制为独立显示列表，零 GPU 回读阻塞，
+     * 保证点击卡片或并行切换时首帧立刻起跑；随后可由宿主异步调用 [NavigationCallerSnapshot.bakeStaticBitmap]
+     * 将其固化为静态位图以抵御后续 Lazy 列表回收。
+     */
+    internal fun captureImmediate(
+        host: LayoutCoordinates?,
+        graphicsContext: GraphicsContext,
+        density: Density,
+        direction: LayoutDirection,
+    ): NavigationCallerSnapshot? {
+        if (!enabled) return null
+        val source = coordinates?.takeIf { it.isAttached } ?: return null
+        if (host?.isAttached != true || layer.size == IntSize.Zero) return null
+        val rawBounds = host.localBoundingBoxOf(source, clipBounds = false)
+        if (rawBounds.isEmpty) return null
+        val unscaledSize = source.size.toSize().takeIf { it.width > 0f && it.height > 0f }
+            ?: rawBounds.size
+        val bounds = normalizeCallerCaptureBounds(rawBounds, unscaledSize)
+        val recording = graphicsContext.createGraphicsLayer()
+        recording.record(density, direction, layer.size) {
+            drawLayer(layer)
+        }
+        return NavigationCallerSnapshot(this, bounds, unscaledSize, recording, graphicsContext, host)
+    }
+
+    internal suspend fun capture(
+        host: LayoutCoordinates?,
+        graphicsContext: GraphicsContext,
+        density: Density,
+        direction: LayoutDirection,
+    ): NavigationCallerSnapshot? {
+        if (!enabled) return null
+        val source = coordinates?.takeIf { it.isAttached } ?: return null
+        if (host?.isAttached != true || layer.size == IntSize.Zero) return null
+        val rawBounds = host.localBoundingBoxOf(source, clipBounds = false)
+        if (rawBounds.isEmpty) return null
+        val unscaledSize = source.size.toSize().takeIf { it.width > 0f && it.height > 0f }
+            ?: rawBounds.size
+        val bounds = normalizeCallerCaptureBounds(rawBounds, unscaledSize)
+        // 固化成静态 ImageBitmap 再录进独立 GraphicsLayer：防止父页退出组合后显示列表子图层失效。
+        val image = layer.toImageBitmap()
+        val recording = graphicsContext.createGraphicsLayer()
+        recording.record(
+            density,
+            direction,
+            IntSize(image.width, image.height),
+        ) { drawImage(image) }
+        return NavigationCallerSnapshot(this, bounds, unscaledSize, recording, graphicsContext, host)
+    }
+}
+
+@Composable
+fun rememberNavigationCaller(
+    cornerRadius: Dp,
+    backgroundColor: Color = Color.Transparent,
+    key: Any,
+): NavigationCaller {
+    val corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
+    return rememberNavigationCaller(corners = corners, backgroundColor = backgroundColor, key = key)
+}
+
+@Composable
+fun rememberNavigationCaller(
+    shape: RoundedRectangularShape,
+    backgroundColor: Color = Color.Transparent,
+    key: Any,
+): NavigationCaller {
+    val corners = remember(shape) { CirroCornerSpec(shape) }
+    return rememberNavigationCaller(corners = corners, backgroundColor = backgroundColor, key = key)
+}
+
+@Composable
+internal fun rememberNavigationCaller(
+    corners: CirroCornerSpec,
+    backgroundColor: Color,
+    key: Any,
+): NavigationCaller {
+    val layer = rememberGraphicsLayer()
+    val enabled = LocalContinuousTransitionsEnabled.current
+    val callers = LocalNavigationCallers.current
+    // 父页被盖住离屏后重建时，必须继承原 key 对应的接管状态，否则返回期间原卡会闪现重影。
+    val visibility = if (callers != null) {
+        callers.getOrPut(key) { NavigationCallerVisibility() }
+    } else {
+        remember(key) { NavigationCallerVisibility() }
+    }
+    return remember(layer, corners, backgroundColor, visibility, enabled) {
+        NavigationCaller(layer, corners, backgroundColor, visibility, enabled)
+    }
+}
+
+private data class NavigationCallerCoordinatesElement(val caller: NavigationCaller) :
+    ModifierNodeElement<NavigationCallerCoordinatesNode>() {
+    override fun create() = NavigationCallerCoordinatesNode(caller)
+    override fun update(node: NavigationCallerCoordinatesNode) = node.update(caller)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "navigationCallerCoordinates"
+    }
+}
+
+private class NavigationCallerCoordinatesNode(var caller: NavigationCaller) :
+    Modifier.Node(), GlobalPositionAwareModifierNode, UnplacedAwareModifierNode {
+    private var coordinates: LayoutCoordinates? = null
+
+    fun update(caller: NavigationCaller) {
+        val current = coordinates
+        clear()
+        this.caller = caller
+        current?.takeIf { it.isAttached }?.let(::onGloballyPositioned)
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        this.coordinates = coordinates
+        caller.coordinates = coordinates
+        caller.visibility.updateCoordinates(coordinates)
+    }
+
+    // Lazy 列表/网格滑出视口后节点可能仍 attached，但已不再 place，必须及时清空坐标。
+    override fun onUnplaced() = clear()
+    override fun onDetach() = clear()
+
+    private fun clear() {
+        if (caller.visibility.coordinates === coordinates) {
+            caller.visibility.coordinates = null
+            caller.visibility.visibleBoundsInHost = null
+        }
+        if (caller.coordinates === coordinates) caller.coordinates = null
+        coordinates = null
+    }
+}
+
+/**
+ * 1:1 移植自 Cirro `Modifier.navigationCaller(caller)`：
+ * 录制卡片内容至独立 `GraphicsLayer`、应用 G3 连续曲率圆角遮罩，并在动画接管期间自动隐身原卡。
+ */
+fun Modifier.navigationCaller(caller: NavigationCaller): Modifier =
+    then(NavigationCallerCoordinatesElement(caller))
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            val owner = caller.visibility.owner
+            if (owner == null) {
+                if (!caller.enabled) {
+                    drawContent()
+                    return@drawWithContent
+                }
+                caller.layer.record {
+                    this@drawWithContent.drawContent()
+                }
+                drawLayer(caller.layer)
+            }
+        }
+        .cirroCornerMaskClipInLayer(caller.corners)
+        .drawBehind {
+            if (caller.backgroundColor.alpha > 0f) drawRect(caller.backgroundColor)
+        }
+
+private const val MinMotionFraction = -0.015f
+
+internal fun boundedReturnDecay(progress: Float, startProgress: Float): Float =
+    if (startProgress > 1e-4f) (progress / startProgress).coerceIn(0f, 1f) else 0f
+
+internal fun boundedOpenDecay(progress: Float, startProgress: Float): Float {
+    val remaining = 1f - startProgress
+    return if (remaining > 1e-4f) ((1f - progress) / remaining).coerceIn(0f, 1f) else 0f
+}
+
+internal fun dampOpposingVelocityNearBoundary(
+    value: Float,
+    target: Float,
+    velocity: Float,
+    zone: Float = 0.15f,
+): Float {
+    if (zone <= 0f || !velocity.isFinite()) return 0f
+    return when {
+        target >= 1f && velocity < 0f && value < zone ->
+            velocity * (value / zone).coerceIn(0f, 1f)
+        target <= 0f && velocity > 0f && value > 1f - zone ->
+            velocity * ((1f - value) / zone).coerceIn(0f, 1f)
+        else -> velocity
+    }
+}
+
+internal fun normalizeCallerCaptureBounds(rawBounds: Rect, unscaledSize: Size): Rect {
+    if (rawBounds.isEmpty || unscaledSize.width <= 0f || unscaledSize.height <= 0f) return rawBounds
+    val sx = rawBounds.width / unscaledSize.width
+    val sy = rawBounds.height / unscaledSize.height
+    if (!sx.isFinite() || !sy.isFinite() || sx <= 0f || sy <= 0f) return rawBounds
+    val ratioDiff = abs(sx - sy) / maxOf(sx, sy)
+    if (ratioDiff <= 0.005f) return rawBounds
+    val uniformScale = (sx + sy) * 0.5f
+    val halfW = unscaledSize.width * uniformScale * 0.5f
+    val halfH = unscaledSize.height * uniformScale * 0.5f
+    val center = rawBounds.center
+    return Rect(
+        left = center.x - halfW,
+        top = center.y - halfH,
+        right = center.x + halfW,
+        bottom = center.y + halfH,
+    )
+}
+
+/**
+ * 纯几何连续性状态机（独立于 Android GraphicsLayer / LayoutCoordinates，便于 JVM 单测全量覆盖）。
+ *
+ * 核心不变量：
+ * 1. 所有衰减权重严格钳制在 `[0, 1]`，任意贴边打断（如 `progress = 0.01` 早退或 `0.99` 早重开）
+ *    绝不出现除法奇点爆炸；
+ * 2. `beginReturn` / `enterFollow` / `resumeOpen` 每次切换模式前先采集当前真实四边
+ *    （含 `presentation` 的实时缩放），使模式切换瞬间的 `(left, top, right, bottom)` 零跳变；
+ * 3. 关闭回落时目标尺寸取实时卡片尺寸（回退 `unscaledSize`），消除底页 `0.92x` 缩放态抓拍导致的永久缩水。
+ */
+internal class NavigationCallerGeometry(
+    val bounds: Rect,
+    val unscaledSize: Size = bounds.size,
+) {
+    private var origin by mutableStateOf(bounds.topLeft)
+    private var openBaseSize by mutableStateOf(bounds.size)
+    private var openPosCorrection = Offset.Zero
+    private var openPosStartProgress = 0f
+    private var openWidthCorrection = 0f
+    private var openWidthStartProgress = 0f
+    private var openBottomCorrection = 0f
+    private var openBottomStartProgress = 0f
+
+    private var returnOrigin by mutableStateOf<Offset?>(null)
+    private var returnTargetBaseSize = unscaledSize
+    private var returnPosCorrection = Offset.Zero
+    private var returnPosStartProgress = 1f
+    private var returnWidthCorrection = 0f
+    private var returnWidthStartProgress = 1f
+    private var returnBottomCorrection = 0f
+    private var returnBottomStartProgress = 1f
+
+    private var followTargetBounds by mutableStateOf<Rect?>(null)
+    private var followScaleProgress = 0f
+    private var followClipProgress = 0f
+    private var followWidthCorrection = 0f
+    private var followBottomCorrection = 0f
+
+    val isReturning: Boolean get() = returnOrigin != null
+    val isFollowing: Boolean get() = followTargetBounds != null
+    val frozenFollowTopLeft: Offset? get() = followTargetBounds?.topLeft
+
+    fun animatedPosition(progress: Float, livePosition: Offset): Offset {
+        val fraction = progress.coerceIn(MinMotionFraction, 1f)
+        val anchor = returnOrigin
+        if (anchor != null) {
+            val posNow = followTargetBounds?.topLeft ?: livePosition
+            val follow = posNow - anchor
+            val decay = boundedReturnDecay(fraction, returnPosStartProgress)
+            return origin * (1f - fraction) + follow + returnPosCorrection * decay
+        }
+        val decay = boundedOpenDecay(fraction, openPosStartProgress)
+        return origin * (1f - fraction) + openPosCorrection * decay
+    }
+
+    fun revealWidth(pageSize: Size, scaleProgress: Float): Float {
+        val s = scaleProgress.coerceIn(MinMotionFraction, 1f)
+        val followBounds = followTargetBounds
+        if (followBounds != null) {
+            val decay = boundedReturnDecay(s, followScaleProgress)
+            return (lerp(followBounds.width, pageSize.width, s) + followWidthCorrection * decay)
+                .coerceAtLeast(1f)
+        }
+        if (returnOrigin != null) {
+            val decay = boundedReturnDecay(s, returnWidthStartProgress)
+            return (lerp(returnTargetBaseSize.width, pageSize.width, s) + returnWidthCorrection * decay)
+                .coerceAtLeast(1f)
+        }
+        val decay = boundedOpenDecay(s, openWidthStartProgress)
+        return (lerp(openBaseSize.width, pageSize.width, s) + openWidthCorrection * decay)
+            .coerceAtLeast(1f)
+    }
+
+    fun revealBottom(pageSize: Size, clipProgress: Float, livePosition: Offset): Float {
+        val c = clipProgress.coerceIn(0f, 1f)
+        val followBounds = followTargetBounds
+        if (followBounds != null) {
+            val ideal = followBounds.top * (1f - c) + lerp(followBounds.height, pageSize.height, c)
+            val decay = boundedReturnDecay(c, followClipProgress)
+            return ideal + followBottomCorrection * decay
+        }
+        val anchor = returnOrigin
+        if (anchor != null) {
+            val followY = livePosition.y - anchor.y
+            val ideal = anchor.y * (1f - c) + followY + lerp(returnTargetBaseSize.height, pageSize.height, c)
+            val decay = boundedReturnDecay(c, returnBottomStartProgress)
+            return ideal + returnBottomCorrection * decay
+        }
+        val ideal = origin.y * (1f - c) + lerp(openBaseSize.height, pageSize.height, c)
+        val decay = boundedOpenDecay(c, openBottomStartProgress)
+        return ideal + openBottomCorrection * decay
+    }
+
+    fun revealRect(
+        pageSize: Size,
+        progress: Float,
+        scaleProgress: Float,
+        clipProgress: Float,
+        livePosition: Offset,
+    ): Rect {
+        val topLeft = animatedPosition(progress, livePosition)
+        val width = revealWidth(pageSize, scaleProgress)
+        val bottom = revealBottom(pageSize, clipProgress, livePosition)
+        return Rect(
+            left = topLeft.x,
+            top = topLeft.y,
+            right = topLeft.x + width,
+            bottom = maxOf(bottom, topLeft.y + 1f),
+        )
+    }
+
+    fun beginReturn(
+        progress: Float,
+        scaleProgress: Float,
+        clipProgress: Float,
+        pageSize: Size,
+        livePosition: Offset,
+        liveTargetSize: Size?,
+    ) {
+        if (returnOrigin != null) return
+        val currentRect = revealRect(pageSize, progress, scaleProgress, clipProgress, livePosition)
+        val targetSize = liveTargetSize?.takeIf { it.width > 0f && it.height > 0f } ?: unscaledSize
+        val p0 = progress.coerceIn(0f, 1f)
+        val s0 = scaleProgress.coerceIn(0f, 1f)
+        val c0 = clipProgress.coerceIn(0f, 1f)
+
+        origin = livePosition
+        returnTargetBaseSize = targetSize
+        returnPosStartProgress = p0
+        returnPosCorrection = currentRect.topLeft - livePosition * (1f - p0)
+        returnWidthStartProgress = s0
+        returnWidthCorrection = currentRect.width - lerp(targetSize.width, pageSize.width, s0)
+        returnBottomStartProgress = c0
+        val idealBottom = livePosition.y * (1f - c0) + lerp(targetSize.height, pageSize.height, c0)
+        returnBottomCorrection = currentRect.bottom - idealBottom
+
+        openPosCorrection = Offset.Zero
+        openPosStartProgress = 0f
+        openWidthCorrection = 0f
+        openWidthStartProgress = 0f
+        openBottomCorrection = 0f
+        openBottomStartProgress = 0f
+
+        followTargetBounds = null
+        followScaleProgress = 0f
+        followClipProgress = 0f
+        followWidthCorrection = 0f
+        followBottomCorrection = 0f
+
+        returnOrigin = livePosition
+    }
+
+    fun enterFollow(
+        targetBounds: Rect,
+        scaleProgress: Float,
+        clipProgress: Float,
+        pageSize: Size,
+    ) {
+        if (followTargetBounds != null || returnOrigin == null) return
+        val currentWidth = revealWidth(pageSize, scaleProgress)
+        val currentBottom = revealBottom(pageSize, clipProgress, targetBounds.topLeft)
+        val s0 = scaleProgress.coerceIn(0f, 1f)
+        val c0 = clipProgress.coerceIn(0f, 1f)
+
+        followScaleProgress = s0
+        followWidthCorrection = currentWidth - lerp(targetBounds.width, pageSize.width, s0)
+        followClipProgress = c0
+        val idealBottom = targetBounds.top * (1f - c0) + lerp(targetBounds.height, pageSize.height, c0)
+        followBottomCorrection = currentBottom - idealBottom
+        followTargetBounds = targetBounds
+    }
+
+    fun clearFollow() {
+        followTargetBounds = null
+        followScaleProgress = 0f
+        followClipProgress = 0f
+        followWidthCorrection = 0f
+        followBottomCorrection = 0f
+    }
+
+    fun resumeOpen(
+        progress: Float,
+        scaleProgress: Float,
+        clipProgress: Float,
+        pageSize: Size,
+        livePosition: Offset,
+        liveTargetSize: Size?,
+        presentation: NavigationCallerPresentation? = null,
+    ) {
+        if (returnOrigin == null) return
+        val currentRect = revealRect(pageSize, progress, scaleProgress, clipProgress, livePosition)
+        val renderedTopLeft = presentation?.position ?: currentRect.topLeft
+        val renderedScaleX = presentation?.scaleX?.let { abs(it) }?.takeIf { it.isFinite() && it > 0.01f } ?: 1f
+        val renderedScaleY = presentation?.scaleY?.let { abs(it) }?.takeIf { it.isFinite() && it > 0.01f } ?: 1f
+        val renderedWidth = (currentRect.width * renderedScaleX).coerceAtLeast(1f)
+        val renderedBottom = renderedTopLeft.y + (currentRect.height * renderedScaleY).coerceAtLeast(1f)
+
+        val baseSize = liveTargetSize?.takeIf { it.width > 0f && it.height > 0f } ?: unscaledSize
+        val p0 = progress.coerceIn(0f, 1f)
+        val s0 = scaleProgress.coerceIn(0f, 1f)
+        val c0 = clipProgress.coerceIn(0f, 1f)
+
+        origin = livePosition
+        openBaseSize = baseSize
+        openPosStartProgress = p0
+        openPosCorrection = renderedTopLeft - livePosition * (1f - p0)
+        openWidthStartProgress = s0
+        openWidthCorrection = renderedWidth - lerp(baseSize.width, pageSize.width, s0)
+        openBottomStartProgress = c0
+        val idealBottom = livePosition.y * (1f - c0) + lerp(baseSize.height, pageSize.height, c0)
+        openBottomCorrection = renderedBottom - idealBottom
+
+        returnOrigin = null
+        returnPosCorrection = Offset.Zero
+        returnPosStartProgress = 1f
+        returnWidthCorrection = 0f
+        returnWidthStartProgress = 1f
+        returnBottomCorrection = 0f
+        returnBottomStartProgress = 1f
+        clearFollow()
+    }
+}
+
+internal class NavigationCallerSnapshot(
+    val caller: NavigationCaller,
+    val bounds: Rect,
+    val unscaledSize: Size,
+    val layer: GraphicsLayer,
+    private val graphicsContext: GraphicsContext,
+    private val host: LayoutCoordinates,
+) {
+    internal val geometry = NavigationCallerGeometry(bounds, unscaledSize)
+    private var following by mutableStateOf<NavigationCallerFollowing?>(null)
+    private val callerToHost = Matrix()
+    private var disposed = false
+
+    internal val followsCaller: Boolean get() = following != null
+
+    internal fun resolvedPageSize(pageSize: Size): Size =
+        if (pageSize.width > 0f && pageSize.height > 0f) {
+            pageSize
+        } else if (host.isAttached && host.size.width > 0 && host.size.height > 0) {
+            host.size.toSize()
+        } else {
+            bounds.size
+        }
+
+    internal fun boundsInHost(coordinates: LayoutCoordinates): Rect? =
+        if (host.isAttached && coordinates.isAttached) {
+            host.localBoundingBoxOf(coordinates, clipBounds = false)
+        } else null
+
+    private fun currentPosition(): Offset {
+        val lastBounds = caller.visibility.boundsInHost
+        geometry.frozenFollowTopLeft?.let { return it }
+        return caller.visibility.coordinates?.let(::boundsInHost)?.topLeft
+            ?: lastBounds?.topLeft
+            ?: bounds.topLeft
+    }
+
+    private fun liveUnfrozenPosition(): Offset {
+        val lastBounds = caller.visibility.boundsInHost
+        return caller.visibility.coordinates?.let(::boundsInHost)?.topLeft
+            ?: lastBounds?.topLeft
+            ?: bounds.topLeft
+    }
+
+    private fun liveUnscaledSize(): Size =
+        caller.visibility.coordinates?.takeIf { it.isAttached }?.size?.toSize()
+            ?.takeIf { it.width > 0f && it.height > 0f }
+            ?: unscaledSize
+
+    /**
+     * 后台异步将显示列表快照固化为静态位图：不阻塞点击起跑首帧，同时确保源卡片被 Lazy 列表回收后
+     * 快照依然永久有效。
+     */
+    internal suspend fun bakeStaticBitmap(density: Density, direction: LayoutDirection) {
+        if (disposed || caller.layer.size == IntSize.Zero) return
+        val image = runCatching { caller.layer.toImageBitmap() }.getOrNull() ?: return
+        if (disposed || image.width <= 0 || image.height <= 0) return
+        layer.record(
+            density,
+            direction,
+            IntSize(image.width, image.height),
+        ) { drawImage(image) }
+    }
+
+    fun beginReturn(
+        progress: Float,
+        scaleProgress: Float = progress,
+        clipProgress: Float = progress,
+        pageSize: Size = Size.Zero,
+    ) {
+        geometry.beginReturn(
+            progress = progress,
+            scaleProgress = scaleProgress,
+            clipProgress = clipProgress,
+            pageSize = resolvedPageSize(pageSize),
+            livePosition = liveUnfrozenPosition(),
+            // 始终使用 1.0x 未缩放布局尺寸（对齐 Cirro-main 的 bounds.size），
+            // 避免底页 0.92x 缩小态时发起返回导致终点缩水 8%、尾段提前截断跳变。
+            liveTargetSize = liveUnscaledSize(),
+        )
+    }
+
+    fun resumeOpen(
+        progress: Float,
+        scaleProgress: Float = progress,
+        clipProgress: Float = progress,
+        pageSize: Size = Size.Zero,
+    ) {
+        if (!geometry.isReturning) return
+        val resolvedSize = resolvedPageSize(pageSize)
+        val currentRect = geometry.revealRect(
+            pageSize = resolvedSize,
+            progress = progress,
+            scaleProgress = scaleProgress,
+            clipProgress = clipProgress,
+            livePosition = currentPosition(),
+        )
+        val pres = presentation(currentRect.topLeft)
+        geometry.resumeOpen(
+            progress = progress,
+            scaleProgress = scaleProgress,
+            clipProgress = clipProgress,
+            pageSize = resolvedSize,
+            livePosition = liveUnfrozenPosition(),
+            liveTargetSize = liveUnscaledSize(),
+            presentation = pres,
+        )
+        following = null
+    }
+
+    fun takeOver() {
+        caller.visibility.owner = this
+        caller.visibility.coordinates?.takeIf { it.isAttached }?.let(caller.visibility::updateCoordinates)
+    }
+
+    fun release() {
+        following = null
+        geometry.clearFollow()
+        if (caller.visibility.owner === this) caller.visibility.owner = null
+    }
+
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        release()
+        graphicsContext.releaseGraphicsLayer(layer)
+    }
+
+    internal fun targetBounds(): Rect? =
+        caller.visibility.coordinates?.takeIf { it.isAttached }?.let(::boundsInHost)
+
+    internal fun visibleBoundsInHost(coordinates: LayoutCoordinates): Rect? {
+        if (!host.isAttached || !coordinates.isAttached) return null
+        return host.localBoundingBoxOf(coordinates, clipBounds = true)
+            .intersect(Rect(Offset.Zero, host.size.toSize()))
+            .takeUnless { it.isEmpty }
+    }
+
+    internal fun hasVisibleCaller(): Boolean {
+        val coordinates = caller.visibility.coordinates?.takeIf { it.isAttached && host.isAttached }
+            ?: return false
+        return (caller.visibility.visibleBoundsInHost ?: visibleBoundsInHost(coordinates))?.isEmpty == false
+    }
+
+    internal fun followCaller(scaleProgress: Float, clipProgress: Float, pageSize: Size = Size.Zero) {
+        if (following != null || !hasVisibleCaller() || !geometry.isReturning) return
+        val coordinates = caller.visibility.coordinates?.takeIf { it.isAttached } ?: return
+        val target = targetBounds()?.takeUnless { it.isEmpty } ?: return
+        callerToHost.reset()
+        host.transformFrom(coordinates, callerToHost)
+        val inverse = Matrix(callerToHost.values.copyOf())
+        inverse.invert()
+        if (inverse.values.any { !it.isFinite() }) return
+        Trace.beginSection("Navigation:followCaller")
+        try {
+            geometry.enterFollow(
+                targetBounds = target,
+                scaleProgress = scaleProgress,
+                clipProgress = clipProgress,
+                pageSize = resolvedPageSize(pageSize),
+            )
+            following = NavigationCallerFollowing(target, inverse)
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    internal fun presentation(position: Offset): NavigationCallerPresentation? {
+        val activeFollow = following ?: return null
+        caller.visibility.coordinates?.takeIf { it.isAttached && host.isAttached }?.let {
+            callerToHost.reset()
+            host.transformFrom(it, callerToHost)
+        }
+        return navigationCallerPresentation(position, activeFollow.hostToCaller, callerToHost)
+    }
+
+    fun revealRect(
+        size: Size,
+        progress: Float,
+        scaleProgress: Float,
+        clipProgress: Float,
+    ): Rect = geometry.revealRect(
+        pageSize = resolvedPageSize(size),
+        progress = progress,
+        scaleProgress = scaleProgress,
+        clipProgress = clipProgress,
+        livePosition = currentPosition(),
+    )
+}
+
+private class NavigationCallerFollowing(
+    val bounds: Rect,
+    val hostToCaller: Matrix,
+)
+
+internal class NavigationCallerPresentation(
+    val position: Offset,
+    val scaleX: Float,
+    val scaleY: Float,
+    val rotationZ: Float,
+)
+
+internal fun navigationCallerPresentation(
+    position: Offset,
+    hostToCaller: Matrix,
+    callerToHost: Matrix,
+): NavigationCallerPresentation {
+    fun map(point: Offset) = callerToHost.map(hostToCaller.map(point))
+    val origin = map(position)
+    val horizontal = (map(position + Offset(1024f, 0f)) - origin) / 1024f
+    val vertical = (map(position + Offset(0f, 1024f)) - origin) / 1024f
+    val orientation = if (horizontal.x * vertical.y - horizontal.y * vertical.x < 0f) -1f else 1f
+    val sx = horizontal.getDistance().takeIf { it.isFinite() && it > 0.01f } ?: 1f
+    val sy = (vertical.getDistance() * orientation).takeIf { it.isFinite() && abs(it) > 0.01f } ?: 1f
+    val rot = Math.toDegrees(atan2(horizontal.y, horizontal.x).toDouble()).toFloat()
+        .takeIf { it.isFinite() } ?: 0f
+    val safeOrigin = if (origin.x.isFinite() && origin.y.isFinite()) origin else position
+    return NavigationCallerPresentation(safeOrigin, sx, sy, rot)
+}
+
+internal fun navigationCallerFrameSize(
+    original: Size,
+    target: Size,
+    page: Size,
+    progress: Float,
+    followProgress: Float?,
+): Size {
+    val correction = if (followProgress != null && followProgress > 1e-4f) {
+        (1f - followProgress) * (progress / followProgress).coerceIn(0f, 1f)
+    } else 0f
+    return Size(
+        (lerp(target.width, page.width, progress) + (original.width - target.width) * correction).coerceAtLeast(1f),
+        (lerp(target.height, page.height, progress) + (original.height - target.height) * correction).coerceAtLeast(1f),
+    )
+}
+
+internal fun navigationCallerWithinFollowDistance(frame: Rect, target: Rect, distance: Float): Boolean =
+    maxOf(
+        abs(frame.left - target.left),
+        abs(frame.top - target.top),
+        abs(frame.right - target.right),
+        abs(frame.bottom - target.bottom),
+    ) <= minOf(target.width, target.height) * distance
+
+@Composable
+internal fun rememberNavigationCallerTransition(
+    source: NavigationCallerSnapshot,
+    progress: State<Float>,
+    scaleProgress: State<Float>,
+    clipProgress: State<Float>,
+    isTransitioning: State<Boolean>,
+    pageCorners: CirroCornerSpec,
+    returning: Boolean,
+    gestureActive: Boolean,
+    followDistance: Float,
+    underlayDriverProgress: State<Float>? = null,
+): Modifier {
+    val sourceLayer = source.layer
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    var pageSize by remember { mutableStateOf(IntSize.Zero) }
+    val startCorners = remember(source, direction, density) {
+        source.caller.corners.resolve(source.unscaledSize, direction, density)
+    }
+    val endCorners = remember(pageCorners, pageSize, direction, density) {
+        pageCorners.resolve(pageSize.toSize(), direction, density)
+    }
+    val maximumRadiusPx = maxOf(startCorners.maxRadius, endCorners.maxRadius)
+
+    val revealCorners: (Size) -> CirroCornerRadii = { rectSize ->
+        val fraction = clipProgress.value.coerceIn(0f, 1f)
+        if (!isTransitioning.value && fraction == 1f) {
+            CirroCornerRadii.Zero
+        } else {
+            val maxHalf = (minOf(rectSize.width, rectSize.height) * 0.5f).coerceAtLeast(0f)
+            CirroCornerRadii(
+                topLeft = lerp(startCorners.topLeft, endCorners.topLeft, fraction).coerceIn(0f, maxHalf),
+                topRight = lerp(startCorners.topRight, endCorners.topRight, fraction).coerceIn(0f, maxHalf),
+                bottomRight = lerp(startCorners.bottomRight, endCorners.bottomRight, fraction).coerceIn(0f, maxHalf),
+                bottomLeft = lerp(startCorners.bottomLeft, endCorners.bottomLeft, fraction).coerceIn(0f, maxHalf),
+            )
+        }
+    }
+
+    val revealFrame: (Size) -> Rect = { size ->
+        source.revealRect(
+            size = size,
+            progress = progress.value,
+            scaleProgress = scaleProgress.value,
+            clipProgress = clipProgress.value,
+        )
+    }
+
+    LaunchedEffect(source, returning, gestureActive, followDistance) {
+        if (!returning || gestureActive || source.followsCaller) return@LaunchedEffect
+        snapshotFlow {
+            // 显式等待 beginReturn 完成（geometry.isReturning == true），彻底消除竞态漏触发。
+            if (!source.geometry.isReturning || pageSize == IntSize.Zero) return@snapshotFlow false
+            val target = source.targetBounds() ?: return@snapshotFlow false
+            underlayDriverProgress?.value
+            source.hasVisibleCaller() &&
+                navigationCallerWithinFollowDistance(revealFrame(pageSize.toSize()), target, followDistance)
+        }.first { it }
+        source.followCaller(
+            scaleProgress = scaleProgress.value,
+            clipProgress = clipProgress.value.coerceIn(0f, 1f),
+            pageSize = pageSize.toSize(),
+        )
+    }
+
+    return Modifier
+        .onSizeChanged { pageSize = it }
+        .graphicsLayer {
+            // 订阅底页缩放进度：无论底页正从 0.92x 回弹至 1.0x，还是并行打开另一张卡片时反向缩回 0.92x，
+            // 每帧都重算 presentation 矩阵与位置，确保尾段严丝合缝贴回原卡片。
+            underlayDriverProgress?.value
+            val frame = revealFrame(size)
+            val presentation = source.presentation(frame.topLeft)
+            transformOrigin = TransformOrigin(0f, 0f)
+            translationX = presentation?.position?.x ?: frame.left
+            translationY = presentation?.position?.y ?: frame.top
+            scaleX = presentation?.scaleX ?: 1f
+            scaleY = presentation?.scaleY ?: 1f
+            rotationZ = presentation?.rotationZ ?: 0f
+            clip = isTransitioning.value
+            shape = object : Shape {
+                override fun createOutline(
+                    size: Size,
+                    layoutDirection: LayoutDirection,
+                    density: Density,
+                ): Outline = Outline.Rectangle(Rect(Offset.Zero, frame.size))
+            }
+        }
+        .cirroCornerMaskClipInLayer(
+            bounds = { size -> Rect(Offset.Zero, revealFrame(size).size) },
+            corners = revealCorners,
+            maximumRadiusPx = maximumRadiusPx,
+        )
+        .drawWithContent {
+            val fraction = progress.value.coerceIn(0f, 1f)
+            if (!isTransitioning.value && fraction == 1f) {
+                drawContent()
+            } else {
+                val frame = revealFrame(size)
+                // 宽屏卡（如 2:1 编辑精选卡）展开时下方区域用卡片底色衬住，防止透明露底。
+                if (source.caller.backgroundColor.alpha > 0f) {
+                    drawRect(source.caller.backgroundColor, size = frame.size)
+                }
+                if (sourceLayer.size.width > 0) {
+                    sourceLayer.pivotOffset = Offset.Zero
+                    sourceLayer.scaleX = frame.width / sourceLayer.size.width
+                    sourceLayer.scaleY = sourceLayer.scaleX
+                    sourceLayer.translationX = 0f
+                    sourceLayer.translationY = 0f
+                    // 源图始终保持 alpha = 1f 垫底，避免双半透叠加透出底页。
+                    sourceLayer.alpha = 1f
+                    drawLayer(sourceLayer)
+                }
+                drawContent()
+            }
+        }
+        .graphicsLayer {
+            val frame = revealFrame(size)
+            transformOrigin = TransformOrigin(0f, 0f)
+            val sx = if (size.width > 0f) frame.width / size.width else 1f
+            scaleX = sx
+            scaleY = sx
+            translationX = 0f
+            translationY = 0f
+        }
+        .graphicsLayer {
+            compositingStrategy = if (isTransitioning.value) {
+                CompositingStrategy.Offscreen
+            } else {
+                CompositingStrategy.Auto
+            }
+            alpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+        }
+}

@@ -171,6 +171,14 @@ private class PressDeformNode(
         h = p.height.toFloat()
         return layout(p.width, p.height) {
             p.placeWithLayer(0, 0) {
+                if (suppress?.invoke() == true) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationX = 0f
+                    translationY = 0f
+                    transformOrigin = TransformOrigin.Center
+                    return@placeWithLayer
+                }
                 val k = press.x
                 val sh = shift
                 val stretchX = 1f + abs(sh.x) / w.coerceAtLeast(1f) * 0.6f
