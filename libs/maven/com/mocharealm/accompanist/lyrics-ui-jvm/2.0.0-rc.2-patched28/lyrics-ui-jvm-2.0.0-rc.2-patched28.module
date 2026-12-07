@@ -1,0 +1,165 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../lyrics-ui/2.0.0-rc.2-patched28/lyrics-ui-2.0.0-rc.2-patched28.module",
+    "group": "com.mocharealm.accompanist",
+    "module": "lyrics-ui",
+    "version": "2.0.0-rc.2-patched28",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.5.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "jvmApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "src-jvm.jar",
+          "url": "lyrics-ui-jvm-2.0.0-rc.2-patched28.jar",
+          "size": 906417,
+          "sha512": "11d3f11d4ce16ce0892587e8df8f06c88588e8dccb5a16d58f6f6fef71264676fe692de376040c05cf916f9f21bad7c3eab7b67c8c0be6fd416aacd77cfd2322",
+          "sha256": "a4ef2cb9309fab30e4f54e58260ee2d502f2d3772686067c9ffb174d449135c0",
+          "sha1": "1fdea42045c107d74f39bd71d590d620b6fab59c",
+          "md5": "5abcf6495db70c22a3275340543fbf52"
+        }
+      ]
+    },
+    {
+      "name": "jvmRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        },
+        {
+          "group": "com.ibm.icu",
+          "module": "icu4j",
+          "version": {
+            "requires": "78.3"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.runtime",
+          "module": "runtime",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.foundation",
+          "module": "foundation",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.material3",
+          "module": "material3",
+          "version": {
+            "requires": "1.9.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.ui",
+          "module": "ui",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.components",
+          "module": "components-ui-tooling-preview",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "com.mocharealm.gaze",
+          "module": "capsule",
+          "version": {
+            "requires": "2.1.1-patch2"
+          }
+        },
+        {
+          "group": "com.mocharealm.accompanist",
+          "module": "lyrics-core",
+          "version": {
+            "requires": "0.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.components",
+          "module": "components-resources",
+          "version": {
+            "requires": "1.12.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "src-jvm.jar",
+          "url": "lyrics-ui-jvm-2.0.0-rc.2-patched28.jar",
+          "size": 906417,
+          "sha512": "11d3f11d4ce16ce0892587e8df8f06c88588e8dccb5a16d58f6f6fef71264676fe692de376040c05cf916f9f21bad7c3eab7b67c8c0be6fd416aacd77cfd2322",
+          "sha256": "a4ef2cb9309fab30e4f54e58260ee2d502f2d3772686067c9ffb174d449135c0",
+          "sha1": "1fdea42045c107d74f39bd71d590d620b6fab59c",
+          "md5": "5abcf6495db70c22a3275340543fbf52"
+        }
+      ]
+    },
+    {
+      "name": "jvmSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "files": [
+        {
+          "name": "src-jvm-sources.jar",
+          "url": "lyrics-ui-jvm-2.0.0-rc.2-patched28-sources.jar",
+          "size": 163963,
+          "sha512": "760a47fe7fc677f3a1e44442468df2fc9fde85c056f1f6858acbe97307911e7ee4ef394caea8347c2ca654392c925d43d63023170d107e5770c3a59327009d4c",
+          "sha256": "e61abd62938051568fce04fd716f5f93fceac12bcc46fbb2fe9a287d932a2b90",
+          "sha1": "34ee8466115144274de108457f0c17f9304ec371",
+          "md5": "5a16cee638001dfd50e98c0479ffa39f"
+        }
+      ]
+    }
+  ]
+}
