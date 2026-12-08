@@ -148,3 +148,16 @@ __pycache__/
 /_v/
 /dist/
 /_v13/
+
+# 统一归档的临时调试文件与目录
+/_archive/
+
+# 仅本地保留的工具配置、参考包与宣传/官网物料（不纳入 Git 版本库）
+/.agents/
+/.idea/
+/.serena/
+/perf/
+/diagnostics/
+/promo/
+/website/
+/ui-*-classes.jar
