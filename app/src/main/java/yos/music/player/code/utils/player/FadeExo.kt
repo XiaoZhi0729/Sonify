@@ -87,6 +87,15 @@ object FadeExo {
         fadeVolumeAnimator?.start()
     }
 
+    internal fun shouldReportPlayingForFadePlay(playbackState: Int): Boolean =
+        playbackState == Player.STATE_READY
+
+    internal fun shouldReportPlayingFromEngine(isPlayingNow: Boolean, playbackState: Int): Boolean =
+        isPlayingNow && playbackState == Player.STATE_READY
+
+    internal fun shouldDeferEngineSyncToFade(animatorRunning: Boolean, playbackState: Int): Boolean =
+        animatorRunning && playbackState == Player.STATE_READY
+
     fun MediaController.fadePause() {
         setPlaying(0)
         val currentVolume = this.volume
@@ -97,9 +106,22 @@ object FadeExo {
     }
 
     fun MediaController.fadePlay() {
-        setPlaying(1)
+        val state = runCatching { this.playbackState }.getOrDefault(Player.STATE_IDLE)
         val currentVolume = this.volume
         YosDiagnostics.log("FADE", "op" to "play", "from" to "%.3f".format(currentVolume))
+        if (!shouldReportPlayingForFadePlay(state)) {
+            // 仍在 BUFFERING/IDLE/ENDED 时不要抢跑把 isPlaying 写成 true：此时底层位置冻住，
+            // onIsPlayingChanged 也不会因未变态而回调纠偏，会长期产生 STATE_LIE 并让歌词时钟抽搐。
+            // 先作废未结束的旧淡出并复原音量，待进入 READY 后由 onIsPlayingChanged(true) 如实置位。
+            fadeGeneration++
+            fadeVolumeAnimator?.cancel()
+            targetStatus = 0
+            setPlaying(0)
+            runCatching { this.volume = 1f }
+            this.play()
+            return
+        }
+        setPlaying(1)
         this.play()
         fadeVolume(this, currentVolume, 1f, fadeAnimationDuration, 1)
     }
@@ -114,9 +136,19 @@ object FadeExo {
     }
 
     fun ExoPlayer.fadePlay() {
-        setPlaying(1)
+        val state = runCatching { this.playbackState }.getOrDefault(Player.STATE_IDLE)
         val currentVolume = this.volume
         YosDiagnostics.log("FADE", "op" to "play", "from" to "%.3f".format(currentVolume))
+        if (!shouldReportPlayingForFadePlay(state)) {
+            fadeGeneration++
+            fadeVolumeAnimator?.cancel()
+            targetStatus = 0
+            setPlaying(0)
+            runCatching { this.volume = 1f }
+            this.play()
+            return
+        }
+        setPlaying(1)
         this.play()
         fadeVolume(this, currentVolume, 1f, fadeAnimationDuration, 1)
     }
@@ -127,16 +159,16 @@ object FadeExo {
 
     /**
      * 引擎真实状态回写：`targetStatus` 只在淡变时被写，一旦引擎自己变了（自然播完、
-     * 出错进 IDLE、被外部暂停/停止），它会停在旧值，`ForwardingPlayer.isPlaying()`
+     * 出错进 IDLE、缓冲进 BUFFERING、被外部暂停/停止），它会停在旧值，`ForwardingPlayer.isPlaying()`
      * 就长期谎报——这正是 STATE_LIE 记录的那个形态。
      *
-     * 由服务在 `onIsPlayingChanged` 里调用，把目标态收敛回事实。淡变进行中不覆盖：
-     * 那 200ms 内引擎报 false 是预期行为（音量还没降到 0），覆盖会让图标抖动。
+     * 由服务在 `onIsPlayingChanged` / `onPlaybackStateChanged` 里调用，把目标态收敛回事实。
+     * 仅当引擎仍处于 `STATE_READY` 且淡变进行中时不覆盖（那 200ms 内淡出尚未降到 0，覆盖会让
+     * 图标抖动）；一旦离开 `STATE_READY`（缓冲/空闲/结束）必须立即收敛，不留谎报窗口。
      */
     fun syncFromEngine(isPlayingNow: Boolean, playbackState: Int) {
-        if (fadeVolumeAnimator?.isRunning == true) return
-        // 自然播完/出错必须如实报停：否则界面一直显示"在播"而实际无声，用户看不出来
-        val shouldReport = isPlayingNow && playbackState != Player.STATE_IDLE
+        if (shouldDeferEngineSyncToFade(fadeVolumeAnimator?.isRunning == true, playbackState)) return
+        val shouldReport = shouldReportPlayingFromEngine(isPlayingNow, playbackState)
         targetStatus = if (shouldReport) 1 else 0
         isPlaying.value = shouldReport
     }

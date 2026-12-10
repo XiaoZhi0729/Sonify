@@ -2748,6 +2748,14 @@ class YosPlaybackService : MediaSessionService() {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     super.onPlaybackStateChanged(playbackState)
                     val p = currentPlayer
+                    MediaViewModelObject.playbackState.intValue = playbackState
+                    if (playbackState != Player.STATE_READY) {
+                        // 进 BUFFERING/IDLE/ENDED 时立刻收敛 FadeExo 目标态，防止缓冲期间谎报在播
+                        FadeExo.syncFromEngine(
+                            isPlayingNow = false,
+                            playbackState = playbackState
+                        )
+                    }
                     // 自然播完：state 走 ENDED 且随后才有 media item transition。在这里
                     // 结账，段的结束原因才能如实标成「完整播放」而不是被切歌路径一律
                     // 记成「切换下一首」（旧实现只有切歌结账，end 的 state 永远错）。
@@ -2890,14 +2898,17 @@ class YosPlaybackService : MediaSessionService() {
                         //（该状态只在 /song/url 回 token 拒绝时置位，可能是瞬时判定）。
                         yos.music.player.data.objects.KugouAccountState.onPlaybackSucceeded()
                     }
-                    // 引擎真态回写：同时收敛 targetStatus 与 isPlaying（淡变进行中只更新后者）。
-                    // 淡变之外引擎自己变了（自然播完、出错、被外部暂停），targetStatus 会停在
+                    val engineState = currentPlayer?.playbackState ?: Player.STATE_IDLE
+                    MediaViewModelObject.playbackState.intValue = engineState
+                    // 引擎真态回写：同时收敛 targetStatus 与 isPlaying（READY 下淡变进行中不覆盖）。
+                    // 淡变之外引擎自己变了（自然播完、出错、缓冲卡住、被外部暂停），targetStatus 会停在
                     // 旧值，ForwardingPlayer.isPlaying() 就长期谎报——STATE_LIE 记录的就是这个。
                     FadeExo.syncFromEngine(
                         isPlayingNow = isPlaying,
-                        playbackState = currentPlayer?.playbackState ?: Player.STATE_IDLE
+                        playbackState = engineState
                     )
-                    MediaViewModelObject.isPlaying.value = isPlaying
+                    MediaViewModelObject.isPlaying.value =
+                        FadeExo.shouldReportPlayingFromEngine(isPlaying, engineState)
                     yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
                     pushListeningOnline(isPlaying, currentPlayer?.currentMediaItem?.mediaId)
                     // CSCC 计时器：暂停停表、恢复续跑（实际播放毫秒）。
@@ -3482,12 +3493,12 @@ class YosPlaybackService : MediaSessionService() {
              * 200ms 淡入淡出期间 p.isPlaying() 会先假 false，通知栏/系统亮度图标跟着抖，
              * 所以这里拿 FadeExo 的目标态顶着。
              *
-             * 但引擎进了 IDLE（source error、被 stop）就必须报真实态：否则界面一直显示"在播"
-             * 而实际无声，用户完全看不出已经停了——真机那次锁死就是靠 STATE_LIE
-             * real=false reported=true 连报几十分钟才看出来，而用户只能杀进程重开。
+             * 但仅在引擎处于 READY 时允许淡变目标态兜底；进了 IDLE/BUFFERING/ENDED 就必须报 false：
+             * 否则界面一直显示"在播"而实际位置冻住，不仅造成 STATE_LIE 假播，还会触发歌词插值时钟
+             * 每 250ms 向前外推再被拽回原地抽搐。
              */
             override fun isPlaying(): Boolean =
-                FadeExo.targetStatus != 0 && p.playbackState != Player.STATE_IDLE
+                FadeExo.targetStatus != 0 && p.playbackState == Player.STATE_READY
         }
 
     /**
@@ -3546,6 +3557,7 @@ class YosPlaybackService : MediaSessionService() {
 
     /** 扶正后用新 player 的状态快照刷新 UI 全局态，防止迁移窗口内丢增量事件。 */
     private fun syncUiSnapshot(p: ExoPlayer) {
+        MediaViewModelObject.playbackState.intValue = p.playbackState
         MediaViewModelObject.isPlaying.value = p.isPlaying
         MediaViewModelObject.repeatMode.intValue = p.repeatMode
         MediaViewModelObject.shuffleModeEnabled.value = p.shuffleModeEnabled

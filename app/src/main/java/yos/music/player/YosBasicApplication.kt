@@ -306,6 +306,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             {
                 mediaControl = controllerFuture.get()
                 mediaControl?.let { controller ->
+                    MediaViewModelObject.playbackState.intValue = controller.playbackState
                     MediaViewModelObject.shuffleModeEnabled.value = controller.shuffleModeEnabled
                     MediaViewModelObject.repeatMode.intValue = controller.repeatMode
                 }

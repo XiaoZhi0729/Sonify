@@ -334,6 +334,7 @@ fun YosLyricViewLib(
     lastLineObstructionFraction: Float = 0f,
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
+    playbackSpeed: () -> Float = { 1f },
     contentSlideFraction: () -> Float = { 0f },
     onLineLongPress: ((SyncedLyrics, ISyncedLine) -> Unit)? = null,
 ) {
@@ -433,13 +434,13 @@ fun YosLyricViewLib(
     // 收起或暂停时不空转 withFrameNanos。
     val latestLiveTime by rememberUpdatedState(liveTimeLambda)
     val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
     val lifecycleOwner = LocalLifecycleOwner.current
-    val positionState = remember { mutableIntStateOf(liveTimeLambda()) }
-    var recalibrateFlag by remember { mutableStateOf(true) }
+    val positionClock = remember { LyricPositionClock(initialPosMs = liveTimeLambda()) }
+    val positionState = remember { mutableIntStateOf(positionClock.displayedPosMs) }
     fun syncPositionNow() {
-        val value = latestLiveTime()
+        val value = positionClock.syncNow(latestLiveTime())
         if (value != positionState.intValue) positionState.intValue = value
-        recalibrateFlag = true
     }
     LaunchedEffect(active, entries, lyricCoverUri) {
         if (active) syncPositionNow()
@@ -456,42 +457,23 @@ fun YosLyricViewLib(
                 .collectLatest { playing ->
                     syncPositionNow()
                     if (!playing) return@collectLatest
-                    var anchorPosMs = positionState.intValue
-                    var anchorFrameNanos = 0L
-                    var lastCalibrateNanos = 0L
                     while (isActive) {
                         // 稳态逐字扫光节流到 ~60Hz（120Hz 屏每 2 个 VSYNC 推进一次，60Hz 屏仍对齐每帧）：
                         // 切行滚动（scrollAnimationSpec）、链式弹簧和手势拖动仍走 Compose 原生 120Hz 动画时钟，
                         // 拖动进度条或刚 seek/切歌重校准时跳过节流以零延迟响应。
-                        if (
-                            MainViewModelObject.scrubPositionMs.value == null &&
-                                !recalibrateFlag &&
-                                anchorFrameNanos != 0L
-                        ) {
+                        val scrubbing = MainViewModelObject.scrubPositionMs.value != null
+                        if (positionClock.shouldThrottleFrame(scrubbing)) {
                             delay(12L)
                         }
                         withFrameNanos { frameNanos ->
-                            if (MainViewModelObject.scrubPositionMs.value != null) {
-                                val real = latestLiveTime()
-                                if (real != positionState.intValue) positionState.intValue = real
-                                recalibrateFlag = true
-                            } else if (
-                                recalibrateFlag ||
-                                    anchorFrameNanos == 0L ||
-                                    frameNanos - lastCalibrateNanos >= 250_000_000L
-                            ) {
-                                val real = latestLiveTime()
-                                anchorPosMs = real
-                                anchorFrameNanos = frameNanos
-                                lastCalibrateNanos = frameNanos
-                                recalibrateFlag = false
-                                if (real != positionState.intValue) positionState.intValue = real
-                            } else {
-                                val elapsedMs = ((frameNanos - anchorFrameNanos) / 1_000_000L).toInt()
-                                val interpolated = anchorPosMs + elapsedMs
-                                if (interpolated != positionState.intValue) {
-                                    positionState.intValue = interpolated
-                                }
+                            val nextPos = positionClock.tick(
+                                frameNanos = frameNanos,
+                                scrubPosMs = MainViewModelObject.scrubPositionMs.value,
+                                realPosMsProvider = latestLiveTime,
+                                playbackSpeed = latestPlaybackSpeed(),
+                            )
+                            if (nextPos != positionState.intValue) {
+                                positionState.intValue = nextPos
                             }
                         }
                     }
@@ -716,8 +698,7 @@ fun YosLyricViewLib(
                             return@KaraokeLyricsView
                         }
                         mediaEvent.onSeek(line.start)
-                        positionState.intValue = line.start
-                        recalibrateFlag = true
+                        positionState.intValue = positionClock.onSeekCommitted(line.start)
                     },
                     onLinePressed = { line ->
                         if (listState.isScrollInProgress || abs(overscrollOffsetPx.floatValue) > 0.5f) {

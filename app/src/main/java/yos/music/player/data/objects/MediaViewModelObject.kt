@@ -30,6 +30,9 @@ object MediaViewModelObject {
 
     val isPlaying: MutableState<Boolean> = mutableStateOf(false)
 
+    /** Media3 真实播放状态（IDLE/BUFFERING/READY/ENDED）；用于区分「已出声推进」与「缓冲卡住」。 */
+    val playbackState = mutableIntStateOf(androidx.media3.common.Player.STATE_IDLE)
+
     // Media3 播放模式的唯一 Compose 状态源；由 Player.Listener 从真实播放器回流更新。
     val shuffleModeEnabled: MutableState<Boolean> = mutableStateOf(false)
     val repeatMode = mutableIntStateOf(androidx.media3.common.Player.REPEAT_MODE_OFF)

@@ -195,6 +195,7 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.REPEAT_MODE_ONE
@@ -3146,7 +3147,16 @@ internal fun Lyric(
                 lastLineObstructionFraction = lastLineObstructionFraction,
                 active = active,
                 isPlaying = {
-                    isPlaying() || (ListenTogetherObject.activeSession?.isGuestRoomClockRunning() == true)
+                    val readyAndPlaying =
+                        isPlaying() && MediaViewModelObject.playbackState.intValue == Player.STATE_READY
+                    readyAndPlaying || (ListenTogetherObject.activeSession?.isGuestRoomClockRunning() == true)
+                },
+                playbackSpeed = {
+                    if (ListenTogetherObject.activeSession?.isGuestRoomClockRunning() == true) {
+                        1f
+                    } else {
+                        SettingsLibrary.PlaybackSpeed.toFloat()
+                    }
                 },
                 contentSlideFraction = contentSlideFraction,
             )
