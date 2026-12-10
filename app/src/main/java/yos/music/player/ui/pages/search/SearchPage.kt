@@ -190,6 +190,7 @@ import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.AcquireWindowSoftInputAdjustNothing
 import yos.music.player.ui.widgets.basic.AppleSearchField
+import yos.music.player.ui.widgets.basic.AppleSearchFieldIconButton
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer
@@ -1267,6 +1268,23 @@ fun SearchPage(
                         },
                         onFocusChanged = { focused ->
                             sessionRefs.searchFieldFocused = focused
+                        },
+                        trailingActionVisible = searchText.value.isEmpty(),
+                        trailingAction = {
+                            AppleSearchFieldIconButton(
+                                painter = painterResource(id = R.drawable.ic_song_recognition_mic),
+                                contentDescription = stringResource(id = R.string.song_recognition_title),
+                                fraction = morphFractionProvider,
+                                enabled = currentEffectiveVisible && searchText.value.isEmpty(),
+                                onClick = {
+                                    if (!currentEffectiveVisible) return@AppleSearchFieldIconButton
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                    NavGuard.run {
+                                        navController.toUI(UI.SongRecognition)
+                                    }
+                                }
+                            )
                         }
                     )
                 },
