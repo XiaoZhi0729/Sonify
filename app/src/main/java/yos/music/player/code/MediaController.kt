@@ -2205,6 +2205,7 @@ object MediaController {
         // 状态取值，切歌过渡因此不同帧。现在两个状态同帧翻新，切歌过渡的唯一真相源
         // （`MediaViewModelObject.bitmap`）也就是背景的真相源。
         MediaViewModelObject.bitmap.value = music.thumb
+        appContext?.let { yos.music.player.widget.SonifyWidgetUpdater.requestSync(it) }
         println("prepare 刷新UI状态 $music")
 
         scope.launch {
@@ -2532,6 +2533,7 @@ class YosPlaybackService : MediaSessionService() {
 
     private fun startWidgetObserver() {
         widgetObserverJob?.cancel()
+        yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
         widgetObserverJob = CoroutineScope(Dispatchers.Main.immediate).launch {
             snapshotFlow {
                 val track = musicPlaying.value
@@ -2545,22 +2547,13 @@ class YosPlaybackService : MediaSessionService() {
                     MediaViewModelObject.isPlaying.value,
                     MediaViewModelObject.shuffleModeEnabled.value,
                     MediaViewModelObject.repeatMode.intValue,
-                    yos.music.player.widget.SonifyWidgetState.hasPlayedInSession,
                     queue?.size ?: 0,
                     queue?.firstOrNull()?.mediaId,
                 )
             }
                 .distinctUntilChanged()
                 .collectLatest {
-                    delay(50L)
-                    withContext(Dispatchers.IO) {
-                        yos.music.player.widget.SonifyWidgetState.persistFromLive(
-                            applicationContext,
-                            musicPlaying.value,
-                            yos.music.player.code.MediaController.playingMusicList.value,
-                        )
-                        yos.music.player.widget.SonifyWidgetUpdater.updateAllWidgets(applicationContext)
-                    }
+                    yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
                 }
         }
     }
@@ -2743,8 +2736,8 @@ class YosPlaybackService : MediaSessionService() {
                     // 换曲 = 上一次拦截的上下文已失效；但队列重建/重备**同一首**也会派发
                     // transition（reason=PLAYLIST_CHANGED），那种不能把说明框收掉。
                     yos.music.player.data.objects.PlaybackBlockState.clearIfOtherTrack(mediaItem?.mediaId)
-                    // 人声分离同理：按 mediaId 比对，只有真换了另一首才关闭（换曲自动关闭）
-                    yos.music.player.data.objects.VocalSeparationState.clearIfOtherTrack(mediaItem?.mediaId)
+                    // 人声分离换曲保持开启：跨曲目仅清上一首流式推理缓冲，不自动关闭伴唱模式
+                    yos.music.player.data.objects.VocalSeparationState.onTrackChanged(mediaItem?.mediaId)
                     // 抽到 handleTrackSwitched：扶正后副 player 不会再有 transition 事件，
                     // promote 事务需要手动补发同一套处理
                     handleTrackSwitched(mediaItem, reason)
@@ -2866,6 +2859,7 @@ class YosPlaybackService : MediaSessionService() {
                     // 循环/随机变化会让副 player 克隆的队列语义失真：过渡窗口内直接作废
                     CrossfadeExo.abort("repeat_mode")
                     MediaViewModelObject.repeatMode.intValue = repeatMode
+                    yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
                     val session = ListenTogetherObject.activeSession
                     if (session != null && !session.closed && session.isOwner && !ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
                         session.ownerSetPlayMode(ListenTogetherPlayerAdapter.playModeForRoom())
@@ -2878,6 +2872,7 @@ class YosPlaybackService : MediaSessionService() {
                     // 随机关闭后手动切歌回到 Media3 原语义：旧轮次路径不再有意义
                     if (!shuffleModeEnabled) yos.music.player.code.MediaController.clearShuffleHistory()
                     MediaViewModelObject.shuffleModeEnabled.value = shuffleModeEnabled
+                    yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
                     val session = ListenTogetherObject.activeSession
                     if (session != null && !session.closed && session.isOwner && !ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
                         session.ownerSetPlayMode(ListenTogetherPlayerAdapter.playModeForRoom())
@@ -2903,6 +2898,7 @@ class YosPlaybackService : MediaSessionService() {
                         playbackState = currentPlayer?.playbackState ?: Player.STATE_IDLE
                     )
                     MediaViewModelObject.isPlaying.value = isPlaying
+                    yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
                     pushListeningOnline(isPlaying, currentPlayer?.currentMediaItem?.mediaId)
                     // CSCC 计时器：暂停停表、恢复续跑（实际播放毫秒）。
                     // 带上当前条目的身份，供「ENDED 后重播」补建计时段——那种路径没有
@@ -3531,6 +3527,11 @@ class YosPlaybackService : MediaSessionService() {
         // ④' 人声分离与 LiveSort 智能过渡处理器身份随播放器搬迁（不清引擎状态：正在淡入的
         //     新曲必须保持分离与过渡滤波释放效果，否则接缝处会突变）
         runCatching { VocalSeparationController.promoteSecondaryToPrimary() }
+        runCatching {
+            yos.music.player.data.objects.VocalSeparationState.syncTrackId(
+                secondary.currentMediaItem?.mediaId
+            )
+        }
         runCatching { LiveSortTransitionController.promoteSecondaryToPrimary() }
         // ⑤ 收尾：释放旧 player；补发换曲事件（副 player 本来就在播，不会再有 transition/tracks
         //    通知，歌词/最近播放/音质探测/封面预载必须手动补跑，且顺序与自然换曲一致）

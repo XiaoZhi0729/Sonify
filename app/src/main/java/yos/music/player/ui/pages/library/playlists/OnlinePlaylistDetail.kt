@@ -1357,7 +1357,12 @@ fun OnlinePlaylistDetail(
                         coverUrl = song.artworkUrl.orEmpty()
                     )
                 } else {
-                    KugouRepository.addTracksToPlaylist(playlistId.orEmpty(), song.name, song.hash)
+                    KugouRepository.addTracksToPlaylist(
+                        playlistId.orEmpty(),
+                        song.name,
+                        song.hash,
+                        artist = song.author
+                    )
                 }
                 if (accountUserid != KugouAccountState.userid) return@add result
                 result

@@ -888,15 +888,16 @@ class TitleCollapseState(
 fun Modifier.titleCollapseTouchTracker(state: TitleCollapseState): Modifier =
     pointerInput(state) {
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            android.util.Log.d("TitleCollapse", "touch DOWN")
+            awaitFirstDown(
+                requireUnconsumed = false,
+                pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+            )
             state.touchActive.value = true
             // 等所有指针抬起（本版本 awaitAllPointersUp 为 internal，手写等价逻辑）
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                 if (event.changes.all { !it.pressed }) break
             }
-            android.util.Log.d("TitleCollapse", "touch UP")
             state.touchActive.value = false
         }
     }

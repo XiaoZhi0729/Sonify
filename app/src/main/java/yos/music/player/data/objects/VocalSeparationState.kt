@@ -199,21 +199,19 @@ object VocalSeparationState {
     }
 
     /**
-     * 曲目过渡：**只有真的换了另一首**才关闭。
-     *
-     * 不能无条件关：队列重建 / 重备同一首也会派发 transition，那会把用户在听的效果
-     * 无端掐掉（与 [PlaybackBlockState.clearIfOtherTrack] 同一个教训）。
+     * 非交叉淡化换曲：保持用户的伴唱/人声模式开关不变，仅在切到另一首歌时
+     * 清空引擎流式推理缓冲（carry / OLA 尾量），避免上一首尾音串进新歌开头。
      */
-    fun clearIfOtherTrack(mediaId: String?) {
-        if (phase == Phase.Off) {
-            trackId = mediaId
-            return
-        }
+    fun onTrackChanged(mediaId: String?) {
         val owner = trackId
-        if (mediaId != null && owner != null && mediaId == owner) return
-        phase = Phase.Off
-        mode = VocalSeparationMode.ACCOMPANIMENT
         trackId = mediaId
-        VocalSeparationController.resetAndDisable()
+        if (phase != Phase.On) return
+        if (mediaId != null && owner != null && mediaId == owner) return
+        VocalSeparationController.requestResetAll()
+    }
+
+    /** 交叉淡化扶正：新曲已在副播放器上连续推理，只同步当前归属曲目 ID，不清引擎状态。 */
+    fun syncTrackId(mediaId: String?) {
+        trackId = mediaId
     }
 }

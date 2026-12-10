@@ -3,6 +3,7 @@ package yos.music.player.ui.pages.settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -365,6 +366,7 @@ fun DefaultItem(
             .then(
                 when {
                     onClick == null && onLongClick == null -> Modifier
+                    onLongClick == null -> Modifier.clickable(enabled = enabled, onClick = onClick!!)
                     onClick == null -> Modifier.combinedClickable(enabled = enabled, onLongClick = onLongClick) { }
                     else -> Modifier.combinedClickable(enabled = enabled, onLongClick = onLongClick) {
                         onClick()
@@ -372,12 +374,13 @@ fun DefaultItem(
                 }
             )
             .padding(start = startPadding, end = 18.5.dp, top = 10.dp, bottom = 10.dp)
-            .graphicsLayer {
+            .then(
                 if (!enabled) {
-                    // compositingStrategy = CompositingStrategy.Offscreen
-                    alpha = 0.6f
+                    Modifier.graphicsLayer { alpha = 0.6f }
+                } else {
+                    Modifier
                 }
-            },
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leading != null) {
@@ -387,7 +390,6 @@ fun DefaultItem(
         }
         Column(
             Modifier
-                .fillMaxWidth()
                 .weight(1f)
                 .align(Alignment.CenterVertically)
                 .alpha(0.94f)

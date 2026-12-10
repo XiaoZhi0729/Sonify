@@ -818,7 +818,12 @@ fun AddToPlaylistPickerPanel(
                             coverUrl = song.thumb?.toString().orEmpty()
                         )
                     } else {
-                        KugouRepository.addTracksToPlaylist(target.key, songTitle, hash)
+                        KugouRepository.addTracksToPlaylist(
+                            target.key,
+                            songTitle,
+                            hash,
+                            artist = song.artistsName ?: ""
+                        )
                     }
                     if (accountUserid != KugouAccountState.userid) return@launch
                     adding = false

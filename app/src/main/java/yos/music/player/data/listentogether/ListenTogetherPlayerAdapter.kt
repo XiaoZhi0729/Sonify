@@ -193,6 +193,9 @@ object ListenTogetherPlayerAdapter : ListenTogetherPlayerPort {
         if (patched == cur) return
 
         MediaController.musicPlaying.value = patched
+        MediaController.appContext?.let {
+            yos.music.player.widget.SonifyWidgetUpdater.requestSync(it)
+        }
         if (patched.thumb != null &&
             (MediaViewModelObject.bitmap.value == null || MediaViewModelObject.bitmap.value.toString().isBlank())
         ) {

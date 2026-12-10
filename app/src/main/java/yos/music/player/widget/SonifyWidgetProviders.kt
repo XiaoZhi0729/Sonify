@@ -17,7 +17,10 @@ abstract class BaseSonifyWidgetProvider(
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        SonifyWidgetUpdater.updateSpecificWidgetsAsync(context, widgetSize, appWidgetIds)
+        val pendingResult = goAsync()
+        SonifyWidgetUpdater.updateSpecificWidgetsAsync(context, widgetSize, appWidgetIds) {
+            pendingResult.finish()
+        }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -26,7 +29,10 @@ abstract class BaseSonifyWidgetProvider(
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        SonifyWidgetUpdater.updateSpecificWidgetsAsync(context, widgetSize, intArrayOf(appWidgetId))
+        val pendingResult = goAsync()
+        SonifyWidgetUpdater.updateSpecificWidgetsAsync(context, widgetSize, intArrayOf(appWidgetId)) {
+            pendingResult.finish()
+        }
     }
 }
 

@@ -59,7 +59,7 @@
             android:scrollHorizontally="true"
             android:singleLine="true"
             android:textColor="@color/widget_fg"
-            android:textSize="14sp"
+            android:textSize="14dp"
             android:textStyle="bold"
             android:visibility="gone" />
 
@@ -71,7 +71,7 @@
             android:maxLines="1"
             android:text="@string/widget_no_track_title"
             android:textColor="@color/widget_fg"
-            android:textSize="14sp"
+            android:textSize="14dp"
             android:textStyle="bold" />
 
         <TextView
@@ -86,7 +86,7 @@
             android:scrollHorizontally="true"
             android:singleLine="true"
             android:textColor="@color/widget_sub_fg"
-            android:textSize="12sp"
+            android:textSize="12dp"
             android:visibility="gone">
             <requestFocus />
         </TextView>
@@ -100,7 +100,7 @@
             android:maxLines="1"
             android:text="@string/widget_no_track_artist"
             android:textColor="@color/widget_sub_fg"
-            android:textSize="12sp" />
+            android:textSize="12dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -135,7 +135,7 @@
                     android:includeFontPadding="false"
                     android:text="@string/widget_pause"
                     android:textColor="@color/widget_fg"
-                    android:textSize="12sp"
+                    android:textSize="12dp"
                     android:textStyle="bold" />
             </LinearLayout>
 

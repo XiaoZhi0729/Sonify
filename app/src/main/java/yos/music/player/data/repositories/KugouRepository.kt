@@ -301,13 +301,23 @@ internal fun parseKmrSongFields(
         .ifEmpty { fields.fieldText("pic") }
         .ifEmpty { fields.fieldText("cover") }
 
+    val baseInfo = fields["base"].asStringMap()
     val kmrMixsongId = sequenceOf(
         fields.fieldLong("mixsongid", 0L),
         fields.fieldLong("MixSongID", 0L),
-        fields.fieldLong("album_audio_id", 0L)
+        fields.fieldLong("album_audio_id", 0L),
+        fields.fieldLong("AlbumAudioID", 0L),
+        fields.fieldLong("add_mixsongid", 0L),
+        baseInfo?.fieldLong("album_audio_id", 0L) ?: 0L,
+        baseInfo?.fieldLong("mixsongid", 0L) ?: 0L,
+        audioInfo?.fieldLong("album_audio_id", 0L) ?: 0L
     ).firstOrNull { it > 0 } ?: 0L
-    val kmrAlbumId = albumInfo?.fieldLong("album_id", 0L)
-        ?.takeIf { it > 0 } ?: fields.fieldLong("album_id", 0L)
+    val kmrAlbumId = sequenceOf(
+        albumInfo?.fieldLong("album_id", 0L) ?: 0L,
+        baseInfo?.fieldLong("album_id", 0L) ?: 0L,
+        fields.fieldLong("album_id", 0L),
+        fields.fieldLong("AlbumID", 0L)
+    ).firstOrNull { it > 0 } ?: 0L
     onIdentity(hash, kmrAlbumId, kmrMixsongId, performers)
 
     val recommendInfo = fields.fieldText("rec_info")
@@ -1155,9 +1165,17 @@ object KugouRepository {
         )
         // AlbumID 实测为 PascalCase（收藏添加协议需要）
         val albumId = song.optLong("AlbumID", song.optLong("album_id", 0))
+        val mixSongIdStr = sequenceOf(
+            song.optString("MixSongID"),
+            song.optString("mixsongid"),
+            song.optString("album_audio_id"),
+            song.optString("AlbumAudioID"),
+            song.optString("add_mixsongid"),
+            song.optString("mid")
+        ).firstOrNull { it.isNotBlank() && it != "0" }.orEmpty()
         val searchSong = KugouSearchSong(
             hash = hash,
-            mid = song.optString("MixSongID", song.optString("mid")),
+            mid = mixSongIdStr,
             name = name,
             author = author,
             duration = durationSec * 1000,
@@ -1803,7 +1821,7 @@ object KugouRepository {
                     } else {
                         Result.success(all)
                     }
-                val pageSongs = parseAlbumSongs(json)
+                val pageSongs = parseAlbumSongs(json, fallbackAlbumId = albumId.toLongOrNull() ?: 0L)
                 all.addAll(pageSongs)
                 if (pageSongs.size < 30) break
             }
@@ -1901,6 +1919,23 @@ object KugouRepository {
                     .ifEmpty { albumInfo?.optString("sizable_cover") ?: "" }
                     .ifEmpty { albumInfo?.optString("cover") ?: "" }
 
+                val topMixsongId = sequenceOf(
+                    s.optLong("mixsongid", 0L),
+                    s.optLong("MixSongID", 0L),
+                    s.optLong("album_audio_id", 0L),
+                    s.optLong("AlbumAudioID", 0L),
+                    s.optLong("add_mixsongid", 0L),
+                    s.optJSONObject("base")?.optLong("album_audio_id", 0L) ?: 0L,
+                    audioInfo?.optLong("album_audio_id", 0L) ?: 0L
+                ).firstOrNull { it > 0L } ?: 0L
+                val topAlbumId = sequenceOf(
+                    albumInfo?.optLong("album_id", 0L) ?: 0L,
+                    s.optLong("album_id", 0L),
+                    s.optLong("AlbumID", 0L)
+                ).firstOrNull { it > 0L } ?: 0L
+                if (topAlbumId > 0L || topMixsongId > 0L) {
+                    registerSongIdentity(hash, topAlbumId, topMixsongId, 0L)
+                }
                 registerPerformers(hash, performers)
                 KugouNewSong(
                     hash = hash,
@@ -1950,7 +1985,7 @@ object KugouRepository {
     }
 
     /** /album/songs 单页解析：data.songs[] 已被 Rust 重塑为扁平结构，duration 实测毫秒。 */
-    private fun parseAlbumSongs(json: JSONObject): List<KugouNewSong> {
+    private fun parseAlbumSongs(json: JSONObject, fallbackAlbumId: Long = 0L): List<KugouNewSong> {
         val data = json.optJSONObject("data") ?: json
         val arr = data.optJSONArray("songs")
             ?: data.optJSONArray("list")
@@ -2002,6 +2037,25 @@ object KugouRepository {
                     .ifEmpty { s.optString("img") }
                     .ifEmpty { s.optString("pic") }
 
+                val albumIdNum = sequenceOf(
+                    s.optLong("album_id", 0L),
+                    s.optLong("AlbumID", 0L),
+                    s.optJSONObject("album_info")?.optLong("album_id", 0L) ?: 0L,
+                    s.optJSONObject("base")?.optLong("album_id", 0L) ?: 0L,
+                    fallbackAlbumId
+                ).firstOrNull { it > 0L } ?: 0L
+                val mixsongId = sequenceOf(
+                    s.optLong("mixsongid", 0L),
+                    s.optLong("MixSongID", 0L),
+                    s.optLong("album_audio_id", 0L),
+                    s.optLong("AlbumAudioID", 0L),
+                    s.optLong("add_mixsongid", 0L),
+                    s.optJSONObject("base")?.optLong("album_audio_id", 0L) ?: 0L,
+                    s.optJSONObject("audio_info")?.optLong("album_audio_id", 0L) ?: 0L
+                ).firstOrNull { it > 0L } ?: 0L
+                if (albumIdNum > 0L || mixsongId > 0L) {
+                    registerSongIdentity(hash, albumIdNum, mixsongId, 0L)
+                }
                 registerPerformers(hash, performers)
                 KugouNewSong(
                     hash = hash,
@@ -2202,7 +2256,7 @@ object KugouRepository {
     fun registerSongIdentity(hash: String, albumId: Long, mixsongId: Long, fileId: Long) {
         if (hash.isEmpty()) return
         val key = hash.lowercase()
-        val old = songIdentity[key]
+        val old = songIdentityFor(key)
         val merged = SongIdentity(
             albumId = if (albumId > 0) albumId else old?.albumId ?: 0,
             mixsongId = if (mixsongId > 0) mixsongId else old?.mixsongId ?: 0,
@@ -2369,21 +2423,173 @@ object KugouRepository {
         return entry.listid
     }
 
-    suspend fun cloudAddFavorite(hash: String, title: String): Result<Unit> =
-        writePlaylistTracks(null, title, hash, null, favorite = true)
+    suspend fun cloudAddFavorite(hash: String, title: String, artist: String = ""): Result<Unit> =
+        writePlaylistTracks(null, title, hash, null, favorite = true, artist = artist)
 
     /** All track writes share the ownership/editability check, including the system favorite entry. */
     suspend fun cloudRemoveFavorite(hash: String): Result<Unit> =
-        writePlaylistTracks(null, "", hash, songIdentity[hash.lowercase()]?.fileId ?: 0, favorite = true)
+        writePlaylistTracks(null, "", hash, songIdentityFor(hash)?.fileId ?: 0, favorite = true)
 
-    suspend fun addTracksToPlaylist(listid: String, title: String, hash: String): Result<Unit> =
-        writePlaylistTracks(listid, title, hash, null)
+    suspend fun addTracksToPlaylist(
+        listid: String,
+        title: String,
+        hash: String,
+        artist: String = "",
+    ): Result<Unit> = writePlaylistTracks(listid, title, hash, null, artist = artist)
 
     suspend fun removeTrackFromPlaylist(listid: String, fileId: Long, hash: String): Result<Unit> =
         writePlaylistTracks(listid, "", hash, fileId)
 
+    private data class ResolvedPlaylistTrackIdentity(
+        val hash: String,
+        val albumId: Long,
+        val mixsongId: Long,
+    )
+
+    private suspend fun resolveTrackIdentityForPlaylistAdd(
+        api: KugouApiService,
+        hash: String,
+        title: String,
+        artist: String,
+    ): ResolvedPlaylistTrackIdentity {
+        val existing = songIdentityFor(hash)
+        var resolvedHash = hash
+        var resolvedAlbumId = existing?.albumId ?: 0L
+        var resolvedMixsongId = existing?.mixsongId ?: 0L
+
+        if (resolvedAlbumId > 0L && resolvedMixsongId > 0L) {
+            return ResolvedPlaylistTrackIdentity(resolvedHash, resolvedAlbumId, resolvedMixsongId)
+        }
+
+        // /playlist/tracks/add 在 albumId/mixsongId 缺失时，酷狗服务端会仅按 hash 反查默认曲目；
+        // 当同一音频 hash 被冷门 UGC/二创复用时，服务端会把整条记录绑定到错误曲目（歌名/歌手/封面全部错乱）。
+        // 先用 /audio?hash= 补齐并校验歌名；若歌名不匹配或仍缺 mixsongId，再按「歌名 + 歌手」搜索官方条目校准。
+        var detailTitleMismatch = false
+        val detailJson = runCatching { api.getSongDetailByHash(hash).getOrNull() }.getOrNull()
+        val detailItem = detailJson?.let { root ->
+            when (val data = root.opt("data")) {
+                is JSONArray -> data.optJSONObject(0)
+                is JSONObject -> data
+                else -> root
+            }
+        }
+        if (detailItem != null) {
+            val detailTitle = extractAudioDetailTitle(detailItem)
+            val detailAlbumId = extractAudioDetailLong(detailItem, listOf("album_id", "AlbumID"))
+            val detailMixsongId = extractAudioDetailLong(
+                detailItem,
+                listOf("album_audio_id", "AlbumAudioID", "MixSongID", "mixsongid", "add_mixsongid")
+            )
+            if (titlesLikelySameTrack(title, detailTitle)) {
+                if (detailAlbumId > 0L && resolvedAlbumId <= 0L) resolvedAlbumId = detailAlbumId
+                if (detailMixsongId > 0L && resolvedMixsongId <= 0L) resolvedMixsongId = detailMixsongId
+            } else {
+                detailTitleMismatch = true
+                Log.w(
+                    TAG,
+                    "playlist add hash=$hash title mismatch: expected='$title', audioDetail='$detailTitle'"
+                )
+            }
+        }
+
+        if ((resolvedMixsongId <= 0L || detailTitleMismatch) && title.isNotBlank()) {
+            val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ").trim()
+            val searchCandidates = runCatching {
+                api.searchSongs(query, page = 1, pageSize = 10).getOrNull()?.let { json ->
+                    val data = json.optJSONObject("data") ?: json
+                    val list = data.optJSONArray("lists")
+                        ?: data.optJSONArray("songs")
+                        ?: data.optJSONArray("info")
+                    if (list == null) {
+                        emptyList()
+                    } else {
+                        (0 until list.length()).mapNotNull { i ->
+                            runCatching { parseSearchSong(list.getJSONObject(i)) }.getOrNull()
+                        }
+                    }
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+
+            val sameHashMatch = searchCandidates.firstOrNull { cand ->
+                cand.hash.equals(hash, ignoreCase = true) &&
+                    titlesLikelySameTrack(title, cand.name) &&
+                    (cand.mid.toLongOrNull() ?: 0L) > 0L
+            }
+            val officialMatch = sameHashMatch ?: searchCandidates.firstOrNull { cand ->
+                titlesLikelySameTrack(title, cand.name) &&
+                    artistsLikelySameTrack(artist, cand.author) &&
+                    (cand.mid.toLongOrNull() ?: 0L) > 0L
+            }
+            if (officialMatch != null) {
+                val candMix = officialMatch.mid.toLongOrNull() ?: 0L
+                val candAlbum = officialMatch.albumId
+                if (sameHashMatch != null) {
+                    if (candAlbum > 0L) resolvedAlbumId = candAlbum
+                    if (candMix > 0L) resolvedMixsongId = candMix
+                } else if (detailTitleMismatch || resolvedMixsongId <= 0L) {
+                    // 原 hash 在酷狗侧已被错误曲目占用，优先写入同曲目的官方 hash + albumId + mixsongId
+                    resolvedHash = officialMatch.hash
+                    if (candAlbum > 0L) resolvedAlbumId = candAlbum
+                    if (candMix > 0L) resolvedMixsongId = candMix
+                }
+            }
+        }
+
+        if (resolvedAlbumId > 0L || resolvedMixsongId > 0L) {
+            registerSongIdentity(resolvedHash, resolvedAlbumId, resolvedMixsongId, 0L)
+        }
+        return ResolvedPlaylistTrackIdentity(resolvedHash, resolvedAlbumId, resolvedMixsongId)
+    }
+
+    private fun extractAudioDetailViews(item: JSONObject): List<JSONObject> = buildList {
+        add(item)
+        listOf("base", "audio_info", "audio", "song_info", "album_info").forEach { key ->
+            item.optJSONObject(key)?.let { add(it) }
+        }
+    }
+
+    private fun extractAudioDetailTitle(item: JSONObject): String {
+        val views = extractAudioDetailViews(item)
+        val keys = listOf("songname", "SongName", "audio_name", "ori_audio_name", "name", "filename")
+        for (key in keys) {
+            for (view in views) {
+                val raw = view.optString(key, "").trim()
+                if (raw.isNotEmpty()) {
+                    val sepIdx = raw.indexOf(" - ")
+                    return if (sepIdx > 0 && raw.substring(sepIdx + 3).isNotBlank()) {
+                        raw.substring(sepIdx + 3).trim()
+                    } else {
+                        raw
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun extractAudioDetailLong(item: JSONObject, keys: List<String>): Long {
+        val views = extractAudioDetailViews(item)
+        for (key in keys) {
+            for (view in views) {
+                val v = view.opt(key) ?: continue
+                val n = when (v) {
+                    is Number -> v.toLong()
+                    is String -> v.trim().toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                if (n > 0L) return n
+            }
+        }
+        return 0L
+    }
+
     private suspend fun writePlaylistTracks(
-        listid: String?, title: String, hash: String, removeFileId: Long?, favorite: Boolean = false
+        listid: String?,
+        title: String,
+        hash: String,
+        removeFileId: Long?,
+        favorite: Boolean = false,
+        artist: String = "",
     ): Result<Unit> {
         val auth = KugouApiService.authSnapshot()
         return try {
@@ -2396,8 +2602,17 @@ object KugouRepository {
             val result = if (removeFileId != null) {
                 api.deletePlaylistTracks(target, if (removeFileId > 0) removeFileId.toString() else hash, auth)
             } else {
-                val id = songIdentityFor(hash)
-                api.addPlaylistTracks(target, "$title|$hash|${id?.albumId ?: 0}|${id?.mixsongId ?: 0}", auth)
+                val resolved = resolveTrackIdentityForPlaylistAdd(api, hash, title, artist)
+                val safeTitle = sanitizePlaylistTrackTitle(title)
+                api.addPlaylistTracks(
+                    target,
+                    "$safeTitle|${resolved.hash}|${resolved.albumId}|${resolved.mixsongId}",
+                    auth
+                ).also { addRes ->
+                    if (favorite && addRes.isSuccess && !resolved.hash.equals(hash, ignoreCase = true)) {
+                        setFavoriteLocal(resolved.hash, true)
+                    }
+                }
             }
             requirePlaylistAuth(auth)
             requirePlaylistBusiness(result.getOrThrow())
@@ -4598,4 +4813,43 @@ internal fun parseUserPlaylistsResponse(
     }.filter { it.listid.isNotEmpty() || it.gid.isNotEmpty() }
 
     return ParsedUserPlaylistsPayload(entries, rawArray.size, total)
+}
+
+internal fun sanitizePlaylistTrackTitle(title: String): String =
+    title.replace('|', ' ')
+        .replace(',', ' ')
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+private fun normalizeTrackComparisonKey(raw: String): String {
+    val stripped = raw.lowercase()
+        .replace(Regex("[（(][^）)]*[）)]"), "")
+        .replace(Regex("[^\\p{L}\\p{N}]"), "")
+    return stripped.ifEmpty {
+        raw.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+    }
+}
+
+internal fun titlesLikelySameTrack(expected: String, candidate: String): Boolean {
+    val a = normalizeTrackComparisonKey(expected)
+    val b = normalizeTrackComparisonKey(candidate)
+    if (a.isEmpty() || b.isEmpty()) return true
+    if (a == b) return true
+    val shorter = minOf(a.length, b.length)
+    return shorter >= 2 && (a.contains(b) || b.contains(a))
+}
+
+internal fun artistsLikelySameTrack(expected: String, candidate: String): Boolean {
+    val expTokens = expected.lowercase()
+        .split(Regex("[、,/&×+]|feat\\.?|ft\\.?"))
+        .map { it.replace(Regex("[^\\p{L}\\p{N}]"), "") }
+        .filter { it.length >= 2 }
+    val candTokens = candidate.lowercase()
+        .split(Regex("[、,/&×+]|feat\\.?|ft\\.?"))
+        .map { it.replace(Regex("[^\\p{L}\\p{N}]"), "") }
+        .filter { it.length >= 2 }
+    if (expTokens.isEmpty() || candTokens.isEmpty()) return true
+    return expTokens.any { e ->
+        candTokens.any { c -> e == c || e.contains(c) || c.contains(e) }
+    }
 }

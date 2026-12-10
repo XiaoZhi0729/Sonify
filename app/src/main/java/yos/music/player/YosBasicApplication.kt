@@ -367,6 +367,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
                         e.printStackTrace()
                     } finally {
                         yos.music.player.code.PlaybackRestoreGate.markReady()
+                        SonifyWidgetUpdater.requestSync(this@YosBasicApplication)
                     }
                 }
             },

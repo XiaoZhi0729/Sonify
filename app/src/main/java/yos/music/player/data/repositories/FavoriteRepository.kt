@@ -61,7 +61,7 @@ object FavoriteRepository {
                 return Result.failure(IllegalStateException("请先登录酷狗账号"))
             }
             KugouRepository.setFavoriteLocal(hash, true)
-            val result = KugouRepository.cloudAddFavorite(hash, song.title ?: "")
+            val result = KugouRepository.cloudAddFavorite(hash, song.title ?: "", song.artists ?: "")
             if (result.isFailure) {
                 KugouRepository.setFavoriteLocal(hash, false)
             } else {

@@ -308,17 +308,34 @@ fun Modifier.overScrollOutOfBound(
                     else -> available
                 }
 
+                val axisVelocity = if (isVertical) realAvailable.y else realAvailable.x
+                // 列表未越界且无剩余速度时直接结束，避免空跑一轮 spring 动画拖长 isScrollInProgress
+                //（isScrollInProgress=true 期间 LazyColumn 会吃掉用户的第一次点击导致要点两次）。
+                if (abs(offset) < visibilityThreshold && abs(axisVelocity) < 1f) {
+                    if (offset != 0f) updateOffset(0f)
+                    return if (isVertical) {
+                        Velocity(x = available.x - realAvailable.x, y = available.y)
+                    } else {
+                        Velocity(x = available.x, y = available.y - realAvailable.y)
+                    }
+                }
+
+                val settleThreshold = 1.5f
                 lastFlingAnimator = Animatable(offset)
                 try {
                     lastFlingAnimator.animateTo(
                         0f,
-                        spring(springDamp, springStiff, visibilityThreshold),
-                        if (isVertical) realAvailable.y else realAvailable.x
+                        spring(springDamp, springStiff, settleThreshold),
+                        axisVelocity
                     ) {
                         updateOffset(scrollEasing(offset, value - offset))
                     }
                 } catch (e: IllegalStateException) {
                     updateOffset(0f)
+                } finally {
+                    if (abs(offset) <= settleThreshold) {
+                        updateOffset(0f)
+                    }
                 }
                 return if (isVertical) {
                     Velocity(x = available.x - realAvailable.x, y = available.y)
@@ -348,7 +365,7 @@ fun Modifier.overScrollOutOfBound(
  */
 @Composable
 fun rememberOverscrollFlingBehavior(
-    decaySpec: DecayAnimationSpec<Float> = exponentialDecay(),
+    decaySpec: DecayAnimationSpec<Float> = exponentialDecay(absVelocityThreshold = 40f),
     getScrollState: () -> ScrollableState,
 ): FlingBehavior = remember(decaySpec, getScrollState) {
     object : FlingBehavior {
@@ -371,6 +388,7 @@ fun rememberOverscrollFlingBehavior(
             return if (abs(initialVelocity) > 1f) {
                 var velocityLeft = initialVelocity
                 var lastValue = 0f
+                var hitBoundary = false
                 AnimationState(
                     initialValue = 0f,
                     initialVelocity = initialVelocity,
@@ -389,10 +407,11 @@ fun rememberOverscrollFlingBehavior(
                     velocityLeft = this.velocity
                     // avoid rounding errors and stop if anything is unconsumed
                     if (abs(delta - consumed) > 0.5f || velocityLeft.canNotBeConsumed) {
+                        hitBoundary = true
                         cancelAnimation()
                     }
                 }
-                velocityLeft
+                if (hitBoundary) velocityLeft else 0f
             } else {
                 initialVelocity
             }

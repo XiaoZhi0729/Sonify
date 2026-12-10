@@ -10,17 +10,24 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.MainActivity
 import yos.music.player.R
+import yos.music.player.code.MediaController
 import yos.music.player.code.NotificationPlaybackMode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -36,9 +43,35 @@ object SonifyWidgetUpdater {
     private val renderMutex = Mutex()
     private val renderEpoch = AtomicLong(0L)
     private val lastRendered4x2Mode = ConcurrentHashMap<Int, Rendered4x2ModeState>()
+    private val syncRequests = MutableSharedFlow<Context>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     @Volatile
     private var suppressFullUpdateUntilMs: Long = 0L
+
+    init {
+        // 独立于 Compose snapshotFlow / Choreographer 的事件驱动同步循环：
+        // 退回桌面或冷启动后台切歌时（Activity 处于 stopped 或尚未创建），Compose 快照通知可能停摆，
+        // 这里直接承接播放器事件，并吞掉单次异常避免观察协程静默死亡。
+        updateScope.launch {
+            syncRequests.collectLatest { appContext ->
+                delay(50L)
+                runCatching {
+                    SonifyWidgetState.persistFromLive(
+                        appContext,
+                        MediaController.musicPlaying.value,
+                        MediaController.playingMusicList.value,
+                    )
+                    updateAllWidgets(appContext)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.w("SonifyWidget", "Widget sync failed", err)
+                }
+            }
+        }
+    }
 
     enum class WidgetSize {
         SIZE_4X2,
@@ -46,10 +79,18 @@ object SonifyWidgetUpdater {
         SIZE_2X2,
     }
 
+    fun requestSync(context: Context) {
+        syncRequests.tryEmit(context.applicationContext)
+    }
+
     fun updateAllWidgetsAsync(context: Context, forceEmpty: Boolean = false) {
         val appContext = context.applicationContext
         updateScope.launch {
-            updateAllWidgets(appContext, forceEmpty = forceEmpty)
+            runCatching {
+                updateAllWidgets(appContext, forceEmpty = forceEmpty)
+            }.onFailure { err ->
+                Log.w("SonifyWidget", "updateAllWidgetsAsync failed", err)
+            }
         }
     }
 
@@ -114,27 +155,41 @@ object SonifyWidgetUpdater {
         context: Context,
         size: WidgetSize,
         appWidgetIds: IntArray,
+        onComplete: (() -> Unit)? = null,
     ) {
-        if (appWidgetIds.isEmpty()) return
+        if (appWidgetIds.isEmpty()) {
+            onComplete?.invoke()
+            return
+        }
         val appContext = context.applicationContext
         updateScope.launch {
-            val manager = AppWidgetManager.getInstance(appContext)
-            val state = SonifyWidgetState.resolveCurrentState(appContext)
-            for (id in appWidgetIds) {
-                val options = manager.getAppWidgetOptions(id)
-                val views = buildRemoteViews(
-                    context = appContext,
-                    size = size,
-                    appWidgetId = id,
-                    options = options,
-                    state = state,
-                    forceSetModeChild = true,
-                )
-                manager.updateAppWidget(id, views)
-            }
-            if (size == WidgetSize.SIZE_4X2 && !state.active) {
-                @Suppress("DEPRECATION")
-                manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_queue_flipper)
+            try {
+                runCatching {
+                    val manager = AppWidgetManager.getInstance(appContext)
+                    val state = SonifyWidgetState.resolveCurrentState(appContext)
+                    renderMutex.withLock {
+                        for (id in appWidgetIds) {
+                            val options = manager.getAppWidgetOptions(id)
+                            val views = buildRemoteViews(
+                                context = appContext,
+                                size = size,
+                                appWidgetId = id,
+                                options = options,
+                                state = state,
+                                forceSetModeChild = true,
+                            )
+                            manager.updateAppWidget(id, views)
+                        }
+                        if (size == WidgetSize.SIZE_4X2 && !state.active) {
+                            @Suppress("DEPRECATION")
+                            manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_queue_flipper)
+                        }
+                    }
+                }.onFailure { err ->
+                    Log.w("SonifyWidget", "updateSpecificWidgetsAsync failed", err)
+                }
+            } finally {
+                onComplete?.invoke()
             }
         }
     }
@@ -198,7 +253,7 @@ object SonifyWidgetUpdater {
             titleSp = titleSp,
             artistSp = artistSp,
             availableWidthPx = availableTextPx,
-            scaledDensity = scaledDensity,
+            scaledDensity = if (size == WidgetSize.SIZE_2X2) density else scaledDensity,
         )
 
         val layoutRes = selectActiveLayout(size, focusTarget)
@@ -230,29 +285,19 @@ object SonifyWidgetUpdater {
         } else {
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent)
         }
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_play_pause,
-            actionPendingIntent(context, SonifyWidgetActionReceiver.ACTION_PLAY_PAUSE, 101),
-        )
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_next,
-            actionPendingIntent(context, SonifyWidgetActionReceiver.ACTION_NEXT, 102),
-        )
+        val playPauseIntent = actionPendingIntent(context, SonifyWidgetActionReceiver.ACTION_PLAY_PAUSE, 101)
+        val nextIntent = actionPendingIntent(context, SonifyWidgetActionReceiver.ACTION_NEXT, 102)
+        views.setOnClickPendingIntent(R.id.widget_btn_play_pause, playPauseIntent)
+        views.setOnClickPendingIntent(R.id.widget_btn_next, nextIntent)
+
+        val playPauseIconRes = if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+        val playPauseLabel = context.getString(if (state.isPlaying) R.string.widget_pause else R.string.widget_play)
 
         if (size == WidgetSize.SIZE_4X1) {
-            views.setImageViewResource(
-                R.id.widget_btn_play_pause,
-                if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-            )
+            views.setImageViewResource(R.id.widget_btn_play_pause, playPauseIconRes)
         } else {
-            views.setImageViewResource(
-                R.id.widget_play_pause_icon,
-                if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-            )
-            views.setTextViewText(
-                R.id.widget_play_pause_label,
-                context.getString(if (state.isPlaying) R.string.widget_pause else R.string.widget_play),
-            )
+            views.setImageViewResource(R.id.widget_play_pause_icon, playPauseIconRes)
+            views.setTextViewText(R.id.widget_play_pause_label, playPauseLabel)
         }
 
         if (size == WidgetSize.SIZE_4X2) {
@@ -266,6 +311,49 @@ object SonifyWidgetUpdater {
                 views.setDisplayedChild(R.id.widget_mode_flipper, state.mode.ordinal)
                 lastRendered4x2Mode[appWidgetId] = current
             }
+        }
+
+        if (size == WidgetSize.SIZE_2X2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val compactAvailPx = ((132f - 10f * 2 - 4f) * density).toInt()
+            val compactFocusTarget = MarqueeFocusPlanner.decide(
+                title = titleText,
+                artist = artistText,
+                titleSp = 13f,
+                artistSp = 11f,
+                availableWidthPx = compactAvailPx,
+                scaledDensity = density,
+            )
+            val compactLayoutRes = if (compactFocusTarget == MarqueeFocusTarget.ARTIST) {
+                R.layout.widget_2x2_active_artist_focus_compact
+            } else {
+                R.layout.widget_2x2_active_compact
+            }
+            val compactViews = RemoteViews(context.packageName, compactLayoutRes)
+            bindCoverArt(
+                context = context,
+                views = compactViews,
+                thumbUri = track.thumbUri,
+                sizeDp = 42f,
+                radiusDp = 10f,
+                density = density,
+            )
+            bindNativeMarqueeText(
+                views = compactViews,
+                title = titleText,
+                artist = artistText,
+                focusTarget = compactFocusTarget,
+            )
+            compactViews.setOnClickPendingIntent(R.id.widget_card, openAppIntent)
+            compactViews.setOnClickPendingIntent(R.id.widget_btn_play_pause, playPauseIntent)
+            compactViews.setOnClickPendingIntent(R.id.widget_btn_next, nextIntent)
+            compactViews.setImageViewResource(R.id.widget_play_pause_icon, playPauseIconRes)
+            compactViews.setTextViewText(R.id.widget_play_pause_label, playPauseLabel)
+            return RemoteViews(
+                mapOf(
+                    SizeF(110f, 110f) to compactViews,
+                    SizeF(156f, 156f) to views,
+                ),
+            )
         }
 
         return views
@@ -347,6 +435,32 @@ object SonifyWidgetUpdater {
         )
         views.setTextViewText(R.id.widget_title_static, titleText)
         views.setTextViewText(R.id.widget_artist_static, artistText)
+
+        if (size == WidgetSize.SIZE_2X2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val compactViews = RemoteViews(context.packageName, R.layout.widget_2x2_empty_compact)
+            compactViews.setOnClickPendingIntent(R.id.widget_card, openAppIntent)
+            compactViews.setOnClickPendingIntent(
+                R.id.widget_btn_resume,
+                actionPendingIntent(context, SonifyWidgetActionReceiver.ACTION_RESUME_EMPTY, 104),
+            )
+            bindCoverArt(
+                context = context,
+                views = compactViews,
+                thumbUri = state.currentTrack?.thumbUri,
+                sizeDp = 42f,
+                radiusDp = 10f,
+                density = density,
+            )
+            compactViews.setTextViewText(R.id.widget_title_static, titleText)
+            compactViews.setTextViewText(R.id.widget_artist_static, artistText)
+            return RemoteViews(
+                mapOf(
+                    SizeF(110f, 110f) to compactViews,
+                    SizeF(156f, 156f) to views,
+                ),
+            )
+        }
+
         return views
     }
 
@@ -360,7 +474,9 @@ object SonifyWidgetUpdater {
     ) {
         val sizePx = (sizeDp * density).toInt()
         val radiusPx = radiusDp * density
-        val bmp = SonifyWidgetArtwork.loadRounded(context, thumbUri, sizePx, radiusPx)
+        val bmp = withTimeoutOrNull(4_000L) {
+            SonifyWidgetArtwork.loadRounded(context, thumbUri, sizePx, radiusPx)
+        }
         if (bmp != null) {
             views.setImageViewBitmap(R.id.widget_art, bmp)
         } else {

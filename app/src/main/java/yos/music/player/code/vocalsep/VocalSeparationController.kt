@@ -111,6 +111,9 @@ object VocalSeparationController {
         engineProviders.remove(PLAYER_PRIMARY)
         processors[PLAYER_PRIMARY] = secondary
         if (secondaryProvider != null) engineProviders[PLAYER_PRIMARY] = secondaryProvider
+        secondary.setMode(mode)
+        secondary.setRatio(ratio)
+        secondary.setEnabled(enabled && secondary.isUsable())
         // 背景律动的写入权跟着搬迁：副 sink 从此成为唯一的能量来源
         primaryPlayerKey = PLAYER_SECONDARY
     }
