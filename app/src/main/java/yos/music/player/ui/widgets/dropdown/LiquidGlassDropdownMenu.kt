@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -169,6 +170,7 @@ fun LiquidGlassDropdownMenu(
      * null = 不做自适应（主题底色页面的正确行为）。
      */
     idleIconTint: Color? = null,
+    freezeSample: (() -> Boolean)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isLightTheme = !isDropdownDarkTheme()
@@ -434,6 +436,13 @@ fun LiquidGlassDropdownMenu(
                 }
                 .clip(panelShape)
         ) {
+            val latestShow = rememberUpdatedState(show)
+            val panelShapeProvider = remember(panelShape) { { panelShape } }
+            val collapsedFreezeSample: (() -> Boolean)? = remember(freezeSample, fraction) {
+                if (freezeSample != null) {
+                    { !latestShow.value && fraction.value <= 0.001f && freezeSample() }
+                } else null
+            }
             key(glassOn) {
                 if (glassOn) {
                     // 与顶栏液态玻璃按钮 / 底栏胶囊同一套材质，**收起态与展开态完全一致**：
@@ -450,6 +459,18 @@ fun LiquidGlassDropdownMenu(
                                 }
                             }
                         }
+                    val glassSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+                        remember(glassSurfaceColor, accentTint) {
+                            {
+                                drawRect(glassSurfaceColor)
+                                // 封面提取色 tint：与底栏 containerSurfaceDraw 同一层序
+                                // （表面色之上、描边高光之下），展开后依然保留 —— 面板与
+                                // 收起态要观感一致。
+                                if (accentTint != null && accentTint.alpha > 0.005f) {
+                                    drawRect(accentTint)
+                                }
+                            }
+                        }
                     // 玻璃单独一层：只有它跟材质 alpha（layerBlock 作用于整个节点，挂容器上会连图标一起透明）
                     Box(
                         modifier = Modifier
@@ -457,21 +478,14 @@ fun LiquidGlassDropdownMenu(
                             .graphicsLayer { alpha = materialVisible }
                             .drawBackdrop(
                                 backdrop = backdrop,
-                                shape = { panelShape },
+                                shape = panelShapeProvider,
                                 effects = glassEffects,
                                 // 描边已统一收口到下方 ios27GlassEdge，此处传 null 避免额外开离屏层
                                 highlight = classyabaBlackRim,
                                 shadow = null,
                                 onDrawBackdrop = DefaultOnDrawBackdrop,
-                                onDrawSurface = {
-                                    drawRect(glassSurfaceColor)
-                                    // 封面提取色 tint：与底栏 containerSurfaceDraw 同一层序
-                                    // （表面色之上、描边高光之下），展开后依然保留 —— 面板与
-                                    // 收起态要观感一致。
-                                    if (accentTint != null && accentTint.alpha > 0.005f) {
-                                        drawRect(accentTint)
-                                    }
-                                }
+                                onDrawSurface = glassSurfaceDraw,
+                                freezeSample = collapsedFreezeSample,
                             )
                             // 描边：浅色与深色统一走 iOS 27 立体描边，挂在玻璃层上跟随 materialVisible 淡入淡出。
                             .classyabaWhiteEdge(panelShape)
@@ -485,22 +499,27 @@ fun LiquidGlassDropdownMenu(
                                 blur(TitleBarFrostedBlurDp.toPx() * frostedScale)
                             }
                         }
+                    val frostedSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+                        remember(frostedSurfaceColor, accentTint) {
+                            {
+                                drawRect(frostedSurfaceColor)
+                                if (accentTint != null && accentTint.alpha > 0.005f) {
+                                    drawRect(accentTint)
+                                }
+                            }
+                        }
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .drawBackdrop(
                                 backdrop = backdrop,
-                                shape = { panelShape },
+                                shape = panelShapeProvider,
                                 effects = frostedEffects,
                                 highlight = null,
                                 shadow = null,
                                 onDrawBackdrop = DefaultOnDrawBackdrop,
-                                onDrawSurface = {
-                                    drawRect(frostedSurfaceColor)
-                                    if (accentTint != null && accentTint.alpha > 0.005f) {
-                                        drawRect(accentTint)
-                                    }
-                                }
+                                onDrawSurface = frostedSurfaceDraw,
+                                freezeSample = collapsedFreezeSample,
                             )
                             .border(TitleBarFrostedBorderWidth, frostedBorderColor, panelShape)
                     )

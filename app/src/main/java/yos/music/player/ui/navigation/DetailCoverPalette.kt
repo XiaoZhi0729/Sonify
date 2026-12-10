@@ -661,9 +661,13 @@ internal fun rememberDetailCoverPalette(
             stickySeed.value = null
         }
     }
-    LaunchedEffect(paletteKey, imageData) {
+    val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
+    LaunchedEffect(paletteKey, imageData, pageTransition) {
         if (!hasImage || paletteKey.isBlank()) return@LaunchedEffect
         if (cacheState?.value != null) return@LaunchedEffect
+        // 未预热的封面（如搜索结果或快速滑出的卡片）错开卡片展开弹簧再解码取色，
+        // 避免在 375ms 动画中途触发整页重组与底色跳变。
+        pageTransition?.awaitNearlySettled()
         preloadDetailCoverPalette(context, paletteKey, imageData)
     }
 

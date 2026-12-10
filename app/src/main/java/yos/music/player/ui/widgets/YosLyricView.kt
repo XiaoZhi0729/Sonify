@@ -387,6 +387,7 @@ fun YosLyricViewLib(
                 ImageRequest.Builder(context)
                     .data(lyricCoverUri)
                     .size(96)
+                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
                     .allowHardware(false)
                     .build()
             )

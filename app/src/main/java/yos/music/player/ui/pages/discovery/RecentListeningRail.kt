@@ -24,7 +24,6 @@ import kotlinx.coroutines.supervisorScope
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.ui.pages.RecommendCardItem
-import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 
@@ -105,7 +104,6 @@ fun RecentListeningRail(
         }
     }
 
-    MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
     LazyRow(
         state = listState,
         flingBehavior = rememberMochiSnapFlingBehavior(
@@ -131,6 +129,5 @@ fun RecentListeningRail(
                 )
             }
         }
-    }
     }
 }

@@ -1,0 +1,46 @@
+# Sonify 120Hz Baseline Profile
+# Pre-compiles critical cold-start, scrolling, Liquid Glass backdrop, NowPlaying expand/collapse,
+# lyrics, image loading, and audio playback paths ahead of time via ART/dex2oat.
+
+# App cold start, shell, and navigation
+HSPLyos/music/player/YosBasicApplication;->**(**)**
+HSPLyos/music/player/BaseActivity;->**(**)**
+HSPLyos/music/player/MainActivity**;->**(**)**
+HSPLyos/music/player/BottomChrome**;->**(**)**
+HSPLyos/music/player/ui/navigation/**;->**(**)**
+HSPLyos/music/player/ui/theme/**;->**(**)**
+
+# Core pages (Library, Discovery, NowPlaying, Search)
+HSPLyos/music/player/ui/pages/NowPlaying**;->**(**)**
+HSPLyos/music/player/ui/pages/Home**;->**(**)**
+HSPLyos/music/player/ui/pages/library/**;->**(**)**
+HSPLyos/music/player/ui/pages/discovery/**;->**(**)**
+HSPLyos/music/player/ui/pages/search/**;->**(**)**
+
+# Liquid Glass, Backdrop, Effects, Vinyl, Lyrics, Basic widgets
+HSPLcom/kyant/backdrop/**;->**(**)**
+HSPLyos/music/player/ui/widgets/liquid/**;->**(**)**
+HSPLyos/music/player/ui/widgets/effects/**;->**(**)**
+HSPLyos/music/player/ui/widgets/vinyl/**;->**(**)**
+HSPLyos/music/player/ui/widgets/basic/**;->**(**)**
+HSPLyos/music/player/ui/widgets/YosLyric**;->**(**)**
+
+# Data, MediaController, Storage
+HSPLyos/music/player/data/libraries/**;->**(**)**
+HSPLyos/music/player/data/objects/**;->**(**)**
+HSPLyos/music/player/code/MediaController**;->**(**)**
+
+# Compose runtime, UI, layout, draw, foundation lazy lists, animation
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/node/**;->**(**)**
+HSPLandroidx/compose/ui/layout/**;->**(**)**
+HSPLandroidx/compose/ui/graphics/**;->**(**)**
+HSPLandroidx/compose/ui/draw/**;->**(**)**
+HSPLandroidx/compose/ui/platform/**;->**(**)**
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+HSPLandroidx/compose/foundation/gestures/**;->**(**)**
+HSPLandroidx/compose/animation/core/**;->**(**)**
+
+# Image loading (Coil) & Audio playback (Media3)
+HSPLcoil/**;->**(**)**
+HSPLandroidx/media3/exoplayer/**;->**(**)**

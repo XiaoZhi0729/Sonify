@@ -31,6 +31,7 @@ internal class PearMeshGlRenderer(
     initialState: RendererState,
     private val captureCallback: AtomicReference<((Bitmap) -> Unit)?>? = null,
     private val nowNanos: () -> Long = System::nanoTime,
+    private val directOutputSurface: Boolean = false,
 ) : Closeable {
     private val rotationProgram = GlProgram(
         context,
@@ -94,7 +95,14 @@ internal class PearMeshGlRenderer(
 
     fun hasPendingWork(): Boolean = artworkTransitionStart.isFinite() || pendingArtwork != null
 
-    fun render(width: Int, height: Int, state: RendererState, time: Double) {
+    fun render(
+        width: Int,
+        height: Int,
+        state: RendererState,
+        time: Double,
+        surfaceViewportWidth: Int = width,
+        surfaceViewportHeight: Int = height,
+    ) {
         currentScrimAlpha = state.scrimAlpha
         ensureSize(width, height, state)
         // Artwork transitions must finish even when playback flow is intentionally frozen.
@@ -120,10 +128,12 @@ internal class PearMeshGlRenderer(
             transitionMix,
             audioPulse(state, frameSeconds()),
         )
-        renderMaterial(lyricTarget.texture, time * WARP_TIME_SCALE)
+        val viewportW = if (surfaceViewportWidth > 0) surfaceViewportWidth else surfaceWidth
+        val viewportH = if (surfaceViewportHeight > 0) surfaceViewportHeight else surfaceHeight
+        renderMaterial(lyricTarget.texture, time * WARP_TIME_SCALE, viewportW, viewportH)
         captureCallback?.getAndSet(null)?.let { listener ->
-            if (surfaceWidth > 0 && surfaceHeight > 0) {
-                listener(readSurfaceBitmap(surfaceWidth, surfaceHeight))
+            if (viewportW > 0 && viewportH > 0) {
+                listener(readSurfaceBitmap(viewportW, viewportH))
             }
         }
     }
@@ -230,6 +240,8 @@ internal class PearMeshGlRenderer(
             quad.draw()
         }
 
+        blurProgram.use()
+        blurProgram.int("uSource", 0)
         if (!blurEnabled) {
             kawasePass(rotation, target, 0f, upsample = false)
             return
@@ -251,8 +263,7 @@ internal class PearMeshGlRenderer(
         upsample: Boolean,
     ) {
         target.bind()
-        blurProgram.use()
-        blurProgram.int("uSource", 0)
+        target.invalidateColor()
         blurProgram.vec2("uTexelSize", 1f / source.width, 1f / source.height)
         blurProgram.float("uOffset", offset)
         blurProgram.int("uUpsample", if (upsample) 1 else 0)
@@ -260,11 +271,16 @@ internal class PearMeshGlRenderer(
         quad.draw()
     }
 
-    private fun renderMaterial(lyricTexture: Int, time: Double) {
+    private fun renderMaterial(
+        lyricTexture: Int,
+        time: Double,
+        viewportWidth: Int,
+        viewportHeight: Int,
+    ) {
         val destination = materialTarget
         if (destination == null) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-            GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+            GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
         } else {
             destination.bind()
         }
@@ -280,7 +296,7 @@ internal class PearMeshGlRenderer(
         drawPinchMaterial(MATERIAL_LYRICS, 1f, time)
 
         if (destination != null) {
-            blitToScreen(destination)
+            blitToScreen(destination, viewportWidth, viewportHeight)
         }
     }
 
@@ -312,7 +328,7 @@ internal class PearMeshGlRenderer(
 
     private var currentScrimAlpha = PearMeshState.DefaultScrimAlpha
 
-    private fun blitToScreen(source: RenderTarget) {
+    private fun blitToScreen(source: RenderTarget, viewportWidth: Int, viewportHeight: Int) {
         GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, source.framebuffer)
         GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
         GLES30.glBlitFramebuffer(
@@ -322,8 +338,8 @@ internal class PearMeshGlRenderer(
             source.height,
             0,
             0,
-            surfaceWidth,
-            surfaceHeight,
+            viewportWidth,
+            viewportHeight,
             GLES30.GL_COLOR_BUFFER_BIT,
             GLES30.GL_LINEAR
         )
@@ -349,8 +365,16 @@ internal class PearMeshGlRenderer(
             )
         }
 
-        val scaledWidth = max(1, (width * state.renderScale).roundToInt())
-        val scaledHeight = max(1, (height * state.renderScale).roundToInt())
+        val scaledWidth = if (directOutputSurface) {
+            max(1, width)
+        } else {
+            max(1, (width * state.renderScale).roundToInt())
+        }
+        val scaledHeight = if (directOutputSurface) {
+            max(1, height)
+        } else {
+            max(1, (height * state.renderScale).roundToInt())
+        }
         if (
             width == surfaceWidth &&
             height == surfaceHeight &&

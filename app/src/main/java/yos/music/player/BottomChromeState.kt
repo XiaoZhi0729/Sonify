@@ -14,11 +14,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.nestedScrollModifierNode
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CoroutineScope
@@ -345,208 +349,217 @@ internal fun computeLazyScrollDelta(
  * Place after `.overScrollVertical(...)` so nested child scroll containers do not trigger
  * bottom-chrome collapse when the outer page itself stays still.
  */
-fun Modifier.observeBottomChromePageScroll(state: LazyListState): Modifier = composed {
-    val host = LocalBottomChromeScrollHost.current ?: return@composed this
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val connection = remember(host, state, touchSlop) {
-        val tracker = BottomChromePageScrollTracker(touchSlop)
-        val snapshot = LazyScrollSnapshot()
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val items = state.layoutInfo.visibleItemsInfo
-                if (items.isNotEmpty()) {
-                    val first = items.first()
-                    val last = items.last()
-                    snapshot.valid = true
-                    snapshot.firstKey = first.key
-                    snapshot.firstOffset = first.offset
-                    snapshot.lastKey = last.key
-                    snapshot.lastOffset = last.offset
-                    snapshot.firstIndex = state.firstVisibleItemIndex
-                    snapshot.firstScrollOffset = state.firstVisibleItemScrollOffset
-                } else {
-                    snapshot.clear()
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (!snapshot.valid) {
-                    if (!host.isEnabled()) tracker.onGestureFinished()
-                    return Offset.Zero
-                }
-                val items = state.layoutInfo.visibleItemsInfo
-                val beforeFirstKey = snapshot.firstKey
-                val beforeLastKey = snapshot.lastKey
-                var firstMatchOffset: Int? = null
-                var lastMatchOffset: Int? = null
-                for (i in items.indices) {
-                    val item = items[i]
-                    if (firstMatchOffset == null && item.key == beforeFirstKey) {
-                        firstMatchOffset = item.offset
-                    }
-                    if (lastMatchOffset == null && item.key == beforeLastKey) {
-                        lastMatchOffset = item.offset
-                    }
-                    if (firstMatchOffset != null && lastMatchOffset != null) break
-                }
-                val deltaY = computeLazyScrollDelta(
-                    beforeFirstKey = beforeFirstKey,
-                    beforeFirstOffset = snapshot.firstOffset,
-                    beforeLastKey = beforeLastKey,
-                    beforeLastOffset = snapshot.lastOffset,
-                    beforeFirstIndex = snapshot.firstIndex,
-                    beforeFirstScrollOffset = snapshot.firstScrollOffset,
-                    afterFirstIndex = state.firstVisibleItemIndex,
-                    afterFirstScrollOffset = state.firstVisibleItemScrollOffset,
-                    afterFirstMatchOffset = firstMatchOffset,
-                    afterLastMatchOffset = lastMatchOffset,
-                    consumedY = consumed.y,
-                    reverseLayout = state.layoutInfo.reverseLayout,
-                )
-                snapshot.clear()
-                tracker.onPageScrolled(deltaY, source, host.isEnabled())
-                    ?.let(host.state::setCollapsedFromScroll)
-                return Offset.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                snapshot.clear()
-                tracker.onGestureFinished()
-                return Velocity.Zero
-            }
-        }
-    }
-    this.nestedScroll(connection)
-}
+fun Modifier.observeBottomChromePageScroll(state: LazyListState): Modifier =
+    this then ObserveBottomChromePageScrollElement(state)
 
 /**
  * Observes genuine vertical scrolling of a page-level [LazyGridState].
  * Place after `.overScrollVertical(...)` so nested child scroll containers do not trigger
  * bottom-chrome collapse when the outer page itself stays still.
  */
-fun Modifier.observeBottomChromePageScroll(state: LazyGridState): Modifier = composed {
-    val host = LocalBottomChromeScrollHost.current ?: return@composed this
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val connection = remember(host, state, touchSlop) {
-        val tracker = BottomChromePageScrollTracker(touchSlop)
-        val snapshot = LazyScrollSnapshot()
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val items = state.layoutInfo.visibleItemsInfo
-                if (items.isNotEmpty()) {
-                    val first = items.first()
-                    val last = items.last()
-                    snapshot.valid = true
-                    snapshot.firstKey = first.key
-                    snapshot.firstOffset = first.offset.y
-                    snapshot.lastKey = last.key
-                    snapshot.lastOffset = last.offset.y
-                    snapshot.firstIndex = state.firstVisibleItemIndex
-                    snapshot.firstScrollOffset = state.firstVisibleItemScrollOffset
-                } else {
-                    snapshot.clear()
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (!snapshot.valid) {
-                    if (!host.isEnabled()) tracker.onGestureFinished()
-                    return Offset.Zero
-                }
-                val items = state.layoutInfo.visibleItemsInfo
-                val beforeFirstKey = snapshot.firstKey
-                val beforeLastKey = snapshot.lastKey
-                var firstMatchOffset: Int? = null
-                var lastMatchOffset: Int? = null
-                for (i in items.indices) {
-                    val item = items[i]
-                    if (firstMatchOffset == null && item.key == beforeFirstKey) {
-                        firstMatchOffset = item.offset.y
-                    }
-                    if (lastMatchOffset == null && item.key == beforeLastKey) {
-                        lastMatchOffset = item.offset.y
-                    }
-                    if (firstMatchOffset != null && lastMatchOffset != null) break
-                }
-                val deltaY = computeLazyScrollDelta(
-                    beforeFirstKey = beforeFirstKey,
-                    beforeFirstOffset = snapshot.firstOffset,
-                    beforeLastKey = beforeLastKey,
-                    beforeLastOffset = snapshot.lastOffset,
-                    beforeFirstIndex = snapshot.firstIndex,
-                    beforeFirstScrollOffset = snapshot.firstScrollOffset,
-                    afterFirstIndex = state.firstVisibleItemIndex,
-                    afterFirstScrollOffset = state.firstVisibleItemScrollOffset,
-                    afterFirstMatchOffset = firstMatchOffset,
-                    afterLastMatchOffset = lastMatchOffset,
-                    consumedY = consumed.y,
-                    reverseLayout = state.layoutInfo.reverseLayout,
-                )
-                snapshot.clear()
-                tracker.onPageScrolled(deltaY, source, host.isEnabled())
-                    ?.let(host.state::setCollapsedFromScroll)
-                return Offset.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                snapshot.clear()
-                tracker.onGestureFinished()
-                return Velocity.Zero
-            }
-        }
-    }
-    this.nestedScroll(connection)
-}
+fun Modifier.observeBottomChromePageScroll(state: LazyGridState): Modifier =
+    this then ObserveBottomChromePageScrollElement(state)
 
 /**
  * Observes genuine vertical scrolling of a page-level [ScrollState] (`verticalScroll`).
  */
-fun Modifier.observeBottomChromePageScroll(state: ScrollState): Modifier = composed {
-    val host = LocalBottomChromeScrollHost.current ?: return@composed this
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val connection = remember(host, state, touchSlop) {
-        val tracker = BottomChromePageScrollTracker(touchSlop)
-        var beforeValue = 0
-        var hasBefore = false
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                beforeValue = state.value
-                hasBefore = true
-                return Offset.Zero
-            }
+fun Modifier.observeBottomChromePageScroll(state: ScrollState): Modifier =
+    this then ObserveBottomChromePageScrollElement(state)
 
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (!hasBefore) {
-                    if (!host.isEnabled()) tracker.onGestureFinished()
-                    return Offset.Zero
-                }
-                hasBefore = false
-                val deltaY = (beforeValue - state.value).toFloat()
-                tracker.onPageScrolled(deltaY, source, host.isEnabled())
-                    ?.let(host.state::setCollapsedFromScroll)
-                return Offset.Zero
-            }
+private data class ObserveBottomChromePageScrollElement(
+    val scrollState: Any,
+) : ModifierNodeElement<ObserveBottomChromePageScrollNode>() {
+    override fun create() = ObserveBottomChromePageScrollNode(scrollState)
 
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                hasBefore = false
-                tracker.onGestureFinished()
-                return Velocity.Zero
-            }
+    override fun update(node: ObserveBottomChromePageScrollNode) {
+        node.updateState(scrollState)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "observeBottomChromePageScroll"
+        properties["scrollState"] = scrollState
+    }
+}
+
+private class ObserveBottomChromePageScrollNode(
+    private var scrollState: Any,
+) : DelegatingNode(), CompositionLocalConsumerModifierNode {
+
+    private val snapshot = LazyScrollSnapshot()
+    private var beforeScrollValue = 0
+    private var hasBeforeScrollValue = false
+    private var trackerTouchSlop = Float.NaN
+    private var tracker: BottomChromePageScrollTracker? = null
+
+    private fun resolveTracker(): BottomChromePageScrollTracker {
+        val touchSlop = currentValueOf(LocalViewConfiguration).touchSlop
+        val existing = tracker
+        if (existing != null && trackerTouchSlop == touchSlop) return existing
+        trackerTouchSlop = touchSlop
+        return BottomChromePageScrollTracker(touchSlop).also { tracker = it }
+    }
+
+    fun updateState(newState: Any) {
+        if (scrollState !== newState) {
+            scrollState = newState
+            snapshot.clear()
+            hasBeforeScrollValue = false
         }
     }
-    this.nestedScroll(connection)
+
+    private val connection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            val host = currentValueOf(LocalBottomChromeScrollHost) ?: return Offset.Zero
+            when (val s = scrollState) {
+                is LazyListState -> {
+                    val items = s.layoutInfo.visibleItemsInfo
+                    if (items.isNotEmpty()) {
+                        val first = items.first()
+                        val last = items.last()
+                        snapshot.valid = true
+                        snapshot.firstKey = first.key
+                        snapshot.firstOffset = first.offset
+                        snapshot.lastKey = last.key
+                        snapshot.lastOffset = last.offset
+                        snapshot.firstIndex = s.firstVisibleItemIndex
+                        snapshot.firstScrollOffset = s.firstVisibleItemScrollOffset
+                    } else {
+                        snapshot.clear()
+                    }
+                }
+                is LazyGridState -> {
+                    val items = s.layoutInfo.visibleItemsInfo
+                    if (items.isNotEmpty()) {
+                        val first = items.first()
+                        val last = items.last()
+                        snapshot.valid = true
+                        snapshot.firstKey = first.key
+                        snapshot.firstOffset = first.offset.y
+                        snapshot.lastKey = last.key
+                        snapshot.lastOffset = last.offset.y
+                        snapshot.firstIndex = s.firstVisibleItemIndex
+                        snapshot.firstScrollOffset = s.firstVisibleItemScrollOffset
+                    } else {
+                        snapshot.clear()
+                    }
+                }
+                is ScrollState -> {
+                    beforeScrollValue = s.value
+                    hasBeforeScrollValue = true
+                }
+            }
+            // Keep host referenced to match previous no-op when null.
+            @Suppress("UNUSED_EXPRESSION") host
+            return Offset.Zero
+        }
+
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource,
+        ): Offset {
+            val host = currentValueOf(LocalBottomChromeScrollHost) ?: return Offset.Zero
+            val activeTracker = resolveTracker()
+            when (val s = scrollState) {
+                is LazyListState -> {
+                    if (!snapshot.valid) {
+                        if (!host.isEnabled()) activeTracker.onGestureFinished()
+                        return Offset.Zero
+                    }
+                    val items = s.layoutInfo.visibleItemsInfo
+                    val beforeFirstKey = snapshot.firstKey
+                    val beforeLastKey = snapshot.lastKey
+                    var firstMatchOffset: Int? = null
+                    var lastMatchOffset: Int? = null
+                    for (i in items.indices) {
+                        val item = items[i]
+                        if (firstMatchOffset == null && item.key == beforeFirstKey) {
+                            firstMatchOffset = item.offset
+                        }
+                        if (lastMatchOffset == null && item.key == beforeLastKey) {
+                            lastMatchOffset = item.offset
+                        }
+                        if (firstMatchOffset != null && lastMatchOffset != null) break
+                    }
+                    val deltaY = computeLazyScrollDelta(
+                        beforeFirstKey = beforeFirstKey,
+                        beforeFirstOffset = snapshot.firstOffset,
+                        beforeLastKey = beforeLastKey,
+                        beforeLastOffset = snapshot.lastOffset,
+                        beforeFirstIndex = snapshot.firstIndex,
+                        beforeFirstScrollOffset = snapshot.firstScrollOffset,
+                        afterFirstIndex = s.firstVisibleItemIndex,
+                        afterFirstScrollOffset = s.firstVisibleItemScrollOffset,
+                        afterFirstMatchOffset = firstMatchOffset,
+                        afterLastMatchOffset = lastMatchOffset,
+                        consumedY = consumed.y,
+                        reverseLayout = s.layoutInfo.reverseLayout,
+                    )
+                    snapshot.clear()
+                    activeTracker.onPageScrolled(deltaY, source, host.isEnabled())
+                        ?.let(host.state::setCollapsedFromScroll)
+                }
+                is LazyGridState -> {
+                    if (!snapshot.valid) {
+                        if (!host.isEnabled()) activeTracker.onGestureFinished()
+                        return Offset.Zero
+                    }
+                    val items = s.layoutInfo.visibleItemsInfo
+                    val beforeFirstKey = snapshot.firstKey
+                    val beforeLastKey = snapshot.lastKey
+                    var firstMatchOffset: Int? = null
+                    var lastMatchOffset: Int? = null
+                    for (i in items.indices) {
+                        val item = items[i]
+                        if (firstMatchOffset == null && item.key == beforeFirstKey) {
+                            firstMatchOffset = item.offset.y
+                        }
+                        if (lastMatchOffset == null && item.key == beforeLastKey) {
+                            lastMatchOffset = item.offset.y
+                        }
+                        if (firstMatchOffset != null && lastMatchOffset != null) break
+                    }
+                    val deltaY = computeLazyScrollDelta(
+                        beforeFirstKey = beforeFirstKey,
+                        beforeFirstOffset = snapshot.firstOffset,
+                        beforeLastKey = beforeLastKey,
+                        beforeLastOffset = snapshot.lastOffset,
+                        beforeFirstIndex = snapshot.firstIndex,
+                        beforeFirstScrollOffset = snapshot.firstScrollOffset,
+                        afterFirstIndex = s.firstVisibleItemIndex,
+                        afterFirstScrollOffset = s.firstVisibleItemScrollOffset,
+                        afterFirstMatchOffset = firstMatchOffset,
+                        afterLastMatchOffset = lastMatchOffset,
+                        consumedY = consumed.y,
+                        reverseLayout = s.layoutInfo.reverseLayout,
+                    )
+                    snapshot.clear()
+                    activeTracker.onPageScrolled(deltaY, source, host.isEnabled())
+                        ?.let(host.state::setCollapsedFromScroll)
+                }
+                is ScrollState -> {
+                    if (!hasBeforeScrollValue) {
+                        if (!host.isEnabled()) activeTracker.onGestureFinished()
+                        return Offset.Zero
+                    }
+                    hasBeforeScrollValue = false
+                    val deltaY = (beforeScrollValue - s.value).toFloat()
+                    activeTracker.onPageScrolled(deltaY, source, host.isEnabled())
+                        ?.let(host.state::setCollapsedFromScroll)
+                }
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            snapshot.clear()
+            hasBeforeScrollValue = false
+            tracker?.onGestureFinished()
+            return Velocity.Zero
+        }
+    }
+
+    init {
+        delegate(nestedScrollModifierNode(connection, null))
+    }
 }

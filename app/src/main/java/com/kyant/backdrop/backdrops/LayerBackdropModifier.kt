@@ -220,6 +220,9 @@ private class LayerBackdropNode(
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
+            if (enabled?.invoke() == false && backdrop.contentVersion > 0 && backdrop.layerCoordinates != null) {
+                return
+            }
             val prev = backdrop.layerCoordinates
             // LayoutCoordinates 通常按实例比较 equals。位置/尺寸未变时不要换实例，
             // 否则下游读 layerCoordinates 的 draw 节点会被无意义地整批 invalidate。

@@ -85,7 +85,7 @@ private val tintedTextures = object : LruCache<VinylTextureKey, ImageBitmap>(8 *
  * 顶层黑胶准备与旋转物理驱动器。
  *
  * - 关闭黑胶样式（[enabled] == false）时彻底休眠：不加载纹理、不解码封面、不挂帧循环。
- * - 开启时自动提取当前曲目封面量化色 → 匹配 61 款实拍彩胶 → 生成缩略图与高清两档着色纹理。
+ * - 开启时自动提取当前曲目封面量化色 → 匹配 60 款实拍彩胶 → 生成缩略图与高清两档着色纹理。
  * - 旋转引擎支持真实唱盘惯性启停，停稳后自动退出 `withFrameNanos` 循环，零后台耗电。
  */
 @Composable
@@ -199,37 +199,52 @@ internal fun VinylDiscArtwork(
 ) {
     val activeState = state ?: remember { PlayerVinylArtworkState() }
     val painter = activeState.painterFor(data, highRes = highRes)
+    // 旋转角交由独立硬件图层 graphicsLayer.rotationZ 驱动，避免 120Hz 每帧失效
+    // Painter Canvas 并重录 1100px 唱片位图 + 圆心贴纸 + 描边指令列表。
+    val staticPainter = when (painter) {
+        is PlayerVinylPainter -> painter.staticPainter
+        is PlayerVinylPlaceholderPainter -> painter.staticPainter
+        else -> painter
+    }
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painter = painter,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    rotationZ = activeState.rotation.floatValue
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = staticPainter,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
 
-        if (dynamicCoverOverlay != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize(VinylLabelFraction)
-                    .graphicsLayer {
-                        rotationZ = activeState.rotation.floatValue
-                        clip = true
-                        shape = CircleShape
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                dynamicCoverOverlay()
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val side = size.minDimension
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.25f),
-                        radius = side / 2f,
-                        style = Stroke(width = (side * 0.006f).coerceAtLeast(1f)),
-                    )
+            if (dynamicCoverOverlay != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize(VinylLabelFraction)
+                        .graphicsLayer {
+                            clip = true
+                            shape = CircleShape
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    dynamicCoverOverlay()
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val side = size.minDimension
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.25f),
+                            radius = side / 2f,
+                            style = Stroke(width = (side * 0.006f).coerceAtLeast(1f)),
+                        )
+                    }
                 }
             }
         }
@@ -387,6 +402,7 @@ private suspend fun loadCircularLabelBitmap(
             .data(artworkData)
             .size(sizePx)
             .precision(Precision.INEXACT)
+            .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
             .allowHardware(false)
             .build()
         val result = context.imageLoader.execute(request) as? SuccessResult ?: return null
@@ -543,6 +559,22 @@ internal class PlayerVinylPainter(
 ) : Painter() {
     override val intrinsicSize = Size(image.width.toFloat(), image.height.toFloat())
 
+    /**
+     * 静态（零旋转状态读取）绘制代理，供 [VinylDiscArtwork] 配合 `graphicsLayer { rotationZ }`
+     * 做纯硬件图层旋转，避免每帧触发 Canvas DisplayList 重录。
+     */
+    val staticPainter: Painter = object : Painter() {
+        override val intrinsicSize: Size
+            get() = this@PlayerVinylPainter.intrinsicSize
+
+        override fun DrawScope.onDraw() {
+            val side = size.minDimension
+            val left = (size.width - side) * 0.5f
+            val top = (size.height - side) * 0.5f
+            drawStaticInRect(this, left, top, side, center)
+        }
+    }
+
     override fun DrawScope.onDraw() {
         val side = size.minDimension
         val left = (size.width - side) * 0.5f
@@ -558,14 +590,24 @@ internal class PlayerVinylPainter(
         discCenter: Offset,
     ) = with(scope) {
         rotate(rotation.value, pivot = discCenter) {
-            drawImage(
-                image = image,
-                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                dstSize = IntSize(side.roundToInt(), side.roundToInt()),
-                filterQuality = FilterQuality.High,
-            )
-            drawVinylLabel(label, discCenter, side)
+            drawStaticInRect(this, left, top, side, discCenter)
         }
+    }
+
+    private fun drawStaticInRect(
+        scope: DrawScope,
+        left: Float,
+        top: Float,
+        side: Float,
+        discCenter: Offset,
+    ) = with(scope) {
+        drawImage(
+            image = image,
+            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+            dstSize = IntSize(side.roundToInt(), side.roundToInt()),
+            filterQuality = FilterQuality.High,
+        )
+        drawVinylLabel(label, discCenter, side)
     }
 }
 
@@ -574,6 +616,15 @@ internal class PlayerVinylPlaceholderPainter(
     private val label: ImageBitmap? = null,
 ) : Painter() {
     override val intrinsicSize = Size(640f, 640f)
+
+    val staticPainter: Painter = object : Painter() {
+        override val intrinsicSize: Size
+            get() = this@PlayerVinylPlaceholderPainter.intrinsicSize
+
+        override fun DrawScope.onDraw() {
+            drawStaticInRect(this, center, size.minDimension)
+        }
+    }
 
     override fun DrawScope.onDraw() {
         drawInRect(this, center, size.minDimension)
@@ -585,21 +636,29 @@ internal class PlayerVinylPlaceholderPainter(
         side: Float,
     ) = with(scope) {
         rotate(rotation.value, pivot = discCenter) {
-            drawCircle(Color(0xFF171717), radius = side * 0.5f, center = discCenter)
-            drawCircle(
-                color = Color.White.copy(alpha = 0.06f),
-                radius = side * 0.44f,
-                center = discCenter,
-                style = Stroke(width = (side * 0.004f).coerceAtLeast(1f)),
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.04f),
-                radius = side * 0.34f,
-                center = discCenter,
-                style = Stroke(width = (side * 0.003f).coerceAtLeast(1f)),
-            )
-            drawVinylLabel(label, discCenter, side)
+            drawStaticInRect(this, discCenter, side)
         }
+    }
+
+    private fun drawStaticInRect(
+        scope: DrawScope,
+        discCenter: Offset,
+        side: Float,
+    ) = with(scope) {
+        drawCircle(Color(0xFF171717), radius = side * 0.5f, center = discCenter)
+        drawCircle(
+            color = Color.White.copy(alpha = 0.06f),
+            radius = side * 0.44f,
+            center = discCenter,
+            style = Stroke(width = (side * 0.004f).coerceAtLeast(1f)),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.04f),
+            radius = side * 0.34f,
+            center = discCenter,
+            style = Stroke(width = (side * 0.003f).coerceAtLeast(1f)),
+        )
+        drawVinylLabel(label, discCenter, side)
     }
 }
 

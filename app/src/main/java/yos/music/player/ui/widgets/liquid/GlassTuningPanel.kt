@@ -299,21 +299,18 @@ private fun Modifier.demoMaterialBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
-            vibrancy()
-            blur((DemoBaseBlur.value * scaleState.value).dp.toPx())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                lens(12.dp.toPx(), 28.dp.toPx(), chromaticAberration = true)
-            }
+            ios27LiquidGlassEffects(
+                isDark = isDarkState.value,
+                blurScale = scaleState.value,
+                refractionHeightPx = 12.dp.toPx(),
+                refractionAmountPx = 28.dp.toPx(),
+                chromaticAberration = true,
+            )
         },
         highlight = classyabaBlackRim,
         shadow = { Shadow.Default },
         onDrawSurface = {
-            val surface = if (isDarkState.value) {
-                Color.White.copy(alpha = 0.08f)
-            } else {
-                Color.White.copy(alpha = 0.5f)
-            }
-            drawRect(surface)
+            drawRect(Ios27GlassMaterial.defaultTint(isDarkState.value))
         },
     ).classyabaWhiteEdge(shape)
 } else {

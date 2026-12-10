@@ -77,6 +77,50 @@ fun BackdropEffectScope.lens(
     effect(effect)
 }
 
+internal fun BackdropEffectScope.createLensRenderEffect(
+    refractionHeight: Float,
+    refractionAmount: Float,
+    scale: Float,
+    shaderKeyPrefix: String,
+    paddingOverride: Float = padding,
+    depthEffect: Boolean = false,
+    chromaticAberration: Boolean = false,
+): androidx.compose.ui.graphics.RenderEffect? {
+    if (!isRuntimeShaderSupported()) return null
+    if (refractionHeight <= 0f || refractionAmount <= 0f) return null
+    val cornerRadii = cornerRadii ?: throwUnsupportedSDFException()
+    val shader =
+        if (!chromaticAberration) {
+            obtainRuntimeShader(
+                "${shaderKeyPrefix}Refraction",
+                RoundedRectRefractionShaderString
+            )
+        } else {
+            obtainRuntimeShader(
+                "${shaderKeyPrefix}RefractionWithDispersion",
+                RoundedRectRefractionWithDispersionShaderString
+            )
+        }
+    shader.apply {
+        setFloatUniform("size", size.width * scale, size.height * scale)
+        setFloatUniform("offset", -paddingOverride * scale, -paddingOverride * scale)
+        setFloatUniform(
+            "cornerRadii",
+            cornerRadii[0] * scale,
+            cornerRadii[1] * scale,
+            cornerRadii[2] * scale,
+            cornerRadii[3] * scale
+        )
+        setFloatUniform("refractionHeight", refractionHeight * scale)
+        setFloatUniform("refractionAmount", -refractionAmount * scale)
+        setFloatUniform("depthEffect", if (depthEffect) 1f else 0f)
+        if (chromaticAberration) {
+            setFloatUniform("chromaticAberration", 1f)
+        }
+    }
+    return RuntimeShaderEffect(shader, "content")
+}
+
 private val BackdropEffectScope.cornerRadii: FloatArray?
     get() = when (val shape = shape) {
         is RoundedRectangularShape -> {

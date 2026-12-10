@@ -14,7 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -172,33 +172,46 @@ internal fun FadingMarqueeText(
                             }
                         }
                     )
-                    .drawWithContent {
-                        drawContent()
-                        if (leftFadePx > 0.5f && size.width > leftFadePx) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Black,
-                                    1f to Color.Transparent,
-                                    startX = 0f,
-                                    endX = leftFadePx,
-                                ),
-                                topLeft = Offset.Zero,
-                                size = Size(leftFadePx, size.height),
-                                blendMode = BlendMode.DstOut,
+                    .drawWithCache {
+                        val hasLeftFade = leftFadePx > 0.5f && size.width > leftFadePx
+                        val hasRightFade = rightFadePx > 0.5f && size.width > rightFadePx
+                        val leftBrush = if (hasLeftFade) {
+                            Brush.horizontalGradient(
+                                0f to Color.Black,
+                                1f to Color.Transparent,
+                                startX = 0f,
+                                endX = leftFadePx,
                             )
-                        }
-                        if (rightFadePx > 0.5f && size.width > rightFadePx) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    1f to Color.Black,
-                                    startX = size.width - rightFadePx,
-                                    endX = size.width,
-                                ),
-                                topLeft = Offset(size.width - rightFadePx, 0f),
-                                size = Size(rightFadePx, size.height),
-                                blendMode = BlendMode.DstOut,
+                        } else null
+                        val rightBrush = if (hasRightFade) {
+                            Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                1f to Color.Black,
+                                startX = size.width - rightFadePx,
+                                endX = size.width,
                             )
+                        } else null
+                        val leftSize = Size(leftFadePx, size.height)
+                        val rightTopLeft = Offset(size.width - rightFadePx, 0f)
+                        val rightSize = Size(rightFadePx, size.height)
+                        onDrawWithContent {
+                            drawContent()
+                            if (leftBrush != null) {
+                                drawRect(
+                                    brush = leftBrush,
+                                    topLeft = Offset.Zero,
+                                    size = leftSize,
+                                    blendMode = BlendMode.DstOut,
+                                )
+                            }
+                            if (rightBrush != null) {
+                                drawRect(
+                                    brush = rightBrush,
+                                    topLeft = rightTopLeft,
+                                    size = rightSize,
+                                    blendMode = BlendMode.DstOut,
+                                )
+                            }
                         }
                     }
             ) {

@@ -30,6 +30,18 @@ sealed interface BackdropEffectScope : Density, RuntimeShaderCache {
 
     var renderEffect: RenderEffect?
 
+    /** 副柔雾层 RenderEffect（用于 iOS 27 双层朦胧：清晰主层 + 降采样大模糊副层叠画，规避 createBlendModeEffect 闪烁与裁剪丢模糊） */
+    var secondaryRenderEffect: RenderEffect?
+
+    /** 副柔雾层离屏降采样比例（默认 0.5f，精确 1:2 盒式降采样避免非整数抽样跳变闪烁） */
+    var secondaryDownsampleScale: Float
+
+    /** 副柔雾层独立外扩采样区（px），让大半径高斯模糊能采到控件外真实像素，避免边界 1px 拉伸闪烁 */
+    var secondaryPadding: Float
+
+    /** 副柔雾层叠画透明度（0f = 关闭副层，0.72f = 28% 清晰 + 72% 柔雾） */
+    var secondaryAlpha: Float
+
     /** lens() 产生的 RuntimeShader，供 ImageShader 直采折射路径复用 */
     var lensShader: RuntimeShader?
 
@@ -47,6 +59,10 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     override var layoutDirection: LayoutDirection = LayoutDirection.Ltr
     override var padding: Float = 0f
     override var renderEffect: RenderEffect? = null
+    override var secondaryRenderEffect: RenderEffect? = null
+    override var secondaryDownsampleScale: Float = 0.5f
+    override var secondaryPadding: Float = 0f
+    override var secondaryAlpha: Float = 0f
     override var lensShader: RuntimeShader? = null
     override var lensRefractionHeight: Float = 0f
     override var lensRefractionAmount: Float = 0f
@@ -84,6 +100,10 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         downsampleScale = 0.38f
         padding = 0f
         renderEffect = null
+        secondaryRenderEffect = null
+        secondaryDownsampleScale = 0.5f
+        secondaryPadding = 0f
+        secondaryAlpha = 0f
         lensShader = null
         lensRefractionHeight = 0f
         lensRefractionAmount = 0f
@@ -99,6 +119,10 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         layoutDirection = LayoutDirection.Ltr
         padding = 0f
         renderEffect = null
+        secondaryRenderEffect = null
+        secondaryDownsampleScale = 0.5f
+        secondaryPadding = 0f
+        secondaryAlpha = 0f
         lensShader = null
         lensRefractionHeight = 0f
         lensRefractionAmount = 0f

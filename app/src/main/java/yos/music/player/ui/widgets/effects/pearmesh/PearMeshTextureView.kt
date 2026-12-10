@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 /**
  * Whether this device can run the PearMesh renderer at all.
@@ -45,14 +46,19 @@ internal fun PearMeshBackground(
     state: PearMeshState,
     modifier: Modifier = Modifier,
     renderingActive: Boolean = true,
+    renderScale: Float = PearMeshState.DefaultRenderScale,
     onFirstFrameRendered: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val latestState = rememberUpdatedState(state)
     val latestRenderingActive = rememberUpdatedState(renderingActive)
+    val latestRenderScale = rememberUpdatedState(
+        renderScale.coerceIn(PearMeshState.MinRenderScale, PearMeshState.MaxRenderScale)
+    )
     val latestFirstFrame = rememberUpdatedState(onFirstFrameRendered)
     val lifecycleOwner = LocalLifecycleOwner.current
     val renderThread = remember { AtomicReference<EglRenderThread?>(null) }
+    val textureViewRef = remember { AtomicReference<TextureView?>(null) }
     val lastSyncedSize = remember { IntArray(2) }
 
     val lifecycleState = lifecycleOwner.lifecycle.currentState
@@ -76,6 +82,19 @@ internal fun PearMeshBackground(
             val enabled = lifecycleOwner.lifecycle.currentState
                 .isAtLeast(Lifecycle.State.RESUMED) && latestRenderingActive.value
             renderThread.get()?.setRenderingEnabled(enabled)
+            if (enabled) {
+                // 退后台再回前台时，首帧绘制里 TextureView.getTextureLayer() 会把 SurfaceTexture 默认缓冲
+                // 重置回 View 全尺寸；投递到首帧之后把它拉回缩放缓冲尺寸。
+                textureViewRef.get()?.let { tv ->
+                    tv.postOnAnimation {
+                        val bufW = pearMeshBufferDimension(tv.width, latestRenderScale.value)
+                        val bufH = pearMeshBufferDimension(tv.height, latestRenderScale.value)
+                        if (bufW > 0 && bufH > 0) {
+                            runCatching { tv.surfaceTexture?.setDefaultBufferSize(bufW, bufH) }
+                        }
+                    }
+                }
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
@@ -88,7 +107,10 @@ internal fun PearMeshBackground(
         modifier = modifier,
         factory = { viewContext ->
             TextureView(viewContext).apply {
-                isOpaque = false
+                textureViewRef.set(this)
+                // material.frag 输出恒为 alpha = 1.0，标记不透明让 HWUI 跳过全屏 Alpha 混合；
+                // 首帧淡入仍由外层 Compose graphicsLayer { alpha } 控制。
+                isOpaque = true
                 var firstFrameNotified = false
                 addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
                     val textureView = v as TextureView
@@ -96,6 +118,7 @@ internal fun PearMeshBackground(
                         textureView = textureView,
                         width = right - left,
                         height = bottom - top,
+                        renderScale = latestRenderScale.value,
                         lastSyncedSize = lastSyncedSize,
                         eglThread = renderThread.get(),
                     )
@@ -107,20 +130,28 @@ internal fun PearMeshBackground(
                         height: Int,
                     ) {
                         firstFrameNotified = false
-                        lastSyncedSize[0] = width
-                        lastSyncedSize[1] = height
-                        if (width > 0 && height > 0) {
-                            surfaceTexture.setDefaultBufferSize(width, height)
+                        val bufW = pearMeshBufferDimension(width, latestRenderScale.value)
+                        val bufH = pearMeshBufferDimension(height, latestRenderScale.value)
+                        lastSyncedSize[0] = bufW
+                        lastSyncedSize[1] = bufH
+                        if (bufW > 0 && bufH > 0) {
+                            surfaceTexture.setDefaultBufferSize(bufW, bufH)
                         }
                         val surface = Surface(surfaceTexture)
                         val thread = EglRenderThread(
                             context = viewContext.applicationContext,
                             surface = surface,
-                            initialWidth = width,
-                            initialHeight = height,
+                            initialWidth = bufW,
+                            initialHeight = bufH,
                             stateProvider = { latestState.value.snapshot() },
                             initiallyRenderingEnabled = lifecycleOwner.lifecycle.currentState
                                 .isAtLeast(Lifecycle.State.RESUMED) && latestRenderingActive.value,
+                            directOutputSurface = true,
+                            onEnsureBufferSize = { w, h ->
+                                if (w > 0 && h > 0) {
+                                    runCatching { surfaceTexture.setDefaultBufferSize(w, h) }
+                                }
+                            },
                         )
                         renderThread.getAndSet(thread)?.stopAndJoin()
                         thread.start()
@@ -135,6 +166,7 @@ internal fun PearMeshBackground(
                             textureView = this@apply,
                             width = width,
                             height = height,
+                            renderScale = latestRenderScale.value,
                             lastSyncedSize = lastSyncedSize,
                             eglThread = renderThread.get(),
                             force = true,
@@ -169,6 +201,7 @@ internal fun PearMeshBackground(
                 textureView = textureView,
                 width = textureView.width,
                 height = textureView.height,
+                renderScale = renderScale,
                 lastSyncedSize = lastSyncedSize,
                 eglThread = renderThread.get(),
             )
@@ -183,19 +216,29 @@ internal fun PearMeshBackground(
     }
 }
 
+private fun pearMeshBufferDimension(viewPx: Int, renderScale: Float): Int {
+    if (viewPx <= 0) return 0
+    return (viewPx * renderScale.coerceIn(PearMeshState.MinRenderScale, PearMeshState.MaxRenderScale))
+        .roundToInt()
+        .coerceAtLeast(1)
+}
+
 private fun syncPearMeshTextureViewResize(
     textureView: TextureView,
     width: Int,
     height: Int,
+    renderScale: Float,
     lastSyncedSize: IntArray,
     eglThread: EglRenderThread?,
     force: Boolean = false,
 ) {
-    if (width <= 0 || height <= 0) return
-    if (!force && width == lastSyncedSize[0] && height == lastSyncedSize[1]) return
-    lastSyncedSize[0] = width
-    lastSyncedSize[1] = height
-    textureView.surfaceTexture?.setDefaultBufferSize(width, height)
-    eglThread?.resize(width, height)
+    val bufW = pearMeshBufferDimension(width, renderScale)
+    val bufH = pearMeshBufferDimension(height, renderScale)
+    if (bufW <= 0 || bufH <= 0) return
+    if (!force && bufW == lastSyncedSize[0] && bufH == lastSyncedSize[1]) return
+    lastSyncedSize[0] = bufW
+    lastSyncedSize[1] = bufH
+    textureView.surfaceTexture?.setDefaultBufferSize(bufW, bufH)
+    eglThread?.resize(bufW, bufH)
     textureView.postInvalidateOnAnimation()
 }

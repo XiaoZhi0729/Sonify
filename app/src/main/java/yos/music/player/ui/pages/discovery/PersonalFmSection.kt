@@ -90,7 +90,6 @@ import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.liquid.glassBlurScale
-import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiPagerFlingBehavior
 
@@ -713,7 +712,6 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                             }
                         }
                 )
-                MochiHorizontalScrollBox(Modifier.fillMaxSize()) {
                 HorizontalPager(
                     state = pagerState,
                     flingBehavior = rememberMochiPagerFlingBehavior(
@@ -763,7 +761,6 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                         onClick = { onCoverClick(page) },
                         onImageReady = { imageLoadTick++ }
                     )
-                }
                 }
             }
         ) {

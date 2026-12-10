@@ -227,14 +227,34 @@ internal const val bottomTintAlphaDark = 0.40f
  * 防脏（过暗发闷）防刺（过亮过饱和）。饱和度 <0.08 的中性色（含调色板未就绪的
  * 占位白 0xFFF2F2F4 / 占位黑 0xFF1B1B1D）直接返回透明，等价于本页不参与着色。
  */
+private class AccentTintCacheEntry(
+    val argb: Int,
+    val isDark: Boolean,
+    val result: Color,
+)
+
+private val accentTintHsvScratch = ThreadLocal.withInitial { FloatArray(3) }
+@Volatile
+private var cachedAccentTintEntry: AccentTintCacheEntry? = null
+
 internal fun accentTintOf(source: Color, isDark: Boolean): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(source.toArgb(), hsv)
-    if (hsv[1] < 0.08f) return Color.Transparent
-    hsv[1] = if (isDark) hsv[1].coerceIn(0.40f, 0.90f) else hsv[1].coerceIn(0.35f, 0.85f)
-    hsv[2] = if (isDark) hsv[2].coerceIn(0.30f, 0.60f) else hsv[2].coerceIn(0.55f, 0.92f)
-    return Color(android.graphics.Color.HSVToColor(hsv))
-        .copy(alpha = if (isDark) bottomTintAlphaDark else bottomTintAlphaLight)
+    val argb = source.toArgb()
+    val cached = cachedAccentTintEntry
+    if (cached != null && cached.argb == argb && cached.isDark == isDark) {
+        return cached.result
+    }
+    val hsv = accentTintHsvScratch.get() ?: FloatArray(3)
+    android.graphics.Color.colorToHSV(argb, hsv)
+    val result = if (hsv[1] < 0.08f) {
+        Color.Transparent
+    } else {
+        hsv[1] = if (isDark) hsv[1].coerceIn(0.40f, 0.90f) else hsv[1].coerceIn(0.35f, 0.85f)
+        hsv[2] = if (isDark) hsv[2].coerceIn(0.30f, 0.60f) else hsv[2].coerceIn(0.55f, 0.92f)
+        Color(android.graphics.Color.HSVToColor(hsv))
+            .copy(alpha = if (isDark) bottomTintAlphaDark else bottomTintAlphaLight)
+    }
+    cachedAccentTintEntry = AccentTintCacheEntry(argb, isDark, result)
+    return result
 }
 
 /**

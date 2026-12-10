@@ -41,11 +41,16 @@ internal fun DetailStatusBarAppearanceEffect(
     if (view.isInEditMode) return
     val isAppDark = isFlamingoInDarkMode()
     val activeEntryId = ArtistPageAppearance.activeEntryId.value
+    val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
 
     fun applyLightStatusBars(lightStatusBars: Boolean) {
         val window = (view.context as? Activity)?.window ?: return
         runCatching {
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = lightStatusBars
+            val controller = WindowCompat.getInsetsController(window, view)
+            // 仅在状态栏图标明暗确实发生变化时才下发系统调用，避免每次打开/关闭详情页触发冗余 Binder IPC
+            if (controller.isAppearanceLightStatusBars != lightStatusBars) {
+                controller.isAppearanceLightStatusBars = lightStatusBars
+            }
         }
     }
 
@@ -58,10 +63,13 @@ internal fun DetailStatusBarAppearanceEffect(
         }
     }
 
-    LaunchedEffect(entryId, darkIcons, activeEntryId, isAppDark) {
+    LaunchedEffect(entryId, darkIcons, activeEntryId, isAppDark, pageTransition) {
         if (entryId.isNotBlank()) {
             DetailStatusBarRegistry.put(entryId, darkIcons)
             if (activeEntryId == entryId) {
+                if (pageTransition?.isTransitioning?.value == true) {
+                    pageTransition.awaitNearlySettled()
+                }
                 applyLightStatusBars(darkIcons)
             } else {
                 val activeOverride = DetailStatusBarRegistry.overrideFor(activeEntryId)
@@ -70,6 +78,9 @@ internal fun DetailStatusBarAppearanceEffect(
                 }
             }
         } else {
+            if (pageTransition?.isTransitioning?.value == true) {
+                pageTransition.awaitNearlySettled()
+            }
             applyLightStatusBars(darkIcons)
         }
     }

@@ -116,7 +116,6 @@ import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarIconTint
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.mochi.LocalParentVerticalScrollState
 
 /*@OptIn(ExperimentalCupertinoApi::class)
 @Composable
@@ -551,7 +550,6 @@ private fun BaseTitleGrid(
     CompositionLocalProvider(
         LocalTitlePageBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
-        LocalParentVerticalScrollState provides state,
     ) {
         Box(Modifier.fillMaxSize()) {
             val gridContent: @Composable () -> Unit = {
@@ -730,7 +728,6 @@ private fun BaseTitleList(
     CompositionLocalProvider(
         LocalTitlePageBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
-        LocalParentVerticalScrollState provides state,
     ) {
         Box(Modifier.fillMaxSize()) {
             val listContent: @Composable () -> Unit = {
@@ -1064,7 +1061,8 @@ private fun rememberTitleCollapseImpl(
 internal class TitleBarGlassContext(
     val backdrop: Backdrop,
     val backdropAlpha: () -> Float,
-    val shadowAlpha: () -> Float
+    val shadowAlpha: () -> Float,
+    val freezeSample: (() -> Boolean)? = null,
 )
 
 internal val LocalTitleBarGlass = compositionLocalOf<TitleBarGlassContext?> { null }
@@ -1188,7 +1186,8 @@ fun TitleBarIcon(
                 shadowAlpha = glass.shadowAlpha,
                 // 同返回键：圆底未出现时图标压在页面背景上，用页面文字色自适应
                 idleIconTint = contentColor,
-                draggable = true
+                draggable = true,
+                freezeSample = glass.freezeSample,
             )
         }
     } else {
@@ -1203,19 +1202,35 @@ fun TitleBarIcon(
             remember(frostedScale) {
                 { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
             }
-        val backdropModifier = if (pageBackdrop != null) {
-            Modifier.drawBackdrop(
-                backdrop = pageBackdrop,
-                shape = { CircleShape },
-                effects = frostedEffects,
-                highlight = null,
-                shadow = null,
-                onDrawSurface = {
+        val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
+        val freezeFrostedSample: (() -> Boolean)? = remember(pageTransition, pageBackdrop) {
+            if (pageBackdrop != null) {
+                {
+                    (pageTransition?.isTransitioning?.value == true ||
+                        yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
+                        pageBackdrop.contentVersion > 0
+                }
+            } else null
+        }
+        val circleShapeProvider = remember { { CircleShape } }
+        val frostedSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+            remember(surfaceColor, accentTint) {
+                {
                     drawRect(surfaceColor)
                     if (accentTint != null && accentTint.alpha > 0.005f) {
                         drawRect(accentTint)
                     }
                 }
+            }
+        val backdropModifier = if (pageBackdrop != null) {
+            Modifier.drawBackdrop(
+                backdrop = pageBackdrop,
+                shape = circleShapeProvider,
+                effects = frostedEffects,
+                highlight = null,
+                shadow = null,
+                onDrawSurface = frostedSurfaceDraw,
+                freezeSample = freezeFrostedSample,
             )
         } else {
             Modifier.background(surfaceColor, CircleShape)
@@ -1298,6 +1313,14 @@ fun TitleBar(
     // 而圆钮始终持有这个采样源。
     val barSurfaceBackdrop = rememberLayerBackdrop()
     val barGlassBackdrop = rememberCombinedBackdrop(backdrop, barSurfaceBackdrop)
+    val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
+    val freezeGlassSample: () -> Boolean = remember(pageTransition, backdrop) {
+        {
+            (pageTransition?.isTransitioning?.value == true ||
+                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
+                backdrop.contentVersion > 0
+        }
+    }
     val backIcon = painterResource(id = R.drawable.ic_back)
     Box(
         modifier = Modifier
@@ -1323,7 +1346,8 @@ fun TitleBar(
                             titleBarProgressiveBlur(
                                 backdrop = backdrop,
                                 tintColor = pageColor,
-                                exportedBackdrop = barSurfaceBackdrop
+                                exportedBackdrop = barSurfaceBackdrop,
+                                freezeSample = freezeGlassSample,
                             )
                         } else {
                             // 关闭"工具栏液态玻璃"：顶栏退化为均匀模糊——采样顶栏下方内容做
@@ -1336,12 +1360,23 @@ fun TitleBar(
                             // 内容。导出内容 = drawBackdropLayer + onDrawSurface，不含节点自身
                             // 内容（见 DrawBackdropNode.drawCardContents）。
                             val pageColor = titleBarPageColor()
+                            val rectShape = remember { { androidx.compose.ui.graphics.RectangleShape } }
+                            val frostedScale = frostedBlurScale
+                            val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+                                remember(frostedScale) {
+                                    { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+                                }
+                            val frostedSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+                                remember(pageColor) {
+                                    { drawRect(pageColor.copy(alpha = 0.7f)) }
+                                }
                             Modifier.drawPlainBackdrop(
                                 backdrop = backdrop,
-                                shape = { androidx.compose.ui.graphics.RectangleShape },
-                                effects = { blur(TitleBarFrostedBlurDp.toPx() * frostedBlurScale) },
+                                shape = rectShape,
+                                effects = frostedEffects,
                                 exportedBackdrop = barSurfaceBackdrop,
-                                onDrawSurface = { drawRect(pageColor.copy(alpha = 0.7f)) }
+                                onDrawSurface = frostedSurface,
+                                freezeSample = freezeGlassSample,
                             )
                         }
                     )
@@ -1383,7 +1418,8 @@ fun TitleBar(
                                     // 用页面文字色，否则固定黑/白会与封面底色融为一体。
                                     // 与关闭玻璃分支的扁平图标同色（backIconTint）。
                                     idleIconTint = backIconTint,
-                                    draggable = true
+                                    draggable = true,
+                                    freezeSample = freezeGlassSample,
                                 )
                             } else {
                                 // 关闭"工具栏液态玻璃"后不再有玻璃圆底/边缘光，退回纯图标；
@@ -1473,7 +1509,8 @@ fun TitleBar(
                                     LocalTitleBarGlass provides TitleBarGlassContext(
                                         backdrop = barGlassBackdrop,
                                         backdropAlpha = { glassBackdropAlpha.value },
-                                        shadowAlpha = { glassShadowAlpha.value }
+                                        shadowAlpha = { glassShadowAlpha.value },
+                                        freezeSample = freezeGlassSample,
                                     ),
                                     LocalTitleBarMenuBackdrop provides barGlassBackdrop
                                 ) {

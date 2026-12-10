@@ -15,8 +15,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -790,6 +792,7 @@ internal data class CirroRectClipShape(
     val width: Float,
     val height: Float,
     val bleedPx: Float = 0f,
+    val corners: CirroCornerRadii = CirroCornerRadii.Zero,
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -799,6 +802,20 @@ internal data class CirroRectClipShape(
         val w = width.coerceAtLeast(0f)
         val h = height.coerceAtLeast(0f)
         if (w <= 0f || h <= 0f) return Outline.Rectangle(Rect.Zero)
+        if (!corners.isZero) {
+            return Outline.Rounded(
+                RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = w,
+                    bottom = h,
+                    topLeftCornerRadius = CornerRadius(corners.topLeft),
+                    topRightCornerRadius = CornerRadius(corners.topRight),
+                    bottomRightCornerRadius = CornerRadius(corners.bottomRight),
+                    bottomLeftCornerRadius = CornerRadius(corners.bottomLeft),
+                )
+            )
+        }
         val b = bleedPx.coerceAtLeast(0f)
         return if (b > 0f) {
             Outline.Rectangle(Rect(-b, -b, w + b, h + b))
@@ -809,13 +826,14 @@ internal data class CirroRectClipShape(
 }
 
 /**
- * 仅在转场期且页面内容真实处于半透明淡入/淡出阶段（alpha < 1）时启用内层离屏合成，
- * 避免 progress >= 0.3f（约占打开与返回总帧数的 70%）时白分配一张全屏 GPU FBO。
+ * 在卡片转场全程对「位于 `scaleX = sx` 之下、保持固定 1.0x 比例」的页面内容启用硬件离屏缓存：
+ * 详情页只需在首帧以 1.0x 录制进一张 GPU 纹理，其余展开/收起帧直接由外层 `graphicsLayer` 做单四边形 GPU 缩放与
+ * 硬件 `Outline.Rounded` 裁切，彻底消除每帧分数缩放导致的 `AtlasTextOp` 字形重光栅化与封面纹理重复上传。
  */
 internal fun shouldUseCallerContentOffscreen(
     isTransitioning: Boolean,
     contentAlpha: Float,
-): Boolean = isTransitioning && contentAlpha < 0.999f
+): Boolean = isTransitioning || contentAlpha < 0.999f
 
 @Composable
 internal fun rememberNavigationCallerTransition(
@@ -915,20 +933,18 @@ internal fun rememberNavigationCallerTransition(
             scaleX = presentation?.scaleX ?: 1f
             scaleY = presentation?.scaleY ?: 1f
             rotationZ = presentation?.rotationZ ?: 0f
-            val shouldClip = isTransitioning.value
+            val shouldClip = active
             clip = shouldClip
             shape = if (shouldClip) {
-                CirroRectClipShape(frame.width, frame.height, bleedPx = CallerRectClipBleedPx)
+                CirroRectClipShape(
+                    width = frame.width,
+                    height = frame.height,
+                    corners = revealCorners(frame.size),
+                )
             } else {
                 RectangleShape
             }
         }
-        .cirroCornerMaskClipInLayer(
-            bounds = { size -> Rect(Offset.Zero, revealFrame(size).size) },
-            corners = revealCorners,
-            maximumRadiusPx = maximumRadiusPx,
-            enabled = { isTransitioning.value || progress.value < 1f },
-        )
         .drawWithContent {
             val fraction = progress.value.coerceIn(0f, 1f)
             if (!isTransitioning.value && fraction == 1f) {

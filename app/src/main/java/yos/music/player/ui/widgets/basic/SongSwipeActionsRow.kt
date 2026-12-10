@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -879,8 +880,9 @@ private fun SwipeActionBackdrop(
                     iconScale = { iconScaleFor(1) },
                     alpha = { (offsetPx() / 28f).coerceIn(0f, 1f) },
                     modifier = Modifier
-                        .width(RightSlotWidth)
                         .align(Alignment.CenterStart)
+                        .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                        .width(RightSlotWidth)
                         .graphicsLayer {
                             val x = offsetPx().coerceAtLeast(0f)
                             val arm = armProgress().coerceIn(0f, 1f)
@@ -921,8 +923,9 @@ private fun SwipeActionBackdrop(
                         revealAlpha * morphFade
                     },
                     modifier = Modifier
-                        .width(RightSlotWidth)
-                        .align(Alignment.Center),
+                        .align(Alignment.Center)
+                        .wrapContentWidth(align = Alignment.CenterHorizontally, unbounded = true)
+                        .width(RightSlotWidth),
                 )
             }
 
@@ -946,8 +949,9 @@ private fun SwipeActionBackdrop(
                         (x / 24f).coerceIn(0f, 1f) * fadeOutScale()
                     },
                     modifier = Modifier
-                        .width(LeftSlotWidth)
                         .align(Alignment.CenterStart)
+                        .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                        .width(LeftSlotWidth)
                         .graphicsLayer {
                             val x = (-offsetPx()).coerceAtLeast(0f)
                             val arm = armProgress().coerceIn(0f, 1f)
@@ -1022,6 +1026,7 @@ private fun ActionLabelColumn(
             lineHeight = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Clip,
         )
     }

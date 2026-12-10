@@ -44,9 +44,11 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.liquid.InteractiveHighlight
+import yos.music.player.ui.widgets.liquid.Ios27GlassMaterial
 import yos.music.player.ui.widgets.liquid.classyabaBlackRim
 import yos.music.player.ui.widgets.liquid.classyabaWhiteEdge
 import yos.music.player.ui.widgets.liquid.glassBlurScale
+import yos.music.player.ui.widgets.liquid.ios27LiquidGlassEffects
 import kotlin.math.ceil
 
 /**
@@ -92,19 +94,19 @@ fun LiquidTopBarButton(
     idleIconTint: Color? = null,
     containerColor: Color = Color.Unspecified,
     draggable: Boolean = false,
+    freezeSample: (() -> Boolean)? = null,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val isLightTheme = !isFlamingoInDarkMode()
+    val isDark = !isLightTheme
     // 玻璃模糊强度倍率：在组合体内读，拖动设置页滑块时这颗按钮当场跟着变
     val glassScale = glassBlurScale
-    // 材质与底栏胶囊 / 迷你播放器收起态同源（不再做自适应亮度采样）：
-    // 表面色固定白 / #1C1C1E、alpha 0.5，页面若有封面提取色则在其上叠一层 tint
-    // （浓度与 HSV 整形见 accentTintOf，明度被钳在安全区间，白面永远透得出来）。
+    // 材质与底栏胶囊 / 迷你播放器收起态同源（iOS 27 双层柔雾 + 高饱和提鲜 + 撞色自适应面纱），
+    // 页面若有封面提取色则在其上叠一层 accentTint。
     val accentTint = LocalTitleBarAccentTint.current
     val currentOnClick by rememberUpdatedState(onClick)
     val resolvedContainerColor = if (containerColor != Color.Unspecified) containerColor
-    else if (isLightTheme) Color(0xFFFFFFFF).copy(0.5f)
-    else Color(0xFF1C1C1E).copy(0.5f)
+    else yos.music.player.ui.widgets.liquid.Ios27GlassMaterial.defaultTint(isDark)
     val resolvedContentColor =
         if (isLightTheme) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.85f)
     // 浅色与深色统一采用 iOS 27 的自适应双层描边（ios27GlassEdge）；此处 highlight 传 null 避免重复开离屏层。
@@ -172,6 +174,31 @@ fun LiquidTopBarButton(
             },
         contentAlignment = Alignment.Center
     ) {
+        val buttonShape = remember { { CircleShape } }
+        val buttonEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+            remember(glassScale, isDark) {
+                {
+                    ios27LiquidGlassEffects(
+                        isDark = isDark,
+                        blurScale = glassScale,
+                        refractionHeightPx = 8f.dp.toPx(),
+                        refractionAmountPx = 24f.dp.toPx(),
+                    )
+                }
+            }
+        val noShadow: () -> com.kyant.backdrop.shadow.Shadow? = remember { { null } }
+        val buttonSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+            remember(resolvedContainerColor, accentTint, interactiveHighlight) {
+                {
+                    drawRect(resolvedContainerColor)
+                    // 封面提取色 tint：画在表面色之上、描边高光之下，层序与底栏
+                    // containerSurfaceDraw 一致。无提取色的页面为 null，等于不叠。
+                    if (accentTint != null && accentTint.alpha > 0.005f) {
+                        drawRect(accentTint)
+                    }
+                    drawRect(Color.Black.copy(alpha = 0.03f * interactiveHighlight.pressProgress))
+                }
+            }
         Box(
             modifier = Modifier
                 .size(buttonHeight)
@@ -189,34 +216,22 @@ fun LiquidTopBarButton(
                         }
                     }
                 )
+                .graphicsLayer {
+                    // 只保留滚动联动的玻璃淡入；移出 drawBackdrop.layerBlock 使节点在静态/转场期
+                    // 保持 layerBlock == null，允许 DrawBackdropNode 复用已烘焙的模糊/折射层。
+                    alpha = backdropAlpha()
+                }
                 .drawBackdrop(
                     backdrop = backdrop,
-                    shape = { CircleShape },
+                    shape = buttonShape,
                     // 与底栏胶囊 / 迷你播放器收起态逐项对齐：vibrancy + blur(4dp) + lens(8,24)。
                     // lens 保留 8/24（底栏是 16/32，但那是 58dp 高的全宽胶囊；42dp 小圆上
                     // 16dp 折射带宽占比过大，会糊成一圈）。
-                    effects = {
-                        vibrancy()
-                        blur(4.dp.toPx() * glassScale)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            lens(8f.dp.toPx(), 24f.dp.toPx())
-                        }
-                    },
+                    effects = buttonEffects,
                     highlight = classyabaBlackRim,
-                    shadow = { null },
-                    layerBlock = {
-                        // 只保留滚动联动的玻璃淡入；按压/拖动变换已上移到外层整体图层
-                        alpha = backdropAlpha()
-                    },
-                    onDrawSurface = {
-                        drawRect(resolvedContainerColor)
-                        // 封面提取色 tint：画在表面色之上、描边高光之下，层序与底栏
-                        // containerSurfaceDraw 一致。无提取色的页面为 null，等于不叠。
-                        if (accentTint != null && accentTint.alpha > 0.005f) {
-                            drawRect(accentTint)
-                        }
-                        drawRect(Color.Black.copy(alpha = 0.03f * interactiveHighlight.pressProgress))
-                    }
+                    shadow = noShadow,
+                    onDrawSurface = buttonSurfaceDraw,
+                    freezeSample = freezeSample,
                 )
                 // 浅色与深色统一使用 iOS 27 双层立体描边（内缩 plusLighter 倒角 + 外圈 plusDarker 暗环）
                 .classyabaWhiteEdge(CircleShape)

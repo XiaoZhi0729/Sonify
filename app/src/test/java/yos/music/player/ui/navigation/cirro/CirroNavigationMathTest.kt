@@ -452,9 +452,10 @@ class CirroNavigationMathTest {
         assertTrue(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 0.5f))
         assertTrue(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 0.998f))
         // progress >= 0.3f 后 contentAlpha == 1f，不再分配第二张全屏离屏 FBO
-        assertFalse(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 1f))
-        // 转场落定静止后始终关闭离屏合成
-        assertFalse(shouldUseCallerContentOffscreen(isTransitioning = false, contentAlpha = 0.5f))
+        // 转场期（哪怕 alpha 已到 1f）仍保持 scale 之下的 1.0x 离屏纹理缓存，避免每帧分数缩放重光栅字形与封面
+        assertTrue(shouldUseCallerContentOffscreen(isTransitioning = true, contentAlpha = 1f))
+        // 转场落定且完全不透明后关闭离屏合成
+        assertTrue(shouldUseCallerContentOffscreen(isTransitioning = false, contentAlpha = 0.5f))
         assertFalse(shouldUseCallerContentOffscreen(isTransitioning = false, contentAlpha = 1f))
     }
 

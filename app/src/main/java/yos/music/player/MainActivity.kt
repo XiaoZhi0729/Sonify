@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
+import yos.music.player.ui.widgets.liquid.Ios27GlassMaterial
+import yos.music.player.ui.widgets.liquid.ios27LiquidGlassEffects
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -889,7 +891,10 @@ class MainActivity : BaseActivity() {
                         }
                         val searchChromeAnimatingOrHiddenState = rememberUpdatedState(searchChromeAnimatingOrHidden)
                         val searchChromeGlassFrozen = remember("MainActivity_searchChromeGlassFrozen") {
-                            { hideChromeForSearchInputState.value }
+                            {
+                                hideChromeForSearchInputState.value ||
+                                    yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning
+                            }
                         }
                         val hideBottomBarFullyByAnim by remember(bottomBarVisibilityState, searchChromeVisibilityState) {
                             derivedStateOf {
@@ -1015,7 +1020,8 @@ class MainActivity : BaseActivity() {
                                     rootNavController.popBackStack("shared_empty", false)
                                     selectedHouse.value = house
                                     when (house) {
-                                        HouseId.Home -> KugouSyncCoordinator.notifyDiscoveryChanged()
+                                        // 从其他一级页切回主页不触发刷新；仅在主页根页再次点击主页图标或下拉时才全量更新。
+                                        HouseId.Home -> Unit
                                         HouseId.Favorites -> KugouSyncCoordinator.notifyFavoritesChanged()
                                         HouseId.Library -> {
                                             KugouSyncCoordinator.notifyPlaylistsChanged()
@@ -1738,6 +1744,9 @@ class MainActivity : BaseActivity() {
                             mutableStateOf(defaultHome)
                         }
                         val onHouseReselected: (HouseId) -> Unit = { house ->
+                            val atHomeRoot = house == HouseId.Home &&
+                                rootNavController.currentBackStackEntry?.destination?.route == "shared_empty" &&
+                                homeNavController.currentBackStackEntry?.destination?.route == UI.HomePage
                             when (house) {
                                 HouseId.Home -> homeNavController.popBackStack(UI.HomePage, false)
                                 HouseId.Library -> libraryNavController.popBackStack(UI.Library, false)
@@ -1745,7 +1754,8 @@ class MainActivity : BaseActivity() {
                                 HouseId.Favorites -> favoritesNavController.popBackStack(UI.Favorites, false)
                             }
                             when (house) {
-                                HouseId.Home -> KugouSyncCoordinator.notifyDiscoveryChanged()
+                                // 仅当已在主页根页时再次点击主页图标才触发全量更新；从主页子页返回根页不刷新。
+                                HouseId.Home -> if (atHomeRoot) KugouSyncCoordinator.notifyDiscoveryChanged()
                                 HouseId.Favorites -> KugouSyncCoordinator.notifyFavoritesChanged()
                                 HouseId.Library -> {
                                     KugouSyncCoordinator.notifyPlaylistsChanged()
@@ -2168,29 +2178,22 @@ class MainActivity : BaseActivity() {
                                             return
                                         }
                                         val finalOffset = dragOffsetY.floatValue.coerceIn(0f, anchor)
-                                        val target = when {
-                                            releaseVelocity != null && releaseVelocity > velocityThreshold -> 1f
-                                            releaseVelocity != null && releaseVelocity < -velocityThreshold -> 0f
-                                            // 提交距离阈值：原先要拖过行程一半才展开，偏"黏"。
-                                            // Flamingo 最新版按屏幕高 0.18 判定（反编译确认
-                                            // `fH * 0.18f`），换算到本项目的 anchor（≈2300px）
-                                            // 约为行程的 0.22，拖过约 1/5 即果断展开。
-                                            finalOffset >= anchor * 0.22f -> 1f
-                                            else -> 0f
-                                        }
+                                        val plan = resolvePlayerDragSettlePlan(
+                                            finalOffsetPx = finalOffset,
+                                            currentOffsetPx = offsetY.value,
+                                            anchorPx = anchor,
+                                            committedAnchorPx = expandedAnchorPxSnapshot.floatValue,
+                                            releaseVelocity = releaseVelocity,
+                                            velocityThreshold = velocityThreshold,
+                                        )
+                                        val target = plan.targetProgress
 
-                                        // 空转短路：壳已顶死在落点端点上（无位移手势直接松手——
-                                        // 按住不动/收起态向下拉，或位移后又拖回端点），落位动画
-                                        // 在 updateBounds 钳制下不会产生任何位移。此时不能启动
-                                        // 动画 Job："动画中"判据含 playerMotionJob 非空，空转 Job
-                                        // 会把材质过渡层直切打满再淡出——表现就是松手闪一下。
-                                        // 簿记对齐静止态即可：dragActive 落 false；offsetY 本就停
-                                        // 在该端点（拖拽只写 dragOffsetY，不碰 offsetY），无需
-                                        // snapTo；morph 状态未被本次手势触碰，保持静止态的 null。
-                                        val pinnedAtTarget =
-                                            (target == 0f && finalOffset <= 0f) ||
-                                                    (target == 1f && finalOffset >= anchor)
-                                        if (pinnedAtTarget) {
+                                        // 只有"拖拽终点与 offsetY 当前值都已停在目标端点"时才允许空转短路
+                                        // （例如收起态向下拉、展开态向上拉，或拖出后又原路拖回起点的端点）。
+                                        // 若用户是从展开态一路拉到底（dragOffsetY 顶到 0，小窗拖出底边极易触发），
+                                        // 拖拽期间只写 dragOffsetY、未改 offsetY，此时 offsetY 仍停在展开锚点；
+                                        // 直接把 dragActive 置 false 会让 progress 立刻回读旧 offsetY，导致播放页闪现回来。
+                                        if (plan.shortCircuitIdle) {
                                             dragActive.value = false
                                             syncBottomChromePlayerBusy()
                                             return
@@ -2200,14 +2203,18 @@ class MainActivity : BaseActivity() {
                                         playerMotionJob.value = scope.launch {
                                             offsetY.updateBounds(0f, anchor)
                                             expandedAnchorPxSnapshot.floatValue = anchor
-                                            offsetY.snapTo(finalOffset)
+                                            offsetY.snapTo(
+                                                if (plan.skipSpringAnimation) target * anchor else finalOffset
+                                            )
                                             dragActive.value = false
                                             try {
-                                                offsetY.animateTo(
-                                                    targetValue = target * anchor,
-                                                    initialVelocity = releaseVelocity ?: 0f,
-                                                    animationSpec = navSpec
-                                                )
+                                                if (!plan.skipSpringAnimation) {
+                                                    offsetY.animateTo(
+                                                        targetValue = target * anchor,
+                                                        initialVelocity = releaseVelocity ?: 0f,
+                                                        animationSpec = navSpec
+                                                    )
+                                                }
                                                 val anchorNow = yosBottomSheetConfig.expandedAnchorPx
                                                 if (anchorNow > 0f) {
                                                     offsetY.updateBounds(0f, anchorNow)
@@ -2516,29 +2523,11 @@ class MainActivity : BaseActivity() {
                                                         backdrop = navBackdrop,
                                                         shape = shellShapeProvider,
                                                         effects = {
-                                                            // 运动期只保留轻模糊：真正贵的是 highlight/shadow
-                                                            // （各 ~17.7ms 的近全屏离屏记录，已在下方运动期置 null），
-                                                            // vibrancy/lens 量级小但同样可省；blur 在已记录的层上
-                                                            // 只值 0-2ms，故运动期照留——模糊质感不丢。
                                                             val animating = shellAnimatingForDraw
                                                             val cfg = bottomSheetConfigState.value
-                                                            // 与底栏/收缩态圆钮保持一致的效果链顺序：vibrancy → blur → lens。
                                                             if (!animating) {
-                                                                vibrancy()
-                                                            }
-                                                            if (glassProbe.shellBlur) {
-                                                                // 玻璃模糊强度倍率：在本体量过大的组合体里改在
-                                                                // effects 内读（库对 effects 内读取走 observeReads，
-                                                                // 值变即重建 RenderEffect 链，不触发整壳重组）。
-                                                                blur(
-                                                                    4.dp.toPx() * (1f - cfg.opticFade) *
-                                                                            yos.music.player.ui.widgets.liquid.glassBlurScale
-                                                                )
-                                                            }
-                                                            if (!animating &&
-                                                                glassProbe.shellLens &&
-                                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                                                            ) {
+                                                                val isDark = shellColorForDraw.red < 0.5f
+                                                                val opticWeight = (1f - cfg.opticFade).coerceIn(0f, 1f)
                                                                 // 43dp 迷你条对齐同高度的收缩态圆钮（8dp/24dp），
                                                                 // 62dp 宽屏迷你条对齐完整底栏（16dp/32dp），避免 43dp
                                                                 // 窄条被过强折射卷入底部深色内容而显得发浑偏暗。
@@ -2548,9 +2537,14 @@ class MainActivity : BaseActivity() {
                                                                     ).coerceIn(0f, 1f)
                                                                 val baseRefractionHeight = lerp(8.dp.toPx(), 16.dp.toPx(), tallFraction)
                                                                 val baseRefractionAmount = lerp(24.dp.toPx(), 32.dp.toPx(), tallFraction)
-                                                                lens(
-                                                                    minOf(baseRefractionHeight * (1f - cfg.opticFade), cfg.shellRadius),
-                                                                    baseRefractionAmount * (1f - cfg.opticFade)
+                                                                ios27LiquidGlassEffects(
+                                                                    isDark = isDark,
+                                                                    blurScale = yos.music.player.ui.widgets.liquid.glassBlurScale,
+                                                                    opticWeight = opticWeight,
+                                                                    refractionHeightPx = minOf(baseRefractionHeight, cfg.shellRadius),
+                                                                    refractionAmountPx = baseRefractionAmount,
+                                                                    enableBlur = glassProbe.shellBlur,
+                                                                    enableLens = glassProbe.shellLens,
                                                                 )
                                                             }
                                                         },
@@ -2577,14 +2571,13 @@ class MainActivity : BaseActivity() {
                                                             if (!shellAnimatingForDraw) {
                                                                 val progress = bottomSheetConfigState.value.progress
                                                                 val underlay = smoothStep(0.35f, 0.55f, progress)
-                                                                val tint = 0.5f * (1f - progress)
-                                                                drawRect(shellColorForDraw.copy(alpha = maxOf(tint, underlay)))
-                                                                // 提取色 tint 画在表面色之上、描边高光之下（高光由库画在
-                                                                // surface 之后）；随壳展开进度归零，全屏播放页不着色。
-                                                                // 绘制期读取：艺人页转场逐帧只重绘不重组。
-                                                                val shellAccent = tintColorProvider()
-                                                                if (shellAccent.alpha > 0.005f) {
-                                                                    drawRect(shellAccent.copy(alpha = shellAccent.alpha * (1f - progress)))
+                                                                val isDark = shellColorForDraw.red < 0.5f
+                                                                val baseTint = Ios27GlassMaterial.defaultTint(isDark)
+                                                                val tintAlpha = baseTint.alpha * (1f - progress)
+                                                                if (underlay >= tintAlpha) {
+                                                                    drawRect(shellColorForDraw.copy(alpha = underlay))
+                                                                } else {
+                                                                    drawRect(baseTint.copy(alpha = tintAlpha))
                                                                 }
                                                             }
                                                         },
@@ -2613,7 +2606,9 @@ class MainActivity : BaseActivity() {
                                                         // 磨砂分支使用独立的 frostedBlurScale（与液态玻璃的 glassBlurScale 互不干扰），
                                                         // 在 effects 内读由库 observeReads 观察。
                                                         effects = {
-                                                            blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
+                                                            if (!shellAnimatingForDraw) {
+                                                                blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
+                                                            }
                                                         },
                                                         // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层。
                                                         highlight = { null },
@@ -2631,12 +2626,7 @@ class MainActivity : BaseActivity() {
                                                         onDrawBackdrop = plainShellOnDrawBackdrop,
                                                         onDrawSurface = {
                                                             if (!shellAnimatingForDraw) {
-                                                                val progress = bottomSheetConfigState.value.progress
                                                                 drawRect(shellColorForDraw.copy(alpha = shellSurfaceAlphaForDraw))
-                                                                val shellAccent = tintColorProvider()
-                                                                if (shellAccent.alpha > 0.005f) {
-                                                                    drawRect(shellAccent.copy(alpha = shellAccent.alpha * (1f - progress)))
-                                                                }
                                                             }
                                                         },
                                                         freezeSample = searchChromeGlassFrozen
@@ -2645,6 +2635,31 @@ class MainActivity : BaseActivity() {
                                                     Modifier.background(color, RectangleShape)
                                                 }
                                             )
+                                            // 提取色 tint 独立挂在轻量子 RenderNode（CompositingStrategy.Auto，无离屏 FBO）：
+                                            // 详情页卡片转场时 tintColorProvider 逐帧变化只重绘这层纯色轮廓，
+                                            // 不再触发上方 drawBackdrop（vibrancy+blur+lens+Shadow）整层失效重跑。
+                                            .graphicsLayer {}
+                                            .drawBehind {
+                                                if (!shellAnimatingForDraw) {
+                                                    val progress = bottomSheetConfigState.value.progress
+                                                    if (progress < 0.995f) {
+                                                        val shellAccent = tintColorProvider()
+                                                        if (shellAccent.alpha > 0.005f) {
+                                                            drawOutline(
+                                                                outline = shellShapeProvider().createOutline(
+                                                                    size,
+                                                                    layoutDirection,
+                                                                    this
+                                                                ),
+                                                                color = shellAccent.copy(alpha = shellAccent.alpha * (1f - progress))
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            // 二次隔离：把后方的 ios27GlassEdge（1192×142 离屏 bevelLayer）与
+                                            // 上方每帧渐变的 tint 层拆进不同 RenderNode，避免转场染色牵连 bevelLayer 重刷。
+                                            .graphicsLayer {}
                                             // 动画期纯色覆盖层（0.2s 过渡淡入淡出）：动画开始淡入，
                                             // 结束淡出露出原材质；两方向均 0.2s，不瞬间切换。
                                             // 颜色与不透明度都跟随底栏渐隐遮罩（scrimColorProvider +
@@ -2769,13 +2784,15 @@ class MainActivity : BaseActivity() {
                                                         interrupted?.cancel()
                                                         morphProgressOverride.value = null
                                                         morphHandoffRect.value = null
-                                                        if (offsetY.value <= 0.5f) {
+                                                        val currentOffset =
+                                                            if (dragActive.value) dragOffsetY.floatValue else offsetY.value
+                                                        if (currentOffset <= 0.5f) {
                                                             val liveAnchor = bottomSheetConfigState.value.expandedAnchorPx
                                                             if (liveAnchor > 0f) {
                                                                 expandedAnchorPxSnapshot.floatValue = liveAnchor
                                                             }
                                                         }
-                                                        dragOffsetY.floatValue = offsetY.value
+                                                        dragOffsetY.floatValue = currentOffset
                                                         // 丢掉起步过冲量（见 dragSkipFirstDelta）
                                                         dragSkipFirstDelta.value = true
                                                         dragActive.value = true
@@ -3307,6 +3324,19 @@ class MainActivity : BaseActivity() {
                 }
             }
         }
+        val cornerShapeCache = remember {
+            object {
+                var lastCorner = Dp.Unspecified
+                var shape: RoundedCornerShape = RoundedCornerShape(0.dp)
+                fun get(corner: Dp): RoundedCornerShape {
+                    if (corner != lastCorner) {
+                        lastCorner = corner
+                        shape = RoundedCornerShape(corner)
+                    }
+                    return shape
+                }
+            }
+        }
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -3341,7 +3371,7 @@ class MainActivity : BaseActivity() {
                         .graphicsLayer {
                             val corner = pageCorner.value
                             if (corner > 0.dp) {
-                                shape = RoundedCornerShape(corner)
+                                shape = cornerShapeCache.get(corner)
                                 clip = true
                             } else {
                                 clip = false
@@ -3384,7 +3414,7 @@ class MainActivity : BaseActivity() {
                         .graphicsLayer {
                             val corner = pageCorner.value
                             if (corner > 0.dp) {
-                                shape = RoundedCornerShape(corner)
+                                shape = cornerShapeCache.get(corner)
                                 clip = true
                             } else {
                                 clip = false
@@ -3418,23 +3448,38 @@ class MainActivity : BaseActivity() {
                                     Modifier
                                 }
                             )
-                            .drawBehind {
-                                // Read the registered animated State in draw, not composition:
-                                // the artist's existing color animation directly drives each frame.
-                                val effectiveAlpha = scrimAlpha *
-                                    searchChromeVisibility.value *
-                                    yos.music.player.ui.navigation.ArtistPageAppearance.bottomScrimAlphaScale()
-                                if (effectiveAlpha > 0.002f) {
-                                    val scrimColor = scrimColorProvider()
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            colorStops = arrayOf(
-                                                0f to scrimColor.copy(alpha = 0f),
-                                                fadeFraction to scrimColor.copy(alpha = effectiveAlpha),
-                                                1f to scrimColor.copy(alpha = effectiveAlpha)
-                                            )
-                                        )
-                                    )
+                            .drawWithCache {
+                                var cachedColor = Color.Unspecified
+                                var cachedAlpha = Float.NaN
+                                var cachedBrush: Brush? = null
+                                onDrawBehind {
+                                    // Read the registered animated State in draw, not composition:
+                                    // the artist's existing color animation directly drives each frame.
+                                    val effectiveAlpha = scrimAlpha *
+                                        searchChromeVisibility.value *
+                                        yos.music.player.ui.navigation.ArtistPageAppearance.bottomScrimAlphaScale()
+                                    if (effectiveAlpha > 0.002f) {
+                                        val scrimColor = scrimColorProvider()
+                                        val brush = if (cachedBrush != null &&
+                                            scrimColor == cachedColor &&
+                                            effectiveAlpha == cachedAlpha
+                                        ) {
+                                            cachedBrush!!
+                                        } else {
+                                            Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0f to scrimColor.copy(alpha = 0f),
+                                                    fadeFraction to scrimColor.copy(alpha = effectiveAlpha),
+                                                    1f to scrimColor.copy(alpha = effectiveAlpha)
+                                                )
+                                            ).also {
+                                                cachedColor = scrimColor
+                                                cachedAlpha = effectiveAlpha
+                                                cachedBrush = it
+                                            }
+                                        }
+                                        drawRect(brush = brush)
+                                    }
                                 }
                             }
                     )
@@ -4737,6 +4782,54 @@ internal fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
  *
  * 拖拽中（dragActive）一律不算落位：手指拖到顶时仍保持屏幕圆角，松手落位后才直角。
  */
+internal data class PlayerDragSettlePlan(
+    val targetProgress: Float,
+    val shortCircuitIdle: Boolean,
+    val skipSpringAnimation: Boolean,
+)
+
+/**
+ * 计算播放器外壳拖拽松手后的落位决策：
+ * - [shortCircuitIdle] 仅在"拖拽终点"与"底层 offsetY"都已经停在目标端点时为 true，
+ *   避免无位移手势（如收起态继续下拉、展开态继续上拉）空转动画 Job 引起材质闪烁；
+ *   若拖拽已把壳从一端拉到另一端（例如小窗里从展开态向下拖出窗口底边使 dragOffsetY 顶到 0），
+ *   底层 offsetY 仍停在起手位置，绝不能短路，必须先 snapTo 目标端点再交还 dragActive。
+ * - [skipSpringAnimation] 在拖拽终点已贴死目标端点时跳过多余的弹簧补帧，直接同步端点并完成交接。
+ */
+internal fun resolvePlayerDragSettlePlan(
+    finalOffsetPx: Float,
+    currentOffsetPx: Float,
+    anchorPx: Float,
+    committedAnchorPx: Float,
+    releaseVelocity: Float?,
+    velocityThreshold: Float,
+    endpointTolerancePx: Float = 0.5f,
+): PlayerDragSettlePlan {
+    val clampedFinal = finalOffsetPx.coerceIn(0f, anchorPx)
+    val targetProgress = when {
+        releaseVelocity != null && releaseVelocity > velocityThreshold -> 1f
+        releaseVelocity != null && releaseVelocity < -velocityThreshold -> 0f
+        // 提交距离阈值：原先要拖过行程一半才展开，偏"黏"。
+        // Flamingo 最新版按屏幕高 0.18 判定（反编译确认
+        // `fH * 0.18f`），换算到本项目的 anchor（≈2300px）
+        // 约为行程的 0.22，拖过约 1/5 即果断展开。
+        clampedFinal >= anchorPx * 0.22f -> 1f
+        else -> 0f
+    }
+    val targetOffsetPx = targetProgress * anchorPx
+    val pinnedAtTarget =
+        (targetProgress == 0f && clampedFinal <= 0f) ||
+            (targetProgress == 1f && clampedFinal >= anchorPx)
+    val offsetAlreadyAtTarget =
+        abs(currentOffsetPx - targetOffsetPx) <= endpointTolerancePx &&
+            (targetProgress == 0f || abs(committedAnchorPx - anchorPx) <= endpointTolerancePx)
+    return PlayerDragSettlePlan(
+        targetProgress = targetProgress,
+        shortCircuitIdle = pinnedAtTarget && offsetAlreadyAtTarget,
+        skipSpringAnimation = pinnedAtTarget,
+    )
+}
+
 internal fun isShellSettledExpanded(
     progress: Float,
     dragActive: Boolean,

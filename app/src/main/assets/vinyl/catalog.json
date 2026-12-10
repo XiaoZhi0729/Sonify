@@ -451,30 +451,6 @@
       ]
     },
     {
-      "file": "dusty-rose.webp",
-      "colors": [
-        {
-          "argb": -5338999,
-          "population": 1646
-        },
-        {
-          "argb": -5141107,
-          "population": 1616
-        },
-        {
-          "argb": -5207157,
-          "population": 1538
-        },
-        {
-          "argb": -5404793,
-          "population": 556
-        }
-      ],
-      "originalColors": [
-        "#b08c8d"
-      ]
-    },
-    {
       "file": "garnet-red.webp",
       "colors": [
         {

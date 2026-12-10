@@ -305,4 +305,26 @@ class ListenTogetherTest {
         assertEquals("夜听客", fromMembers.ownerName)
         assertEquals("夜听客的众乐房", fromMembers.name)
     }
+
+    @Test
+    fun `room state alive and dissolved helpers distinguish active closed and missing payloads`() {
+        val alive = mapOf("status" to 1, "data" to mapOf("room_state" to 1))
+        val dissolved = mapOf("status" to 1, "data" to mapOf("room_state" to 2))
+        val zeroDissolved = mapOf("status" to 1, "data" to mapOf("room_state" to 0))
+        val missing = mapOf("status" to 1, "data" to emptyMap<String, Any?>())
+
+        assertTrue(isRoomStateAlive(alive))
+        assertFalse(isRoomStateDissolved(alive))
+
+        assertFalse(isRoomStateAlive(dissolved))
+        assertTrue(isRoomStateDissolved(dissolved))
+
+        assertFalse(isRoomStateAlive(zeroDissolved))
+        assertTrue(isRoomStateDissolved(zeroDissolved))
+
+        assertFalse(isRoomStateAlive(missing))
+        assertFalse(isRoomStateDissolved(missing))
+        assertFalse(isRoomStateAlive(null))
+        assertFalse(isRoomStateDissolved(null))
+    }
 }

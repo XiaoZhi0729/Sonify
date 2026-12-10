@@ -2,6 +2,7 @@ package yos.music.player.ui.pages.discovery
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -123,7 +124,6 @@ import yos.music.player.ui.widgets.basic.rememberSkeletonShimmer
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
-import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiPagerFlingBehavior
 
@@ -222,8 +222,7 @@ fun Discovery(
     }
 
     // 数据加载全部交给 DiscoveryObject（进程级单飞 + 启动即预加载）：
-    // 冷启动时 Application 已经在拉五个板块，页面只需在「用户重选 Home Tab /
-    // 回前台 / 操作完成」时补一次强制刷新。
+    // 冷启动时 Application 已预加载各板块，页面仅在「已在主页根页再次点击主页 Tab」或「下拉」时执行全量刷新。
     val discoveryRevision = KugouSyncCoordinator.discoveryRevision.value
     val authVersion = KugouAccountState.authVersion
     val refreshing = remember("Discovery_refreshing") { mutableStateOf(false) }
@@ -477,7 +476,6 @@ fun Discovery(
                         )
                         val pagerState = rememberPagerState(pageCount = { recommendPlaylists.value.size })
 
-                        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
                         HorizontalPager(
                             state = pagerState,
                             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -513,7 +511,6 @@ fun Discovery(
                                     )
                                 )
                             }
-                        }
                         }
                     }
                 }
@@ -570,7 +567,6 @@ fun Discovery(
                         )
                         val pagerState = rememberPagerState(pageCount = { newAlbums.value.size })
 
-                        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
                         HorizontalPager(
                             state = pagerState,
                             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -597,7 +593,6 @@ fun Discovery(
                                     navController.navigate(UI.onlineAlbumRoute(album.albumId))
                                 }
                             }
-                        }
                         }
                     }
                 }
@@ -630,7 +625,6 @@ fun Discovery(
                         )
                         val pagerState = rememberPagerState(pageCount = { rankList.value.size })
 
-                        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
                         HorizontalPager(
                             state = pagerState,
                             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -655,7 +649,6 @@ fun Discovery(
                                 RankObject.setSelected(rank)
                                 navController.toUI(UI.RankDetail)
                             }
-                        }
                         }
                     }
                 }
@@ -887,7 +880,6 @@ private fun DiscoveryPagedSongColumns(
             endInset = endInset
         )
 
-        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
             flingBehavior = rememberMochiPagerFlingBehavior(
@@ -927,7 +919,6 @@ private fun DiscoveryPagedSongColumns(
                 }
             }
         }
-        }
     }
 }
 
@@ -947,6 +938,7 @@ internal fun RankCardItem(
 ) {
     val context = LocalContext.current
     LaunchedEffect(rank.rankId, rank.coverUrl) {
+        kotlinx.coroutines.delay(150)
         preloadRankBackdropColor(context, rank.rankId, rank.coverUrl)
     }
     val callerKey = "rank/${rank.rankId}"
@@ -957,7 +949,10 @@ internal fun RankCardItem(
     val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         modifier
-            .clickable {
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
                 if (callerLauncher != null) {
                     callerLauncher.openFromCaller(caller, callerKey) { onClick() }
                 } else {
@@ -987,7 +982,7 @@ internal fun RankCardItem(
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(0.9f)
+            color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.9f)
         )
         if (rank.songCount > 0) {
             Text(
@@ -1031,10 +1026,8 @@ internal fun DiscoverySectionHeader(title: String, onClick: (() -> Unit)? = null
             Icon(
                 painter = painterResource(id = R.drawable.ic_chevron_right),
                 contentDescription = null,
-                modifier = Modifier
-                    .size(24.dp)
-                    .alpha(0.35f),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                modifier = Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -1056,6 +1049,7 @@ internal fun NewAlbumCard(
 ) {
     val context = LocalContext.current
     LaunchedEffect(album.albumId, album.coverUrl) {
+        kotlinx.coroutines.delay(150)
         preloadAlbumBackdropColor(context, album.albumId, album.coverUrl)
     }
     val sharedKey = "album/online/${album.albumId}"
@@ -1065,7 +1059,10 @@ internal fun NewAlbumCard(
     )
     val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
-        modifier.clickable {
+        modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+        ) {
             SharedCoverStyle.lastSourceCorner = 7.dp
             OnlineAlbumObject.setSharedCoverKey(album.albumId, sharedKey)
             if (callerLauncher != null) {
@@ -1097,7 +1094,7 @@ internal fun NewAlbumCard(
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(0.9f)
+            color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.9f)
         )
         Text(
             text = album.singerName,
@@ -1153,6 +1150,7 @@ internal fun RecommendPlaylistCard(
 
     val context = LocalContext.current
     LaunchedEffect(id, playlist.artworkUrl) {
+        kotlinx.coroutines.delay(150)
         preloadPlaylistBackdropColor(
             context = context,
             source = PlaylistSelection.Source.Recommend.name,
@@ -1168,7 +1166,10 @@ internal fun RecommendPlaylistCard(
     val callerLauncher = LocalNavigationCallerLauncher.current
     Column(
         modifier
-            .clickable {
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
                 if (callerLauncher != null) {
                     callerLauncher.openFromCaller(caller, callerKey) { onClick() }
                 } else {
@@ -1198,7 +1199,7 @@ internal fun RecommendPlaylistCard(
             fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.alpha(0.9f)
+            color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.9f)
         )
         if (count != null) {
             Text(

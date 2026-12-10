@@ -201,12 +201,19 @@ internal class RenderTarget private constructor(
         GLES30.glViewport(0, 0, width, height)
     }
 
+    /** 告知 tile GPU（Adreno/Mali）本帧将全屏覆写颜色附件，跳过旧帧瓦片从 DRAM 回载到 GMEM。 */
+    fun invalidateColor() {
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, ColorAttachment0, 0)
+    }
+
     override fun close() {
         GLES30.glDeleteFramebuffers(1, intArrayOf(framebuffer), 0)
         GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
     }
 
     companion object {
+        private val ColorAttachment0 = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
+
         fun create(width: Int, height: Int): RenderTarget {
             val handle = IntArray(1)
             GLES30.glGenTextures(1, handle, 0)

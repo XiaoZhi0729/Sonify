@@ -997,11 +997,50 @@ fun ArtistDetail(
         }
 
         val heroOverscrollY = remember { mutableFloatStateOf(0f) }
+        val artistTopBarBandPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx() +
+            with(density) { 140.dp.toPx() }
+        val pageBackdropEnabled = remember(pageBackdrop, listState, overlayHost) {
+            {
+                val frozenForCallerTransition =
+                    yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                        pageBackdrop.contentVersion > 0 &&
+                        !listState.isScrollInProgress &&
+                        !overlayHost.needsFullBackdrop
+                !frozenForCallerTransition
+            }
+        }
+        val pageBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
+            artistTopBarBandPx,
+            overlayHost,
+        ) {
+            {
+                if (overlayHost.needsFullBackdrop) {
+                    null
+                } else {
+                    androidx.compose.ui.geometry.Rect(
+                        0f,
+                        0f,
+                        size.width,
+                        artistTopBarBandPx.coerceAtMost(size.height),
+                    )
+                }
+            }
+        }
+        val artistBackGlassFreezeSample = remember(pageBackdrop) {
+            {
+                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                    pageBackdrop.contentVersion > 0
+            }
+        }
         Box(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .layerBackdrop(pageBackdrop)
+                .layerBackdrop(
+                    backdrop = pageBackdrop,
+                    enabled = pageBackdropEnabled,
+                    clipRect = pageBackdropClipRect,
+                )
         ) {
             // Hero 滚出视口（heroScrolledOut，组合期读取）时整层从组合中移除——即便
             // 采集/绘制链再出任何异常，也不可能残留「合成图钉在背景上」的僵尸层。
@@ -1548,7 +1587,8 @@ fun ArtistDetail(
                                 shadowAlpha = { if (!noUsableAvatar && (artistBrightDarkFactor > 0.001f || statusBarDarkIcons)) 1f else barAlpha },
                                 // 圆底未出现时图标压在歌手图底色上：按状态栏明暗与页面文字色自适应
                                 idleIconTint = if (!barVisible && statusBarDarkIcons) Color(0xFF161616) else contentColor,
-                                draggable = true
+                                draggable = true,
+                                freezeSample = artistBackGlassFreezeSample,
                             )
                         } else {
                             Box(
@@ -1779,18 +1819,34 @@ private fun artistTopBarMaterial(
     exportedBackdrop: LayerBackdrop
 ): Modifier {
     val tint = colorState.value
+    val freezeSample = remember(backdrop) {
+        {
+            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                backdrop.contentVersion > 0
+        }
+    }
     return if (SettingsLibrary.BarBlurEffect) {
         yos.music.player.ui.widgets.basic.titleBarProgressiveBlur(
             backdrop = backdrop,
             tintColor = tint,
-            exportedBackdrop = exportedBackdrop
+            exportedBackdrop = exportedBackdrop,
+            freezeSample = freezeSample,
         )
     } else {
+        val rectShape = remember { { androidx.compose.ui.graphics.RectangleShape } }
+        val frostedScale = frostedBlurScale
+        val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
+            { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+        }
+        val frostedSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(tint) {
+            { drawRect(tint.copy(alpha = 0.7f)) }
+        }
         Modifier.drawPlainBackdrop(
             backdrop = backdrop,
-            shape = { androidx.compose.ui.graphics.RectangleShape },
-            effects = { blur(TitleBarFrostedBlurDp.toPx() * frostedBlurScale) },
-            onDrawSurface = { drawRect(tint.copy(alpha = 0.7f)) }
+            shape = rectShape,
+            effects = frostedEffects,
+            onDrawSurface = frostedSurface,
+            freezeSample = freezeSample,
         )
     }
 }

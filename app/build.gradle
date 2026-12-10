@@ -189,6 +189,7 @@ dependencies {
     implementation('io.github.alexzhirkevich:cupertino-icons-extended:0.1.0-alpha04')
 
     implementation "androidx.core:core-splashscreen:1.0.1"
+    implementation "androidx.profileinstaller:profileinstaller:1.4.1"
 
     implementation "com.github.FunnySaltyFish.ComposeDataSaver:data-saver:1.1.9"
 

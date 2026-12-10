@@ -37,6 +37,8 @@ internal class EglRenderThread(
     initialHeight: Int,
     private val stateProvider: () -> RendererState,
     initiallyRenderingEnabled: Boolean = true,
+    private val directOutputSurface: Boolean = false,
+    private val onEnsureBufferSize: ((Int, Int) -> Unit)? = null,
 ) {
     private val running = AtomicBoolean(false)
     private val renderingEnabled = AtomicBoolean(initiallyRenderingEnabled)
@@ -156,7 +158,11 @@ internal class EglRenderThread(
             ) { "eglMakeCurrent failed: 0x${EGL14.eglGetError().toString(16)}" }
             EGL14.eglSwapInterval(display, 1)
 
-            renderer = PearMeshGlRenderer(context, stateProvider())
+            renderer = PearMeshGlRenderer(
+                context = context,
+                initialState = stateProvider(),
+                directOutputSurface = directOutputSurface,
+            )
             var nextFrame = System.nanoTime()
             var previousFrameStart = nextFrame
             var animationNanos = 0L
@@ -167,6 +173,8 @@ internal class EglRenderThread(
             var resizeSettleRemaining = 0
             var surfaceRecreatedForGen = -1L
             var unexpectedMismatchRetries = 0
+            var mismatchSurfaceRecreated = false
+            var postResumeChecksRemaining = 0
             while (running.get()) {
                 val resumedAfterPause = awaitRenderingEnabled()
                 if (!running.get()) break
@@ -179,6 +187,10 @@ internal class EglRenderThread(
                     previousFrameStart = frameStart
                     nextFrame = frameStart
                     observedSessionGeneration = sessionGeneration
+                    // 退后台再回到前台时 TextureView.getTextureLayer() 会把 SurfaceTexture 默认缓冲
+                    // 尺寸重置为全屏 View 尺寸；恢复后连查 3 帧确保及时压回缩放尺寸。
+                    postResumeChecksRemaining = 3
+                    mismatchSurfaceRecreated = false
                 } else {
                     // Pausing playback freezes the animation clock, so the flow stops on
                     // the current frame instead of snapping back to the start.
@@ -197,11 +209,22 @@ internal class EglRenderThread(
                         observedResizeGen = curResizeGen
                         resizeSettleRemaining = 2
                         unexpectedMismatchRetries = 0
+                        mismatchSurfaceRecreated = false
+                    }
+
+                    // 直绘缩放缓冲模式：每次出队前重申目标缓冲尺寸（native 仅锁内写两个 int，零分配），
+                    // 防止 TextureView 重建 HardwareLayer 后把缓冲偷偷改回全屏尺寸。
+                    if (directOutputSurface) {
+                        onEnsureBufferSize?.invoke(width, height)
                     }
 
                     querySurfaceSize(display, eglSurface, eglDim)
                     val preW = eglDim[0]
                     val preH = eglDim[1]
+                    // 始终按 EGLSurface 当前真实像素尺寸设 glViewport，即便系统短暂递来全屏缓冲
+                    // 也能铺满整屏，绝不会缩到左下角 1/4 区域。
+                    val viewportW = if (preW > 0) preW else width
+                    val viewportH = if (preH > 0) preH else height
 
                     try {
                         renderer.render(
@@ -209,6 +232,8 @@ internal class EglRenderThread(
                             height = height,
                             state = state,
                             time = animationNanos / 1_000_000_000.0,
+                            surfaceViewportWidth = viewportW,
+                            surfaceViewportHeight = viewportH,
                         )
                     } catch (frameError: Throwable) {
                         // A single bad frame (e.g. an un-uploadable bitmap slipping in)
@@ -226,33 +251,57 @@ internal class EglRenderThread(
                         error("eglSwapBuffers failed: 0x${error.toString(16)}")
                     }
 
-                    querySurfaceSize(display, eglSurface, eglDim)
-                    val postW = eglDim[0]
-                    val postH = eglDim[1]
-
                     if (resizeSettleRemaining > 0) {
                         resizeSettleRemaining--
                         if (resizeSettleRemaining > 0) {
                             needsImmediateRedraw = true
-                        } else if (
-                            postW > 0 && postH > 0 &&
-                            (postW != width || postH != height) &&
-                            surfaceRecreatedForGen != observedResizeGen
-                        ) {
-                            eglSurface = recreateWindowSurface(display, config, eglSurface, eglContext)
-                            if (eglSurface === EGL14.EGL_NO_SURFACE) break
-                            surfaceRecreatedForGen = observedResizeGen
-                            needsImmediateRedraw = true
+                        } else {
+                            querySurfaceSize(display, eglSurface, eglDim)
+                            val postW = eglDim[0]
+                            val postH = eglDim[1]
+                            if (
+                                postW > 0 && postH > 0 &&
+                                (postW != width || postH != height) &&
+                                surfaceRecreatedForGen != observedResizeGen
+                            ) {
+                                if (directOutputSurface) {
+                                    onEnsureBufferSize?.invoke(width, height)
+                                }
+                                eglSurface = recreateWindowSurface(display, config, eglSurface, eglContext)
+                                if (eglSurface === EGL14.EGL_NO_SURFACE) break
+                                surfaceRecreatedForGen = observedResizeGen
+                                needsImmediateRedraw = true
+                            }
                         }
-                    } else if (
-                        preW > 0 && preH > 0 &&
-                        (preW != width || preH != height) &&
-                        unexpectedMismatchRetries < 2
-                    ) {
-                        unexpectedMismatchRetries++
-                        needsImmediateRedraw = true
-                    } else if (preW == width && preH == height) {
-                        unexpectedMismatchRetries = 0
+                    } else {
+                        var checkW = preW
+                        var checkH = preH
+                        if (postResumeChecksRemaining > 0) {
+                            postResumeChecksRemaining--
+                            querySurfaceSize(display, eglSurface, eglDim)
+                            if (eglDim[0] > 0 && eglDim[1] > 0) {
+                                checkW = eglDim[0]
+                                checkH = eglDim[1]
+                            }
+                        }
+                        if (checkW > 0 && checkH > 0 && (checkW != width || checkH != height)) {
+                            if (directOutputSurface) {
+                                onEnsureBufferSize?.invoke(width, height)
+                            }
+                            if (unexpectedMismatchRetries < 2) {
+                                unexpectedMismatchRetries++
+                                needsImmediateRedraw = true
+                            } else if (!mismatchSurfaceRecreated) {
+                                eglSurface = recreateWindowSurface(display, config, eglSurface, eglContext)
+                                if (eglSurface === EGL14.EGL_NO_SURFACE) break
+                                mismatchSurfaceRecreated = true
+                                unexpectedMismatchRetries = 0
+                                needsImmediateRedraw = true
+                            }
+                        } else if (checkW == width && checkH == height) {
+                            unexpectedMismatchRetries = 0
+                            mismatchSurfaceRecreated = false
+                        }
                     }
                 }
 

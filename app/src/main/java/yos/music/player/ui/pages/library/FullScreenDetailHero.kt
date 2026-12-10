@@ -229,16 +229,11 @@ internal fun FullScreenDetailScaffold(
         animationSpec = if (hasAnimatedBefore.value) tween(550) else tween(0),
         label = "detailFullScreenBg",
     )
-    val contentColorState = animateColorAsState(
-        targetValue = if (useTrackGradient) {
-            if (isAppDark) Color.White else Color(0xFF161616)
-        } else {
-            effectiveColors.contentColor
-        },
-        animationSpec = if (hasAnimatedBefore.value) tween(550) else tween(0),
-        label = "detailFullScreenContent",
-    )
-    val contentColor = contentColorState.value
+    val contentColor = if (useTrackGradient) {
+        if (isAppDark) Color.White else Color(0xFF161616)
+    } else {
+        effectiveColors.contentColor
+    }
     val placeholderBg = remember(isAppDark) {
         if (isAppDark) Color(0xFF141416) else Color(0xFFF5F5F7)
     }
@@ -389,11 +384,13 @@ internal fun FullScreenDetailScaffold(
                     coverCacheKeyStr?.let { "detail-hero-hw:$it" },
                     coverCacheKeyStr?.let { "detail-hero:$it" },
                     coverCacheKey(resolvedCoverModel, ImageQuality.RAW),
+                    coverCacheKey(resolvedCoverModel, ImageQuality.HIGH),
                     coverCacheKey(coverModel, ImageQuality.HIGH),
                     coverCacheKey(coverModel, ImageQuality.LOW),
                 ).firstOrNull { key ->
                     memCache?.get(MemoryCache.Key(key)) != null
-                } ?: coverCacheKey(coverModel, ImageQuality.HIGH)
+                } ?: coverCacheKey(resolvedCoverModel, ImageQuality.HIGH)
+                    ?: coverCacheKey(coverModel, ImageQuality.HIGH)
             }
 
             LaunchedEffect(coverCacheKeyStr, extendSides, bakeW, bakePhotoH, bakeBandH, heroBitmap.value, pageTransition) {
@@ -632,14 +629,25 @@ internal fun FullScreenDetailScaffold(
                                     listState = listState,
                                     overscrollYState = heroOverscrollY,
                                     heroHeightPx = heroHeightPx,
-                                    offscreen = true,
+                                    offscreen = useTrackGradient,
                                 )
                                 .drawWithCache {
-                                    val cachedMask = buildHeroSmoothAlphaMaskCache(
-                                        startY = heroHeightPx * scrimStartFraction,
-                                        endY = (heroHeightPx + bandHeightPx * scrimEndBandFraction).coerceAtMost(size.height),
-                                        totalHeight = size.height,
-                                    )
+                                    val startY = heroHeightPx * scrimStartFraction
+                                    val endY = (heroHeightPx + bandHeightPx * scrimEndBandFraction).coerceAtMost(size.height)
+                                    val cachedMask = if (useTrackGradient) {
+                                        buildHeroSmoothAlphaMaskCache(
+                                            startY = startY,
+                                            endY = endY,
+                                            totalHeight = size.height,
+                                        )
+                                    } else null
+                                    val cachedSolidFade = if (!useTrackGradient) {
+                                        HeroSolidFadeCache(
+                                            startY = startY,
+                                            endY = endY,
+                                            totalHeight = size.height,
+                                        )
+                                    } else null
                                     onDrawWithContent {
                                         val o = detailHeroOffsetInViewport(listState)
                                         val effectiveO = o?.let { it + heroOverscrollY.floatValue.coerceAtMost(0f) }
@@ -662,11 +670,20 @@ internal fun FullScreenDetailScaffold(
                                             val dimTint = lerp(Color(0xFF101014), scrimTargetColorState.value, 0.45f)
                                             drawRect(
                                                 color = dimTint,
-                                                alpha = dimAlpha,
-                                                blendMode = BlendMode.SrcAtop,
+                                                alpha = if (useTrackGradient) dimAlpha else dimAlpha * scrollA * revealAlpha,
+                                                blendMode = if (useTrackGradient) BlendMode.SrcAtop else BlendMode.SrcOver,
                                             )
                                         }
-                                        drawCachedHeroSmoothAlphaMask(cachedMask)
+                                        if (cachedMask != null) {
+                                            drawCachedHeroSmoothAlphaMask(cachedMask)
+                                        } else if (cachedSolidFade != null) {
+                                            val resolvedBg = if (revealAlpha > 0.001f) {
+                                                lerp(placeholderBg, bgColorState.value, revealAlpha)
+                                            } else {
+                                                placeholderBg
+                                            }
+                                            drawCachedHeroSolidFade(cachedSolidFade, resolvedBg)
+                                        }
                                     }
                                 }
                         )
@@ -680,26 +697,57 @@ internal fun FullScreenDetailScaffold(
                                     overscrollYState = heroOverscrollY,
                                     heroHeightPx = heroHeightPx,
                                     fadeWithViewport = true,
-                                    offscreen = true,
+                                    offscreen = useTrackGradient,
                                 )
                                 .drawWithCache {
-                                    val cachedMask = buildHeroSmoothAlphaMaskCache(
-                                        startY = heroHeightPx * scrimStartFraction,
-                                        endY = heroHeightPx,
-                                        totalHeight = size.height,
-                                    )
+                                    val startY = heroHeightPx * scrimStartFraction
+                                    val endY = heroHeightPx
+                                    val cachedMask = if (useTrackGradient) {
+                                        buildHeroSmoothAlphaMaskCache(
+                                            startY = startY,
+                                            endY = endY,
+                                            totalHeight = size.height,
+                                        )
+                                    } else null
+                                    val cachedSolidFade = if (!useTrackGradient) {
+                                        HeroSolidFadeCache(
+                                            startY = startY,
+                                            endY = endY,
+                                            totalHeight = size.height,
+                                        )
+                                    } else null
                                     onDrawWithContent {
                                         drawContent()
                                         val dimAlpha = heroDimAlphaState.value
                                         if (dimAlpha > 0.001f) {
                                             val dimTint = lerp(Color(0xFF101014), scrimTargetColorState.value, 0.45f)
-                                            drawRect(
-                                                color = dimTint,
-                                                alpha = dimAlpha,
-                                                blendMode = BlendMode.SrcAtop,
-                                            )
+                                            if (!useTrackGradient && extendSides && size.width > heroHeightPx) {
+                                                val left = (size.width - heroHeightPx) * 0.5f
+                                                drawRect(
+                                                    color = dimTint,
+                                                    topLeft = Offset(left, 0f),
+                                                    size = Size(heroHeightPx, size.height),
+                                                    alpha = dimAlpha,
+                                                )
+                                            } else {
+                                                drawRect(
+                                                    color = dimTint,
+                                                    alpha = dimAlpha,
+                                                    blendMode = if (useTrackGradient) BlendMode.SrcAtop else BlendMode.SrcOver,
+                                                )
+                                            }
                                         }
-                                        drawCachedHeroSmoothAlphaMask(cachedMask)
+                                        if (cachedMask != null) {
+                                            drawCachedHeroSmoothAlphaMask(cachedMask)
+                                        } else if (cachedSolidFade != null) {
+                                            val revealAlpha = backdropAlphaState.value
+                                            val resolvedBg = if (revealAlpha > 0.001f) {
+                                                lerp(placeholderBg, bgColorState.value, revealAlpha)
+                                            } else {
+                                                placeholderBg
+                                            }
+                                            drawCachedHeroSolidFade(cachedSolidFade, resolvedBg)
+                                        }
                                     }
                                 }
                         ) {
@@ -990,6 +1038,63 @@ private fun DetailFallbackHeroArtwork(
                 .size(96.dp)
                 .padding(bottom = 18.dp),
             tint = contentColor.copy(alpha = 0.24f),
+        )
+    }
+}
+
+private val HeroSmoothFadeFractions: FloatArray = FloatArray(17) { i ->
+    val t = i / 16f
+    (t * t * (3f - 2f * t)).coerceIn(0f, 1f)
+}
+
+/**
+ * 纯底色页（非渐变背景）专用 smoothstep `SrcOver` 溶出画刷缓存：
+ * 与离屏 `DstIn` 数学上逐像素等价，省掉 1280×1945 全宽 `CompositingStrategy.Offscreen` FBO，
+ * 并按底色值缓存 Brush 避免每帧分配数组与 Skia Shader。
+ */
+private class HeroSolidFadeCache(
+    startY: Float,
+    endY: Float,
+    val totalHeight: Float,
+) {
+    val safeStart: Float = startY.coerceIn(0f, totalHeight)
+    val safeEnd: Float = endY.coerceIn(safeStart + 1f, totalHeight.coerceAtLeast(safeStart + 1f))
+    private var lastColor: Color = Color.Unspecified
+    private var cachedBrush: Brush? = null
+
+    fun brushFor(bgColor: Color): Brush {
+        val existing = cachedBrush
+        if (existing != null && bgColor == lastColor) return existing
+        val stops = Array(HeroSmoothFadeFractions.size) { i ->
+            val t = i / 16f
+            t to bgColor.copy(alpha = HeroSmoothFadeFractions[i])
+        }
+        val created = Brush.verticalGradient(
+            colorStops = stops,
+            startY = safeStart,
+            endY = safeEnd,
+        )
+        lastColor = bgColor
+        cachedBrush = created
+        return created
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCachedHeroSolidFade(
+    cache: HeroSolidFadeCache,
+    bgColor: Color,
+) {
+    drawRect(
+        brush = cache.brushFor(bgColor),
+        topLeft = Offset(0f, cache.safeStart),
+        size = Size(size.width, (cache.safeEnd - cache.safeStart).coerceAtLeast(0f)),
+    )
+    if (cache.totalHeight > cache.safeEnd - 1f) {
+        val solidTop = (cache.safeEnd - 1f).coerceAtLeast(0f)
+        drawRect(
+            color = bgColor,
+            topLeft = Offset(0f, solidTop),
+            size = Size(size.width, (cache.totalHeight - solidTop + 1f).coerceAtLeast(0f)),
         )
     }
 }

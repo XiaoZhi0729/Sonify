@@ -20,6 +20,7 @@ import com.google.gson.stream.JsonWriter
 import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +42,7 @@ import kotlin.system.exitProcess
 class YosBasicApplication : Application(), ImageLoaderFactory {
 
     private var lastUiNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
+    private val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * 全局 Coil ImageLoader：默认单例的内存缓存只占堆 25%，
@@ -77,15 +79,10 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         // 而 release 下 println/Log 已被 R8 剥光，YosDiagnostics 是唯一会落盘的应用侧证据。
         yos.music.player.code.utils.others.YosDiagnostics.init(this)
         Log.d("POC_TEST", "YosBasicApplication.onCreate called")
-        
-        // Force load native library for POC verification
-        try {
-            Log.d("POC_TEST", "Accessing KugouNativeBridge to trigger .so loading...")
-            yos.music.player.native.KugouNativeBridge
-            Log.d("POC_TEST", "KugouNativeBridge object accessed successfully")
-        } catch (e: Exception) {
-            Log.e("POC_TEST", "Failed to access KugouNativeBridge: ${e.message}")
-            e.printStackTrace()
+
+        // Native .so 预热移至 IO 线程，避免冷启动主线程同步 dlopen 阻塞首帧。
+        appIoScope.launch {
+            runCatching { yos.music.player.native.KugouNativeBridge }
         }
 
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
@@ -159,7 +156,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         //
         // 刻意不做磁盘快照：每次启动都从空态开始，让骨架如实反映"这次真的在联网"。
         // 拿上次的内容顶上来会让用户误以为数据是新的，还得手动刷新才知道有没有更新。
-        CoroutineScope(Dispatchers.IO).launch {
+        appIoScope.launch {
             if (!yos.music.player.native.KugouApiService.hasPersistedDeviceIdentity()) {
                 runCatching { yos.music.player.native.KugouApiService.getInstance().registerDevice() }
             }
@@ -171,13 +168,13 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         // 而其余五个板块都在这里预热。FM 的请求是串行游标链（每批 ~5 首），
         // 等到 setContent 之后再起步，主页浮现到该板块时必然还在挂骨架。
         // 与 DiscoveryObject 并列启动，把这段串行 IO 挪到首帧之前。
-        CoroutineScope(Dispatchers.IO).launch {
+        appIoScope.launch {
             runCatching { yos.music.player.data.objects.PersonalFmObject.ensureLoaded() }
         }
 
         // 资料库在线数据启动预热：歌单、关注歌手、收藏专辑、收藏歌单在首帧前就加载持久化快照并按 TTL 同步，
         // 避免切到资料库（或本地 ↔ 在线切换）时才现拉导致卡顿或空白。
-        CoroutineScope(Dispatchers.IO).launch {
+        appIoScope.launch {
             if (yos.music.player.native.KugouApiService.isLoggedIn()) {
                 runCatching { yos.music.player.data.objects.UserPlaylistsObject.ensureLoaded() }
                 runCatching { yos.music.player.data.objects.FollowedArtistsObject.ensureLoaded() }
@@ -194,8 +191,13 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             )
         }
 
-        // 图片磁盘缓存旧位置在 cacheDir/image_cache，搬到 filesDir 后一次性清理回收空间。
-        runCatching { java.io.File(cacheDir, "image_cache").deleteRecursively() }
+        // 图片磁盘缓存旧位置在 cacheDir/image_cache，搬到 filesDir 后移至 IO 线程一次性清理。
+        appIoScope.launch {
+            runCatching {
+                val legacyCache = java.io.File(cacheDir, "image_cache")
+                if (legacyCache.exists()) legacyCache.deleteRecursively()
+            }
+        }
 
         // 音质切换要读偏好与网络形态：主进程侧提前注入应用级 Context（服务侧也会注入一次）
         yos.music.player.code.MediaController.appContext = applicationContext
@@ -205,17 +207,10 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         yos.music.player.data.repositories.QualityTrace.strict =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-        // 冷启动设备注册（对齐 md3Music _autoConnect → registerDevice，kugou_api_client.dart:284）：
-        // 保证 dfid 在首次播放前就落地并持久化。失败静默——真正解析时 /song/url 还有
-        // 20028"重注册设备 + 重试一次"的自愈兜底。
-        CoroutineScope(Dispatchers.IO).launch {
-            runCatching { yos.music.player.native.KugouApiService.getInstance().registerDevice() }
-        }
-
         // 酷狗 VIP 自动签到（对齐 md3Music autoReceiveVipIfNeeded）：
         // 登录态 + 开关开启 + 本地今天未签才会发请求（本地已签则完全不拉起 Rust server）。
         // 延迟 5s 错开冷启动渲染高峰；请求体在 KugouVipRepository，20028 不做二次验证（与参考实现一致）。
-        CoroutineScope(Dispatchers.IO).launch {
+        appIoScope.launch {
             runCatching { delay(5000) }
             runCatching { yos.music.player.data.repositories.KugouVipRepository.autoSignInIfNeeded() }
         }
@@ -226,7 +221,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         //
         // 注意：这条刷新的返回值**不能**用来提示"登录失效"。本移植版的 /login/token 缺 t1
         // cookie，对任何账号都回 20018；曾据此弹过"凭据已失效"，真机上正常账号被连续误报两天。
-        CoroutineScope(Dispatchers.IO).launch {
+        appIoScope.launch {
             runCatching { delay(3000) }
             runCatching { yos.music.player.native.KugouApiService.refreshLoginIfMissingVip() }
         }

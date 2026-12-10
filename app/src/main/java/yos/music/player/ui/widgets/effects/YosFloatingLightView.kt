@@ -388,7 +388,14 @@ private fun PearMeshBackgroundLayer(
     val context = LocalContext.current
     val albumUri = album()
 
-    val state = remember { PearMeshState() }
+    val renderQuality = SettingsLibrary.NowplayingBackgroundRenderQuality
+    val targetRenderScale = PearMeshState.renderQualityScale(renderQuality)
+    val state = remember {
+        PearMeshState(
+            renderScale = targetRenderScale,
+            targetFrameRate = PearMeshState.renderQualityFps(renderQuality),
+        )
+    }
     val lifecycleState = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     // 与 BackgroundLayer 同一个口径：showMiniPlayer 只在 animateAlways=false 时当动效门。
     val foreground = lifecycleState.value.isAtLeast(Lifecycle.State.RESUMED)
@@ -431,7 +438,6 @@ private fun PearMeshBackgroundLayer(
     LaunchedEffect(blurStrength) {
         state.setBlurMultiplier(PearMeshState.blurMultiplierFor(blurStrength))
     }
-    val renderQuality = SettingsLibrary.NowplayingBackgroundRenderQuality
     LaunchedEffect(renderQuality) {
         state.setRenderScale(PearMeshState.renderQualityScale(renderQuality))
         state.setTargetFrameRate(PearMeshState.renderQualityFps(renderQuality))
@@ -460,6 +466,7 @@ private fun PearMeshBackgroundLayer(
         state = state,
         modifier = modifier.fillMaxSize(),
         renderingActive = active,
+        renderScale = targetRenderScale,
         onFirstFrameRendered = onFirstFrameRendered,
     )
 }
@@ -592,6 +599,7 @@ private suspend fun decodeMeshArtwork(context: Context, uri: Uri): Bitmap? {
     val request = ImageRequest.Builder(context)
         .data(uri)
         .size(MESH_ARTWORK_PX)
+        .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
         // Coil 在 API 26+ 默认交付 Bitmap.Config.HARDWARE，而 GLUtils.texImage2D
         // 不接受硬件位图（抛 "invalid Bitmap format"）。必须关掉。
         .allowHardware(false)

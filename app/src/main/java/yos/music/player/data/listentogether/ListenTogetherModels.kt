@@ -339,6 +339,20 @@ fun readNestedFlag(payload: Any?, key: String, depth: Int = 0): Boolean {
     return false
 }
 
+/** 房间域 room_state 明确判定为已关闭/解散（存在 room_state 字段且值不为 1）。 */
+fun isRoomStateDissolved(payload: Map<String, Any?>?): Boolean {
+    if (payload == null) return false
+    val hasStateKey = readNestedString(payload, "room_state").isNotEmpty()
+    if (!hasStateKey) return false
+    return readNestedInt(payload, "room_state") != 1
+}
+
+/** 房间域 room_state 明确判定为存活（room_state == 1）。 */
+fun isRoomStateAlive(payload: Map<String, Any?>?): Boolean {
+    if (payload == null) return false
+    return readNestedInt(payload, "room_state") == 1
+}
+
 /** 秒/毫秒归一：>10000 视为毫秒，否则按秒转毫秒。 */
 fun toMs(raw: Long): Long = if (raw > 10000L) raw else raw * 1000L
 

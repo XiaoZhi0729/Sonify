@@ -435,6 +435,15 @@ fun VocalSeparationPill(
         // 仍然不能改成 `wrapContentSize`：它的 direction = Direction.Both，
         // unbounded 下会把宽度也置成 0..Infinity，内层 `fillMaxWidth()` 的
         // `hasBoundedWidth == false` 就不生效（白色计量条会塌成 0dp 宽）。
+        // 仅在按压/拖拽/果冻形变期间启用 12dp 扩边 saveLayer，静止态走 HWUI RenderNode 硬件缓存；
+        // 且仅开启人声分离（需要 DstOut 镂空图标）时启用内层 Offscreen 离屏缓冲。
+        val pillDeforming by remember {
+            androidx.compose.runtime.derivedStateOf {
+                pressed || dragging ||
+                    kotlin.math.abs(jellyState.value) > 0.001f ||
+                    kotlin.math.abs(pressScaleState.value - 1f) > 0.001f
+            }
+        }
         Box(
             modifier = Modifier
                 .width(PillWidth)
@@ -446,9 +455,9 @@ fun VocalSeparationPill(
                 // 顺序**必须**是 overlayEffect 在外、alpha 在内：
                 // 反过来（Plus 落在离屏层内部）时目标缓冲是空的，Plus 退化成 SrcOver，
                 // 加性效果整个丢失。
-                // 扩边 12dp：按压放大（1.08×）与果冻拉伸会超出 36dp/88dp 布局边界，
-                // 若用默认 expand=0dp 的 Offscreen 图层会把超出的圆角裁平。
-                .overlayEffect(expand = 12.dp)
+                // 扩边 12dp：仅按压放大（1.08×）与果冻拉伸会超出 36dp/88dp 布局边界，
+                // 静止态改用 expand=0dp 走 HWUI RenderNode 硬件缓存。
+                .overlayEffect(expand = if (pillDeforming) 12.dp else 0.dp)
                 .graphicsLayer {
                     val pressScale = pressScaleState.value
                     val jelly = jellyState.value
@@ -461,9 +470,12 @@ fun VocalSeparationPill(
                     } else {
                         TransformOrigin(0.5f, 1f)
                     }
-                    // 图标"镂空"用 BlendMode.DstOut 擦像素，必须在离屏层里做：
-                    // 否则擦的是窗口内容，挖出来是黑洞而不是页面背景。
-                    compositingStrategy = CompositingStrategy.Offscreen
+                    // 图标"镂空"用 BlendMode.DstOut 擦像素，仅开启态绘制，关闭态跳过额外离屏缓冲。
+                    compositingStrategy = if (isOn) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
                 }
                 .clip(shape)
                 // 底衬与白色计量区都在绘制期直接绘制，零额外布局/重组。

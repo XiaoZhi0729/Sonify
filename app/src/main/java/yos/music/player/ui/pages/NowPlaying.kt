@@ -1428,6 +1428,7 @@ internal fun NowPlaying(
                                 coverSuppressed = {
                                     coverLayerActiveNow.value || page == Album
                                 },
+                                coverInteractive = isBarPage,
                                 coverCoordsOnChanged = barCoverCoordsOnChanged,
                                 // 转场飞行画的就是本条的封面层：接上大封面的按下动效
                                 coverState = coverState,
@@ -2540,39 +2541,63 @@ internal fun PlayingList(
                                 state = state,
                                 modifier = Modifier
                                     .fillMaxSize()
-                            .graphicsLayer {
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                            .drawWithCache {
-                                val colors = listOf(
-                                        Color.Transparent,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Black,
-                                        Color.Transparent
-                                )
-                                val gradient = Brush.verticalGradient(colors)
+                                    // 分区渐隐：中间 86.7% 清晰区直绘主帧缓冲（零离屏 FBO），
+                                    // 仅上下各 1/15（约 6.7%）渐隐带建局部 saveLayer + DstIn 渐变，
+                                    // 像素输出与原全视口 Offscreen + 16 段渐变逐像素等价，离屏填充量减少 ~87%。
+                                    .drawWithCache {
+                                        val fadeH = (size.height / 15f).roundToInt().toFloat()
+                                        val bottomStartY = size.height - fadeH
+                                        val layerPaint = androidx.compose.ui.graphics.Paint()
+                                        val topRect = androidx.compose.ui.geometry.Rect(0f, 0f, size.width, fadeH)
+                                        val bottomRect = androidx.compose.ui.geometry.Rect(0f, bottomStartY, size.width, size.height)
+                                        val topBrush = Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, Color.Black),
+                                            startY = 0f,
+                                            endY = fadeH,
+                                        )
+                                        val bottomBrush = Brush.verticalGradient(
+                                            colors = listOf(Color.Black, Color.Transparent),
+                                            startY = bottomStartY,
+                                            endY = size.height,
+                                        )
+                                        val bandSize = Size(size.width, fadeH)
+                                        val bottomTopLeft = Offset(0f, bottomStartY)
 
-                                onDrawWithContent {
-                                    drawContent()
-                                    drawRect(
-                                        brush = gradient,
-                                        blendMode = BlendMode.DstIn
-                                    )
-                                }
-                            }/*, contentPadding = PaddingValues(vertical = 12.dp)*/
-                        ) {
+                                        onDrawWithContent {
+                                            if (fadeH <= 0.5f || size.height <= fadeH * 2f) {
+                                                drawContent()
+                                                return@onDrawWithContent
+                                            }
+                                            clipRect(0f, fadeH, size.width, bottomStartY) {
+                                                this@onDrawWithContent.drawContent()
+                                            }
+                                            val canvas = drawContext.canvas
+                                            canvas.saveLayer(topRect, layerPaint)
+                                            clipRect(0f, 0f, size.width, fadeH) {
+                                                this@onDrawWithContent.drawContent()
+                                            }
+                                            drawRect(
+                                                brush = topBrush,
+                                                topLeft = Offset.Zero,
+                                                size = bandSize,
+                                                blendMode = BlendMode.DstIn,
+                                            )
+                                            canvas.restore()
+
+                                            canvas.saveLayer(bottomRect, layerPaint)
+                                            clipRect(0f, bottomStartY, size.width, size.height) {
+                                                this@onDrawWithContent.drawContent()
+                                            }
+                                            drawRect(
+                                                brush = bottomBrush,
+                                                topLeft = bottomTopLeft,
+                                                size = bandSize,
+                                                blendMode = BlendMode.DstIn,
+                                            )
+                                            canvas.restore()
+                                        }
+                                    }/*, contentPadding = PaddingValues(vertical = 12.dp)*/
+                            ) {
                             item("blank_before", contentType = "queue_spacer") {
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
@@ -3982,6 +4007,7 @@ private fun PlayingBar(
     // 本封面节点停止绘制（过渡期由外壳层绘制），并禁用点击（避免隐藏节点仍可命中）。
     // 静止态在歌词/播放列表页自行绘制。
     coverSuppressed: () -> Boolean = { false },
+    coverInteractive: Boolean = true,
     // 封面节点坐标上报（外壳封面 morph 的 bar 端点）。
     coverCoordsOnChanged: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {},
     // 封面交互动效的共享状态：转场时被 morph 画的就是本条的封面层，
@@ -4027,9 +4053,11 @@ private fun PlayingBar(
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
-                    enabled = !coverSuppressed(),
+                    enabled = coverInteractive,
                     onClick = {
-                        onAlbumClick()
+                        if (!coverSuppressed()) {
+                            onAlbumClick()
+                        }
                     })
                 // 转场飞行画的是这一层：大封面按下的倾斜/涟漪/描边在这里接着画完。
                 // 圆角用本条自身的 5dp（映射后与飞行中的裁剪一致）；黑胶态使用正圆裁剪并关闭白边高光。
@@ -4909,6 +4937,10 @@ internal fun PlayerControl(
 
                 // 进度条（一起听听众模式：进度始终跟随房间实时推进，禁止点击与拖动）
                 val isGuestSeekLocked = ListenTogetherObject.activeSession?.let { !it.closed && !it.isOwner } == true
+                val sliderColors = SliderDefaults.colors(
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color(0x0DFFFFFF)
+                )
                 YosWrapper {
                     //println("重组：控制区域内部 - 进度条")
                     Slider(
@@ -4944,10 +4976,7 @@ internal fun PlayerControl(
                             }
                         },
                         valueRange = 0f..playingDuration.longValue.toFloat().coerceAtLeast(0f),
-                        colors = SliderDefaults.colors(
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color(0x0DFFFFFF)
-                        ),
+                        colors = sliderColors,
                         interactionSource = sliderInteraction,
                         modifier = Modifier
                             .onSizeChanged { sliderWidthPx.floatValue = it.width.toFloat() }
@@ -5031,7 +5060,9 @@ internal fun PlayerControl(
                                     onControlGesture(false)
                                 }
                             }
-                            .overlayEffect(expand = 16.dp)
+                            // Track 端点已内缩 capInset = trackStrokeWidth/2 + 1dp，墨迹完全在节点盒内，
+                            // 使用默认 expand=0dp 走 HWUI RenderNode 硬件缓存，省去每帧未缓存 saveLayer。
+                            .overlayEffect()
                             .graphicsLayer { alpha = sliderControlAlphaState.value }
                             .layout { measurable, constraints ->
                                 val hPx = (sliderTrackHeightState.value + 6.dp).roundToPx()
@@ -5069,21 +5100,26 @@ internal fun PlayerControl(
                 }
 
                 // 控制按钮&进度文本
-                YosWrapper {
-                    //println("重组：控制区域内部 - 控制按钮&进度文本")
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp, horizontal = 7.dp)
-                            .height(22.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                // 将每秒更新的 playedTime/remainingTime 隔离在独立 YosWrapper 内，
+                // 避免每秒进度跳动触发 MusicQualityIndicator、BoxWithConstraints 与传输键整块重组。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp, horizontal = 7.dp)
+                        .height(22.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    YosWrapper {
+                        val sliderTimeExpanded by remember {
+                            derivedStateOf { sliderTimeScaleState.value > 1.001f }
+                        }
+                        val timeOverlayExpand = if (sliderTimeExpanded) 28.dp else 0.dp
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // 扩边 28dp 的 saveLayer 防止放大时字形溢出原始 12sp 布局框而被硬裁剪（长时长 H:MM:SS 或大字号下也留足余量）；
-                            // 透明度直接交给 overlayEffect 在绘制期读取，避免额外离屏层且保持文字缩放矢量清晰。
+                            // 仅拖动放大态启用扩边 28dp 的 saveLayer 防止字形裁切；
+                            // 静止态（99.9% 帧）走 expand=0dp 硬件缓存 RenderNode，避免每帧未缓存 saveLayer。
                             Text(
                                 text = playedTime.value,
                                 fontSize = 12.sp,
@@ -5091,7 +5127,7 @@ internal fun PlayerControl(
                                 letterSpacing = 0.3.sp,
                                 color = Color.White,
                                 modifier = Modifier
-                                    .overlayEffect(expand = 28.dp) { sliderTimeAlphaState.value }
+                                    .overlayEffect(expand = timeOverlayExpand) { sliderTimeAlphaState.value }
                                     .graphicsLayer {
                                         val s = sliderTimeScaleState.value
                                         scaleX = s
@@ -5106,7 +5142,7 @@ internal fun PlayerControl(
                                 letterSpacing = 0.3.sp,
                                 color = Color.White,
                                 modifier = Modifier
-                                    .overlayEffect(expand = 28.dp) { sliderTimeAlphaState.value }
+                                    .overlayEffect(expand = timeOverlayExpand) { sliderTimeAlphaState.value }
                                     .graphicsLayer {
                                         val s = sliderTimeScaleState.value
                                         scaleX = s
@@ -5115,11 +5151,16 @@ internal fun PlayerControl(
                                     }
                             )
                         }
+                    }
 
+                    YosWrapper {
                         MusicQualityIndicator(
                             onExpandedChanged = onQualityMenuExpandedChanged
                         )
                     }
+                }
+
+                YosWrapper {
 
 
                     // 传输键：竖屏 weight 撑满剩余空间（平板三等分 / 手机紧凑）；横屏定高五键
@@ -5533,7 +5574,8 @@ private fun VolumeSlider(
         modifier = Modifier
             .padding(horizontal = volumeSideInset)
             .padding(top = 4.dp, bottom = 2.5.dp)
-            .overlayEffect(expand = 16.dp)
+            // 音量条图标与轨道均在 Row 布局边界内，使用默认 expand=0dp 命中 HWUI 硬件缓存。
+            .overlayEffect()
             .graphicsLayer { alpha = volumeAlphaState.value }
     ) {
         Icon(

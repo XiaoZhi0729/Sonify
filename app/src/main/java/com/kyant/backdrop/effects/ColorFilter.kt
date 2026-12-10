@@ -44,7 +44,7 @@ fun BackdropEffectScope.vibrancy() {
     colorFilter(VibrantColorFilter)
 }
 
-private fun colorControlsColorFilter(
+internal fun colorControlsColorFilter(
     brightness: Float = 0f,
     contrast: Float = 1f,
     saturation: Float = 1f

@@ -607,7 +607,11 @@ internal fun ArtistLatestAlbumCard(
                 ),
                 shape = shape
             )
-            .clickable(role = Role.Button) {
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button
+            ) {
                 SharedCoverStyle.lastSourceCorner = 10.dp
                 OnlineAlbumObject.setSharedCoverKey(album.albumId, callerKey)
                 if (callerLauncher != null) {

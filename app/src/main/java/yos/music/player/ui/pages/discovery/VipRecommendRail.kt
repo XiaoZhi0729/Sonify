@@ -19,7 +19,6 @@ import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.pages.RecommendCardItem
 import yos.music.player.ui.pages.RecommendCardWidth
-import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 
@@ -42,7 +41,6 @@ fun VipRecommendRail(
             cardWidth = RecommendCardWidth,
             startPadding = 20.dp
         )
-        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
         LazyRow(
             state = listState,
             flingBehavior = rememberMochiSnapFlingBehavior(
@@ -67,7 +65,6 @@ fun VipRecommendRail(
                     onClick = { onSongClick(index) }
                 )
             }
-        }
         }
     }
 }

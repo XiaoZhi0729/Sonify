@@ -44,6 +44,7 @@ internal object VinylPaletteExtractor {
                 val request = ImageRequest.Builder(context)
                     .data(artworkData)
                     .size(SamplePx)
+                    .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
                     .allowHardware(false)
                     .build()
                 val result = context.imageLoader.execute(request) as? SuccessResult

@@ -107,13 +107,15 @@ data class CirroCornerSpec(
 internal fun Modifier.cirroCornerMaskClipInLayer(
     corners: CirroCornerSpec,
     enabled: () -> Boolean = { true },
+    overlayColor: Color? = null,
 ): Modifier = drawWithCache {
     val bounds = Rect(Offset.Zero, size)
     val resolved = corners.resolve(size, layoutDirection, this)
+    val tintFilter = overlayColor?.let { ColorFilter.tint(it) }
     onDrawWithContent {
         drawContent()
         if (enabled()) {
-            drawCornerMasks(bounds, resolved)
+            drawCornerMasks(bounds, resolved, colorFilter = tintFilter)
         }
     }
 }

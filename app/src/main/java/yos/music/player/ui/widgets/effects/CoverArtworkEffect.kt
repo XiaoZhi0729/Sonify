@@ -539,25 +539,32 @@ internal fun Modifier.coverArtworkEffect(
             val rimStroke = Stroke(width = CoverArtworkRimWidth.toPx() * coverArtworkRimScale(scale))
             onDrawWithContent {
                 drawContent()
-                // 裁剪面是正方形（见上），四个角落在封面圆角之外：不裁剪就会在封面角上留下白晕。
-                clipPath(path) {
-                    // Phase 3：描边高光跟随"确认"而不是"按下"——按下去不等于确认。
-                    val glow = state.glow.value
-                    if (rimHighlight && glow > 0.002f) {
-                        drawOutline(
-                            outline = outline,
-                            brush = rimBrush,
-                            alpha = glow,
-                            style = rimStroke,
-                            blendMode = BlendMode.Plus
-                        )
-                    }
-                    state.ripples.forEach { ripple ->
-                        drawCoverArtworkRipple(
-                            origin = ripple.origin * scale,
-                            progress = ripple.progress.value,
-                            extentSize = face
-                        )
+                // Phase 3：描边高光跟随"确认"而不是"按下"——按下去不等于确认。
+                val glow = state.glow.value
+                val hasGlow = rimHighlight && glow > 0.002f
+                val hasRipples = state.ripples.isNotEmpty()
+                // 静止态无高光与涟漪时跳过 clipPath 裁剪路径，避免每帧白做 save/clipPath/restore。
+                if (hasGlow || hasRipples) {
+                    // 裁剪面是正方形（见上），四个角落在封面圆角之外：不裁剪就会在封面角上留下白晕。
+                    clipPath(path) {
+                        if (hasGlow) {
+                            drawOutline(
+                                outline = outline,
+                                brush = rimBrush,
+                                alpha = glow,
+                                style = rimStroke,
+                                blendMode = BlendMode.Plus
+                            )
+                        }
+                        if (hasRipples) {
+                            state.ripples.forEach { ripple ->
+                                drawCoverArtworkRipple(
+                                    origin = ripple.origin * scale,
+                                    progress = ripple.progress.value,
+                                    extentSize = face
+                                )
+                            }
+                        }
                     }
                 }
             }

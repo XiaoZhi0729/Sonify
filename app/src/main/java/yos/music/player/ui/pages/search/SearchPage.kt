@@ -1961,22 +1961,27 @@ private fun SearchResultsLayer(
                 resultsListState.firstVisibleItemScrollOffset > 0
         }
     }
-    val resultsBackdropEnabled = remember(resultsListState, resultsAlphaProvider) {
+    val resultsBackdropEnabled = remember(resultsListState, resultsAlphaProvider, resultsBackdrop) {
         {
-            resultsAlphaProvider() > 0.005f && (
-                resultsListState.firstVisibleItemIndex > 0 ||
-                    resultsListState.firstVisibleItemScrollOffset > 0
-                )
+            val frozenForCallerTransition =
+                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                    resultsBackdrop.contentVersion > 0 &&
+                    !resultsListState.isScrollInProgress
+            !frozenForCallerTransition &&
+                resultsAlphaProvider() > 0.005f && (
+                    resultsListState.firstVisibleItemIndex > 0 ||
+                        resultsListState.firstVisibleItemScrollOffset > 0
+                    )
         }
     }
     val backdropExtraPx = with(density) { 48.dp.toPx() }
-    val resultsBackdropClipRect = remember(backdropExtraPx) {
-        { scope: androidx.compose.ui.graphics.drawscope.DrawScope ->
+    val resultsBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Rect?>(backdropExtraPx) {
+        {
             Rect(
                 0f,
                 0f,
-                scope.size.width,
-                (pinnedHeaderHeightPx + backdropExtraPx).coerceAtMost(scope.size.height)
+                size.width,
+                (pinnedHeaderHeightPx + backdropExtraPx).coerceAtMost(size.height)
             )
         }
     }
@@ -2088,7 +2093,7 @@ private fun SearchResultsLayer(
                 .layerBackdrop(
                     resultsBackdrop,
                     enabled = resultsBackdropEnabled,
-                    clipRect = { resultsBackdropClipRect(this) }
+                    clipRect = resultsBackdropClipRect
                 )
                 .overScrollVertical()
                 .observeBottomChromePageScroll(resultsListState),
@@ -2460,6 +2465,12 @@ private fun ResultsHeaderBackdrop(
     fallbackPageColor: Color
 ) {
     val pageSurfaceColor = pageGradient?.averageColor(fallbackPageColor) ?: fallbackPageColor
+    val freezeSample = remember(resultsBackdrop) {
+        {
+            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                resultsBackdrop.contentVersion > 0
+        }
+    }
     Spacer(
         modifier = Modifier
             .then(
@@ -2469,14 +2480,25 @@ private fun ResultsHeaderBackdrop(
                         tintColor = pageSurfaceColor,
                         tintMaxAlpha = 0.92f,
                         tintFadeStartFraction = 0.35f,
-                        tintCurveExponent = 1.15f
+                        tintCurveExponent = 1.15f,
+                        freezeSample = freezeSample,
                     )
                 } else {
+                    val rectShape = remember { { RectangleShape } }
+                    val frostedScale = frostedBlurScale
+                    val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
+                        { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+                    }
+                    val frostedSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+                        remember(pageSurfaceColor) {
+                            { drawRect(pageSurfaceColor.copy(alpha = 0.82f)) }
+                        }
                     Modifier.drawPlainBackdrop(
                         backdrop = resultsBackdrop,
-                        shape = { RectangleShape },
-                        effects = { blur(TitleBarFrostedBlurDp.toPx() * frostedBlurScale) },
-                        onDrawSurface = { drawRect(pageSurfaceColor.copy(alpha = 0.82f)) }
+                        shape = rectShape,
+                        effects = frostedEffects,
+                        onDrawSurface = frostedSurface,
+                        freezeSample = freezeSample,
                     )
                 }
             )
@@ -2937,6 +2959,8 @@ internal fun SearchMediaGridCard(
         modifier
             .clip(RoundedCornerShape(7.dp))
             .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
                 onClick = {
                     if (callerLauncher != null) {
                         callerLauncher.openFromCaller(caller, sharedCoverKey) { onClick() }

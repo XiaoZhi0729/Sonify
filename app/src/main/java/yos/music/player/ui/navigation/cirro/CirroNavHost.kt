@@ -18,6 +18,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1031,15 +1032,32 @@ fun CirroNavHost(
                         slotId = slot.slotId,
                         activeSlotIds = activeSlotIds,
                     )
-                    val shouldClipUnderlayCorners: () -> Boolean = {
-                        shouldClipCallerUnderlayCorners(
-                            isHiddenKeepAliveRoot = isHiddenKeepAliveRoot,
-                            underlayReturnsToCaller = underlayReturnsToCaller,
-                            isSelfCallerAnimating = hasCaller &&
-                                (transition.isTransitioning.value || transition.progress.value < 1f),
-                            underlayDriverTransitioning = underlayDriver?.isTransitioning?.value == true,
-                            underlayDriverProgress = underlayDriver?.underlayProgress?.value ?: 0f,
-                        )
+                    // 用 derivedStateOf 折叠连续动画 Float 为离散 Boolean，
+                    // 避免底页 1280×2772 Offscreen 图层与 cirroCornerMaskClipInLayer
+                    // 因每帧直读 underlayProgress.value 而整页失效重绘（连带重跑 522×190 渐进模糊与顶栏玻璃）。
+                    val isSelfCallerAnimatingState = remember(hasCaller, transition) {
+                        derivedStateOf {
+                            hasCaller && (transition.isTransitioning.value || transition.progress.value < 1f)
+                        }
+                    }
+                    val shouldClipUnderlayCornersState = remember(
+                        isHiddenKeepAliveRoot,
+                        underlayReturnsToCaller,
+                        isSelfCallerAnimatingState,
+                        underlayDriver,
+                    ) {
+                        derivedStateOf {
+                            shouldClipCallerUnderlayCorners(
+                                isHiddenKeepAliveRoot = isHiddenKeepAliveRoot,
+                                underlayReturnsToCaller = underlayReturnsToCaller,
+                                isSelfCallerAnimating = isSelfCallerAnimatingState.value,
+                                underlayDriverTransitioning = underlayDriver?.isTransitioning?.value == true,
+                                underlayDriverProgress = underlayDriver?.underlayProgress?.value ?: 0f,
+                            )
+                        }
+                    }
+                    val shouldClipUnderlayCorners: () -> Boolean = remember(shouldClipUnderlayCornersState) {
+                        { shouldClipUnderlayCornersState.value }
                     }
                     Box(
                         modifier = Modifier
@@ -1070,12 +1088,14 @@ fun CirroNavHost(
                             .drawWithContent {
                                 if (!isHiddenKeepAliveRoot) drawContent()
                             }
+                            // 1) 底页（Discovery/Library/Search 等）：把 CompositingStrategy.Offscreen 放在外层 scaleX/Y 之下，
+                            //    使底页在 1.0x 固定比例下一次性光栅化进硬件纹理，缩放 1.0→0.92 期间 GPU 仅贴单张纹理四边形
+                            //    （彻底避免 0.99/0.98/…/0.92 逐帧分数缩放引发的字形图集与卡片路径重光栅化）；
+                            //    四角 G3 连续曲率遮罩直接画入该离屏层内；
+                            // 2) 展开中的卡片详情页：外层保持 Auto，由 NavigationCaller 在 scaleX=sx 之下的内层内容图层做 1.0x 硬件缓存，
+                            //    外层用硬件 Outline.Rounded 直接裁圆角，避免缩放期每帧重画 1280×2772 与字形/封面重复上传。
                             .graphicsLayer {
-                                compositingStrategy = if (
-                                    (!isHiddenKeepAliveRoot && hasCaller &&
-                                        (transition.isTransitioning.value || transition.progress.value < 1f)) ||
-                                    shouldClipUnderlayCorners()
-                                ) {
+                                compositingStrategy = if (shouldClipUnderlayCornersState.value) {
                                     CompositingStrategy.Offscreen
                                 } else {
                                     CompositingStrategy.Auto
@@ -1186,7 +1206,8 @@ fun CirroNavHost(
                         }
                     }
 
-                    // 卡片展开时的底页暗幕（置于底页与旧退出兄弟之上、当前展开页之下；仅在转场期绘制，避免静止中间页多余全屏重绘）
+                    // 卡片展开时的底页暗幕（置于底页与旧退出兄弟之上、当前展开页之下；
+                    // 直接在 drawBehind 乘 alpha 画纯色矩形，避免 graphicsLayer.alpha 触发每帧 3 次 1280×2772 saveLayer）
                     if (index > 0 && hasCaller && callerSideExit == null &&
                         transition.isTransitioning.value &&
                         scrimAlpha > 0f && underlayDrivers[transition.parentSlotId] === transition
@@ -1195,10 +1216,12 @@ fun CirroNavHost(
                             Modifier
                                 .fillMaxSize()
                                 .zIndex(index - 0.5f)
-                                .graphicsLayer {
-                                    alpha = transition.underlayProgress.value.coerceIn(0f, 1f)
-                                }
-                                .background(scrimColor.copy(alpha = scrimAlpha)),
+                                .drawBehind {
+                                    val a = scrimAlpha * transition.underlayProgress.value.coerceIn(0f, 1f)
+                                    if (a > 0.001f) {
+                                        drawRect(scrimColor.copy(alpha = a))
+                                    }
+                                },
                         )
                     }
                 }

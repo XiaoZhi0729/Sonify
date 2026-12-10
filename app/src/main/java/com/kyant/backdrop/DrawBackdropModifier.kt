@@ -66,7 +66,8 @@ fun Modifier.drawPlainBackdrop(
     onDrawBehind: (DrawScope.() -> Unit)? = null,
     onDrawBackdrop: DrawScope.(drawBackdrop: DrawScope.() -> Unit) -> Unit = DefaultOnDrawBackdrop,
     onDrawSurface: (DrawScope.() -> Unit)? = null,
-    onDrawFront: (DrawScope.() -> Unit)? = null
+    onDrawFront: (DrawScope.() -> Unit)? = null,
+    freezeSample: (() -> Boolean)? = null,
 ): Modifier {
     val shapeProvider = ShapeProvider(shape)
     return this
@@ -87,7 +88,8 @@ fun Modifier.drawPlainBackdrop(
                 onDrawBehind = onDrawBehind,
                 onDrawBackdrop = onDrawBackdrop,
                 onDrawSurface = onDrawSurface,
-                onDrawFront = onDrawFront
+                onDrawFront = onDrawFront,
+                freezeSample = freezeSample,
             )
         )
 }
@@ -276,6 +278,9 @@ private class DrawBackdropNode(
         }
 
     private var graphicsLayer: GraphicsLayer? = null
+    private var secondaryGraphicsLayer: GraphicsLayer? = null
+    private var recordingScale: Float = 0.38f
+    private var recordingPadding: Float = 0f
 
     // 外形裁剪路径缓存：尺寸/圆角未变时不重建 Path
     private var clipPathCache: androidx.compose.ui.graphics.Path? = null
@@ -303,15 +308,15 @@ private class DrawBackdropNode(
 
     private val recordBackdropBlock: (DrawScope.() -> Unit) = {
         val canvas = drawContext.canvas
-        val padding = padding
-        val scale = effectScope.downsampleScale
+        val pad = recordingPadding
+        val scale = recordingScale
 
         canvas.save()
         if (scale != 1f) {
             canvas.scale(scale, scale)
         }
-        if (padding != 0f) {
-            canvas.translate(padding, padding)
+        if (pad != 0f) {
+            canvas.translate(pad, pad)
         }
         onDrawBackdrop {
             with(backdrop) {
@@ -350,12 +355,18 @@ private class DrawBackdropNode(
 
     private val drawBackdropLayer: DrawScope.() -> Unit = drawBackdropLayer@{
         val layer = graphicsLayer
+        val secLayer = secondaryGraphicsLayer
+        val secActive = secLayer != null &&
+            effectScope.secondaryAlpha > 0.001f &&
+            secLayer.renderEffect != null
         val padding = padding
         val scale = effectScope.downsampleScale
+        val secScale = effectScope.secondaryDownsampleScale
+        val secPad = effectScope.secondaryPadding
 
         // 直采：既没有 RenderEffect（无模糊/折射运算）也没有 padding（不需要外扩），
         // 录进离屏缓冲再画出来就是纯粹白搬一次 —— 直接在当前 canvas 上采样
-        if (layer == null || (padding == 0f && layer.renderEffect == null)) {
+        if (layer == null || (padding == 0f && layer.renderEffect == null && !secActive)) {
             val canvas = drawContext.canvas
             canvas.save()
             // 先按卡片边界裁剪，避免把整张源/烘焙层扫一遍
@@ -373,13 +384,16 @@ private class DrawBackdropNode(
             return@drawBackdropLayer
         }
 
+        val version = backdrop.contentVersion
         val frozen = freezeSample?.invoke() == true
-        if (frozen && hasCachedLayer) {
+        if (frozen && hasCachedLayer && (cachedBackdropVersion > 0 || version == 0)) {
             drawDownsampledLayer(layer, padding, scale)
+            if (secActive) {
+                drawDownsampledLayer(secLayer!!, secPad, secScale)
+            }
             return@drawBackdropLayer
         }
 
-        val version = backdrop.contentVersion
         val coords = layoutCoordinates
         val topLeft = backdrop.sampleBoundsTopLeft(coords)
         val bottomRight = backdrop.sampleBoundsBottomRight(coords, size)
@@ -398,13 +412,31 @@ private class DrawBackdropNode(
             val fullH = size.height + padding * 2f
             val targetW = kotlin.math.ceil(fullW * scale).toInt().coerceAtLeast(1)
             val targetH = kotlin.math.ceil(fullH * scale).toInt().coerceAtLeast(1)
+            recordingScale = scale
+            recordingPadding = padding
             val recorded = recordLayer(
                 this@DrawBackdropNode,
                 layer,
                 size = IntSize(targetW, targetH),
                 block = recordBackdropBlock
             )
-            if (recorded) {
+            val secRecorded = if (secActive) {
+                val secFullW = size.width + secPad * 2f
+                val secFullH = size.height + secPad * 2f
+                val secW = kotlin.math.ceil(secFullW * secScale).toInt().coerceAtLeast(1)
+                val secH = kotlin.math.ceil(secFullH * secScale).toInt().coerceAtLeast(1)
+                recordingScale = secScale
+                recordingPadding = secPad
+                recordLayer(
+                    this@DrawBackdropNode,
+                    secLayer!!,
+                    size = IntSize(secW, secH),
+                    block = recordBackdropBlock
+                )
+            } else {
+                true
+            }
+            if (recorded && secRecorded) {
                 cachedBackdropVersion = version
                 cachedLayerW = size.width
                 cachedLayerH = size.height
@@ -417,6 +449,9 @@ private class DrawBackdropNode(
         }
 
         drawDownsampledLayer(layer, padding, scale)
+        if (secActive) {
+            drawDownsampledLayer(secLayer!!, secPad, secScale)
+        }
     }
 
     override fun MeasureScope.measure(
@@ -461,7 +496,10 @@ private class DrawBackdropNode(
                 val radius = rr.topLeftCornerRadius.x
                 var path = clipPathCache
                 if (path == null || clipPathW != w || clipPathH != h || clipPathRadius != radius) {
-                    path = androidx.compose.ui.graphics.Path().apply { addRoundRect(rr) }
+                    path = (path ?: androidx.compose.ui.graphics.Path()).apply {
+                        rewind()
+                        addRoundRect(rr)
+                    }
                     clipPathCache = path
                     clipPathW = w
                     clipPathH = h
@@ -482,11 +520,25 @@ private class DrawBackdropNode(
         onDrawFront?.invoke(this)
 
         exportedBackdrop?.let { exported ->
+            if (freezeSample?.invoke() == true && exported.contentVersion > 0) {
+                return@let
+            }
             val recorded = recordLayer(this@DrawBackdropNode, exported.graphicsLayer) {
                 onDrawBehind?.invoke(this)
                 val layer = graphicsLayer
-                if (layer != null && (padding != 0f || layer.renderEffect != null)) {
+                val secLayer = secondaryGraphicsLayer
+                val secActive = secLayer != null &&
+                    effectScope.secondaryAlpha > 0.001f &&
+                    secLayer.renderEffect != null
+                if (layer != null && (padding != 0f || layer.renderEffect != null || secActive)) {
                     drawDownsampledLayer(layer, padding, effectScope.downsampleScale)
+                    if (secActive) {
+                        drawDownsampledLayer(
+                            secLayer!!,
+                            effectScope.secondaryPadding,
+                            effectScope.secondaryDownsampleScale
+                        )
+                    }
                 } else {
                     drawBackdropLayer()
                 }
@@ -502,7 +554,10 @@ private class DrawBackdropNode(
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
             if (backdrop.isCoordinatesDependent) {
-                if (freezeSample?.invoke() == true && hasCachedLayer) {
+                if (freezeSample?.invoke() == true &&
+                    hasCachedLayer &&
+                    (cachedBackdropVersion > 0 || backdrop.contentVersion == 0)
+                ) {
                     return
                 }
                 layoutCoordinates = coordinates
@@ -531,20 +586,55 @@ private class DrawBackdropNode(
     private fun updateEffects() {
         if (!isRenderEffectSupported()) {
             graphicsLayer?.renderEffect = null
+            secondaryGraphicsLayer?.let { sec ->
+                sec.renderEffect = null
+                sec.alpha = 0f
+                sec.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            }
             padding = 0f
             return
         }
 
         effectScope.apply(effects)
         val effect = effectScope.renderEffect
+        val secEffect = effectScope.secondaryRenderEffect
+        val secAlpha = effectScope.secondaryAlpha.coerceIn(0f, 1f)
+        val hasSecondary = secEffect != null && secAlpha > 0.001f
+
         // 只有真要离屏运算（RenderEffect）或要外扩（padding）时才建层。
         // 折射关闭 / 共享烘焙模糊这类「直采」路径整条都不碰离屏缓冲，
         // 几十张课卡就省下几十个 GraphicsLayer 的创建与释放。
-        if (effect != null || effectScope.padding != 0f) {
-            obtainGraphicsLayer().renderEffect = effect
+        if (effect != null || hasSecondary || effectScope.padding != 0f) {
+            val layer = obtainGraphicsLayer()
+            layer.renderEffect = effect
+            // RenderEffect 降采样层（底栏 453×72、迷你条 453×54、顶栏 522×190、圆钮 53×53）
+            // 显式开启硬件持久层缓存（Offscreen），未重新录制时 HardwareUI 直接贴缓存纹理，
+            // 避免静止/冻结帧每帧重放 1280×2772 backdrop 显示列表并重跑 AGSL 模糊折射。
+            layer.compositingStrategy = if (effect != null || hasSecondary) {
+                androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            } else {
+                androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            }
         } else {
-            graphicsLayer?.renderEffect = null
+            graphicsLayer?.let { layer ->
+                layer.renderEffect = null
+                layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            }
         }
+
+        if (hasSecondary) {
+            val secLayer = obtainSecondaryGraphicsLayer()
+            secLayer.renderEffect = secEffect
+            secLayer.alpha = secAlpha
+            secLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+        } else {
+            secondaryGraphicsLayer?.let { sec ->
+                sec.renderEffect = null
+                sec.alpha = 0f
+                sec.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            }
+        }
+
         padding = effectScope.padding
         effectVersion++
     }
@@ -552,6 +642,11 @@ private class DrawBackdropNode(
     private fun obtainGraphicsLayer(): GraphicsLayer {
         return graphicsLayer
             ?: requireGraphicsContext().createGraphicsLayer().also { graphicsLayer = it }
+    }
+
+    private fun obtainSecondaryGraphicsLayer(): GraphicsLayer {
+        return secondaryGraphicsLayer
+            ?: requireGraphicsContext().createGraphicsLayer().also { secondaryGraphicsLayer = it }
     }
 
     override fun onAttach() {
@@ -562,6 +657,10 @@ private class DrawBackdropNode(
         graphicsLayer?.let { layer ->
             requireGraphicsContext().releaseGraphicsLayer(layer)
             graphicsLayer = null
+        }
+        secondaryGraphicsLayer?.let { sec ->
+            requireGraphicsContext().releaseGraphicsLayer(sec)
+            secondaryGraphicsLayer = null
         }
 
         effectScope.reset()

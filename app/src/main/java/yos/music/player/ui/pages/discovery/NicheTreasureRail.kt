@@ -50,7 +50,6 @@ import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.placeholderMusicArtworkRes
-import yos.music.player.ui.widgets.mochi.MochiHorizontalScrollBox
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 
@@ -84,7 +83,6 @@ fun NicheTreasureRail(
             cardWidth = cardWidth,
             startPadding = 20.dp
         )
-        MochiHorizontalScrollBox(Modifier.fillMaxWidth()) {
         LazyRow(
             state = listState,
             flingBehavior = rememberMochiSnapFlingBehavior(
@@ -109,7 +107,6 @@ fun NicheTreasureRail(
                     onClick = { onSongClick(index) }
                 )
             }
-        }
         }
     }
 }

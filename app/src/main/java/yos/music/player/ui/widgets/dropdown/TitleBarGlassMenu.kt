@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -72,18 +73,50 @@ fun TitleBarGlassMenu(
     idleIconTint: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // 槽位：收起态按钮应有的位置（root 坐标 px）。原版只上报 y，这里连右缘一起量，
-    // 让 42dp 钮精确落在占位槽上（不靠 9dp 那种机型相关的手调值）。
+    // 槽位：收起态按钮应有的位置。同页宿主机（host != null）下优先用 localBoundingBoxOf
+    // 相对弹层坐标求值：天然免疫 Cirro 卡片缩放引起的 root 坐标逐帧漂移与状态回写；
+    // 仅无宿主走 Popup 子窗口时回退 boundsInRoot()。
+    val host = LocalTitleOverlayHost.current
     val slotTopPx = remember { mutableFloatStateOf(0f) }
     val slotRightPx = remember { mutableFloatStateOf(0f) }
+    val relTopPx = remember { mutableFloatStateOf(Float.NaN) }
+    val relRightDeltaPx = remember { mutableFloatStateOf(Float.NaN) }
+    val coordHolder = remember {
+        object {
+            var slotCoords: LayoutCoordinates? = null
+            var layerCoords: LayoutCoordinates? = null
+            fun syncRelative() {
+                val s = slotCoords?.takeIf { it.isAttached } ?: return
+                val l = layerCoords?.takeIf { it.isAttached } ?: return
+                val rel = runCatching { l.localBoundingBoxOf(s, clipBounds = false) }.getOrNull() ?: return
+                val newTop = rel.top
+                val newRightDelta = rel.right - l.size.width.toFloat()
+                if (relTopPx.floatValue.isNaN() || kotlin.math.abs(relTopPx.floatValue - newTop) > 0.25f) {
+                    relTopPx.floatValue = newTop
+                }
+                if (relRightDeltaPx.floatValue.isNaN() || kotlin.math.abs(relRightDeltaPx.floatValue - newRightDelta) > 0.25f) {
+                    relRightDeltaPx.floatValue = newRightDelta
+                }
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .size(42.dp)
             .onGloballyPositioned { coordinates ->
-                val bounds = coordinates.boundsInRoot()
-                slotTopPx.floatValue = bounds.top
-                slotRightPx.floatValue = bounds.right
+                if (host != null) {
+                    coordHolder.slotCoords = coordinates
+                    coordHolder.syncRelative()
+                } else {
+                    val bounds = coordinates.boundsInRoot()
+                    if (kotlin.math.abs(slotTopPx.floatValue - bounds.top) > 0.25f) {
+                        slotTopPx.floatValue = bounds.top
+                    }
+                    if (kotlin.math.abs(slotRightPx.floatValue - bounds.right) > 0.25f) {
+                        slotRightPx.floatValue = bounds.right
+                    }
+                }
             }
     )
 
@@ -92,6 +125,15 @@ fun TitleBarGlassMenu(
     val barGlass = LocalTitleBarGlass.current
     val materialAlpha = if (!glassOn) 1f else if (barGlass != null) barGlass.backdropAlpha() else 1f
     val pageBackdrop = LocalTitlePageBackdrop.current ?: remember { emptyBackdrop() }
+    val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
+    val fallbackFreezeSample: () -> Boolean = remember(pageTransition, pageBackdrop) {
+        {
+            (pageTransition?.isTransitioning?.value == true ||
+                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
+                pageBackdrop.contentVersion > 0
+        }
+    }
+    val resolvedFreezeSample = barGlass?.freezeSample ?: fallbackFreezeSample
     // 采样源优先级（从高到低）：
     // - 液态玻璃开启：调用方显式传的 backdrop > 顶栏玻璃上下文 > 顶栏菜单采样源 > 页面内容层；
     // - 液态玻璃关闭：直接采样页面原始内容层（避免在已模糊的 barSurfaceBackdrop 上二次叠糊，
@@ -114,6 +156,13 @@ fun TitleBarGlassMenu(
         TitleBarMenuLayer(
             expanded = expanded,
             onDismiss = { onDismissState.value() },
+            useRelativeCoords = host != null,
+            relTopPx = { relTopPx.floatValue },
+            relRightDeltaPx = { relRightDeltaPx.floatValue },
+            onLayerPositioned = { coords ->
+                coordHolder.layerCoords = coords
+                coordHolder.syncRelative()
+            },
             slotTopPx = { slotTopPx.floatValue },
             slotRightPx = { slotRightPx.floatValue },
             shadowPaddingPx = shadowPaddingPx,
@@ -136,6 +185,7 @@ fun TitleBarGlassMenu(
                 materialAlpha = materialAlpha,
                 contentColor = contentColor,
                 idleIconTint = idleIconTint,
+                freezeSample = resolvedFreezeSample,
                 content = content,
             )
         }
@@ -146,7 +196,6 @@ fun TitleBarGlassMenu(
     }
     val needsFullBackdrop = expanded || menuExpandedOrAnimating
 
-    val host = LocalTitleOverlayHost.current
     if (host != null) {
         val slotKey = remember(host) { Any() }
         val currentLayer by rememberUpdatedState(layer)
@@ -180,6 +229,10 @@ fun TitleBarGlassMenu(
 private fun TitleBarMenuLayer(
     expanded: Boolean,
     onDismiss: () -> Unit,
+    useRelativeCoords: Boolean,
+    relTopPx: () -> Float,
+    relRightDeltaPx: () -> Float,
+    onLayerPositioned: (LayoutCoordinates) -> Unit,
     slotTopPx: () -> Float,
     slotRightPx: () -> Float,
     shadowPaddingPx: Float,
@@ -192,9 +245,17 @@ private fun TitleBarMenuLayer(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { coordinates ->
-                val bounds = coordinates.boundsInRoot()
-                layerTopPx.floatValue = bounds.top
-                layerRightPx.floatValue = bounds.right
+                if (useRelativeCoords) {
+                    onLayerPositioned(coordinates)
+                } else {
+                    val bounds = coordinates.boundsInRoot()
+                    if (kotlin.math.abs(layerTopPx.floatValue - bounds.top) > 0.25f) {
+                        layerTopPx.floatValue = bounds.top
+                    }
+                    if (kotlin.math.abs(layerRightPx.floatValue - bounds.right) > 0.25f) {
+                        layerRightPx.floatValue = bounds.right
+                    }
+                }
             }
     ) {
         if (expanded) {
@@ -205,16 +266,23 @@ private fun TitleBarMenuLayer(
                 .fillMaxSize()
                 .graphicsLayer {
                     clip = false
-                    val measuredTop = slotTopPx()
-                    // 占位槽未测量时退回原版 fallback
-                    val anchorTop = if (measuredTop > 0f) measuredTop else fallbackAnchorTopPx
-                    translationY = anchorTop - layerTopPx.floatValue - shadowPaddingPx
-                    // 收起态 42dp 钮的右缘对齐占位槽右缘：菜单外层自带 24dp 阴影留白
-                    val measuredRight = slotRightPx()
-                    translationX = if (measuredRight > 0f) {
-                        measuredRight - layerRightPx.floatValue + shadowPaddingPx
+                    if (useRelativeCoords) {
+                        val rt = relTopPx()
+                        val rr = relRightDeltaPx()
+                        translationY = (if (!rt.isNaN()) rt else fallbackAnchorTopPx) - shadowPaddingPx
+                        translationX = if (!rr.isNaN()) rr + shadowPaddingPx else 0f
                     } else {
-                        0f
+                        val measuredTop = slotTopPx()
+                        // 占位槽未测量时退回原版 fallback
+                        val anchorTop = if (measuredTop > 0f) measuredTop else fallbackAnchorTopPx
+                        translationY = anchorTop - layerTopPx.floatValue - shadowPaddingPx
+                        // 收起态 42dp 钮的右缘对齐占位槽右缘：菜单外层自带 24dp 阴影留白
+                        val measuredRight = slotRightPx()
+                        translationX = if (measuredRight > 0f) {
+                            measuredRight - layerRightPx.floatValue + shadowPaddingPx
+                        } else {
+                            0f
+                        }
                     }
                 },
             contentAlignment = Alignment.TopEnd,

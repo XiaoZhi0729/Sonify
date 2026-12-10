@@ -1034,6 +1034,7 @@ fun NewLibrary(
                             contentType = { _, _ -> "library_collection_row" }
                         ) { rowIndex, rowItems ->
                             LaunchedEffect(rowItems) {
+                                kotlinx.coroutines.delay(150)
                                 rowItems.forEach { grid ->
                                     val e = localEntryByKey[grid.pinKey]
                                     if (e is CollectionEntry.LocalAlbumEntry) {
@@ -1308,8 +1309,10 @@ fun NewLibrary(
                                         key = { _, row -> "online_row_${row.first().pinKey}" },
                                         contentType = { _, _ -> "library_collection_row" }
                                     ) { rowIndex, rowItems ->
-                                        // 卡片进入视口时提前预热封面 HCT 色板，保证卡片展开首帧零延迟命中主题色
+                                        // 卡片进入视口并停留 150ms 后再预热封面 HCT 色板，快速惯性滑动划过的行自动取消，
+                                        // 避免滚动期间集中解码与取色抢占帧预算；静止可见行仍零延迟命中主题色。
                                         LaunchedEffect(rowItems) {
+                                            kotlinx.coroutines.delay(150)
                                             rowItems.forEach { grid ->
                                                 when (val e = onlineEntryByKey[grid.pinKey]) {
                                                     is CollectionEntry.CollectedAlbumEntry -> {

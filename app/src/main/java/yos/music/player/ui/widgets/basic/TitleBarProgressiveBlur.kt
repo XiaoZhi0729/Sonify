@@ -108,7 +108,8 @@ fun titleBarProgressiveBlur(
     exportedBackdrop: LayerBackdrop? = null,
     tintMaxAlpha: Float = TINT_MAX_ALPHA,
     tintFadeStartFraction: Float = DEFAULT_TINT_FADE_START_FRACTION,
-    tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT
+    tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT,
+    freezeSample: (() -> Boolean)? = null,
 ): Modifier {
     val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isApi31To32 = !isApi33Plus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -243,6 +244,7 @@ fun titleBarProgressiveBlur(
         }
     }
 
+    val rectShapeProvider = remember { { RectangleShape } }
     return Modifier
         // 只放大测量/绘制，不改上报高度：顶栏布局仍是原高度，
         // 多出来的 [BlurTail] 作为出界的淡出尾巴压在下方内容上。
@@ -270,12 +272,13 @@ fun titleBarProgressiveBlur(
         )
         .drawPlainBackdrop(
             backdrop = backdrop,
-            shape = { RectangleShape },
+            shape = rectShapeProvider,
             effects = effects,
             exportedBackdrop = exportedBackdrop,
             onDrawBackdrop = onDrawBackdrop,
             onDrawSurface = onDrawSurface,
-            onDrawFront = onDrawFront
+            onDrawFront = onDrawFront,
+            freezeSample = freezeSample,
         )
 }
 

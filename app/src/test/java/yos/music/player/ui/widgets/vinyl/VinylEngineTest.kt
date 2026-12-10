@@ -25,7 +25,7 @@ class VinylEngineTest {
     @Test
     fun catalogParsesAllBundledVinylAssetsAndContainsObsidianFallback() {
         val records = loadBundledCatalog()
-        assertEquals(61, records.size)
+        assertEquals(60, records.size)
         assertTrue(records.any { it.file == "obsidian-black.webp" })
         assertTrue(records.any { it.monochrome })
         assertTrue(records.any { !it.monochrome })

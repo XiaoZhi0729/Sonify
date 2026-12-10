@@ -228,10 +228,11 @@ internal suspend fun preloadCoverPalette(
                 context.imageLoader.execute(
                     ImageRequest.Builder(context)
                         .data(coverUrl)
-                        // 取色要读像素 → 必须软件位图
+                        // 取色要读像素 → 必须软件位图；直接按 128 解码且不占内存缓存，
+                        // 避免 256→128 二次缩放与一次性软件位图挤占 Coil 封面内存槽。
                         .allowHardware(false)
-                        .size(256)
-                        .memoryCacheKey(memoryCacheId)
+                        .size(128)
+                        .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
                         .diskCacheKey(coverUrl)
                         .build()
                 ).drawable?.toBitmap()

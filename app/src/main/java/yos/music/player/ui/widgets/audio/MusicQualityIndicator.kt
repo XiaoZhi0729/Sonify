@@ -125,10 +125,12 @@ fun MusicQualityIndicator(onExpandedChanged: (Boolean) -> Unit = {}) {
 
     // 订阅四个变化源：解析完成 / 本曲覆盖变更 / 网络形态变更 / 能力表新结论
     //（最后一项让"播放即探测"的结果一到就反映到面板上，不等下一次解析）
-    KugouRepository.actualQualityVersion.intValue
-    PerSongQualityIntent.version.intValue
-    NetworkObserver.version.intValue
-    SongQualityCapabilityStore.version.intValue
+    val actualQualityVersion = KugouRepository.actualQualityVersion.intValue
+    val perSongIntentVersion = PerSongQualityIntent.version.intValue
+    val networkVersion = NetworkObserver.version.intValue
+    val capabilityVersion = SongQualityCapabilityStore.version.intValue
+    val wifiTier = SettingsLibrary.OnlineQualityWifi
+    val mobileTier = SettingsLibrary.OnlineQualityMobile
 
     val uri = music.value?.uri
     val isOnline = uri?.scheme == KugouRepository.PLACEHOLDER_SCHEME
@@ -144,21 +146,35 @@ fun MusicQualityIndicator(onExpandedChanged: (Boolean) -> Unit = {}) {
         }
     }
 
-    val ui = QualityUiModel.build(
-        isOnline = isOnline,
-        fact = hash?.let { KugouRepository.factOf(it) },
-        pendingTier = KugouRepository.pendingTierOf(hash),
-        overrideTier = PerSongQualityIntent.overrideOf(hash ?: ""),
-        wifiTier = SettingsLibrary.OnlineQualityWifi,
-        mobileTier = SettingsLibrary.OnlineQualityMobile,
-        networkKind = NetworkObserver.kind(context),
-        localBitrateKbps = bitrate,
-        localSampleRateHz = samplingRate,
-        // 能力表让"已证明拿不到"不随最后一次解析的意图漂移（也不会被重启忘掉）
-        provenUnavailableTiers = SongQualityCapabilityStore.provenUnavailableOf(hash),
-        // 流量下改播了本机缓存的高音源时，用户需要看到"为什么现在不是 128K"
-        cachedTiers = cachedTiers
-    )
+    val ui = remember(
+        isOnline,
+        hash,
+        actualQualityVersion,
+        perSongIntentVersion,
+        networkVersion,
+        capabilityVersion,
+        wifiTier,
+        mobileTier,
+        bitrate,
+        samplingRate,
+        cachedTiers,
+    ) {
+        QualityUiModel.build(
+            isOnline = isOnline,
+            fact = hash?.let { KugouRepository.factOf(it) },
+            pendingTier = KugouRepository.pendingTierOf(hash),
+            overrideTier = PerSongQualityIntent.overrideOf(hash ?: ""),
+            wifiTier = wifiTier,
+            mobileTier = mobileTier,
+            networkKind = NetworkObserver.kind(context),
+            localBitrateKbps = bitrate,
+            localSampleRateHz = samplingRate,
+            // 能力表让"已证明拿不到"不随最后一次解析的意图漂移（也不会被重启忘掉）
+            provenUnavailableTiers = SongQualityCapabilityStore.provenUnavailableOf(hash),
+            // 流量下改播了本机缓存的高音源时，用户需要看到"为什么现在不是 128K"
+            cachedTiers = cachedTiers
+        )
+    }
 
     var menuOpen by remember { mutableStateOf(false) }
 

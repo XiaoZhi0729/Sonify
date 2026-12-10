@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -118,11 +119,10 @@ fun LiquidBottomTabs(
     // 应用内选深色而系统是浅色时，底栏会走浅色分支画出白纱（灰条），
     // 与迷你播放器（withNight，同源判定）出现黑灰两张皮。
     val isLightTheme = !isFlamingoInDarkMode()
+    val isDark = !isLightTheme
     val accentColor = MaterialTheme.colorScheme.primary
-    // 与迷你播放器玻璃面同色同透明度（MainActivity: White withNight 0xFF1C1C1E，收起态 alpha 0.5）
-    val containerColor =
-        if (isLightTheme) Color.White.copy(0.5f)
-        else Color(0xFF1C1C1E).copy(0.5f)
+    // 与迷你播放器玻璃面对齐（iOS 27 中性面纱，API 33+ 由 AGSL adaptiveGlassTint 合成，低版本回落 onDrawSurface）
+    val containerColor = Ios27GlassMaterial.defaultTint(isDark)
     // 关玻璃磨砂胶囊表面：与迷你播放器关玻璃分支完全同材质（MainActivity hazeSurfaceAlpha：
     // 浅色 0.85 / 深色 0.55）。此前沿用玻璃面的 0.5，磨砂态会比迷你条更透（用户报告）。
     val solidCapsuleColor =
@@ -140,36 +140,44 @@ fun LiquidBottomTabs(
     val containerOnDrawBackdrop = NavContainerOnDrawBackdrop
     val latestContainerTintProvider = rememberUpdatedState(containerTintProvider)
 
-    // surface + tint 的组合绘制：tint 在 surface 色之上、描边高光之下（高光由库画在
-    // surface 之后），绘制期读取 provider，页面转场时逐帧重绘不重组。
-    // 用 remember 稳定引用，避免 isPressingTabs 切换触发重组时连带失效容器层缓存。
+    // 容器本体仅画固定表面色（API 33+ 正常路径已由 adaptiveGlassTint 在 shader 内完成，此处仅作低版本/消融兜底）；
+    // 动态提取色 tint 独立挂在下方轻量子 RenderNode 上（位于 drawBackdrop 之后、描边高光与图标之前），
+    // 避免详情页卡片转场时 tintColorProvider 每帧变化触发三层联级重录。
     val containerSurfaceDraw: DrawScope.() -> Unit = remember(containerColor) {
-        {
-            drawRect(containerColor)
-            latestContainerTintProvider.value?.invoke()?.let { tint ->
-                if (tint.alpha > 0.005f) drawRect(tint)
-            }
-        }
+        { drawRect(containerColor) }
     }
 
-    // 磨砂胶囊的 surface：迷你条关玻璃同款表面色，提取色 tint 层序与 containerSurfaceDraw
-    // 一致（tint 在表面色之上、描边高光之下）。
+    // 磨砂胶囊的 surface：迷你条关玻璃同款表面色，tint 同样走下方独立轻量覆盖层。
     val solidCapsuleSurfaceDraw: DrawScope.() -> Unit = remember(solidCapsuleColor) {
-        {
-            drawRect(solidCapsuleColor)
-            latestContainerTintProvider.value?.invoke()?.let { tint ->
-                if (tint.alpha > 0.005f) drawRect(tint)
-            }
-        }
+        { drawRect(solidCapsuleColor) }
     }
 
-    // 浅色与深色统一采用 iOS 27 立体双层描边覆盖层（内缩 plusLighter 倒角 + 外圈 plusDarker 暗环）
+    val containerTintOverlay = remember {
+        Modifier
+            .graphicsLayer {}
+            .drawWithCache {
+                val outline = Capsule().createOutline(size, layoutDirection, this)
+                onDrawBehind {
+                    latestContainerTintProvider.value?.invoke()?.let { tint ->
+                        if (tint.alpha > 0.005f) {
+                            drawOutline(outline = outline, color = tint)
+                        }
+                    }
+                }
+            }
+    }
+
+    // 浅色与深色统一采用 iOS 27 立体双层描边覆盖层（内缩 plusLighter 倒角 + 外圈 plusDarker 暗环）。
+    // 前置独立轻量子 RenderNode，与前方的 containerTintOverlay 彻底隔离：详情页卡片转场时
+    // tint 每帧变化不会牵连 ios27GlassEdge 重刷 1192×191 离屏 bevelLayer。
     val containerHighlightOverlay = remember {
-        Modifier.ios27GlassEdge(
-            shape = { Capsule() },
-            enabled = { GlassProbe.current.navContainerHighlight },
-            drawSurfaceShading = true,
-        )
+        Modifier
+            .graphicsLayer {}
+            .ios27GlassEdge(
+                shape = { Capsule() },
+                enabled = { GlassProbe.current.navContainerHighlight },
+                drawSurfaceShading = true,
+            )
     }
 
     val tabsBackdrop = rememberLayerBackdrop()
@@ -256,6 +264,14 @@ fun LiquidBottomTabs(
         val isPressingTabs by remember(dampedDragAnimation) {
             derivedStateOf { dampedDragAnimation.pressProgress > 0.001f }
         }
+        val isTabIndicatorTransforming by remember(dampedDragAnimation) {
+            derivedStateOf {
+                dampedDragAnimation.pressProgress > 0.001f ||
+                    abs(dampedDragAnimation.velocity) > 0.001f ||
+                    abs(dampedDragAnimation.scaleX - 1f) > 0.001f ||
+                    abs(dampedDragAnimation.scaleY - 1f) > 0.001f
+            }
+        }
         LaunchedEffect(dampedDragAnimation) {
             snapshotFlow { latestSelectedTabIndex.value() }
                 .collectLatest { index ->
@@ -300,15 +316,16 @@ fun LiquidBottomTabs(
         }
         val solidShadow: () -> Shadow? = remember { { Shadow.Default } }
         val noInnerShadow: () -> InnerShadow? = remember { { null } }
-        val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(glassScale) {
+        val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(glassScale, isDark) {
             {
                 // 整条效果链一个开关：量它挂在 1190x208 层上到底贵不贵。
                 if (GlassProbe.current.navContainerEffects) {
-                    vibrancy()
-                    blur(4f.dp.toPx() * glassScale)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        lens(16f.dp.toPx(), 32f.dp.toPx())
-                    }
+                    ios27LiquidGlassEffects(
+                        isDark = isDark,
+                        blurScale = glassScale,
+                        refractionHeightPx = 16f.dp.toPx(),
+                        refractionAmountPx = 32f.dp.toPx(),
+                    )
                 }
             }
         }
@@ -325,8 +342,13 @@ fun LiquidBottomTabs(
                 }
             }
         }
-        val containerFallbackDraw: DrawScope.() -> Unit = remember(containerSurfaceDraw) {
-            { containerSurfaceDraw() }
+        val containerFallbackDraw: DrawScope.() -> Unit = remember(containerColor) {
+            {
+                drawRect(containerColor)
+                latestContainerTintProvider.value?.invoke()?.let { tint ->
+                    if (tint.alpha > 0.005f) drawRect(tint)
+                }
+            }
         }
         val panelTranslationLayer: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(density) {
             { translationX = panelOffset }
@@ -334,18 +356,16 @@ fun LiquidBottomTabs(
         val latestIsPressingTabs = rememberUpdatedState(isPressingTabs)
         val latestContainerGlassEnabled = rememberUpdatedState(containerGlassEnabled)
         val hiddenProducerEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
-            remember(dampedDragAnimation, glassScale) {
+            remember(dampedDragAnimation, glassScale, isDark) {
                 {
                     if (latestIsPressingTabs.value || !latestContainerGlassEnabled.value) {
                         val progress = dampedDragAnimation.pressProgress
-                        vibrancy()
-                        blur(4f.dp.toPx() * glassScale)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            lens(
-                                16f.dp.toPx() * progress,
-                                32f.dp.toPx() * progress
-                            )
-                        }
+                        ios27LiquidGlassEffects(
+                            isDark = isDark,
+                            blurScale = glassScale,
+                            refractionHeightPx = 16f.dp.toPx() * progress,
+                            refractionAmountPx = 32f.dp.toPx() * progress,
+                        )
                     }
                 }
             }
@@ -355,13 +375,26 @@ fun LiquidBottomTabs(
                 if (progress <= 0.001f) null else Highlight.Default.copy(alpha = progress)
             }
         }
-        val hiddenProducerSurfaceDraw: DrawScope.() -> Unit = remember(containerColor) {
-            {
-                if (latestIsPressingTabs.value || !latestContainerGlassEnabled.value) {
-                    drawRect(containerColor)
+        val hiddenProducerSurfaceDraw: DrawScope.() -> Unit =
+            remember(containerColor, dampedDragAnimation, isLightTheme) {
+                {
+                    if (latestIsPressingTabs.value || !latestContainerGlassEnabled.value) {
+                        drawRect(containerColor)
+                    }
+                    // 选中指示器底板与封面提取色统一画在 hiddenProducer 的图标文字之下，
+                    // 避免 tabIndicator 在最顶层盖住高亮图标文字导致压暗发灰。
+                    val progress = dampedDragAnimation.pressProgress
+                    drawRect(
+                        if (isLightTheme) Color.Black.copy(0.1f)
+                        else Color.White.copy(0.1f),
+                        alpha = 1f - progress
+                    )
+                    drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                    latestContainerTintProvider.value?.invoke()?.let { tint ->
+                        if (tint.alpha > 0.005f) drawRect(tint)
+                    }
                 }
             }
-        }
         val tabIndicatorEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
             remember(dampedDragAnimation) {
                 {
@@ -398,23 +431,36 @@ fun LiquidBottomTabs(
                     scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
                 }
             }
-        val tabIndicatorSurfaceDraw: DrawScope.() -> Unit =
-            remember(dampedDragAnimation, isLightTheme) {
-                {
-                    val progress = dampedDragAnimation.pressProgress
-                    drawRect(
-                        if (isLightTheme) Color.Black.copy(0.1f)
-                        else Color.White.copy(0.1f),
-                        alpha = 1f - progress
-                    )
-                    drawRect(Color.Black.copy(alpha = 0.03f * progress))
-                    // 提取色 tint 与容器玻璃同源：指示器是选中态的强调元素，
-                    // 直接用全浓度（不再另乘系数），随页面转场同步混色。
-                    latestContainerTintProvider.value?.invoke()?.let { tint ->
-                        if (tint.alpha > 0.005f) drawRect(tint)
+        val solidIndicatorBehind = remember(dampedDragAnimation, isLightTheme, isLtr, tabWidth) {
+            Modifier.drawBehind {
+                val inset = 4f.dp.toPx()
+                val pillHeight = (size.height - inset * 2f).coerceAtLeast(0f)
+                val pillWidth = tabWidth.coerceAtLeast(0f)
+                val maxX = (size.width - inset * 2f - pillWidth).coerceAtLeast(0f)
+                val raw = if (isLtr) dampedDragAnimation.value * pillWidth
+                else (size.width - inset * 2f) - (dampedDragAnimation.value + 1f) * pillWidth
+                val x = inset + raw.coerceIn(0f, maxX)
+                val corner = androidx.compose.ui.geometry.CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                val pillTopLeft = Offset(x, inset)
+                val pillSize = androidx.compose.ui.geometry.Size(pillWidth, pillHeight)
+                drawRoundRect(
+                    color = if (isLightTheme) Color.Black.copy(0.1f) else Color.White.copy(0.1f),
+                    topLeft = pillTopLeft,
+                    size = pillSize,
+                    cornerRadius = corner,
+                )
+                latestContainerTintProvider.value?.invoke()?.let { tint ->
+                    if (tint.alpha > 0.005f) {
+                        drawRoundRect(
+                            color = tint,
+                            topLeft = pillTopLeft,
+                            size = pillSize,
+                            cornerRadius = corner,
+                        )
                     }
                 }
             }
+        }
 
         CompositionLocalProvider(
             LocalGlassContentColor provides null
@@ -447,7 +493,9 @@ fun LiquidBottomTabs(
                                     onDrawSurface = solidCapsuleSurfaceDraw,
                                     freezeSample = freezeSample
                                 )
+                                    .then(containerTintOverlay)
                                     .then(containerHighlightOverlay)
+                                    .then(solidIndicatorBehind)
                             }
                             // 底栏容器玻璃：navcontainer 时整块不挂，退回 containerColor。
                             else if (!containerGlassEnabled) {
@@ -464,16 +512,16 @@ fun LiquidBottomTabs(
                                     effects = glassEffects,
                                     highlight = containerHighlight,
                                     shadow = glassShadow,
-                                    // 静止时 pressProgress==0，缩放恒为 1 —— 这层 graphicsLayer 是白开的。
-                                    layerBlock = glassLayerBlock,
+                                    // 静止时 pressProgress==0 传 null，允许 DrawBackdropNode 命中缓存跳过重录。
+                                    layerBlock = if (isPressingTabs) glassLayerBlock else null,
                                     // 采样 + 记录（探针关掉采样时连 record 一起停）。
                                     exportedBackdrop = containerSurfaceBackdrop,
                                     onDrawBackdrop = containerOnDrawBackdrop,
                                     onDrawSurface = containerSurfaceDraw,
                                     freezeSample = freezeSample
                                 )
-                                // 白色提亮高光覆盖层：定义见函数顶部 containerHighlightOverlay
-                                // （磨砂/玻璃两分支共用，保证关玻璃材质与迷你条一致）。
+                                // 动态提取色 tint 与白色提亮高光覆盖层（子 RenderNode，不牵动 drawBackdrop 重录）
+                                .then(containerTintOverlay)
                                 .then(containerHighlightOverlay)
                             }
                         )
@@ -551,43 +599,25 @@ fun LiquidBottomTabs(
                 .then(if (enableInteractiveHighlight) interactiveHighlight.gestureModifier else Modifier)
                 .then(dampedDragAnimation.modifier)
                 .then(
-                    // 无玻璃材质：选中胶囊退化为纯色平涂（浅色黑 10% / 深色白 10%），
-                    // 与玻璃模式 onDrawSurface 的静态色一致，但不做任何 backdrop 采样。
+                    // 无玻璃材质：选中胶囊底板已移至底层 Row 图标文字之下（solidIndicatorBehind），
+                    // 顶层 Box 仅保留手势拖拽，不再覆盖压暗图标文字。
                     if (solidCapsule) {
                         Modifier
-                            .background(
-                                if (isLightTheme) Color.Black.copy(0.1f) else Color.White.copy(0.1f),
-                                Capsule()
-                            )
-                            // 纯色胶囊分支的 tint：绘制期读取（勿放组合期，转场会逐帧重组），
-                            // 用 drawOutline 沿 Capsule 轮廓画，避免直角越出胶囊。
-                            .drawBehind {
-                                containerTintProvider?.invoke()?.let { tint ->
-                                    if (tint.alpha > 0.005f) {
-                                        drawOutline(
-                                            outline = Capsule().createOutline(
-                                                size,
-                                                layoutDirection,
-                                                this
-                                            ),
-                                            color = tint
-                                        )
-                                    }
-                                }
-                            }
                     }
                     // Tab 胶囊玻璃：即使 pressProgress==0，highlight/shadow 的 width 仍 >0，
                     // 库内依旧每帧 record 离屏层，所以 navtab 要连它一起摘掉。
+                    // 底板与提取色已画在 hiddenProducer 的图标文字之下，此处 onDrawSurface 置空，
+                    // 保证选中态图标文字始终浮在指示器最上方、不被压暗。
                     else if (!tabGlassEnabled) Modifier else Modifier.drawBackdrop(
-                    backdrop = if (isPressingTabs || !containerGlassEnabled) combinedTabBackdrop else tabsBackdrop,
-                    shape = containerCapsuleShape,
-                    effects = tabIndicatorEffects,
-                    highlight = pressDynamicHighlight,
-                    shadow = tabIndicatorShadow,
-                    innerShadow = tabIndicatorInnerShadow,
-                    layerBlock = tabIndicatorLayerBlock,
-                    onDrawSurface = tabIndicatorSurfaceDraw,
-                    freezeSample = freezeSample
+                        backdrop = if (isPressingTabs || !containerGlassEnabled) combinedTabBackdrop else tabsBackdrop,
+                        shape = containerCapsuleShape,
+                        effects = tabIndicatorEffects,
+                        highlight = pressDynamicHighlight,
+                        shadow = tabIndicatorShadow,
+                        innerShadow = tabIndicatorInnerShadow,
+                        layerBlock = if (isTabIndicatorTransforming) tabIndicatorLayerBlock else null,
+                        onDrawSurface = null,
+                        freezeSample = freezeSample
                     )
                 )
                 .height(50f.dp)
@@ -690,35 +720,40 @@ private fun rememberCompactNavigationContainerSurface(
     freezeSample: (() -> Boolean)?,
 ): Modifier {
     val isLightTheme = !isFlamingoInDarkMode()
-    val containerColor =
-        if (isLightTheme) Color.White.copy(0.5f)
-        else Color(0xFF1C1C1E).copy(0.5f)
+    val isDark = !isLightTheme
+    val containerColor = Ios27GlassMaterial.defaultTint(isDark)
     val solidCapsuleColor =
         if (isLightTheme) Color.White.copy(0.85f)
         else Color(0xFF1C1C1E).copy(0.55f)
     val latestContainerTintProvider = rememberUpdatedState(containerTintProvider)
     val containerSurfaceDraw: DrawScope.() -> Unit = remember(containerColor) {
-        {
-            drawRect(containerColor)
-            latestContainerTintProvider.value?.invoke()?.let { tint ->
-                if (tint.alpha > 0.005f) drawRect(tint)
-            }
-        }
+        { drawRect(containerColor) }
     }
     val solidCapsuleSurfaceDraw: DrawScope.() -> Unit = remember(solidCapsuleColor) {
-        {
-            drawRect(solidCapsuleColor)
-            latestContainerTintProvider.value?.invoke()?.let { tint ->
-                if (tint.alpha > 0.005f) drawRect(tint)
+        { drawRect(solidCapsuleColor) }
+    }
+    val containerTintOverlay = remember {
+        Modifier
+            .graphicsLayer {}
+            .drawWithCache {
+                val outline = Capsule().createOutline(size, layoutDirection, this)
+                onDrawBehind {
+                    latestContainerTintProvider.value?.invoke()?.let { tint ->
+                        if (tint.alpha > 0.005f) {
+                            drawOutline(outline = outline, color = tint)
+                        }
+                    }
+                }
             }
-        }
     }
     val containerHighlightOverlay = remember {
-        Modifier.ios27GlassEdge(
-            shape = { Capsule() },
-            enabled = { GlassProbe.current.navContainerHighlight },
-            drawSurfaceShading = true,
-        )
+        Modifier
+            .graphicsLayer {}
+            .ios27GlassEdge(
+                shape = { Capsule() },
+                enabled = { GlassProbe.current.navContainerHighlight },
+                drawSurfaceShading = true,
+            )
     }
     val glassScale = glassBlurScale
     val frostedScale = frostedBlurScale
@@ -729,23 +764,29 @@ private fun rememberCompactNavigationContainerSurface(
     }
     val solidShadow: () -> Shadow? = remember { { Shadow.Default } }
     val noInnerShadow: () -> InnerShadow? = remember { { null } }
-    val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(glassScale) {
+    val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(glassScale, isDark) {
         {
             if (GlassProbe.current.navContainerEffects) {
-                vibrancy()
-                blur(4f.dp.toPx() * glassScale)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    // 43dp circle matches LiquidTopBarButton lens (8dp/24dp) so refraction never overwhelms the disc.
-                    lens(8f.dp.toPx(), 24f.dp.toPx())
-                }
+                // 43dp circle matches LiquidTopBarButton lens (8dp/24dp) so refraction never overwhelms the disc.
+                ios27LiquidGlassEffects(
+                    isDark = isDark,
+                    blurScale = glassScale,
+                    refractionHeightPx = 8f.dp.toPx(),
+                    refractionAmountPx = 24f.dp.toPx(),
+                )
             }
         }
     }
     val glassShadow: () -> Shadow? = remember {
         { if (GlassProbe.current.navContainerShadow) Shadow.Default else null }
     }
-    val containerFallbackDraw: DrawScope.() -> Unit = remember(containerSurfaceDraw) {
-        { containerSurfaceDraw() }
+    val containerFallbackDraw: DrawScope.() -> Unit = remember(containerColor) {
+        {
+            drawRect(containerColor)
+            latestContainerTintProvider.value?.invoke()?.let { tint ->
+                if (tint.alpha > 0.005f) drawRect(tint)
+            }
+        }
     }
 
     return when {
@@ -760,6 +801,7 @@ private fun rememberCompactNavigationContainerSurface(
                 onDrawSurface = solidCapsuleSurfaceDraw,
                 freezeSample = freezeSample,
             )
+            .then(containerTintOverlay)
             .then(containerHighlightOverlay)
         !containerGlassEnabled -> Modifier.drawBehind(containerFallbackDraw)
         else -> Modifier
@@ -773,6 +815,7 @@ private fun rememberCompactNavigationContainerSurface(
                 onDrawSurface = containerSurfaceDraw,
                 freezeSample = freezeSample,
             )
+            .then(containerTintOverlay)
             .then(containerHighlightOverlay)
     }
 }

@@ -691,6 +691,14 @@ object ListenTogetherObject {
             val status = withContext(Dispatchers.IO) { api.roomStatus() } ?: return false
             val currentId = extractRoomId(status)
             if (currentId.isEmpty()) return false
+            val statePayload = runCatching { withContext(Dispatchers.IO) { api.roomState(currentId) } }.getOrNull()
+            if (isRoomStateDissolved(statePayload)) {
+                val stateVal = readNestedInt(statePayload, "room_state")
+                Log.w(TAG, "restoreCurrentSessionIfAny skipped dead room=$currentId state=$stateVal")
+                YosDiagnostics.log("LT_RESOLVE_SKIP_DEAD", "source" to "restore", "roomId" to currentId, "state" to stateVal)
+                rememberDissolved(currentId)
+                return false
+            }
             var isOwner = readNestedFlag(status, "is_owner")
             var roomName = "一起听房间"
             runCatching {
@@ -789,7 +797,7 @@ object ListenTogetherObject {
         }
 
         val uploadAudios = initialSongs.filter { it.hash.isNotEmpty() }.take(50).map { it.toUploadAudioMap() }
-        if (uploadAudios.isNotEmpty()) {
+        val initialized = if (uploadAudios.isNotEmpty()) {
             try {
                 withContext(Dispatchers.IO) {
                     api.initializeRoom(
@@ -798,11 +806,32 @@ object ListenTogetherObject {
                         progressInfo = buildRoomProgressInfo(port),
                     )
                 }
+                true
             } catch (e: Exception) {
+                val code = (e as? ListenTogetherApiError)?.code ?: 0
+                Log.w(TAG, "initializeRoom failed on create room=$roomId seedCount=${uploadAudios.size} code=$code msg=${e.message}")
+                YosDiagnostics.log(
+                    "LT_CREATE_INIT_FAIL",
+                    "roomId" to roomId,
+                    "seedCount" to uploadAudios.size,
+                    "code" to code,
+                    "msg" to e.message.orEmpty().take(120),
+                )
                 runCatching { withContext(Dispatchers.IO) { api.dismissRoom(roomId) } }
                 throw e
             }
+        } else {
+            false
         }
+
+        YosDiagnostics.log(
+            "LT_CREATE_OK",
+            "roomId" to roomId,
+            "privacy" to roomPrivacy,
+            "capacity" to capacity,
+            "seedCount" to uploadAudios.size,
+            "initialized" to initialized,
+        )
 
         startSession(
             roomId = roomId,
@@ -811,6 +840,7 @@ object ListenTogetherObject {
             port = port,
             selfUserId = selfUserId,
             capacity = if (roomPrivacy == 2) capacity else 0,
+            needsRoomInitialize = !initialized,
         )
         return true
     }
@@ -824,6 +854,14 @@ object ListenTogetherObject {
             val status = withContext(Dispatchers.IO) { api.roomStatus() } ?: return false
             val currentId = extractRoomId(status)
             if (currentId.isEmpty()) return false
+            val statePayload = runCatching { withContext(Dispatchers.IO) { api.roomState(currentId) } }.getOrNull()
+            if (isRoomStateDissolved(statePayload)) {
+                val stateVal = readNestedInt(statePayload, "room_state")
+                Log.w(TAG, "tryResolveCurrentSession skipped dead room=$currentId state=$stateVal")
+                YosDiagnostics.log("LT_RESOLVE_SKIP_DEAD", "source" to "create", "roomId" to currentId, "state" to stateVal)
+                rememberDissolved(currentId)
+                return false
+            }
             val isOwner = readNestedFlag(status, "is_owner")
             startSession(currentId, isOwner, roomName, port, selfUserId)
             true
@@ -855,6 +893,7 @@ object ListenTogetherObject {
         port: ListenTogetherPlayerPort,
         selfUserId: String,
         capacity: Int = 0,
+        needsRoomInitialize: Boolean = false,
     ) {
         pendingRestoreJob?.join()
         pendingRestoreJob = null
@@ -868,6 +907,7 @@ object ListenTogetherObject {
             roomId = roomId,
             initialRoomName = roomName,
             initialCapacity = capacity,
+            initialNeedsRoomInitialize = needsRoomInitialize,
             player = port,
             selfUserId = selfUserId,
             selfNickname = KugouProfileState.nickname.orEmpty(),
@@ -929,6 +969,7 @@ class RoomSession(
     val roomId: String,
     initialRoomName: String,
     initialCapacity: Int = 0,
+    initialNeedsRoomInitialize: Boolean = false,
     private val player: ListenTogetherPlayerPort,
     val selfUserId: String,
     val selfNickname: String,
@@ -937,6 +978,9 @@ class RoomSession(
     private val onDissolved: (String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val createdAtMs: Long = System.currentTimeMillis()
+    @Volatile
+    private var needsRoomInitialize: Boolean = initialIsOwner && initialNeedsRoomInitialize
 
     var roomName by mutableStateOf(initialRoomName)
         private set
@@ -1120,8 +1164,10 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (handleDissolved(e)) return
-            if (e is ListenTogetherApiError) lastError = listenTogetherErrorText(e)
+            if (handleMusicDissolved(e, source = "hydrate")) return
+            if (e is ListenTogetherApiError && !isDissolvedRoomError(e)) {
+                lastError = listenTogetherErrorText(e)
+            }
         }
         if (closed) return
         loadingRoom = false
@@ -1131,14 +1177,109 @@ class RoomSession(
         if (isOwner) scope.launch { loadSongOrders() }
     }
 
-    private fun handleDissolved(error: Throwable): Boolean {
+    private fun handleDissolved(
+        error: Throwable,
+        source: String,
+        detailHint: String = "",
+    ): Boolean {
         if (!isDissolvedRoomError(error)) return false
+        if (closed) return true
+        val apiErr = error as? ListenTogetherApiError
+        val code = apiErr?.code ?: 0
+        val msg = error.message.orEmpty().take(120)
+        val ageMs = (System.currentTimeMillis() - createdAtMs).coerceAtLeast(0L)
+        Log.w(
+            TAG,
+            "room dissolved source=$source roomId=$roomId owner=$isOwner needsInit=$needsRoomInitialize ageMs=$ageMs code=$code msg=$msg hint=$detailHint",
+        )
+        YosDiagnostics.log(
+            "LT_DISSOLVED",
+            "source" to source,
+            "roomId" to roomId,
+            "owner" to isOwner,
+            "needsInit" to needsRoomInitialize,
+            "ageMs" to ageMs,
+            "code" to code,
+            "msg" to msg,
+            "hint" to detailHint,
+        )
         cancelTimers()
         closed = true
         scope.launch { runCatching { player.pauseFromRoom() } }
         onDissolved(roomId)
         notifyUpdated()
         return true
+    }
+
+    /**
+     * 音乐域（/listen/together/music）返回解散类错误或 closed 标记时的二次校验：
+     * 空队列建房未初始化音乐域、或刚建房前 15 秒同步延迟时，先向房间域 roomState 核实是否仍存活，
+     * 避免把活房间误判为已解散。
+     */
+    private suspend fun handleMusicDissolved(
+        error: Throwable,
+        source: String,
+        detailHint: String = "",
+        alwaysVerifyRoomState: Boolean = false,
+    ): Boolean {
+        if (!isDissolvedRoomError(error)) return false
+        if (closed) return true
+        val ageMs = (System.currentTimeMillis() - createdAtMs).coerceAtLeast(0L)
+        val shouldVerify = alwaysVerifyRoomState || (isOwner && needsRoomInitialize) || ageMs < 15_000L
+        if (shouldVerify) {
+            val stateCheck = try {
+                val payload = withContext(Dispatchers.IO) { api.roomState(roomId) }
+                if (isRoomStateAlive(payload)) {
+                    val code = (error as? ListenTogetherApiError)?.code ?: 0
+                    val event = if (alwaysVerifyRoomState) "LT_DETAIL_CLOSED_BUT_ALIVE" else "LT_MUSIC_ERR_BUT_ALIVE"
+                    Log.w(
+                        TAG,
+                        "$event source=$source roomId=$roomId owner=$isOwner needsInit=$needsRoomInitialize ageMs=$ageMs code=$code hint=$detailHint",
+                    )
+                    YosDiagnostics.log(
+                        event,
+                        "source" to source,
+                        "roomId" to roomId,
+                        "owner" to isOwner,
+                        "needsInit" to needsRoomInitialize,
+                        "ageMs" to ageMs,
+                        "code" to code,
+                        "hint" to detailHint,
+                    )
+                    return false
+                }
+                if (isRoomStateDissolved(payload)) {
+                    "room_state=${readNestedInt(payload, "room_state")}"
+                } else if (isOwner && needsRoomInitialize) {
+                    // 未初始化空房且 roomState 未明确报解散：保守留给房间域 heartbeat 裁决
+                    Log.w(TAG, "LT_MUSIC_ERR_DEFER_HEARTBEAT source=$source roomId=$roomId hint=$detailHint")
+                    YosDiagnostics.log(
+                        "LT_MUSIC_ERR_DEFER_HEARTBEAT",
+                        "source" to source,
+                        "roomId" to roomId,
+                        "hint" to detailHint,
+                    )
+                    return false
+                } else {
+                    "room_state=missing"
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (stateErr: Exception) {
+                if (isDissolvedRoomError(stateErr)) {
+                    val sc = (stateErr as? ListenTogetherApiError)?.code ?: 0
+                    "room_state_err=$sc"
+                } else if (isOwner && needsRoomInitialize) {
+                    // 网络抖动无法核实时不误杀空房，由房间域 heartbeat 裁决
+                    return false
+                } else {
+                    "room_state_exc=${stateErr.javaClass.simpleName}"
+                }
+            }
+            val mergedHint = if (detailHint.isEmpty()) stateCheck else "$detailHint,$stateCheck"
+            return handleDissolved(error, source = source, detailHint = mergedHint)
+        }
+        return handleDissolved(error, source = source, detailHint = detailHint)
     }
 
     private suspend fun heartbeat() {
@@ -1153,7 +1294,7 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (handleDissolved(e)) return
+            if (handleDissolved(e, source = "heartbeat")) return
             heartbeatFailureCount += 1
             if (heartbeatFailureCount >= 3) {
                 lastError = "房间连接不稳定，正在继续重试"
@@ -1213,7 +1354,10 @@ class RoomSession(
             if (!isCurrent()) return
 
             val nextVersion = readNestedString(payload, "list_version")
-            if (nextVersion.isNotEmpty()) listVersion = nextVersion
+            if (nextVersion.isNotEmpty()) {
+                listVersion = nextVersion
+                needsRoomInitialize = false
+            }
             val snap = payload?.let { PlayerSyncState.fromJson(it) }
             if (snap != null && snap.hash.isNotEmpty() &&
                 (remoteState == null || snap.updatedAtMs >= (remoteState?.updatedAtMs ?: 0L))
@@ -1221,6 +1365,7 @@ class RoomSession(
                 remoteState = snap
             }
             if (songs.isNotEmpty()) {
+                needsRoomInitialize = false
                 playlist = mergeSongList(songs)
                 val pending = pendingRemoteSong
                 if (pending != null && songs.any { it.sameAs(pending) }) {
@@ -1232,7 +1377,7 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ListenTogetherApiError) {
-            if (handleDissolved(e)) return
+            if (handleMusicDissolved(e, source = "doLoadSongs")) return
             if (e.code == 30009) {
                 songsRetryAfterMs = System.currentTimeMillis() + PLAYLIST_CURSOR_BACKOFF_MS
                 return
@@ -1547,7 +1692,8 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (handleDissolved(e)) return
+            if (handleMusicDissolved(e, source = "syncPlayback")) return
+            if (isDissolvedRoomError(e)) return
             throw e
         }
         if (closed || payload == null) return
@@ -1861,8 +2007,22 @@ class RoomSession(
             val rec = list.firstOrNull() ?: asRecord(unwrapListenPayload(payload)) ?: return
             val brief = MusicRoomBrief.fromJson(rec)
             if (brief.closed) {
-                handleDissolved(ListenTogetherApiError("房间已解散", 55006))
-                return
+                val base = LinkedHashMap<String, Any?>()
+                asRecord(parseJsonValue(rec["room_info"]))?.let { base.putAll(it) }
+                asRecord(parseJsonValue(rec["base_info"]))?.let { base.putAll(it) }
+                base.putAll(rec)
+                val isHide = readOptionalInt(base, listOf("is_hide"))
+                val roomStatus = readOptionalInt(base, listOf("room_status"))
+                val hint = "is_hide=${isHide ?: "null"},room_status=${roomStatus ?: "null"}"
+                if (handleMusicDissolved(
+                        ListenTogetherApiError("房间已解散", 55006),
+                        source = "loadDetail_closed",
+                        detailHint = hint,
+                        alwaysVerifyRoomState = true,
+                    )
+                ) {
+                    return
+                }
             }
             if (brief.name.isNotEmpty()) roomName = brief.name
             if (brief.notice.isNotEmpty()) roomNotice = brief.notice
@@ -1898,7 +2058,7 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleDissolved(e)
+            handleMusicDissolved(e, source = "loadDetail")
         }
     }
 
@@ -1922,7 +2082,7 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleDissolved(e)
+            handleMusicDissolved(e, source = "loadMembers")
         }
     }
 
@@ -1945,7 +2105,7 @@ class RoomSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleDissolved(e)
+            handleMusicDissolved(e, source = "loadSongOrders")
         }
     }
 
@@ -1979,14 +2139,53 @@ class RoomSession(
         val valid = songs.filter { it.hash.isNotEmpty() }
         if (valid.isEmpty()) return
         markOwnerControl()
+        val uploadAudios = valid.map { it.toUploadAudioMap() }
+        val progressInfo = buildRoomProgressInfo(player)
         withContext(Dispatchers.IO) {
-            api.musicAdd(
-                roomId = roomId,
-                audios = valid.map { it.toUploadAudioMap() },
-                listVersion = listVersion,
-                orderUserId = orderUserId,
-                progressInfo = buildRoomProgressInfo(player),
-            )
+            if (needsRoomInitialize) {
+                val initOk = try {
+                    api.initializeRoom(
+                        roomId = roomId,
+                        audios = uploadAudios,
+                        progressInfo = progressInfo,
+                    )
+                    true
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    val code = (e as? ListenTogetherApiError)?.code ?: 0
+                    Log.w(TAG, "lazy initializeRoom failed room=$roomId code=$code msg=${e.message}, fallback to musicAdd")
+                    YosDiagnostics.log(
+                        "LT_LAZY_INIT_FALLBACK",
+                        "roomId" to roomId,
+                        "count" to uploadAudios.size,
+                        "code" to code,
+                        "msg" to e.message.orEmpty().take(120),
+                    )
+                    false
+                }
+                if (initOk) {
+                    needsRoomInitialize = false
+                    YosDiagnostics.log("LT_LAZY_INIT_OK", "roomId" to roomId, "count" to uploadAudios.size)
+                } else {
+                    api.musicAdd(
+                        roomId = roomId,
+                        audios = uploadAudios,
+                        listVersion = listVersion,
+                        orderUserId = orderUserId,
+                        progressInfo = progressInfo,
+                    )
+                    needsRoomInitialize = false
+                }
+            } else {
+                api.musicAdd(
+                    roomId = roomId,
+                    audios = uploadAudios,
+                    listVersion = listVersion,
+                    orderUserId = orderUserId,
+                    progressInfo = progressInfo,
+                )
+            }
         }
         if (closed) return
         loadSongs(force = true)
@@ -2299,7 +2498,7 @@ class RoomSession(
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "owner command failed: ${e.message}")
-                    if (!handleDissolved(e) && e is ListenTogetherApiError) {
+                    if (!handleMusicDissolved(e, source = "ownerCommand") && e is ListenTogetherApiError) {
                         lastError = listenTogetherErrorText(e)
                         notifyUpdated()
                     }
