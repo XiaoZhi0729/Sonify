@@ -17,6 +17,14 @@ class LayoutCustomizationTabTest {
     }
 
     @Test
+    fun librarySourceFromKeyResolvesKnownSourcesAndFallsBackToOnline() {
+        assertEquals(LibraryCustomSource.ONLINE, LibraryCustomSource.fromKey("online"))
+        assertEquals(LibraryCustomSource.LOCAL, LibraryCustomSource.fromKey("local"))
+        assertEquals(LibraryCustomSource.ONLINE, LibraryCustomSource.fromKey(null))
+        assertEquals(LibraryCustomSource.ONLINE, LibraryCustomSource.fromKey("unknown"))
+    }
+
+    @Test
     fun shouldHideBottomBarIsolatesEntriesAndHandlesLegacyRoutes() {
         val entryHomeHouse = "entry_home"
         val entryLibraryHouse = "entry_library"

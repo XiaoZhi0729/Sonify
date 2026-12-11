@@ -880,6 +880,10 @@
     <string name="settings_performance_ui_library_title">自訂資料庫</string>
     <string name="settings_performance_ui_library_desc">調整資料庫板塊順序與顯示</string>
     <string name="library_section_hero_widgets_title">每日推薦與漫遊電台</string>
+    <string name="library_local_section_hero_widgets_title">推薦與漫遊卡片</string>
+    <string name="library_local_section_quick_pills_title">快捷入口膠囊</string>
+    <string name="library_hero_card_listen_together">一起聽</string>
+    <string name="library_hero_cards_order_header">頂部卡片順序</string>
     <string name="library_edit_reset_title">恢復預設版面</string>
     <string name="library_empty_hint">資料庫板塊已全部隱藏</string>
     <string name="library_empty_action">自訂資料庫</string>

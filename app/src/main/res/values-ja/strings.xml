@@ -850,6 +850,10 @@
     <string name="settings_performance_ui_library_title">ライブラリのカスタマイズ</string>
     <string name="settings_performance_ui_library_desc">ライブラリ画面のセクションの並び替えや表示設定</string>
     <string name="library_section_hero_widgets_title">デイリーリコメンド＆ラジオ</string>
+    <string name="library_local_section_hero_widgets_title">おすすめ＆ローカル漫遊</string>
+    <string name="library_local_section_quick_pills_title">クイックアクセス</string>
+    <string name="library_hero_card_listen_together">一緒に聴く</string>
+    <string name="library_hero_cards_order_header">トップカードの並び順</string>
     <string name="library_edit_reset_title">レイアウトを初期化</string>
     <string name="library_empty_hint">ライブラリのセクションはすべて非表示です</string>
     <string name="library_empty_action">ライブラリをカスタマイズ</string>

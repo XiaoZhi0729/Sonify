@@ -21,6 +21,9 @@ import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.libraries.LibraryLayoutLogic
 import yos.music.player.data.libraries.LibraryLayoutStore
 import yos.music.player.data.libraries.LibrarySectionId
+import yos.music.player.data.libraries.LocalHeroCardId
+import yos.music.player.data.libraries.LocalLibrarySectionId
+import yos.music.player.data.libraries.OnlineHeroCardId
 import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.discovery.HomeEditDragHolder
 import yos.music.player.ui.pages.discovery.SectionEditEntry
@@ -35,7 +38,7 @@ import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.Title
 
-/** 资料库板块标题。 */
+/** 资料库（在线音乐页）板块标题。 */
 @Composable
 internal fun librarySectionTitle(id: LibrarySectionId): String = stringResource(
     when (id) {
@@ -43,6 +46,38 @@ internal fun librarySectionTitle(id: LibrarySectionId): String = stringResource(
         LibrarySectionId.RecentPlayed -> R.string.library_recent_played
         LibrarySectionId.FollowedArtists -> R.string.library_followed_artists
         LibrarySectionId.Collections -> R.string.library_collection_title
+    }
+)
+
+/** 资料库（在线音乐页）顶部卡片标题。 */
+@Composable
+internal fun onlineHeroCardTitle(id: OnlineHeroCardId): String = stringResource(
+    when (id) {
+        OnlineHeroCardId.DailyRecommend -> R.string.home_everyday_recommend_title
+        OnlineHeroCardId.PersonalFm -> R.string.home_personal_fm_title
+        OnlineHeroCardId.ListenTogether -> R.string.library_hero_card_listen_together
+    }
+)
+
+/** 资料库（本地音乐页）板块标题。 */
+@Composable
+internal fun localLibrarySectionTitle(id: LocalLibrarySectionId): String = stringResource(
+    when (id) {
+        LocalLibrarySectionId.HeroWidgets -> R.string.library_local_section_hero_widgets_title
+        LocalLibrarySectionId.QuickNavPills -> R.string.library_local_section_quick_pills_title
+        LocalLibrarySectionId.RecentPlayed -> R.string.library_recent_played
+        LocalLibrarySectionId.LocalArtists -> R.string.library_local_artists_title
+        LocalLibrarySectionId.Collections -> R.string.library_local_collection_title
+    }
+)
+
+/** 资料库（本地音乐页）顶部卡片标题。 */
+@Composable
+internal fun localHeroCardTitle(id: LocalHeroCardId): String = stringResource(
+    when (id) {
+        LocalHeroCardId.LocalDaily -> R.string.library_local_daily_title
+        LocalHeroCardId.LocalRoam -> R.string.library_local_roam_heading
+        LocalHeroCardId.RecentAdded -> R.string.library_local_recent_added
     }
 )
 

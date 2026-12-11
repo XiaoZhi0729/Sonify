@@ -138,4 +138,40 @@ class LibraryLayoutLogicTest {
             visibleIds(r)
         )
     }
+
+    @Test
+    fun heroCardsDefaultNormalizeAndReorder() {
+        val defaults = LibraryLayoutLogic.defaultHeroCards()
+        assertEquals(
+            listOf(
+                OnlineHeroCardId.DailyRecommend,
+                OnlineHeroCardId.PersonalFm,
+                OnlineHeroCardId.ListenTogether
+            ),
+            defaults
+        )
+
+        val normalized = LibraryLayoutLogic.normalizeHeroCards(
+            listOf("bogus", "listen_together", "listen_together")
+        )
+        assertEquals(
+            listOf(
+                OnlineHeroCardId.ListenTogether,
+                OnlineHeroCardId.DailyRecommend,
+                OnlineHeroCardId.PersonalFm
+            ),
+            normalized
+        )
+
+        val reordered = LibraryLayoutLogic.reorderHeroCards(defaults, 1, 0)
+        assertEquals(
+            listOf(
+                OnlineHeroCardId.PersonalFm,
+                OnlineHeroCardId.DailyRecommend,
+                OnlineHeroCardId.ListenTogether
+            ),
+            reordered
+        )
+        assertEquals(defaults, LibraryLayoutLogic.reorderHeroCards(defaults, -1, 2))
+    }
 }

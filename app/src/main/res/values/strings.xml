@@ -987,6 +987,10 @@
     <string name="settings_performance_ui_library_title">Customize Library</string>
     <string name="settings_performance_ui_library_desc">Reorder or hide sections on the Library page</string>
     <string name="library_section_hero_widgets_title">Daily Recommends &amp; Radio</string>
+    <string name="library_local_section_hero_widgets_title">Daily Picks &amp; Roam Cards</string>
+    <string name="library_local_section_quick_pills_title">Quick Access Pills</string>
+    <string name="library_hero_card_listen_together">Listen Together</string>
+    <string name="library_hero_cards_order_header">Top Card Order</string>
     <string name="library_edit_reset_title">Reset Library Layout</string>
     <string name="library_empty_hint">All library sections are hidden</string>
     <string name="library_empty_action">Customize Library</string>

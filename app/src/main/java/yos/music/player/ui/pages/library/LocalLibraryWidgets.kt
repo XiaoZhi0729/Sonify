@@ -108,6 +108,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
+import yos.music.player.data.libraries.LocalHeroCardId
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultArtistsName
@@ -173,6 +174,7 @@ private fun localCardSurfaceColor(): Color {
 fun LocalLibraryHeroWidgetRail(
     containerWidth: Dp,
     pagerState: PagerState,
+    cardOrder: List<LocalHeroCardId> = LocalHeroCardId.entries.toList(),
     dailySongs: List<YosMediaItem>,
     roamSongs: List<YosMediaItem>,
     roamIndex: Int,
@@ -201,53 +203,60 @@ fun LocalLibraryHeroWidgetRail(
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            LocalDailyRecommendWidgetCard(
-                modifier = Modifier.weight(1f),
-                isCompactPhone = false,
-                dailySongs = dailySongs,
-                nowPlayingProvider = nowPlayingProvider,
-                isGlobalPlayingProvider = isGlobalPlayingProvider,
-                onPlayToggle = onPlayDailyToggle,
-                onPlaySongAt = onPlayDailySongAt,
-                onOpenDetail = onOpenDailyDetail
-            )
-            LocalRoamGalleryWidgetCard(
-                modifier = Modifier.weight(1f),
-                isCompactPhone = false,
-                roamSongs = roamSongs,
-                roamIndex = roamIndex,
-                nowPlayingProvider = nowPlayingProvider,
-                isGlobalPlayingProvider = isGlobalPlayingProvider,
-                onSwitchRoam = onSwitchRoam,
-                onPlayCurrentToggle = onPlayCurrentRoamToggle,
-                onShuffleRoam = onShuffleRoam,
-                onOpenAllSongs = onOpenAllSongs
-            )
-            LocalRecentAddedWidgetCard(
-                modifier = Modifier.weight(1f),
-                isCompactPhone = false,
-                recentAddedSongs = recentAddedSongs,
-                totalSongCount = totalSongCount,
-                totalAlbumCount = totalAlbumCount,
-                nowPlayingProvider = nowPlayingProvider,
-                isGlobalPlayingProvider = isGlobalPlayingProvider,
-                onPlayToggle = onPlayRecentAddedToggle,
-                onPlaySongAt = onPlayRecentAddedAt,
-                onOpenAllSongs = onOpenAllSongs
-            )
+            cardOrder.forEach { cardId ->
+                when (cardId) {
+                    LocalHeroCardId.LocalDaily -> LocalDailyRecommendWidgetCard(
+                        modifier = Modifier.weight(1f),
+                        isCompactPhone = false,
+                        dailySongs = dailySongs,
+                        nowPlayingProvider = nowPlayingProvider,
+                        isGlobalPlayingProvider = isGlobalPlayingProvider,
+                        onPlayToggle = onPlayDailyToggle,
+                        onPlaySongAt = onPlayDailySongAt,
+                        onOpenDetail = onOpenDailyDetail
+                    )
+                    LocalHeroCardId.LocalRoam -> LocalRoamGalleryWidgetCard(
+                        modifier = Modifier.weight(1f),
+                        isCompactPhone = false,
+                        roamSongs = roamSongs,
+                        roamIndex = roamIndex,
+                        nowPlayingProvider = nowPlayingProvider,
+                        isGlobalPlayingProvider = isGlobalPlayingProvider,
+                        onSwitchRoam = onSwitchRoam,
+                        onPlayCurrentToggle = onPlayCurrentRoamToggle,
+                        onShuffleRoam = onShuffleRoam,
+                        onOpenAllSongs = onOpenAllSongs
+                    )
+                    LocalHeroCardId.RecentAdded -> LocalRecentAddedWidgetCard(
+                        modifier = Modifier.weight(1f),
+                        isCompactPhone = false,
+                        recentAddedSongs = recentAddedSongs,
+                        totalSongCount = totalSongCount,
+                        totalAlbumCount = totalAlbumCount,
+                        nowPlayingProvider = nowPlayingProvider,
+                        isGlobalPlayingProvider = isGlobalPlayingProvider,
+                        onPlayToggle = onPlayRecentAddedToggle,
+                        onPlaySongAt = onPlayRecentAddedAt,
+                        onOpenAllSongs = onOpenAllSongs
+                    )
+                }
+            }
         }
     } else {
         Layout(
             content = {
                 HorizontalPager(
                     state = pagerState,
+                    key = { page ->
+                        cardOrder.getOrElse(page) { LocalHeroCardId.entries[page] }.key
+                    },
                     pageSize = PageSize.Fill,
                     pageSpacing = 12.dp,
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) { page ->
-                    when (page) {
-                        0 -> LocalDailyRecommendWidgetCard(
+                    when (cardOrder.getOrElse(page) { LocalHeroCardId.entries[page] }) {
+                        LocalHeroCardId.LocalDaily -> LocalDailyRecommendWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             dailySongs = dailySongs,
@@ -257,7 +266,7 @@ fun LocalLibraryHeroWidgetRail(
                             onPlaySongAt = onPlayDailySongAt,
                             onOpenDetail = onOpenDailyDetail
                         )
-                        1 -> LocalRoamGalleryWidgetCard(
+                        LocalHeroCardId.LocalRoam -> LocalRoamGalleryWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             roamSongs = roamSongs,
@@ -269,7 +278,7 @@ fun LocalLibraryHeroWidgetRail(
                             onShuffleRoam = onShuffleRoam,
                             onOpenAllSongs = onOpenAllSongs
                         )
-                        else -> LocalRecentAddedWidgetCard(
+                        LocalHeroCardId.RecentAdded -> LocalRecentAddedWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             recentAddedSongs = recentAddedSongs,
@@ -1372,6 +1381,14 @@ fun LocalQuickNavPillsRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
+        item("pill_playlists") {
+            LocalNavPill(
+                icon = painterResource(id = R.drawable.ic_library_link_icon_playlists),
+                label = stringResource(id = R.string.library_local_playlists_pill),
+                count = playlistCount,
+                onClick = onPlaylistsClick
+            )
+        }
         item("pill_songs") {
             LocalNavPill(
                 icon = painterResource(id = R.drawable.ic_library_link_icon_songs),
@@ -1402,14 +1419,6 @@ fun LocalQuickNavPillsRow(
                 label = stringResource(id = R.string.page_library_artists),
                 count = artistCount,
                 onClick = onArtistsClick
-            )
-        }
-        item("pill_playlists") {
-            LocalNavPill(
-                icon = painterResource(id = R.drawable.ic_library_link_icon_playlists),
-                label = stringResource(id = R.string.page_library_playlists),
-                count = playlistCount,
-                onClick = onPlaylistsClick
             )
         }
     }

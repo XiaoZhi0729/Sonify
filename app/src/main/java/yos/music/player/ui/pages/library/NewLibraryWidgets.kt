@@ -130,6 +130,7 @@ import me.tatarka.google.material.palettes.TonalPalette
 import yos.music.player.ui.widgets.basic.AvatarSharpeningTransformation
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
+import yos.music.player.data.libraries.OnlineHeroCardId
 import yos.music.player.data.objects.KugouFollowedArtist
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.ui.pages.discovery.rememberFmHue
@@ -536,6 +537,7 @@ fun LibrarySectionHeader(
 fun LibraryHeroWidgetRail(
     containerWidth: Dp,
     pagerState: PagerState,
+    cardOrder: List<OnlineHeroCardId> = OnlineHeroCardId.entries.toList(),
     dailySongs: List<KugouNewSong>,
     dailyStatus: String = "ok",
     fmSongs: List<KugouNewSong>,
@@ -564,50 +566,57 @@ fun LibraryHeroWidgetRail(
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            DailyRecommendWidgetCard(
-                modifier = Modifier.weight(1f),
-                isCompactPhone = false,
-                dailySongs = dailySongs,
-                dailyStatus = dailyStatus,
-                nowPlayingMediaIdProvider = nowPlayingMediaIdProvider,
-                isGlobalPlayingProvider = isGlobalPlayingProvider,
-                onRetry = onRetryDaily,
-                onPlayToggle = onPlayDailyToggle,
-                onPlaySongAt = onPlayDailySongAt,
-                onOpenDetail = onOpenDailyDetail
-            )
-            PersonalFmGalleryWidgetCard(
-                modifier = Modifier.weight(1f),
-                isCompactPhone = false,
-                fmSongs = fmSongs,
-                fmIndex = fmIndex,
-                nowPlayingMediaIdProvider = nowPlayingMediaIdProvider,
-                isGlobalPlayingProvider = isGlobalPlayingProvider,
-                onSwitchFm = onSwitchFm,
-                onPlayCurrentFmToggle = onPlayCurrentFmToggle,
-                onOpenGallery = onOpenGallery,
-                onOpenFmList = onOpenFmList
-            )
-            ListenTogetherWidgetCard(
-                modifier = Modifier.weight(1f),
-                isCompactPhone = false,
-                onOpenSquare = onOpenListenTogether,
-                onQuickCreate = onQuickCreateRoom,
-                onQuickJoin = onQuickJoinRoom,
-            )
+            cardOrder.forEach { cardId ->
+                when (cardId) {
+                    OnlineHeroCardId.DailyRecommend -> DailyRecommendWidgetCard(
+                        modifier = Modifier.weight(1f),
+                        isCompactPhone = false,
+                        dailySongs = dailySongs,
+                        dailyStatus = dailyStatus,
+                        nowPlayingMediaIdProvider = nowPlayingMediaIdProvider,
+                        isGlobalPlayingProvider = isGlobalPlayingProvider,
+                        onRetry = onRetryDaily,
+                        onPlayToggle = onPlayDailyToggle,
+                        onPlaySongAt = onPlayDailySongAt,
+                        onOpenDetail = onOpenDailyDetail
+                    )
+                    OnlineHeroCardId.PersonalFm -> PersonalFmGalleryWidgetCard(
+                        modifier = Modifier.weight(1f),
+                        isCompactPhone = false,
+                        fmSongs = fmSongs,
+                        fmIndex = fmIndex,
+                        nowPlayingMediaIdProvider = nowPlayingMediaIdProvider,
+                        isGlobalPlayingProvider = isGlobalPlayingProvider,
+                        onSwitchFm = onSwitchFm,
+                        onPlayCurrentFmToggle = onPlayCurrentFmToggle,
+                        onOpenGallery = onOpenGallery,
+                        onOpenFmList = onOpenFmList
+                    )
+                    OnlineHeroCardId.ListenTogether -> ListenTogetherWidgetCard(
+                        modifier = Modifier.weight(1f),
+                        isCompactPhone = false,
+                        onOpenSquare = onOpenListenTogether,
+                        onQuickCreate = onQuickCreateRoom,
+                        onQuickJoin = onQuickJoinRoom,
+                    )
+                }
+            }
         }
     } else {
         Layout(
             content = {
                 HorizontalPager(
                     state = pagerState,
+                    key = { page ->
+                        cardOrder.getOrElse(page) { OnlineHeroCardId.entries[page] }.key
+                    },
                     pageSize = PageSize.Fill,
                     pageSpacing = 12.dp,
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) { page ->
-                    when (page) {
-                        0 -> DailyRecommendWidgetCard(
+                    when (cardOrder.getOrElse(page) { OnlineHeroCardId.entries[page] }) {
+                        OnlineHeroCardId.DailyRecommend -> DailyRecommendWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             dailySongs = dailySongs,
@@ -619,7 +628,7 @@ fun LibraryHeroWidgetRail(
                             onPlaySongAt = onPlayDailySongAt,
                             onOpenDetail = onOpenDailyDetail
                         )
-                        1 -> PersonalFmGalleryWidgetCard(
+                        OnlineHeroCardId.PersonalFm -> PersonalFmGalleryWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             fmSongs = fmSongs,
@@ -631,7 +640,7 @@ fun LibraryHeroWidgetRail(
                             onOpenGallery = onOpenGallery,
                             onOpenFmList = onOpenFmList
                         )
-                        else -> ListenTogetherWidgetCard(
+                        OnlineHeroCardId.ListenTogether -> ListenTogetherWidgetCard(
                             modifier = Modifier.fillMaxWidth(),
                             isCompactPhone = isCompactPhone,
                             onOpenSquare = onOpenListenTogether,

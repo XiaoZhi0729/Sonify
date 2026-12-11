@@ -24,6 +24,7 @@ import yos.music.player.ui.pages.settings.performance.PlaybackSetting
 import yos.music.player.ui.pages.settings.performance.userinterface.GlassEffectSetting
 import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomTab
 import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomizationSetting
+import yos.music.player.ui.pages.settings.performance.userinterface.LibraryCustomSource
 import yos.music.player.ui.pages.settings.performance.userinterface.UserInterfaceSetting
 import yos.music.player.ui.pages.settings.storage.CacheDetail
 import yos.music.player.ui.pages.settings.storage.DataStorage
@@ -62,13 +63,25 @@ fun NavGraphBuilder.settingsGraph(
             navArgument(UI.Settings.LayoutCustomizationTabArg) {
                 type = NavType.StringType
                 defaultValue = LayoutCustomTab.BOTTOM_BAR.key
+            },
+            navArgument(UI.Settings.LayoutCustomizationSourceArg) {
+                type = NavType.StringType
+                defaultValue = LibraryCustomSource.ONLINE.key
             }
         )
     ) { entry ->
         val tab = LayoutCustomTab.fromKey(
             entry.arguments?.getString(UI.Settings.LayoutCustomizationTabArg)
         )
-        LayoutCustomizationSetting(navController, tab, entryId = entry.id)
+        val source = LibraryCustomSource.fromKey(
+            entry.arguments?.getString(UI.Settings.LayoutCustomizationSourceArg)
+        )
+        LayoutCustomizationSetting(
+            navController = navController,
+            initialTab = tab,
+            initialLibrarySource = source,
+            entryId = entry.id
+        )
     }
     composable(UI.Settings.PlaybackSetting) { PlaybackSetting(navController) }
     composable(UI.Settings.GlassEffectSetting) { GlassEffectSetting(navController) }

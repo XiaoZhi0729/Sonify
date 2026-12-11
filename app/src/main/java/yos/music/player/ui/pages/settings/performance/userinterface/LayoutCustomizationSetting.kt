@@ -1,11 +1,22 @@
 package yos.music.player.ui.pages.settings.performance.userinterface
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,10 +27,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import kotlinx.coroutines.delay
 import yos.music.player.R
@@ -29,6 +48,10 @@ import yos.music.player.data.libraries.HomeLayoutStore
 import yos.music.player.data.libraries.LibraryLayoutLogic
 import yos.music.player.data.libraries.LibraryLayoutStore
 import yos.music.player.data.libraries.LibrarySectionId
+import yos.music.player.data.libraries.LocalLibraryLayoutLogic
+import yos.music.player.data.libraries.LocalLibraryLayoutStore
+import yos.music.player.data.libraries.LocalLibrarySectionId
+import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.discovery.HomeEditDragHolder
@@ -40,11 +63,15 @@ import yos.music.player.ui.pages.discovery.sectionEditItems
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.LabelItem
+import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SettingBackground
+import yos.music.player.ui.theme.AppAccentColors
+import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.mochi.MochiSegmentedControl
+import yos.music.player.ui.widgets.mochi.mochiPressDeform
 
 /**
  * 三合一自定义布局页签枚举（底栏 / 主页 / 资料库）。
@@ -57,6 +84,19 @@ enum class LayoutCustomTab(val key: String) {
     companion object {
         fun fromKey(key: String?): LayoutCustomTab =
             entries.firstOrNull { it.key == key } ?: BOTTOM_BAR
+    }
+}
+
+/**
+ * 资料库自定义子页签（在线音乐 / 本地音乐）。
+ */
+enum class LibraryCustomSource(val key: String) {
+    ONLINE("online"),
+    LOCAL("local");
+
+    companion object {
+        fun fromKey(key: String?): LibraryCustomSource =
+            entries.firstOrNull { it.key == key } ?: ONLINE
     }
 }
 
@@ -96,16 +136,20 @@ object LayoutCustomizationTabState {
 
 /**
  * 统一的「自定义布局」页面：顶部 MochiSegmentedControl 在 底栏 | 主页 | 资料库 之间切换，
- * 将原本分散的三个同构编辑器收拢进同一处完成。
+ * 资料库下支持在「在线音乐 / 本地音乐」之间切换并分别调节板块顺序、显隐及顶部卡片顺序。
  */
 @Composable
 fun LayoutCustomizationSetting(
     navController: NavController,
     initialTab: LayoutCustomTab = LayoutCustomTab.BOTTOM_BAR,
+    initialLibrarySource: LibraryCustomSource = LibraryCustomSource.ONLINE,
     entryId: String = "default",
 ) {
     val context = LocalContext.current
+    val showLocalLibrary = SettingsLibrary.ShowLocalLibrary
     var activeTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+    var librarySource by rememberSaveable(initialLibrarySource) { mutableStateOf(initialLibrarySource) }
+    val effectiveLibrarySource = if (showLocalLibrary) librarySource else LibraryCustomSource.ONLINE
 
     LaunchedEffect(entryId, activeTab) {
         LayoutCustomizationTabState.set(entryId, activeTab)
@@ -120,29 +164,41 @@ fun LayoutCustomizationSetting(
     val homeKeys = remember(homeLayout) { homeLayout.map { homeEditKey(it.id) } }
     val isHomeDefault = homeLayout == HomeLayoutLogic.default()
 
-    val libraryLayout by LibraryLayoutStore.sections
-    val libraryKeys = remember(libraryLayout) { libraryLayout.map { homeEditKey(it.id) } }
-    val isLibraryDefault = libraryLayout == LibraryLayoutLogic.default()
+    val onlineLibraryLayout by LibraryLayoutStore.sections
+    val onlineHeroCards by LibraryLayoutStore.heroCards
+    val onlineLibraryKeys = remember(onlineLibraryLayout) { onlineLibraryLayout.map { homeEditKey(it.id) } }
+    val isOnlineLibraryDefault =
+        onlineLibraryLayout == LibraryLayoutLogic.default() &&
+            onlineHeroCards == LibraryLayoutLogic.defaultHeroCards()
+
+    val localLibraryLayout by LocalLibraryLayoutStore.sections
+    val localHeroCards by LocalLibraryLayoutStore.heroCards
+    val localLibraryKeys = remember(localLibraryLayout) { localLibraryLayout.map { homeEditKey(it.id) } }
+    val isLocalLibraryDefault =
+        localLibraryLayout == LocalLibraryLayoutLogic.default() &&
+            localHeroCards == LocalLibraryLayoutLogic.defaultHeroCards()
 
     val listState = rememberLazyListState()
     val dragHolder = remember { HomeEditDragHolder() }
     val resetAnimating = remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
-    // 切换页签时重置滚动与拖拽状态，防止上一页签的偏移/拖拽句柄串台
-    LaunchedEffect(activeTab) {
+    // 切换主页签或资料库子页签时重置滚动与拖拽状态，防止偏移/拖拽句柄串台
+    LaunchedEffect(activeTab, effectiveLibrarySource) {
         dragHolder.clear()
         resetAnimating.value = false
         showResetConfirm = false
         listState.scrollToItem(0)
     }
 
-    LaunchedEffect(resetAnimating.value, activeTab) {
+    LaunchedEffect(resetAnimating.value, activeTab, effectiveLibrarySource) {
         if (resetAnimating.value) {
-            val itemCount = if (activeTab == LayoutCustomTab.LIBRARY) {
-                LibrarySectionId.entries.size
-            } else {
-                5
+            val itemCount = when (activeTab) {
+                LayoutCustomTab.LIBRARY -> when (effectiveLibrarySource) {
+                    LibraryCustomSource.ONLINE -> LibrarySectionId.entries.size
+                    LibraryCustomSource.LOCAL -> LocalLibrarySectionId.entries.size
+                }
+                else -> 5
             }
             delay(30L * itemCount + 320L)
             resetAnimating.value = false
@@ -160,7 +216,10 @@ fun LayoutCustomizationSetting(
     val activeKeys = when (activeTab) {
         LayoutCustomTab.BOTTOM_BAR -> emptyList()
         LayoutCustomTab.HOME -> homeKeys
-        LayoutCustomTab.LIBRARY -> libraryKeys
+        LayoutCustomTab.LIBRARY -> when (effectiveLibrarySource) {
+            LibraryCustomSource.ONLINE -> onlineLibraryKeys
+            LibraryCustomSource.LOCAL -> localLibraryKeys
+        }
     }
 
     val tabLabels = listOf(
@@ -183,9 +242,14 @@ fun LayoutCustomizationSetting(
                             LayoutCustomTab.HOME -> HomeLayoutStore.update(
                                 HomeLayoutLogic.dragCommit(HomeLayoutStore.sections.value, from, to)
                             )
-                            LayoutCustomTab.LIBRARY -> LibraryLayoutStore.update(
-                                LibraryLayoutLogic.dragCommit(LibraryLayoutStore.sections.value, from, to)
-                            )
+                            LayoutCustomTab.LIBRARY -> when (effectiveLibrarySource) {
+                                LibraryCustomSource.ONLINE -> LibraryLayoutStore.update(
+                                    LibraryLayoutLogic.dragCommit(LibraryLayoutStore.sections.value, from, to)
+                                )
+                                LibraryCustomSource.LOCAL -> LocalLibraryLayoutStore.update(
+                                    LocalLibraryLayoutLogic.dragCommit(LocalLibraryLayoutStore.sections.value, from, to)
+                                )
+                            }
                             LayoutCustomTab.BOTTOM_BAR -> Unit
                         }
                     }
@@ -206,10 +270,13 @@ fun LayoutCustomizationSetting(
                         showResetConfirm = false
                         Vibrator.click(context)
                         resetAnimating.value = true
-                        if (activeTab == LayoutCustomTab.HOME) {
-                            HomeLayoutStore.reset()
-                        } else {
-                            LibraryLayoutStore.reset()
+                        when (activeTab) {
+                            LayoutCustomTab.HOME -> HomeLayoutStore.reset()
+                            LayoutCustomTab.LIBRARY -> when (effectiveLibrarySource) {
+                                LibraryCustomSource.ONLINE -> LibraryLayoutStore.reset()
+                                LibraryCustomSource.LOCAL -> LocalLibraryLayoutStore.reset()
+                            }
+                            LayoutCustomTab.BOTTOM_BAR -> Unit
                         }
                     },
                     negativeContent = stringResource(id = R.string.common_cancel),
@@ -287,43 +354,220 @@ fun LayoutCustomizationSetting(
                     }
 
                     LayoutCustomTab.LIBRARY -> {
+                        if (showLocalLibrary) {
+                            item("library_source_switcher") {
+                                LibrarySourcePillSwitcher(
+                                    selected = effectiveLibrarySource,
+                                    onSelect = { next ->
+                                        if (next != librarySource) {
+                                            Vibrator.click(context)
+                                            librarySource = next
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
                         item("library_top_spacer") {
                             GroupSpacerMedium()
                         }
 
-                        sectionEditItems(
-                            layout = libraryLayout.map { SectionEditEntry(it.id, it.visible) },
-                            listState = listState,
-                            dragHolder = dragHolder,
-                            resetAnimating = resetAnimating.value,
-                            titleFor = { id ->
-                                LibrarySectionId.fromKey(id)?.let { librarySectionTitle(it) } ?: id
-                            },
-                            onToggle = { id ->
-                                LibrarySectionId.fromKey(id)?.let {
-                                    Vibrator.click(context)
-                                    LibraryLayoutStore.toggle(it)
-                                }
-                            }
-                        )
+                        when (effectiveLibrarySource) {
+                            LibraryCustomSource.ONLINE -> {
+                                sectionEditItems(
+                                    layout = onlineLibraryLayout.map { SectionEditEntry(it.id, it.visible) },
+                                    listState = listState,
+                                    dragHolder = dragHolder,
+                                    resetAnimating = resetAnimating.value,
+                                    titleFor = { id ->
+                                        LibrarySectionId.fromKey(id)?.let { librarySectionTitle(it) } ?: id
+                                    },
+                                    onToggle = { id ->
+                                        LibrarySectionId.fromKey(id)?.let {
+                                            Vibrator.click(context)
+                                            LibraryLayoutStore.toggle(it)
+                                        }
+                                    }
+                                )
 
-                        item("library_reset_footer") {
-                            Column {
-                                GroupSpacer()
-                                RoundColumn {
-                                    LabelItem(
-                                        title = stringResource(id = R.string.bottom_bar_setting_reset),
-                                        superLink = true,
-                                        enabled = !isLibraryDefault && !dragHolder.active && !resetAnimating.value
-                                    ) {
-                                        Vibrator.click(context)
-                                        showResetConfirm = true
+                                val isOnlineHeroVisible = onlineLibraryLayout.any {
+                                    it.id == LibrarySectionId.HeroWidgets.key && it.visible
+                                }
+                                if (isOnlineHeroVisible) {
+                                    item("online_hero_cards_order") {
+                                        Column {
+                                            GroupSpacer()
+                                            ListHeader(
+                                                content = stringResource(id = R.string.library_hero_cards_order_header)
+                                            )
+                                            HeroCardReorderList(
+                                                items = onlineHeroCards.map { card ->
+                                                    HeroCardOrderItem(
+                                                        id = card.key,
+                                                        title = onlineHeroCardTitle(card)
+                                                    )
+                                                },
+                                                resetKey = LibraryCustomSource.ONLINE,
+                                                enabled = !dragHolder.active && !resetAnimating.value,
+                                                onReorder = { from, to ->
+                                                    LibraryLayoutStore.reorderHeroCards(from, to)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
-                                GroupSpacer()
+
+                                item("online_library_reset_footer") {
+                                    Column {
+                                        GroupSpacer()
+                                        RoundColumn {
+                                            LabelItem(
+                                                title = stringResource(id = R.string.bottom_bar_setting_reset),
+                                                superLink = true,
+                                                enabled = !isOnlineLibraryDefault && !dragHolder.active && !resetAnimating.value
+                                            ) {
+                                                Vibrator.click(context)
+                                                showResetConfirm = true
+                                            }
+                                        }
+                                        GroupSpacer()
+                                    }
+                                }
+                            }
+
+                            LibraryCustomSource.LOCAL -> {
+                                sectionEditItems(
+                                    layout = localLibraryLayout.map { SectionEditEntry(it.id, it.visible) },
+                                    listState = listState,
+                                    dragHolder = dragHolder,
+                                    resetAnimating = resetAnimating.value,
+                                    titleFor = { id ->
+                                        LocalLibrarySectionId.fromKey(id)?.let { localLibrarySectionTitle(it) } ?: id
+                                    },
+                                    onToggle = { id ->
+                                        LocalLibrarySectionId.fromKey(id)?.let {
+                                            Vibrator.click(context)
+                                            LocalLibraryLayoutStore.toggle(it)
+                                        }
+                                    }
+                                )
+
+                                val isLocalHeroVisible = localLibraryLayout.any {
+                                    it.id == LocalLibrarySectionId.HeroWidgets.key && it.visible
+                                }
+                                if (isLocalHeroVisible) {
+                                    item("local_hero_cards_order") {
+                                        Column {
+                                            GroupSpacer()
+                                            ListHeader(
+                                                content = stringResource(id = R.string.library_hero_cards_order_header)
+                                            )
+                                            HeroCardReorderList(
+                                                items = localHeroCards.map { card ->
+                                                    HeroCardOrderItem(
+                                                        id = card.key,
+                                                        title = localHeroCardTitle(card)
+                                                    )
+                                                },
+                                                resetKey = LibraryCustomSource.LOCAL,
+                                                enabled = !dragHolder.active && !resetAnimating.value,
+                                                onReorder = { from, to ->
+                                                    LocalLibraryLayoutStore.reorderHeroCards(from, to)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                item("local_library_reset_footer") {
+                                    Column {
+                                        GroupSpacer()
+                                        RoundColumn {
+                                            LabelItem(
+                                                title = stringResource(id = R.string.bottom_bar_setting_reset),
+                                                superLink = true,
+                                                enabled = !isLocalLibraryDefault && !dragHolder.active && !resetAnimating.value
+                                            ) {
+                                                Vibrator.click(context)
+                                                showResetConfirm = true
+                                            }
+                                        }
+                                        GroupSpacer()
+                                    }
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 资料库自定义页的二级轻量胶囊切换（在线音乐 / 本地音乐），
+ * 与主分段选择器在视觉层级上清晰区隔，遵循 Sonify Apple 风格中性/强调配色。
+ */
+@Composable
+private fun LibrarySourcePillSwitcher(
+    selected: LibraryCustomSource,
+    onSelect: (LibraryCustomSource) -> Unit,
+) {
+    val isDark = isFlamingoInDarkMode()
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = AppAccentColors.onPrimaryFor(primary)
+    val onBackground = MaterialTheme.colorScheme.onBackground
+    val unselectedBg = onBackground.copy(alpha = if (isDark) 0.11f else 0.08f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LibraryCustomSource.entries.forEach { source ->
+                val isSelected = source == selected
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) primary else unselectedBg,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "libSourcePillBg_${source.key}"
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) onPrimary else onBackground.copy(alpha = 0.85f),
+                    animationSpec = tween(durationMillis = 180),
+                    label = "libSourcePillFg_${source.key}"
+                )
+                val label = stringResource(
+                    id = when (source) {
+                        LibraryCustomSource.ONLINE -> R.string.library_tab_online
+                        LibraryCustomSource.LOCAL -> R.string.library_tab_local
+                    }
+                )
+                Box(
+                    modifier = Modifier
+                        .mochiPressDeform(scale = 0.96f, follow = 1.dp)
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = isSelected
+                        }
+                        .clickable { onSelect(source) }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1
+                    )
                 }
             }
         }

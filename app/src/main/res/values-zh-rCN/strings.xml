@@ -986,6 +986,10 @@
     <string name="settings_performance_ui_library_title">自定义资料库</string>
     <string name="settings_performance_ui_library_desc">调整资料库板块顺序与显隐</string>
     <string name="library_section_hero_widgets_title">每日推荐与漫游电台</string>
+    <string name="library_local_section_hero_widgets_title">推荐与漫游卡片</string>
+    <string name="library_local_section_quick_pills_title">快捷入口胶囊</string>
+    <string name="library_hero_card_listen_together">一起听</string>
+    <string name="library_hero_cards_order_header">顶部卡片顺序</string>
     <string name="library_edit_reset_title">恢复默认布局</string>
     <string name="library_empty_hint">资料库板块已全部隐藏</string>
     <string name="library_empty_action">自定义资料库</string>
