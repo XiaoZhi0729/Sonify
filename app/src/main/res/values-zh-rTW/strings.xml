@@ -208,6 +208,7 @@
     <string name="library_local_recent_added_empty">匯入本地歌曲後將顯示於此</string>
     <string name="library_local_artists_title">本地藝人</string>
     <string name="library_local_collection_title">歌單與專輯</string>
+    <string name="library_local_playlists_pill">歌單</string>
     <string name="library_local_playlist_sub_fmt">歌單 · %1$d 首</string>
     <string name="library_local_empty_title">暫未發現本地音樂</string>
     <string name="library_local_empty_desc">掃描裝置上的音訊檔案，即可在此瀏覽本地專輯、藝人與歌單</string>
@@ -276,6 +277,7 @@
     <string name="settings_storage_cache_limit_title">快取上限</string>
     <string name="settings_storage_audio_cap">音訊快取上限</string>
     <string name="settings_storage_image_cap">圖片快取上限</string>
+    <string name="settings_storage_cap_unlimited">無限制</string>
     <string name="settings_storage_cap_restart_hint">更改快取上限後，下次啟動 App 生效。</string>
     <string name="settings_storage_detail_audio_label">音訊快取佔用</string>
     <string name="settings_storage_detail_lyric_label">歌詞快取佔用</string>

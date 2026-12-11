@@ -1,13 +1,14 @@
 package yos.music.player.data.objects
 
 import android.content.Context
-import android.text.format.Formatter
 import coil.imageLoader
 import yos.music.player.code.OnlineAudioCache
 import yos.music.player.code.utils.artist.HeroBakeCache
 import yos.music.player.code.utils.lrc.LyricDiskCache
 import yos.music.player.data.libraries.SettingsLibrary
 import java.io.File
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /**
  * 应用存储用量统计与缓存清理中枢（设置 > 数据与储存）。
@@ -48,8 +49,42 @@ object AppStorage {
         return Usage(app, data, cache)
     }
 
-    fun format(context: Context, bytes: Long): String =
-        Formatter.formatShortFileSize(context, bytes)
+    /**
+     * 按二进制 1024 进制格式化字节大小，与缓存上限的 MB/GB 换算（1 GB = 1024 MB）保持同一口径。
+     *
+     * Android 8+ 的 `Formatter.formatShortFileSize` 改用十进制 1000 进制，会把 512 MiB 显示成 537 MB、
+     * 把 5 GiB 显示成 5.4 GB，导致上限设置值与上方"已用 / 上限"数字对不上。
+     */
+    fun formatBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        if (safe < 1024L) return "$safe B"
+
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = safe / 1024.0
+        var unitIndex = 0
+        while (value >= 1024.0 && unitIndex < units.lastIndex) {
+            value /= 1024.0
+            unitIndex++
+        }
+        // 避免如 1023.96 MB 四舍五入成 1024 MB，直接进位到下一个单位
+        val roundedTenths = (value * 10.0).roundToLong()
+        if (roundedTenths >= 10240L && unitIndex < units.lastIndex) {
+            value = roundedTenths / 10240.0
+            unitIndex++
+        }
+
+        val unit = units[unitIndex]
+        val tenths = (value * 10.0).roundToLong()
+        val showInteger = tenths % 10L == 0L || (unitIndex <= 1 && tenths >= 1000L)
+        return if (showInteger) {
+            "${(tenths + 5L) / 10L} $unit"
+        } else {
+            String.format(Locale.US, "%.1f %s", tenths / 10.0, unit)
+        }
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun format(context: Context, bytes: Long): String = formatBytes(bytes)
 
     /**
      * 某一类缓存的字节数。音频/图片走各自的 O(1) 官方计数（SimpleCache.getCacheSpace /
@@ -88,25 +123,45 @@ object AppStorage {
         }
     }
 
-    /** 音频缓存上限最小档位（MB），与设置页 [yos.music.player.ui.pages.settings.storage.AUDIO_CAP_VALUES] 下限对齐。 */
-    const val MIN_AUDIO_CACHE_CAP_MB = 1024
+    /** 缓存「无限制」哨兵值（MB）：<= 0 表示不设上限，底层禁用 LRU 自动淘汰。 */
+    const val CACHE_CAP_UNLIMITED_MB = 0
 
-    /** 图片缓存上限最小档位（MB），与设置页 [yos.music.player.ui.pages.settings.storage.IMAGE_CAP_VALUES] 下限对齐。 */
-    const val MIN_IMAGE_CACHE_CAP_MB = 512
+    /** 音频缓存有限上限的最小档位（MB），与设置页 [yos.music.player.ui.pages.settings.storage.AUDIO_CAP_VALUES] 下限对齐。 */
+    const val MIN_AUDIO_CACHE_CAP_MB = 256
+
+    /** 图片缓存有限上限的最小档位（MB），与设置页 [yos.music.player.ui.pages.settings.storage.IMAGE_CAP_VALUES] 下限对齐。 */
+    const val MIN_IMAGE_CACHE_CAP_MB = 256
+
+    fun isUnlimitedCapMb(rawMb: Int): Boolean = rawMb <= CACHE_CAP_UNLIMITED_MB
 
     fun effectiveAudioCapMb(rawMb: Int = SettingsLibrary.AudioCacheCapMb): Int =
-        rawMb.coerceAtLeast(MIN_AUDIO_CACHE_CAP_MB)
+        if (rawMb <= CACHE_CAP_UNLIMITED_MB) CACHE_CAP_UNLIMITED_MB
+        else rawMb.coerceAtLeast(MIN_AUDIO_CACHE_CAP_MB)
 
     fun effectiveImageCapMb(rawMb: Int = SettingsLibrary.ImageCacheCapMb): Int =
-        rawMb.coerceAtLeast(MIN_IMAGE_CACHE_CAP_MB)
+        if (rawMb <= CACHE_CAP_UNLIMITED_MB) CACHE_CAP_UNLIMITED_MB
+        else rawMb.coerceAtLeast(MIN_IMAGE_CACHE_CAP_MB)
 
-    /** 音频缓存上限（字节），供 UI 显示"已用 / 上限"（读当前设置值，非已生效值）。 */
-    fun audioCapBytes(): Long =
-        effectiveAudioCapMb().toLong() * 1024 * 1024
+    /** 音频缓存上限（字节），<= 0 表示无限制；供 UI 显示"已用 / 上限"（读当前设置值，非已生效值）。 */
+    fun audioCapBytes(rawMb: Int = SettingsLibrary.AudioCacheCapMb): Long {
+        val effective = effectiveAudioCapMb(rawMb)
+        return if (effective <= CACHE_CAP_UNLIMITED_MB) 0L else effective.toLong() * 1024 * 1024
+    }
 
-    /** 图片缓存上限（字节）。Coil 的 DiskCache.maxSize 只读，故这里只是回显设置值。 */
-    fun imageCapBytes(): Long =
-        effectiveImageCapMb().toLong() * 1024 * 1024
+    /** 图片缓存上限（字节），<= 0 表示无限制。Coil 的 DiskCache.maxSize 只读，故这里只是回显设置值。 */
+    fun imageCapBytes(rawMb: Int = SettingsLibrary.ImageCacheCapMb): Long {
+        val effective = effectiveImageCapMb(rawMb)
+        return if (effective <= CACHE_CAP_UNLIMITED_MB) 0L else effective.toLong() * 1024 * 1024
+    }
+
+    /**
+     * 供 Coil [coil.disk.DiskCache.Builder.maxSizeBytes] 使用的字节上限：
+     * Coil 要求传入值 > 0，无限制时返回 [Long.MAX_VALUE] / 2（防内部累加溢出且等效不淘汰）。
+     */
+    fun imageDiskCacheMaxBytes(rawMb: Int = SettingsLibrary.ImageCacheCapMb): Long {
+        val bytes = imageCapBytes(rawMb)
+        return if (bytes <= 0L) Long.MAX_VALUE / 2 else bytes
+    }
 
     /**
      * 清空全部缓存：图片（Coil 磁盘+内存）/音频字节/在线歌词/烘焙倒影/页面首屏 + cacheDir 残余。

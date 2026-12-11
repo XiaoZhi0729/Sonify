@@ -288,6 +288,7 @@
     <string name="library_local_recent_added_empty">Newly added local songs will appear here</string>
     <string name="library_local_artists_title">Local Artists</string>
     <string name="library_local_collection_title">Playlists &amp; Albums</string>
+    <string name="library_local_playlists_pill">Playlists</string>
     <string name="library_local_playlist_sub_fmt">Playlist · %1$d songs</string>
     <string name="library_local_empty_title">No local music yet</string>
     <string name="library_local_empty_desc">Scan audio files on your device to browse local albums, artists, and playlists</string>
@@ -356,6 +357,7 @@
     <string name="settings_storage_cache_limit_title">Cache Limits</string>
     <string name="settings_storage_audio_cap">Audio Cache Limit</string>
     <string name="settings_storage_image_cap">Image Cache Limit</string>
+    <string name="settings_storage_cap_unlimited">Unlimited</string>
     <string name="settings_storage_cap_restart_hint">Changes to cache limits take effect after restarting the app.</string>
     <string name="settings_storage_detail_audio_label">Audio Cache Usage</string>
     <string name="settings_storage_detail_lyric_label">Lyrics Cache Usage</string>

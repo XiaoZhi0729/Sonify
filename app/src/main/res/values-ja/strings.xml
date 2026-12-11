@@ -201,6 +201,7 @@
     <string name="library_local_recent_added_empty">追加されたローカル曲がここに表示されます</string>
     <string name="library_local_artists_title">ローカルアーティスト</string>
     <string name="library_local_collection_title">プレイリストとアルバム</string>
+    <string name="library_local_playlists_pill">プレイリスト</string>
     <string name="library_local_playlist_sub_fmt">プレイリスト · %1$d 曲</string>
     <string name="library_local_empty_title">ローカル音楽がありません</string>
     <string name="library_local_empty_desc">端末のオーディオファイルをスキャンすると、アルバムやアーティストが表示されます</string>
@@ -269,6 +270,7 @@
     <string name="settings_storage_cache_limit_title">キャッシュ上限</string>
     <string name="settings_storage_audio_cap">音声キャッシュ上限</string>
     <string name="settings_storage_image_cap">画像キャッシュ上限</string>
+    <string name="settings_storage_cap_unlimited">無制限</string>
     <string name="settings_storage_cap_restart_hint">キャッシュ上限の変更は次回起動時に反映されます。</string>
     <string name="settings_storage_detail_audio_label">音声キャッシュ使用量</string>
     <string name="settings_storage_detail_lyric_label">歌詞キャッシュ使用量</string>

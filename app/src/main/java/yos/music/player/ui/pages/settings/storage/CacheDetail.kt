@@ -208,9 +208,7 @@ fun CacheDetail(navController: NavController, category: String) {
                 )
             }
         }
-        val audioCapBytes = remember(isAudio) {
-            if (isAudio) AppStorage.audioCapBytes() else 0L
-        }
+        val audioCapBytes = if (isAudio) AppStorage.audioCapBytes() else 0L
 
         fun toggleSelectAllVisible() {
             Vibrator.click(context)
@@ -621,13 +619,13 @@ private fun CacheOverviewHeroCard(
     } else {
         stringResource(id = R.string.settings_storage_detail_tap_to_select)
     }
-    val badgeText = if (isAudio && audioCapBytes > 0L) {
-        stringResource(
+    val badgeText = when {
+        isAudio && audioCapBytes > 0L -> stringResource(
             id = R.string.settings_storage_detail_cap_badge,
             AppStorage.format(context, audioCapBytes),
         )
-    } else {
-        stringResource(id = R.string.settings_storage_detail_song_count, songCount)
+        isAudio -> stringResource(id = R.string.settings_storage_cap_unlimited)
+        else -> stringResource(id = R.string.settings_storage_detail_song_count, songCount)
     }
 
     Box(

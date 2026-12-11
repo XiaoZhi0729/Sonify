@@ -971,8 +971,8 @@ object SettingsLibrary {
     )
 
     /**
-     * 音频字节缓存上限（MB）。在 SimpleCache 首次构造时读取，故改动于下次启动生效
-     * （LRU 初始化时会 trim 到新上限）。默认 1024MB（原硬编码值）。
+     * 音频字节缓存上限（MB，<= 0 表示无限制）。在 SimpleCache 首次构造时读取，故改动于下次启动生效
+     * （LRU 初始化时会 trim 到新上限；无限制时改用 NoOpCacheEvictor）。默认 1024MB（原硬编码值）。
      */
     var AudioCacheCapMb by mutableDataSaverStateOf(
         dataSaverInterface = SettingsSaver,
@@ -981,7 +981,7 @@ object SettingsLibrary {
     )
 
     /**
-     * 图片磁盘缓存上限（MB）。Coil 的 DiskCache.maxSize 只读，只能在 newImageLoader()
+     * 图片磁盘缓存上限（MB，<= 0 表示无限制）。Coil 的 DiskCache.maxSize 只读，只能在 newImageLoader()
      * 建缓存时定，故改动于下次启动生效。默认 512MB（原硬编码值）。
      */
     var ImageCacheCapMb by mutableDataSaverStateOf(

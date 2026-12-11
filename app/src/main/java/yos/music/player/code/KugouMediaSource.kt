@@ -17,6 +17,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -660,9 +661,6 @@ object OnlineAudioCache {
     private const val DIR_NAME = "kugou_audio_cache"
     private const val MB = 1024L * 1024
 
-    /** 上限下限防呆：与设置页音频缓存最低档位对齐，避免旧小档位与 UI 显示不一致。 */
-    private const val MIN_CAP_MB = yos.music.player.data.objects.AppStorage.MIN_AUDIO_CACHE_CAP_MB
-
     private val lock = Any()
 
     @Volatile
@@ -677,11 +675,16 @@ object OnlineAudioCache {
         synchronized(lock) {
             if (created) return instance
             instance = try {
+                val evictor = if (yos.music.player.data.objects.AppStorage.isUnlimitedCapMb(capMb)) {
+                    NoOpCacheEvictor()
+                } else {
+                    LeastRecentlyUsedCacheEvictor(capBytes())
+                }
                 SimpleCache(
                     // 落在 filesDir 而非 cacheDir：系统"清除缓存"/存储紧张不会连锅端，
                     // 已播过的歌重启/清缓存后仍可命中字节，不再回 CDN。
                     File(context.filesDir, DIR_NAME),
-                    LeastRecentlyUsedCacheEvictor(capBytes()),
+                    evictor,
                     StandaloneDatabaseProvider(context)
                 )
             } catch (e: Exception) {
@@ -748,19 +751,21 @@ object OnlineAudioCache {
         cacheFactsOf(context, hash).fullyCached
 
     /**
-     * 用户可调的音频缓存上限（MB）。主线程启动时经 [applyCapMb] 注入一次（避免播放线程首次
+     * 用户可调的音频缓存上限（MB，<= 0 表示无限制）。主线程启动时经 [applyCapMb] 注入一次（避免播放线程首次
      * 读 DataSaver 设置把状态建到非全局快照里），故「设置里改了上限」于下次启动生效
-     * （LRU 初始化时会 trim 到新上限）。下限 [MIN_CAP_MB] 防呆。
+     * （LRU 初始化时会 trim 到新上限；无限制时改用 [NoOpCacheEvictor]）。
      */
     @Volatile
     private var capMb: Int = 1024
 
     /** 主线程启动时按设置注入一次。 */
     fun applyCapMb(mb: Int) {
-        capMb = mb.coerceAtLeast(MIN_CAP_MB)
+        capMb = yos.music.player.data.objects.AppStorage.effectiveAudioCapMb(mb)
     }
 
-    fun capBytes(): Long = capMb.toLong() * MB
+    fun capBytes(): Long =
+        if (yos.music.player.data.objects.AppStorage.isUnlimitedCapMb(capMb)) 0L
+        else capMb.toLong() * MB
 
     /** 已用字节数（供设置页「数据与储存」展示）。 */
     fun cacheSpace(context: Context): Long =

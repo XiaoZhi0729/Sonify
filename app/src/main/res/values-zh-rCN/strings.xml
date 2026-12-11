@@ -287,6 +287,7 @@
     <string name="library_local_recent_added_empty">导入本地歌曲后将展示在这里</string>
     <string name="library_local_artists_title">本地艺人</string>
     <string name="library_local_collection_title">歌单与专辑</string>
+    <string name="library_local_playlists_pill">歌单</string>
     <string name="library_local_playlist_sub_fmt">歌单 · %1$d 首</string>
     <string name="library_local_empty_title">暂未发现本地音乐</string>
     <string name="library_local_empty_desc">扫描设备上的音频文件，即可在此浏览本地专辑、艺人与歌单</string>
@@ -355,6 +356,7 @@
     <string name="settings_storage_cache_limit_title">缓存上限</string>
     <string name="settings_storage_audio_cap">音频缓存上限</string>
     <string name="settings_storage_image_cap">图片缓存上限</string>
+    <string name="settings_storage_cap_unlimited">无限制</string>
     <string name="settings_storage_cap_restart_hint">更改缓存上限后，下次启动 App 生效。</string>
     <string name="settings_storage_detail_audio_label">音频缓存占用</string>
     <string name="settings_storage_detail_lyric_label">歌词缓存占用</string>
