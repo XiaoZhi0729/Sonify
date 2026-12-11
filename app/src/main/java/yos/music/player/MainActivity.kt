@@ -2842,12 +2842,20 @@ class MainActivity : BaseActivity() {
                                                 )
                                         ) {
                                             // Background remains mounted while the shell morphs, so album changes never expose a transparent frame.
+                                            val bgConfig = LocalConfiguration.current
                                             val bgConfigLandscape =
-                                                LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
+                                                bgConfig.screenWidthDp > bgConfig.screenHeightDp
                                             val rawBgW = parentWidth.intValue
                                             val rawBgH = parentHeight.intValue
-                                            val swapBgDims =
-                                                rawBgW > 0 && rawBgH > 0 && (rawBgW > rawBgH) != bgConfigLandscape
+                                            val cfgBgWPx = with(density) { bgConfig.screenWidthDp.dp.toPx() }
+                                            val cfgBgHPx = with(density) { bgConfig.screenHeightDp.dp.toPx() }
+                                            val swapBgDims = shouldSwapBackgroundDimensions(
+                                                rawW = rawBgW,
+                                                rawH = rawBgH,
+                                                cfgWPx = cfgBgWPx,
+                                                cfgHPx = cfgBgHPx,
+                                                configLandscape = bgConfigLandscape,
+                                            )
                                             val orientedBgW = if (swapBgDims) rawBgH else rawBgW
                                             val orientedBgH = if (swapBgDims) rawBgW else rawBgH
                                             Box(
@@ -4011,6 +4019,19 @@ private val coverMorphSpring = spring<Float>(
     visibilityThreshold = 0.0005f
 )
 
+internal fun shouldSwapBackgroundDimensions(
+    rawW: Int,
+    rawH: Int,
+    cfgWPx: Float,
+    cfgHPx: Float,
+    configLandscape: Boolean,
+): Boolean {
+    if (rawW <= 0 || rawH <= 0 || cfgWPx <= 0f || cfgHPx <= 0f) return false
+    if ((rawW > rawH) == configLandscape) return false
+    return kotlin.math.abs(rawW - cfgWPx) > kotlin.math.abs(rawW - cfgHPx) &&
+        kotlin.math.abs(rawH - cfgHPx) > kotlin.math.abs(rawH - cfgWPx)
+}
+
 @androidx.compose.runtime.Composable
 private fun ProgressivePlayerShellBackground(
     parentWidthPx: Int,
@@ -4047,10 +4068,18 @@ private fun ProgressivePlayerShellBackground(
     val fallbackW = with(density) { configuration.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
     val fallbackH = with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
     val (viewportW, viewportH) = if (parentWidthPx > 0 && parentHeightPx > 0) {
-        if ((parentWidthPx > parentHeightPx) == isLandscapeMode) {
-            parentWidthPx.toFloat() to parentHeightPx.toFloat()
-        } else {
+        if (
+            shouldSwapBackgroundDimensions(
+                rawW = parentWidthPx,
+                rawH = parentHeightPx,
+                cfgWPx = fallbackW,
+                cfgHPx = fallbackH,
+                configLandscape = isLandscapeMode,
+            )
+        ) {
             parentHeightPx.toFloat() to parentWidthPx.toFloat()
+        } else {
+            parentWidthPx.toFloat() to parentHeightPx.toFloat()
         }
     } else {
         fallbackW to fallbackH

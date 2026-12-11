@@ -1176,10 +1176,12 @@ private fun DemoTabletLandscapeContent(
 ) {
     val coverOriginX = ProgressiveBlurMath.centeredOriginX(resolvedSplits.splitX, tabletSplitProgress)
     val coverCenterX = maxWidth * (coverOriginX + resolvedSplits.splitX * 0.5f)
-    val controlsWidth = (maxWidth * resolvedSplits.splitX).coerceIn(360.dp, 470.dp)
-    val maxMediaStart = (maxWidth - controlsWidth - 12.dp).coerceAtLeast(12.dp)
-    val mediaStartPadding = (coverCenterX - controlsWidth * 0.5f).coerceIn(12.dp, maxMediaStart)
-    val rightPaneFraction = (1f - resolvedSplits.splitX).coerceIn(0.48f, 0.56f)
+    val maxLeftPaneWidth = (maxWidth * 0.45f).coerceAtLeast(240.dp)
+    val controlsWidth = (maxWidth * resolvedSplits.splitX)
+        .coerceIn(minOf(360.dp, maxLeftPaneWidth), minOf(470.dp, maxLeftPaneWidth))
+    val maxMediaStart = (maxWidth - controlsWidth).coerceAtLeast(0.dp)
+    val mediaStartPadding = (coverCenterX - controlsWidth * 0.5f).coerceIn(0.dp, maxMediaStart)
+    val rightPaneFraction = (1f - resolvedSplits.splitX).coerceIn(0.48f, 0.585f)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Handle pill
@@ -2175,13 +2177,24 @@ private fun TuningPanelCard(
                 0.65f..1.25f
             }
             val coverSizeText = when (config.orientationMode) {
-                ProgressiveOrientationMode.TOP_LEFT_2D -> String.format(
-                    Locale.US,
-                    "%.2f (宽%d%%×高%d%% · 1:1)",
-                    config.coverSize,
-                    (resolvedSplits.splitX * 100).roundToInt(),
-                    (resolvedSplits.splitY * 100).roundToInt(),
-                )
+                ProgressiveOrientationMode.TOP_LEFT_2D -> if (resolvedSplits.originY > 0.001f) {
+                    String.format(
+                        Locale.US,
+                        "%.2f (宽%d%%×高%d%% · 上填%d%% · 1:1)",
+                        config.coverSize,
+                        (resolvedSplits.splitX * 100).roundToInt(),
+                        (resolvedSplits.splitY * 100).roundToInt(),
+                        (resolvedSplits.originY * 100).roundToInt(),
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        "%.2f (宽%d%%×高%d%% · 1:1)",
+                        config.coverSize,
+                        (resolvedSplits.splitX * 100).roundToInt(),
+                        (resolvedSplits.splitY * 100).roundToInt(),
+                    )
+                }
                 ProgressiveOrientationMode.HORIZONTAL -> String.format(
                     Locale.US,
                     "%.2f (宽%d%% · 1:1)",

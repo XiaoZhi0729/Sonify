@@ -134,13 +134,24 @@ internal object ProgressiveBlurDemoPrefs {
                 "bgMode=${bgMode.name}, orientationMode=${c.orientationMode.name}, blurMode=${c.blurMode.name}, curve=${c.curveType.name}",
             )
             appendLine(
-                String.format(
-                    Locale.US,
-                    "coverSize=%.2f (1:1 -> splitX=%.2f, splitY=%.2f)",
-                    c.coverSize,
-                    splits.splitX,
-                    splits.splitY,
-                ),
+                if (splits.originY > 0.001f) {
+                    String.format(
+                        Locale.US,
+                        "coverSize=%.2f (1:1 -> splitX=%.2f, splitY=%.2f, originY=%.2f)",
+                        c.coverSize,
+                        splits.splitX,
+                        splits.splitY,
+                        splits.originY,
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        "coverSize=%.2f (1:1 -> splitX=%.2f, splitY=%.2f)",
+                        c.coverSize,
+                        splits.splitX,
+                        splits.splitY,
+                    )
+                },
             )
             appendLine(
                 String.format(

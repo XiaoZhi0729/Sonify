@@ -33,7 +33,8 @@ vec2 computeMirroredSourceUv(
     float orientationMode,
     float mirrorSplit,
     float mirrorSplitY,
-    float coverOriginX
+    float coverOriginX,
+    float coverOriginY
 ) {
     vec2 screenUv = vec2(texCoord.x, 1.0 - texCoord.y);
     float splitX = clamp(mirrorSplit, 0.20, 0.85);
@@ -52,7 +53,7 @@ vec2 computeMirroredSourceUv(
         tileAspect = viewportSize.x / max(viewportSize.y * splitY, 1.0);
     } else {
         tx = mirrorCoord(screenUv.x - coverOriginX, splitX);
-        ty = mirrorCoord(screenUv.y, splitY);
+        ty = mirrorCoord(screenUv.y - coverOriginY, splitY);
         tileAspect = (viewportSize.x * splitX) / max(viewportSize.y * splitY, 1.0);
     }
 
@@ -86,6 +87,7 @@ uniform vec2 uSourceSize;
 uniform float uOrientationMode;
 uniform float uMirrorSplit;
 uniform float uMirrorSplitY;
+uniform float uCoverOriginY;
 uniform sampler2D uStaticTex;
 uniform mat4 uStaticTexMatrix;
 uniform vec2 uStaticSourceSize;
@@ -101,6 +103,9 @@ void main() {
     float canonicalOriginX = (uOrientationMode >= 1.5)
         ? max((1.0 - clamp(uMirrorSplit, 0.20, 0.85)) * 0.5, 0.0)
         : 0.0;
+    float originY = (uOrientationMode >= 1.5)
+        ? clamp(uCoverOriginY, 0.0, 0.35)
+        : 0.0;
     vec2 glUv = computeMirroredSourceUv(
         vTexCoord,
         uViewportSize,
@@ -108,7 +113,8 @@ void main() {
         uOrientationMode,
         uMirrorSplit,
         uMirrorSplitY,
-        canonicalOriginX
+        canonicalOriginX,
+        originY
     );
     vec2 finalUv = (uTexMatrix * vec4(glUv, 0.0, 1.0)).xy;
     vec3 incoming = texture2D(uVideoTex, finalUv).rgb;
@@ -120,7 +126,8 @@ void main() {
             uOrientationMode,
             uMirrorSplit,
             uMirrorSplitY,
-            canonicalOriginX
+            canonicalOriginX,
+            originY
         );
         vec2 staticFinalUv = (uStaticTexMatrix * vec4(staticGlUv, 0.0, 1.0)).xy;
         vec3 staticRgb = texture2D(uStaticTex, staticFinalUv).rgb;
@@ -145,6 +152,7 @@ uniform vec2 uSourceSize;
 uniform float uOrientationMode;
 uniform float uMirrorSplit;
 uniform float uMirrorSplitY;
+uniform float uCoverOriginY;
 uniform sampler2D uOutgoingTex;
 uniform float uCrossfadeMix;
 
@@ -156,6 +164,9 @@ void main() {
     float canonicalOriginX = (uOrientationMode >= 1.5)
         ? max((1.0 - clamp(uMirrorSplit, 0.20, 0.85)) * 0.5, 0.0)
         : 0.0;
+    float originY = (uOrientationMode >= 1.5)
+        ? clamp(uCoverOriginY, 0.0, 0.35)
+        : 0.0;
     vec2 glUv = computeMirroredSourceUv(
         vTexCoord,
         uViewportSize,
@@ -163,7 +174,8 @@ void main() {
         uOrientationMode,
         uMirrorSplit,
         uMirrorSplitY,
-        canonicalOriginX
+        canonicalOriginX,
+        originY
     );
     vec2 finalUv = (uTexMatrix * vec4(glUv, 0.0, 1.0)).xy;
     vec3 incoming = texture2D(uSourceTex, finalUv).rgb;
@@ -236,6 +248,8 @@ uniform float uBlurEnd;
 uniform float uMirrorSplitY;
 uniform float uBlurStartY;
 uniform float uBlurEndY;
+uniform float uTopBlurStartY;
+uniform float uTopBlurEndY;
 uniform float uMaxBlurLevel;
 uniform float uAmbientBlend;
 uniform float uCurvePower;
@@ -244,6 +258,7 @@ uniform float uScrimPower;
 uniform float uBlurSaturation;
 uniform float uShowGuides;
 uniform float uCoverOriginX;
+uniform float uCoverOriginY;
 uniform float uPageBlurProgress;
 uniform float uAlphaFadeMode;
 uniform vec2 uViewportSize;
@@ -355,7 +370,7 @@ vec4 applyLeftMirrorGuides(
     return vec4(color, maskAlpha);
 }
 
-vec4 applyGuidesComposite(vec3 color, vec2 screenUv, float origin) {
+vec4 applyGuidesComposite(vec3 color, vec2 screenUv, float origin, float originY) {
     float guideAlpha = 0.0;
     if (uOrientationMode < 0.5) {
         vec4 g = applyAxisGuides(color, screenUv.x, origin + uMirrorSplit, origin + uBlurStart, origin + uBlurEnd);
@@ -367,7 +382,10 @@ vec4 applyGuidesComposite(vec3 color, vec2 screenUv, float origin) {
         guideAlpha = g.a;
     } else {
         float clampedSplitX = clamp(uMirrorSplit, 0.20, 0.85);
+        float clampedSplitY = clamp(uMirrorSplitY, 0.20, 0.85);
         float safeEndX = max(uBlurEnd, uBlurStart + 0.02);
+        float safeEndY = max(uBlurEndY, uBlurStartY + 0.02);
+        float safeTopEndY = max(uTopBlurEndY, uTopBlurStartY + 0.02);
         vec4 gx = applyAxisGuides(color, screenUv.x, origin + clampedSplitX, origin + uBlurStart, origin + safeEndX);
         color = gx.rgb;
         guideAlpha = max(guideAlpha, gx.a);
@@ -382,9 +400,26 @@ vec4 applyGuidesComposite(vec3 color, vec2 screenUv, float origin) {
             color = glx.rgb;
             guideAlpha = max(guideAlpha, glx.a);
         }
-        vec4 gy = applyAxisGuides(color, screenUv.y, uMirrorSplitY, uBlurStartY, uBlurEndY);
+        vec4 gy = applyAxisGuides(
+            color,
+            screenUv.y,
+            originY + clampedSplitY,
+            originY + uBlurStartY,
+            originY + safeEndY
+        );
         color = gy.rgb;
         guideAlpha = max(guideAlpha, gy.a);
+        if (originY > 0.004) {
+            vec4 gty = applyLeftMirrorGuides(
+                color,
+                screenUv.y,
+                originY,
+                originY + clampedSplitY - uTopBlurStartY,
+                originY + clampedSplitY - safeTopEndY
+            );
+            color = gty.rgb;
+            guideAlpha = max(guideAlpha, gty.a);
+        }
     }
     return vec4(color, guideAlpha);
 }
@@ -486,7 +521,7 @@ void main() {
             vec3 outRgb = coverColor * coverAlpha;
             float outAlpha = clamp(coverAlpha + shadowMask, 0.0, 1.0);
             if (uShowGuides > 0.5 && p < 0.05) {
-                vec4 g = applyGuidesComposite(coverColor, screenUv, origin);
+                vec4 g = applyGuidesComposite(coverColor, screenUv, origin, 0.0);
                 outRgb = g.rgb * max(outAlpha, g.a);
                 outAlpha = max(outAlpha, g.a);
             }
@@ -500,7 +535,7 @@ void main() {
             color += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
             color = clamp(color, 0.0, 1.0);
             if (uShowGuides > 0.5 && p < 0.05) {
-                color = applyGuidesComposite(color, screenUv, origin).rgb;
+                color = applyGuidesComposite(color, screenUv, origin, 0.0).rgb;
             }
             gl_FragColor = vec4(color, 1.0);
         }
@@ -508,6 +543,10 @@ void main() {
     }
 
     float clampedSplitX = clamp(uMirrorSplit, 0.20, 0.85);
+    float clampedSplitY = clamp(uMirrorSplitY, 0.20, 0.85);
+    float originY = clamp(uCoverOriginY, 0.0, 0.35);
+    float safeEndY = max(uBlurEndY, uBlurStartY + 0.02);
+    float safeTopEndY = max(uTopBlurEndY, uTopBlurStartY + 0.02);
     float canonicalOrigin = max((1.0 - clampedSplitX) * 0.5, 0.0);
     vec2 shiftedTexCoord;
     if (uOrientationMode < 0.5) {
@@ -531,7 +570,26 @@ void main() {
             ? leftEnable * calcAxisU(reflectedX, origin + uBlurStart, origin + safeEndX, uCurveType, uCurvePower)
             : 0.0;
         float ux = 1.0 - (1.0 - uxRight) * (1.0 - uxLeft);
-        float uy = calcAxisU(screenUv.y, uBlurStartY, uBlurEndY, uCurveType, uCurvePower);
+
+        float uyBottom = calcAxisU(
+            screenUv.y,
+            originY + uBlurStartY,
+            originY + safeEndY,
+            uCurveType,
+            uCurvePower
+        );
+        float topEnable = calcSmoothstep(0.0, 0.008, originY);
+        float reflectedY = 2.0 * originY + clampedSplitY - screenUv.y;
+        float uyTop = (topEnable > 0.0001)
+            ? topEnable * calcAxisU(
+                reflectedY,
+                originY + uTopBlurStartY,
+                originY + safeTopEndY,
+                uCurveType,
+                uCurvePower
+            )
+            : 0.0;
+        float uy = 1.0 - (1.0 - uyBottom) * (1.0 - uyTop);
         spatialU = 1.0 - (1.0 - ux) * (1.0 - uy);
     }
 
@@ -542,7 +600,7 @@ void main() {
             coverAlpha = clamp(coverAlpha + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 0.0, 1.0);
         }
         if (uShowGuides > 0.5) {
-            vec4 g = applyGuidesComposite(color, screenUv, origin);
+            vec4 g = applyGuidesComposite(color, screenUv, origin, originY);
             color = g.rgb;
             coverAlpha = max(coverAlpha, g.a);
         }
@@ -555,7 +613,7 @@ void main() {
         color = clamp(color, 0.0, 1.0);
 
         if (uShowGuides > 0.5) {
-            color = applyGuidesComposite(color, screenUv, origin).rgb;
+            color = applyGuidesComposite(color, screenUv, origin, originY).rgb;
         }
 
         gl_FragColor = vec4(color, 1.0);

@@ -616,18 +616,32 @@ private fun LandscapeMediaColumn(
                 .fillMaxWidth(),
             contentAlignment = Alignment.BottomCenter
         ) {
-            val fittedCoverSize = tabletLandscapeFittedCoverSize(coverSize, maxHeight)
-            LandscapeAlbumCover(
-                coverSize = fittedCoverSize,
-                breathInsetMax = breathInsetMax,
-                isPlayingStatusLambda = isPlayingStatusLambda,
-                thisMusicPlayingLambda = thisMusicPlayingLambda,
-                albumCoverCoordsOnChanged = albumCoverCoordsOnChanged,
-                albumCoverSuppressed = albumCoverSuppressed,
-                coverState = coverState,
-                onCoverClick = onCoverClick,
-                dynamicCoverActive = dynamicCoverActive
-            )
+            if (SettingsLibrary.NowplayingStaticFullScreenAlbum) {
+                // 全屏渐进模糊封面由底层 GLES 统一绘制，铺满标题上方完整封面槽位作为点击热区，
+                // 避免折叠屏或暂停态因卡片呼吸内缩导致封面边缘出现点击死区。
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onCoverClick
+                        )
+                )
+            } else {
+                val fittedCoverSize = tabletLandscapeFittedCoverSize(coverSize, maxHeight)
+                LandscapeAlbumCover(
+                    coverSize = fittedCoverSize,
+                    breathInsetMax = breathInsetMax,
+                    isPlayingStatusLambda = isPlayingStatusLambda,
+                    thisMusicPlayingLambda = thisMusicPlayingLambda,
+                    albumCoverCoordsOnChanged = albumCoverCoordsOnChanged,
+                    albumCoverSuppressed = albumCoverSuppressed,
+                    coverState = coverState,
+                    onCoverClick = onCoverClick,
+                    dynamicCoverActive = dynamicCoverActive
+                )
+            }
         }
 
         // 标题/歌手 + 收藏等（与进度条左右缘对齐：补偿 PlayerControl 内部 25dp padding）

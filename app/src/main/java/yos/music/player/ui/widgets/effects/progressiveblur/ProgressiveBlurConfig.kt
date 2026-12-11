@@ -31,6 +31,15 @@ enum class DemoBackgroundMode {
 data class ResolvedMirrorSplits(
     val splitX: Float,
     val splitY: Float,
+    val originY: Float = 0f,
+)
+
+@Immutable
+data class ResolvedVerticalBlurEdges(
+    val bottomStart: Float,
+    val bottomEnd: Float,
+    val topStart: Float,
+    val topEnd: Float,
 )
 
 /**
@@ -171,8 +180,17 @@ data class ProgressiveBlurConfig(
 object ProgressiveBlurMath {
 
     const val TABLET_SPLIT_CONTROLS_CENTER_X = 0.225f
+    const val TABLET_LANDSCAPE_REF_COVER_SIZE = 0.65f
     const val TABLET_LANDSCAPE_REF_SPLIT_X = 0.65f / 1.4f
+    const val TABLET_NARROW_FULL_ASPECT = 1.22f
+    const val TABLET_NARROW_EXIT_ASPECT = 4f / 3f
+    const val TABLET_NARROW_MAX_SPLIT_X = 0.40f
+    const val TABLET_NARROW_RIGHT_BLUR_LIMIT = 0.470f
     const val LEFT_BLUR_ORIGIN_RAMP = 0.008f
+    const val TOP_BLUR_ORIGIN_RAMP = 0.008f
+    const val TOP_BLUR_START_RATIO = 0.75f
+    const val TOP_BLUR_END_RATIO = 1.15f
+    const val NARROW_BOTTOM_BLUR_START_RATIO = 0.70f
 
     fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
         val span = max(edge1 - edge0, 0.0001f)
@@ -204,10 +222,35 @@ object ProgressiveBlurMath {
                 splitY = ((w * c.coverSize) / h).coerceIn(0.25f, 0.85f),
             )
             ProgressiveOrientationMode.TOP_LEFT_2D -> {
-                val side = min(w, h) * c.coverSize
+                val aspect = w / h
+                val constrainedSide = if (aspect < TABLET_NARROW_EXIT_ASPECT) {
+                    val baseSide = h * c.coverSize
+                    val exitSplitX = (c.coverSize / TABLET_NARROW_EXIT_ASPECT).coerceIn(0.20f, 0.85f)
+                    val coverScale = (c.coverSize / TABLET_LANDSCAPE_REF_COVER_SIZE).coerceIn(0.60f, 1.15f)
+                    val narrowMaxSplitX = (TABLET_NARROW_MAX_SPLIT_X * coverScale).coerceIn(0.20f, exitSplitX)
+                    val blendToStandard = smoothstep(
+                        TABLET_NARROW_FULL_ASPECT,
+                        TABLET_NARROW_EXIT_ASPECT,
+                        aspect,
+                    )
+                    val maxSplitX = narrowMaxSplitX + (exitSplitX - narrowMaxSplitX) * blendToStandard
+                    min(baseSide, w * maxSplitX)
+                } else {
+                    min(w, h) * c.coverSize
+                }
+                val rawSplitX = constrainedSide / w
+                val rawSplitY = constrainedSide / h
+                val boundScale = min(
+                    0.85f / max(rawSplitX, 0.0001f),
+                    0.85f / max(rawSplitY, 0.0001f),
+                ).coerceAtMost(1f)
+                val splitX = (rawSplitX * boundScale).coerceIn(0.20f, 0.85f)
+                val splitY = (rawSplitY * boundScale).coerceIn(0.20f, 0.85f)
+                val originY = ((c.coverSize - splitY) * 0.5f).coerceIn(0f, 0.35f)
                 ResolvedMirrorSplits(
-                    splitX = (side / w).coerceIn(0.20f, 0.85f),
-                    splitY = (side / h).coerceIn(0.20f, 0.85f),
+                    splitX = splitX,
+                    splitY = splitY,
+                    originY = originY,
                 )
             }
         }
@@ -274,10 +317,13 @@ object ProgressiveBlurMath {
      * Resolves aspect-ratio-invariant horizontal blur transition edges for [ProgressiveOrientationMode.TOP_LEFT_2D].
      * Scales `blurStart`/`blurEnd` proportionally with [splitX] relative to the 7:5 tablet reference so the
      * cover-interior blur onset and seam blur stay consistent on elongated 16:10 / 16:9 / 20:9 screens.
+     * When [originY] is positive (narrow/square foldables where the cover is constrained to the left column),
+     * smoothly tightens the right blur tail so the cover dissolves before the right-pane lyrics column.
      */
     fun resolveHorizontalBlurEdges(
         splitX: Float,
         config: ProgressiveBlurConfig,
+        originY: Float = 0f,
     ): Pair<Float, Float> {
         val c = config.sanitized()
         if (c.orientationMode != ProgressiveOrientationMode.TOP_LEFT_2D) {
@@ -286,14 +332,74 @@ object ProgressiveBlurMath {
         val clampedSplit = splitX.coerceIn(0.20f, 0.85f)
         val scaleX = (clampedSplit / TABLET_LANDSCAPE_REF_SPLIT_X).coerceIn(0.40f, 1.35f)
         val start = (c.blurStart * scaleX).coerceIn(0f, 0.90f)
-        val end = (c.blurEnd * scaleX).coerceIn((start + 0.02f).coerceAtMost(1f), 1f)
+        val rawEnd = (c.blurEnd * scaleX).coerceIn((start + 0.02f).coerceAtMost(1f), 1f)
+        val topEnable = smoothstep(0f, TOP_BLUR_ORIGIN_RAMP, originY.coerceAtLeast(0f))
+        if (topEnable <= 0f) {
+            return start to rawEnd
+        }
+        val dockedX = dockedOriginX(clampedSplit)
+        val minSafeEnd = max(start + 0.02f, clampedSplit * 1.08f)
+        val limitedEnd = (TABLET_NARROW_RIGHT_BLUR_LIMIT - dockedX).coerceIn(minSafeEnd, 1f)
+        val tightened = min(rawEnd, limitedEnd)
+        val end = (rawEnd + (tightened - rawEnd) * topEnable)
+            .coerceIn((start + 0.02f).coerceAtMost(1f), 1f)
         return start to end
     }
 
     /**
-     * Exact Kotlin mirror of the shader's 2D progression with horizontal [coverOriginX] offset.
-     * When [coverOriginX] is non-zero (centered in Album mode or docked on elongated ratios), applies
-     * symmetric left + right horizontal feathering combined smoothly with vertical feathering.
+     * Resolves vertical bottom and top blur transition edges for [ProgressiveOrientationMode.TOP_LEFT_2D].
+     * Flush-top viewports (`originY == 0`) keep the exact configured `blurStartY`/`blurEndY`;
+     * top-padded narrow/square viewports (`originY > 0`) scale vertical edges proportionally with [splitY]
+     * and add a symmetric top feather that protects the top mirror seam while keeping a crisp vertical core.
+     */
+    fun resolveVerticalBlurEdges(
+        splitY: Float,
+        originY: Float,
+        config: ProgressiveBlurConfig,
+    ): ResolvedVerticalBlurEdges {
+        val c = config.sanitized()
+        if (c.orientationMode != ProgressiveOrientationMode.TOP_LEFT_2D) {
+            return ResolvedVerticalBlurEdges(
+                bottomStart = c.blurStartY,
+                bottomEnd = c.blurEndY,
+                topStart = c.blurStartY,
+                topEnd = c.blurEndY,
+            )
+        }
+        val clampedSplitY = splitY.coerceIn(0.20f, 0.85f)
+        val safeOriginY = originY.coerceIn(0f, 0.35f)
+        val topEnable = smoothstep(0f, TOP_BLUR_ORIGIN_RAMP, safeOriginY)
+        val topStart = (clampedSplitY * TOP_BLUR_START_RATIO).coerceIn(0f, 0.90f)
+        val topEnd = (clampedSplitY * TOP_BLUR_END_RATIO)
+            .coerceIn((topStart + 0.02f).coerceAtMost(1f), 1f)
+        if (topEnable <= 0f) {
+            return ResolvedVerticalBlurEdges(
+                bottomStart = c.blurStartY,
+                bottomEnd = c.blurEndY,
+                topStart = topStart,
+                topEnd = topEnd,
+            )
+        }
+        val refCoverSize = c.coverSize.coerceAtLeast(0.20f)
+        val scaleY = (clampedSplitY / refCoverSize).coerceIn(0.40f, 1.35f)
+        val baseBottomStartRatio = (c.blurStartY / refCoverSize).coerceIn(0f, 0.90f)
+        val narrowBottomStartRatio = max(baseBottomStartRatio, NARROW_BOTTOM_BLUR_START_RATIO)
+        val effBottomStartRatio =
+            baseBottomStartRatio + (narrowBottomStartRatio - baseBottomStartRatio) * topEnable
+        val bottomStart = (clampedSplitY * effBottomStartRatio).coerceIn(0f, 0.90f)
+        val bottomEnd = (c.blurEndY * scaleY).coerceIn((bottomStart + 0.02f).coerceAtMost(1f), 1f)
+        return ResolvedVerticalBlurEdges(
+            bottomStart = bottomStart,
+            bottomEnd = bottomEnd,
+            topStart = topStart,
+            topEnd = topEnd,
+        )
+    }
+
+    /**
+     * Exact Kotlin mirror of the shader's 2D progression with horizontal [coverOriginX] and vertical
+     * [coverOriginY] offsets. When either origin is non-zero, applies symmetric mirrored feathering
+     * along that axis and combines X/Y smoothly via `1 - (1 - ux)(1 - uy)`.
      */
     fun progression2DWithOrigin(
         x: Float,
@@ -301,28 +407,31 @@ object ProgressiveBlurMath {
         config: ProgressiveBlurConfig,
         splitX: Float,
         coverOriginX: Float,
+        splitY: Float = config.sanitized().coverSize,
+        coverOriginY: Float = 0f,
     ): Float {
         val c = config.sanitized()
         if (c.orientationMode != ProgressiveOrientationMode.TOP_LEFT_2D) {
             return progression2D(x, y, c)
         }
-        val origin = coverOriginX.coerceIn(0f, 0.45f)
-        val (effStartX, effEndX) = resolveHorizontalBlurEdges(splitX, c)
+        val originX = coverOriginX.coerceIn(0f, 0.45f)
+        val originY = coverOriginY.coerceIn(0f, 0.35f)
+        val (effStartX, effEndX) = resolveHorizontalBlurEdges(splitX, c, originY)
         val uxRight = axisProgression(
             x,
-            origin + effStartX,
-            origin + effEndX,
+            originX + effStartX,
+            originX + effEndX,
             c.curveType,
             c.curvePower,
         )
         val clampedSplitX = splitX.coerceIn(0.20f, 0.85f)
-        val leftEnable = smoothstep(0f, LEFT_BLUR_ORIGIN_RAMP, origin)
-        val reflectedX = 2f * origin + clampedSplitX - x
+        val leftEnable = smoothstep(0f, LEFT_BLUR_ORIGIN_RAMP, originX)
+        val reflectedX = 2f * originX + clampedSplitX - x
         val uxLeft = if (leftEnable > 0f) {
             leftEnable * axisProgression(
                 reflectedX,
-                origin + effStartX,
-                origin + effEndX,
+                originX + effStartX,
+                originX + effEndX,
                 c.curveType,
                 c.curvePower,
             )
@@ -330,7 +439,30 @@ object ProgressiveBlurMath {
             0f
         }
         val ux = 1f - (1f - uxRight) * (1f - uxLeft)
-        val uy = axisProgression(y, c.blurStartY, c.blurEndY, c.curveType, c.curvePower)
+
+        val clampedSplitY = splitY.coerceIn(0.20f, 0.85f)
+        val verticalEdges = resolveVerticalBlurEdges(clampedSplitY, originY, c)
+        val uyBottom = axisProgression(
+            y,
+            originY + verticalEdges.bottomStart,
+            originY + verticalEdges.bottomEnd,
+            c.curveType,
+            c.curvePower,
+        )
+        val topEnable = smoothstep(0f, TOP_BLUR_ORIGIN_RAMP, originY)
+        val reflectedY = 2f * originY + clampedSplitY - y
+        val uyTop = if (topEnable > 0f) {
+            topEnable * axisProgression(
+                reflectedY,
+                originY + verticalEdges.topStart,
+                originY + verticalEdges.topEnd,
+                c.curveType,
+                c.curvePower,
+            )
+        } else {
+            0f
+        }
+        val uy = 1f - (1f - uyBottom) * (1f - uyTop)
         return 1f - (1f - ux) * (1f - uy)
     }
 

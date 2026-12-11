@@ -91,6 +91,7 @@ internal class ProgressiveVideoGlRenderer : Closeable {
     private var lastPyramidOrientation = -1f
     private var lastPyramidSplitX = -1f
     private var lastPyramidSplitY = -1f
+    private var lastPyramidOriginY = -1f
     private var lastPyramidCrossfadeMix = 1f
     private var lastPyramidVideoMix = 1f
 
@@ -126,7 +127,8 @@ internal class ProgressiveVideoGlRenderer : Closeable {
         val geometryChanged = pyramidInitialized && (
             orientationFloat != lastPyramidOrientation ||
                 kotlin.math.abs(splits.splitX - lastPyramidSplitX) > 0.0005f ||
-                kotlin.math.abs(splits.splitY - lastPyramidSplitY) > 0.0005f
+                kotlin.math.abs(splits.splitY - lastPyramidSplitY) > 0.0005f ||
+                kotlin.math.abs(splits.originY - lastPyramidOriginY) > 0.0005f
             )
         val crossfadeStep = crossfadeTracker.advance(
             epoch = state.crossfadeEpoch,
@@ -167,6 +169,7 @@ internal class ProgressiveVideoGlRenderer : Closeable {
             lastPyramidOrientation = orientationFloat
             lastPyramidSplitX = splits.splitX
             lastPyramidSplitY = splits.splitY
+            lastPyramidOriginY = splits.originY
             lastPyramidCrossfadeMix = effectiveCrossfadeMix
             lastPyramidVideoMix = effectiveVideoMix
             pyramidInitialized = true
@@ -190,6 +193,7 @@ internal class ProgressiveVideoGlRenderer : Closeable {
                 mirrorVideoProgram.float("uOrientationMode", orientationFloat)
                 mirrorVideoProgram.float("uMirrorSplit", splits.splitX)
                 mirrorVideoProgram.float("uMirrorSplitY", splits.splitY)
+                mirrorVideoProgram.float("uCoverOriginY", splits.originY)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, staticCoverTextureId)
@@ -225,6 +229,7 @@ internal class ProgressiveVideoGlRenderer : Closeable {
                 mirrorStaticProgram.float("uOrientationMode", orientationFloat)
                 mirrorStaticProgram.float("uMirrorSplit", splits.splitX)
                 mirrorStaticProgram.float("uMirrorSplitY", splits.splitY)
+                mirrorStaticProgram.float("uCoverOriginY", splits.originY)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outgoingTexId)
@@ -297,13 +302,24 @@ internal class ProgressiveVideoGlRenderer : Closeable {
             "uCurveType",
             if (config.curveType == ProgressiveCurveType.SOFTERSTEP) 0f else 1f,
         )
-        val (effBlurStartX, effBlurEndX) = ProgressiveBlurMath.resolveHorizontalBlurEdges(splits.splitX, config)
+        val (effBlurStartX, effBlurEndX) = ProgressiveBlurMath.resolveHorizontalBlurEdges(
+            splits.splitX,
+            config,
+            splits.originY,
+        )
+        val verticalEdges = ProgressiveBlurMath.resolveVerticalBlurEdges(
+            splits.splitY,
+            splits.originY,
+            config,
+        )
         compositeProgram.float("uMirrorSplit", splits.splitX)
         compositeProgram.float("uBlurStart", effBlurStartX)
         compositeProgram.float("uBlurEnd", effBlurEndX)
         compositeProgram.float("uMirrorSplitY", splits.splitY)
-        compositeProgram.float("uBlurStartY", config.blurStartY)
-        compositeProgram.float("uBlurEndY", config.blurEndY)
+        compositeProgram.float("uBlurStartY", verticalEdges.bottomStart)
+        compositeProgram.float("uBlurEndY", verticalEdges.bottomEnd)
+        compositeProgram.float("uTopBlurStartY", verticalEdges.topStart)
+        compositeProgram.float("uTopBlurEndY", verticalEdges.topEnd)
         compositeProgram.float("uMaxBlurLevel", config.maxBlurLevel)
         compositeProgram.float("uAmbientBlend", config.ambientBlend)
         compositeProgram.float("uCurvePower", config.curvePower)
@@ -312,6 +328,7 @@ internal class ProgressiveVideoGlRenderer : Closeable {
         compositeProgram.float("uBlurSaturation", config.blurSaturation)
         compositeProgram.float("uShowGuides", if (config.showDebugGuides) 1f else 0f)
         compositeProgram.float("uCoverOriginX", state.coverOriginX)
+        compositeProgram.float("uCoverOriginY", splits.originY)
         compositeProgram.float("uPageBlurProgress", state.pageBlurProgress)
         compositeProgram.float("uAlphaFadeMode", if (state.alphaFadeMode) 1f else 0f)
         compositeProgram.vec2("uViewportSize", w.toFloat(), h.toFloat())
