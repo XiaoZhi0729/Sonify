@@ -213,6 +213,10 @@ import yos.music.player.ui.widgets.lyricshare.LocalLyricsShareHost
 import yos.music.player.ui.widgets.lyricshare.LyricsShareHost
 import yos.music.player.ui.widgets.lyricshare.rememberLyricsShareHostState
 import yos.music.player.ui.widgets.lyricshare.shareText
+import androidx.compose.runtime.SideEffect
+import yos.music.player.ui.widgets.audiooutput.AudioOutputButtonTrigger
+import yos.music.player.ui.widgets.audiooutput.AudioOutputPopupHost
+import yos.music.player.ui.widgets.audiooutput.rememberAudioOutputPopupHostState
 import yos.music.player.code.utils.lrc.resolveSyncedLyrics
 import yos.music.player.ui.pages.comments.SongCommentsPanel
 import yos.music.player.ui.widgets.basic.statusBarsHeight
@@ -520,9 +524,16 @@ internal fun NowPlaying(
     }
 
     val lyricsShareHostState = rememberLyricsShareHostState()
-    CompositionLocalProvider(LocalLyricsShareHost provides lyricsShareHostState) {
+    val audioOutputHostState = rememberAudioOutputPopupHostState()
+    AudioOutputPopupHost(
+        state = audioOutputHostState,
+        modifier = modifier,
+    ) {
+    CompositionLocalProvider(
+        LocalLyricsShareHost provides lyricsShareHostState,
+    ) {
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned {
                 pageRootCoordsRef.rootCoords = it
@@ -1748,6 +1759,7 @@ internal fun NowPlaying(
         state = lyricsShareHostState,
         currentSongId = MediaController.musicPlaying.value?.mediaId,
     )
+    }
     }
 }
 
@@ -4275,13 +4287,24 @@ fun RowScope.AirPlay(fill: Boolean = true) {
         val showName = btSnapshot.showName
         val audioDeviceName = btSnapshot.deviceName
 
+        var openOutputMenu by remember { mutableStateOf<(() -> Unit)?>(null) }
+
         val clickModifier = Modifier
-            .clickable(
+            .combinedClickable(
                 onClick = {
+                    val opener = openOutputMenu
+                    if (opener != null) {
+                        opener()
+                    } else {
+                        systemMediaControlResolver.intentSystemMediaDialog()
+                    }
+                },
+                onLongClick = {
                     systemMediaControlResolver.intentSystemMediaDialog()
                 },
                 indication = null,
-                interactionSource = remember { MutableInteractionSource() })
+                interactionSource = remember { MutableInteractionSource() },
+            )
 
         if (fill) {
             // 竖屏：图标在上、设备名在下（原样式）
@@ -4297,28 +4320,37 @@ fun RowScope.AirPlay(fill: Boolean = true) {
                     .then(clickModifier),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(modifier = Modifier.height(36.dp), contentAlignment = Alignment.Center) {
-                    AnimatedContent(targetState = showName, transitionSpec = {
-                        (scaleIn(initialScale = 0.3f) + fadeIn()).togetherWith(
-                            scaleOut(
-                                targetScale = 0.3f
-                            ) + fadeOut()
-                        )
-                    }, contentAlignment = Alignment.Center) {
-                        if (it) {
-                            Icon(
-                                painterResource(id = R.drawable.ic_earphone),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(27.dp)
+                Box(
+                    modifier = Modifier.height(36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AudioOutputButtonTrigger(
+                        modifier = Modifier.size(28.dp),
+                        callerContentKey = showName,
+                    ) { open ->
+                        SideEffect { openOutputMenu = open }
+                        AnimatedContent(targetState = showName, transitionSpec = {
+                            (scaleIn(initialScale = 0.3f) + fadeIn()).togetherWith(
+                                scaleOut(
+                                    targetScale = 0.3f
+                                ) + fadeOut()
                             )
-                        } else {
-                            Icon(
-                                painterResource(id = R.drawable.ic_nowplaying_airplay),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(21.5.dp)
-                            )
+                        }, contentAlignment = Alignment.Center) {
+                            if (it) {
+                                Icon(
+                                    painterResource(id = R.drawable.ic_earphone),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(27.dp)
+                                )
+                            } else {
+                                Icon(
+                                    painterResource(id = R.drawable.ic_nowplaying_airplay),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(21.5.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -4344,28 +4376,37 @@ fun RowScope.AirPlay(fill: Boolean = true) {
                     .then(clickModifier),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.height(36.dp), contentAlignment = Alignment.Center) {
-                    AnimatedContent(targetState = showName, transitionSpec = {
-                        (scaleIn(initialScale = 0.3f) + fadeIn()).togetherWith(
-                            scaleOut(
-                                targetScale = 0.3f
-                            ) + fadeOut()
-                        )
-                    }, contentAlignment = Alignment.Center) {
-                        if (it) {
-                            Icon(
-                                painterResource(id = R.drawable.ic_earphone),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(27.dp)
+                Box(
+                    modifier = Modifier.height(36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AudioOutputButtonTrigger(
+                        modifier = Modifier.size(28.dp),
+                        callerContentKey = showName,
+                    ) { open ->
+                        SideEffect { openOutputMenu = open }
+                        AnimatedContent(targetState = showName, transitionSpec = {
+                            (scaleIn(initialScale = 0.3f) + fadeIn()).togetherWith(
+                                scaleOut(
+                                    targetScale = 0.3f
+                                ) + fadeOut()
                             )
-                        } else {
-                            Icon(
-                                painterResource(id = R.drawable.ic_nowplaying_airplay),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(21.5.dp)
-                            )
+                        }, contentAlignment = Alignment.Center) {
+                            if (it) {
+                                Icon(
+                                    painterResource(id = R.drawable.ic_earphone),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(27.dp)
+                                )
+                            } else {
+                                Icon(
+                                    painterResource(id = R.drawable.ic_nowplaying_airplay),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(21.5.dp)
+                                )
+                            }
                         }
                     }
                 }
