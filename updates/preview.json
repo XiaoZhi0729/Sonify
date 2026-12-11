@@ -1,45 +1,45 @@
 {
   "schemaVersion": 1,
   "applicationId": "com.sonify.music",
-  "versionCode": 14,
-  "versionName": "0.2.7-v2",
-  "publishedAt": "2026-12-01T14:22:21Z",
+  "versionCode": 17,
+  "versionName": "0.2.8v4",
+  "publishedAt": "2026-12-11T14:18:40Z",
   "minSdk": 23,
   "abis": [
     "arm64-v8a",
     "armeabi-v7a"
   ],
-  "apkUrl": "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.7-v2/Sonify-v0.2.7-v2.apk",
+  "apkUrl": "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.8v4/Sonify-v0.2.8v4.apk",
   "mirrorApkUrls": [
-    "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.7-v2/Sonify-v0.2.7-v2.apk"
+    "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.8v4/Sonify-v0.2.8v4.apk"
   ],
-  "apkSize": 26068478,
-  "sha256": "d90b4502e1b7e2d81b23bfce4a907b1a6d05a25f1f94beb0ab8aa010e4243454",
-  "releasePageUrl": "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.7-v2",
+  "apkSize": 29360272,
+  "sha256": "39689f52dd81f384e7cb46e26a4a559c0add1d7bebf417a2a7d089679db10482",
+  "releasePageUrl": "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.8v4",
   "releaseNotes": {
     "en": [
-      "Preview v0.2.7-v2: add local/embedded TTML lyric parser and phonetic/romanization toggle.",
-      "Playback: add auto-play on Bluetooth audio device connect; highlight active track and auto-scroll in queue; swipe down lyrics to reveal bottom controls.",
-      "Vocal separation: add GPU/NNAPI hardware acceleration with crash circuit-breaker fallback.",
-      "Tablet & UI: full-height landscape right pane (+14% lyric area), landscape Music Gallery split layout, swipe-to-remove on Recently Played, and API < 33 progressive blur refinement."
+      "Monet Dynamic Theming: switch theme color source between Manual, System Wallpaper (Android 12+), and Now Playing Artwork, with an optional Monet Surface Tint toggle for soft HCT-tinted backgrounds and cards.",
+      "Performance: quantized single-driver theme transitions, 64x64 strided cover sampling with LRU palette caching, and debounced cover extraction for smooth track skipping.",
+      "Playback & UI: Cirro-style audio output switcher with Listen Together room controls, Now Playing lyric layout styles, customizable library sections, and nonlinear cache sliders.",
+      "Fixes: resolved lyric jitter during network buffering, widget sync, vocal-cut track reset, and lyric share crashes."
     ],
     "zh-CN": [
-      "预览版 0.2.7-v2：新增本地外挂/内嵌 TTML 歌词解析，以及音译/罗马音显示开关。",
-      "播放与交互：新增连接蓝牙后自动播放音乐；播放列表当前歌曲高亮并支持切歌跟随滚动；歌词页下滑自动显示底部控件。",
-      "人声分离：接入带崩溃熔断保护的 GPU/NNAPI 硬件加速。",
-      "平板与界面：横屏播放页右侧栏改为整屏定位（歌词高度 +14%），音乐画廊支持横屏分栏布局，最近播放支持滑动移除，API < 33 艺人倒影改用连续三线性渐进模糊。"
+      "主题色莫奈取色：新增手动选色 / 系统壁纸（Android 12+）/ 播放封面三种主题色来源切换，以及全局「界面莫奈染色」开关（HCT 柔和背景与卡片染色）。",
+      "性能优化：单路 10 档量化过渡动画、64×64 步进封面抽样、HCT 色板 LRU 缓存与切歌防抖取消，大幅降低切歌重组与模糊重录开销。",
+      "播放与界面：新增 Cirro 风格音频输出切换面板与一起听房间控制、播放页歌词布局风格、本地资料库自定义排序显隐、非线性缓存上限滑块及搜索栏听歌识曲入口。",
+      "问题修复：修复网络缓冲期假播导致歌词抽搐、小组件同步、伴唱切歌关闭与分享歌词闪退等问题。"
     ],
     "zh-TW": [
-      "預覽版 0.2.7-v2：新增本機外掛/內嵌 TTML 歌詞解析，以及音譯/羅馬音顯示開關。",
-      "播放與互動：新增連接藍牙後自動播放音樂；播放清單目前歌曲高亮並支援切歌跟隨捲動；歌詞頁下滑自動顯示底部控制列。",
-      "人聲分離：接入具備崩潰熔斷保護的 GPU/NNAPI 硬體加速。",
-      "平板與介面：橫向播放頁右側欄改為全螢幕定位（歌詞高度 +14%），音樂畫廊支援橫向分欄版面，最近播放支援滑動移除，API < 33 藝人倒影改用連續三線性漸進模糊。"
+      "主題色莫奈取色：新增手動選色 / 系統桌布（Android 12+）/ 播放封面三種主題色來源切換，以及全域「介面莫奈染色」開關（HCT 柔和背景與卡片染色）。",
+      "效能最佳化：單路 10 檔量化過渡動畫、64×64 步進封面抽樣、HCT 色板 LRU 快取與切歌防抖取消，大幅降低切歌重組與模糊重錄開銷。",
+      "播放與介面：新增 Cirro 風格音訊輸出切換面板與一起聽房間控制、播放頁歌詞版面風格、本機資料庫自訂排序顯隱、非線性快取上限滑桿及搜尋列聽歌識曲入口。",
+      "問題修復：修復網路緩衝期假播導致歌詞抽搐、小工具同步、伴唱切歌關閉與分享歌詞閃退等問題。"
     ],
     "ja": [
-      "プレビュー版 0.2.7-v2：ローカル/埋め込み TTML 歌詞パーサーと発音・ローマ字表示スイッチを追加。",
-      "再生と操作：Bluetooth 接続時の自動再生、再生キューの現在曲ハイライト・自動追従スクロール、歌詞画面下スワイプでのコントロール表示に対応。",
-      "ボーカル分離：クラッシュ保護付き GPU/NNAPI ハードウェアアクセラレーションに対応。",
-      "タブレット・UI：横画面右ペイン拡大（歌詞表示 +14%）、ミュージックギャラリー横向きレイアウト、最近再生のスワイプ削除、API < 33 ブラー改善。"
+      "モネ動的テーマカラー：手動・壁紙（Android 12+）・再生中アートワークの3ソース切替と、背景やカードを柔らかく染める「モネ背景カラー」スイッチを追加。",
+      "パフォーマンス改善：単一量子化トランジション、64×64 ステップ抽出、HCT パレット LRU キャッシュ、曲送りデバウンスにより再コンポーズ負荷を大幅に軽減。",
+      "再生・UI：Cirro 風オーディオ出力切替パネル＆一緒に聴くルーム操作、再生画面の歌詞レイアウト切替、ライブラリの並び替え・表示設定、キャッシュ上限スライダーを追加。",
+      "不具合修正：バッファリング中の歌詞ガタつき、ウィジェット同期、ボーカルカット切替、歌詞共有クラッシュ等を修正。"
     ]
   }
 }
