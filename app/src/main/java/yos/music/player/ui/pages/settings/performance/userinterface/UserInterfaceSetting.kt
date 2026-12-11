@@ -20,6 +20,7 @@ import yos.music.player.ui.pages.settings.LabelItem
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.pages.settings.SwitchItem
+import yos.music.player.ui.theme.AccentColorSource
 import yos.music.player.ui.theme.AppAccentColors
 import yos.music.player.ui.theme.SystemScreenCornerSample
 import yos.music.player.ui.widgets.basic.RoundColumn
@@ -84,12 +85,25 @@ private fun UserInterfaceSettingContent(navController: NavController) {
             ThemeColorCard(
                 selectedSpecProvider = { SettingsLibrary.AccentColor },
                 recentsProvider = { SettingsLibrary.AccentColorRecents },
+                sourceProvider = { AccentColorSource.fromId(SettingsLibrary.AccentColorSource) },
+                onSelectSource = { SettingsLibrary.AccentColorSource = it.id },
                 onSelectPreset = { SettingsLibrary.AccentColor = it },
                 onSelectCustom = { color ->
                     SettingsLibrary.AccentColor = AppAccentColors.encodeCustomColor(color)
                     SettingsLibrary.AccentColorRecents =
                         AppAccentColors.recordRecent(SettingsLibrary.AccentColorRecents, color)
                 },
+            )
+
+            Divider()
+
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_monet_surface_tint_title),
+                desc = stringResource(id = R.string.settings_performance_ui_monet_surface_tint_desc),
+                onClick = {
+                    SettingsLibrary.MonetSurfaceTint = !SettingsLibrary.MonetSurfaceTint
+                },
+                checkedLambda = { SettingsLibrary.MonetSurfaceTint }
             )
         }
 

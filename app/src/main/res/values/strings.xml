@@ -584,6 +584,7 @@
     <string name="settings_performance_ui_nowplaying_dynamic_cover">Dynamic Album Cover</string>
     <string name="settings_performance_ui_nowplaying_dynamic_cover_mobile">Load Dynamic Cover on Mobile Data</string>
     <string name="settings_performance_ui_nowplaying_auto_hide_status_bar">Hide Status Bar in Player</string>
+    <string name="settings_performance_ui_nowplaying_show_bluetooth_device_name">Show Bluetooth Device Name</string>
     <string name="settings_performance_ui_theme">Theme</string>
     <string name="settings_performance_ui_theme_light">Light</string>
     <string name="settings_performance_ui_theme_dark">Dark</string>
@@ -1016,6 +1017,12 @@
     <string name="settings_performance_ui_accent_color_title">Theme Color</string>
     <string name="settings_performance_ui_accent_color_custom">Custom</string>
     <string name="settings_performance_ui_accent_color_picker_title">Custom Theme Color</string>
+    <string name="settings_performance_ui_accent_source_manual">Manual</string>
+    <string name="settings_performance_ui_accent_source_wallpaper">Wallpaper</string>
+    <string name="settings_performance_ui_accent_source_cover">Artwork</string>
+    <string name="settings_performance_ui_accent_source_cover_fallback">Artwork · Default</string>
+    <string name="settings_performance_ui_monet_surface_tint_title">Monet Surface Tint</string>
+    <string name="settings_performance_ui_monet_surface_tint_desc">Softly tint backgrounds and cards with the theme color</string>
     <string name="accent_color_red">Red</string>
     <string name="accent_color_pink">Pink</string>
     <string name="accent_color_orange">Orange</string>
@@ -1135,6 +1142,9 @@
     <string name="settings_playback_cover_style_fullscreen">Full Screen</string>
     <string name="settings_playback_cover_style_vinyl">Vinyl</string>
     <string name="settings_playback_section_background">Background</string>
+    <string name="settings_playback_section_lyric_layout">Lyrics Layout</string>
+    <string name="settings_playback_lyric_layout_top_header">Classic Top</string>
+    <string name="settings_playback_lyric_layout_bottom_header">Bottom Bar</string>
     <string name="settings_playback_section_controls">Player Elements</string>
     <string name="settings_playback_preview_sample_title">Now Playing</string>
     <string name="settings_playback_preview_sample_artist">Sonify Music</string>

@@ -485,6 +485,7 @@
     <string name="settings_performance_ui_nowplaying_dynamic_cover">ダイナミックカバー</string>
     <string name="settings_performance_ui_nowplaying_dynamic_cover_mobile">モバイルデータ通信で読み込む</string>
     <string name="settings_performance_ui_nowplaying_auto_hide_status_bar">プレイヤーでステータスバーを隠す</string>
+    <string name="settings_performance_ui_nowplaying_show_bluetooth_device_name">Bluetooth デバイス名を表示</string>
     <string name="settings_performance_ui_theme">テーマ</string>
     <string name="settings_performance_ui_theme_light">ライト</string>
     <string name="settings_performance_ui_theme_dark">ダーク</string>
@@ -879,6 +880,12 @@
     <string name="settings_performance_ui_accent_color_title">テーマカラー</string>
     <string name="settings_performance_ui_accent_color_custom">カスタム</string>
     <string name="settings_performance_ui_accent_color_picker_title">カスタムテーマカラー</string>
+    <string name="settings_performance_ui_accent_source_manual">手動</string>
+    <string name="settings_performance_ui_accent_source_wallpaper">壁紙</string>
+    <string name="settings_performance_ui_accent_source_cover">アートワーク</string>
+    <string name="settings_performance_ui_accent_source_cover_fallback">アートワーク・標準</string>
+    <string name="settings_performance_ui_monet_surface_tint_title">モネ背景カラー</string>
+    <string name="settings_performance_ui_monet_surface_tint_desc">背景やカードにテーマカラーの柔らかなモネ調の色合いを適用</string>
     <string name="accent_color_red">レッド</string>
     <string name="accent_color_pink">ピンク</string>
     <string name="accent_color_orange">オレンジ</string>
@@ -998,6 +1005,9 @@
     <string name="settings_playback_cover_style_fullscreen">全画面表示</string>
     <string name="settings_playback_cover_style_vinyl">レコード</string>
     <string name="settings_playback_section_background">背景</string>
+    <string name="settings_playback_section_lyric_layout">歌詞ページのレイアウト</string>
+    <string name="settings_playback_lyric_layout_top_header">クラシック上部</string>
+    <string name="settings_playback_lyric_layout_bottom_header">ボトムバー</string>
     <string name="settings_playback_section_controls">画面要素</string>
     <string name="settings_playback_preview_sample_title">再生中</string>
     <string name="settings_playback_preview_sample_artist">Sonify Music</string>

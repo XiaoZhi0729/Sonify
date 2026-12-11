@@ -1091,7 +1091,7 @@ class MainActivity : BaseActivity() {
                                 )
                             }
                         }
-                        val yosBottomSheetConfig = object {
+                        val yosBottomSheetConfig = object : PlayerShellLayoutConfig {
                             val miniRect: Rect get() = miniRectState.value
                             // 收起态壳底边（手机/竖屏）= parentHeight - bottomBar - inset - 5dp（与底栏顶 5dp 间隙对齐）
                             // 收起态壳底边（split 模式）= parentHeight - navBarBottomInset（与底栏底边对齐，迷你条与底栏共用底边）
@@ -1108,7 +1108,7 @@ class MainActivity : BaseActivity() {
                             // 变化；它只用于绘制插值，不用于 progress（见 progress 注释）。
                             val expandedAnchorPx: Float
                                 get() = collapsedTopPx
-                            val progress: Float
+                            override val progress: Float
                                 get() {
                                     val currentOffset = if (dragActive.value) {
                                         dragOffsetY.floatValue
@@ -1164,18 +1164,18 @@ class MainActivity : BaseActivity() {
                             // 顶边驱动，按当前底部 inset 反推壳高度
                             val shellTopPx: Float
                                 get() = lerp(collapsedTopPx, 0f, progress)
-                            val shellBottomInset: Float
+                            override val shellBottomInset: Float
                                 get() = parentHeight.intValue.toFloat() - currentBottomPx
-                            val shellHeightPx: Float
+                            override val shellHeightPx: Float
                                 get() = (parentHeight.intValue.toFloat() - shellTopPx - shellBottomInset)
                                     .coerceAtLeast(miniRect.height)
 
                             val shellWidthPx: Float
                                 get() = parentWidth.intValue.toFloat() - shellLeftInsetPx - shellRightInsetPx
-                            val shellLeftInsetPx: Float
+                            override val shellLeftInsetPx: Float
                                 get() = if (parentWidth.intValue <= 0) 0f
                                     else miniRect.left * (1f - insetProgress)
-                            val shellRightInsetPx: Float
+                            override val shellRightInsetPx: Float
                                 get() = if (parentWidth.intValue <= 0) 0f
                                     else (parentWidth.intValue - miniRect.right) * (1f - insetProgress)
                             val shellHorizontalInsetPx: Float
@@ -1184,7 +1184,7 @@ class MainActivity : BaseActivity() {
                             // shellRadius：动画全程从胶囊半径长到"屏幕圆角"，动画结束落位后才切
                             // 直角（真全屏）。落位判据见 shellRadiusPx：不能只押"动画结束"信号，
                             // 否则信号一卡住，全屏就永久停在屏幕圆角上（真机截图：四角白色楔形 150px）。
-                            val shellRadius: Float
+                            override val shellRadius: Float
                                 get() = with(density) {
                                     val target = shellRadiusPx(
                                         progress = progress,
@@ -1221,10 +1221,18 @@ class MainActivity : BaseActivity() {
                             val endpointRect = {
                                 if (target >= 0.5f) {
                                     // 展开落点 = 当前页的真实封面。Album 页的大封面节点可用；
-                                    // 歌词/播放列表页它随页面离开组合而不可用，退化为顶栏 69dp
-                                    // 小封面（bar）。故按可用性择取即可，无需读当前页。
+                                    // 歌词/播放列表/评论页它随页面离开组合而不可用，按当前排版退化为
+                                    // 底部 48dp 小封面（bottomBar）或顶栏 69dp 小封面（bar）。
+                                    val activeBarCoords = if (
+                                        SettingsLibrary.nowPlayingLyricLayoutStyle ==
+                                            yos.music.player.data.libraries.NowPlayingLyricLayoutStyle.BottomHeader
+                                    ) {
+                                        coverGeometry.bottomBar ?: coverGeometry.bar
+                                    } else {
+                                        coverGeometry.bar
+                                    }
                                     localRect(coverGeometry.hero, coverGeometry.album)
-                                        ?: localRect(coverGeometry.hero, coverGeometry.bar)
+                                        ?: localRect(coverGeometry.hero, activeBarCoords)
                                 } else {
                                     localRect(coverGeometry.hero, coverGeometry.mini)
                                 }
@@ -1592,7 +1600,7 @@ class MainActivity : BaseActivity() {
                         // 在所有子页面均常驻，几何端点相同，故横屏不限制当前页。
                         // 几何已就绪，避免首帧用错落点。
 
-                        // 页面封面进度 q：0=顶栏 69dp 小封面（歌词/播放列表页），
+                        // 页面封面进度 q：0=小封面栏（顶部 69dp 或底部 48dp），
                         // 1=大封面（Album 页）。与标题/按钮共享元素同款 spring，保证封面
                         // 与文字同拍。由 nowPageNowPlaying 驱动，纯绘制期读取。
                         val coverPageProgress = remember("MainActivity_coverPageProgress") {
@@ -1605,6 +1613,18 @@ class MainActivity : BaseActivity() {
                             )
                         }
 
+                        // 小封面栏位置进度：0=顶部 69dp（经典顶部排版），
+                        // 1=底部 48dp（「底部信息栏」排版：歌词、播放列表、评论区统一常驻底部）。
+                        val useBottomHeaderLayout =
+                            SettingsLibrary.nowPlayingLyricLayoutStyle ==
+                                yos.music.player.data.libraries.NowPlayingLyricLayoutStyle.BottomHeader
+                        val barStyleProgress = remember("MainActivity_barStyleProgress") {
+                            Animatable(if (useBottomHeaderLayout) 1f else 0f)
+                        }
+                        LaunchedEffect(useBottomHeaderLayout) {
+                            barStyleProgress.snapTo(if (useBottomHeaderLayout) 1f else 0f)
+                        }
+
                         val coverLayerActive = remember("MainActivity_coverLayerActive") {
                             derivedStateOf {
                                 if (SettingsLibrary.NowplayingStaticFullScreenAlbum) {
@@ -1613,8 +1633,8 @@ class MainActivity : BaseActivity() {
                                 val shellBusy = dragActive.value || playerMotionJob.value != null
                                 // 页面切换：动画在跑，或 q 尚未落到目标值。后者专门覆盖
                                 // LaunchedEffect 启动前的那一帧——此时 isRunning 还没翻 true，
-                                // 若不接管，真实封面节点会闪出一帧（切到歌词时顶栏 69dp 小封面
-                                // 直接在顶部冒出，下一帧又被封面层拉到 Album 位，表现为"抽动/闪现"）。
+                                // 若不接管，真实封面节点会闪出一帧（切到歌词时小封面
+                                // 直接冒出，下一帧又被封面层拉到 Album 位，表现为"抽动/闪现"）。
                                 val pageTarget = if (nowPageNowPlaying.value == Album) 1f else 0f
                                 val pageBusy = coverPageProgress.isRunning ||
                                         kotlin.math.abs(coverPageProgress.value - pageTarget) > 0.001f
@@ -1778,6 +1798,16 @@ class MainActivity : BaseActivity() {
                                 color = Color.Black,
                                 contentColor = MaterialTheme.colorScheme.onBackground
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .onSizeChanged {
+                                            parentHeight.intValue = it.height
+                                            parentWidth.intValue = it.width
+                                        }
+                                        .onGloballyPositioned { chromeWindowOrigin.value = it.localToWindow(Offset.Zero) },
+                                    contentAlignment = Alignment.BottomCenter
+                                ) {
                                 // 底栏渐隐遮罩：下边界是屏幕底，上边界是迷你条顶边。
                                 // 非 split：迷你条高 + 5dp 间隙 + 底栏高 + 手势栏 inset；
                                 // split：迷你条与底栏共用底边，只算迷你条高 + 手势栏 inset。
@@ -1871,6 +1901,69 @@ class MainActivity : BaseActivity() {
                                         )
                                     }
                                 }
+                                }
+
+                                // 播放壳门禁与独立阴影层：置于 NavBottomVisual / CompactBottomNavigation 之前，
+                                // 确保底栏层级高于阴影、不被迷你播放器投影压暗上半部分。
+                                val playerCollapsedForSearch by remember {
+                                    derivedStateOf { bottomSheetConfigState.value.progress < 0.01f }
+                                }
+                                val searchHidingMiniPlayer =
+                                    hideChromeForSearchInput &&
+                                        !showNowPlaying.value &&
+                                        playerCollapsedForSearch
+                                val hidePlayerChromeFully =
+                                    hideAppChrome || (searchHidingMiniPlayer && searchChromeHiddenSettled)
+                                val applyMiniSearchExitLayer =
+                                    searchChromeAnimatingOrHidden && playerCollapsedForSearch
+                                val applyMiniSearchExitLayerState =
+                                    rememberUpdatedState(applyMiniSearchExitLayer)
+                                val shellHasRadius = remember("MainActivity_shellHasRadius") {
+                                    derivedStateOf { bottomSheetConfigState.value.shellRadius > 0f }
+                                }
+                                val shellShapeCache = remember(density) {
+                                    object {
+                                        var lastRadius = Float.NaN
+                                        var shape: Shape = RectangleShape
+                                        fun get(): Shape {
+                                            val r = bottomSheetConfigState.value.shellRadius
+                                            if (r != lastRadius) {
+                                                lastRadius = r
+                                                shape = if (r <= 0f) {
+                                                    RectangleShape
+                                                } else {
+                                                    RoundedRectangle(with(density) { r.toDp() })
+                                                }
+                                            }
+                                            return shape
+                                        }
+                                    }
+                                }
+                                val shellShapeProvider: () -> Shape = remember(shellShapeCache) {
+                                    { shellShapeCache.get() }
+                                }
+                                // 运动期装饰层门禁的绘制期副本：在 draw 阶段读取，不新增逐帧重组。
+                                val shellDecorOffForDraw by rememberUpdatedState(
+                                    shellDecorationsOff(
+                                        glassProbe,
+                                        shellDragDisplaced.value,
+                                        playerMotionJob.value != null
+                                    )
+                                )
+                                PlayerShellShadow(
+                                    configState = bottomSheetConfigState,
+                                    shapeProvider = shellShapeProvider,
+                                    enabled = { glassProbe.shellShadow },
+                                    hasRadius = { shellHasRadius.value },
+                                    motionActive = { shellDecorOffForDraw },
+                                    bottomChromeProgress = bottomChromeProgress,
+                                    applySearchExit = { applyMiniSearchExitLayerState.value },
+                                    searchVisibility = { searchChromeVisibilityState.value },
+                                    miniPlayerHeightPx = miniPlayerHeightPx,
+                                    modifier = Modifier
+                                        .zIndex(if (hidePlayerChromeFully) -1f else 0f)
+                                        .appChromeGate(hidePlayerChromeFully),
+                                )
 
                                 CompositionLocalProvider(
                                     yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
@@ -1937,75 +2030,13 @@ class MainActivity : BaseActivity() {
                                     freezeSample = searchChromeGlassFrozen,
                                 )
                                 }
-                                }
-                            }
-
-
-
-                            // 弹窗
-                            YosWrapper {
-                                val showCornerSetDialog =
-                                    remember("MainActivity_showCornerSetDialog") {
-                                        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SettingsLibrary.ScreenCornerSet)
-                                    }
-
-                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && showCornerSetDialog.value) {
-                                    ScreenCornerSetDialog {
-                                        showCornerSetDialog.value = false
-                                    }
-                                } else {
-                                    CheckAndRequestPermission()
-                                }
-                            }
-                        }
-
-                        // 注册在 NavHost 之后，使展开播放器优先处理系统返回；
-                        // 仍置于动画 Shell 外，避免 alpha/clip/位移影响回调生命周期。
-                        // 系统返回直接收起全屏播放器，不逐层退出歌词/播放列表页；
-                        // 那两页回 Album 只由页内点击 PlayingBar 触发，与拖拽收起行为一致。
-                        val playerBackEnabled = remember("MainActivity_playerBackEnabled") {
-                            derivedStateOf { bottomSheetConfigState.value.progress > 0.01f }
-                        }
-                        BackHandler(enabled = playerBackEnabled.value) {
-                            animatePlayerTo(0f)
-                        }
 
                         // 播放条&播放界面
                         YosWrapper {
                             // 底栏经 navigationBarsPadding 抬离手势栏，播放条的上移量
                             // 必须同样包含手势栏高度，否则会盖住底栏顶部
                             val navBarBottomInset = rawNavigationBarsBottomPx()
-                            val playerCollapsedForSearch by remember {
-                                derivedStateOf { bottomSheetConfigState.value.progress < 0.01f }
-                            }
-                            val searchHidingMiniPlayer =
-                                hideChromeForSearchInput &&
-                                    !showNowPlaying.value &&
-                                    playerCollapsedForSearch
-                            val hidePlayerChromeFully =
-                                hideAppChrome || (searchHidingMiniPlayer && searchChromeHiddenSettled)
-                            val applyMiniSearchExitLayer =
-                                searchChromeAnimatingOrHidden && playerCollapsedForSearch
-                            val applyMiniSearchExitLayerState =
-                                rememberUpdatedState(applyMiniSearchExitLayer)
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    // 全屏沉浸页（画廊）与搜索输入态层叠修正：隐藏落定后沉到 Surface 之下，
-                                    // 壳底带 pointerGate 退出命中路径，不吞底部搜索框或画廊药丸的指针事件；
-                                    // 非隐藏时 zIndex=0，迷你条/播放页照常压在内容之上，层叠不变。
-                                    .zIndex(if (hidePlayerChromeFully) -1f else 0f)
-                                    // 全屏沉浸页（音乐画廊）或搜索输入态彻底淡出后：播放壳整棵不绘制，
-                                    // 保持组合状态不销毁、零玻璃 producer 录制开销。
-                                    .appChromeGate(hidePlayerChromeFully)
-                                    .onSizeChanged {
-                                        parentHeight.intValue = it.height
-                                        parentWidth.intValue = it.width
-                                    }
-                                    .onGloballyPositioned { chromeWindowOrigin.value = it.localToWindow(Offset.Zero) },
-                                contentAlignment = Alignment.BottomCenter
-                            ) {
                                 YosWrapper {
                                     // 迷你条高度直读外层 miniPlayerHeightPx（MainActivity.kt:342）：
                                     // 它随 screenWidthDp 分档（宽屏 62dp / 手机竖屏 43dp），横竖屏切换时
@@ -2135,34 +2166,10 @@ class MainActivity : BaseActivity() {
                                     }
                                     val shellAnimatingForDraw by rememberUpdatedState(shellAnimating)
                                     val shellFillAnimForDraw = remember(shellFillAnim) { shellFillAnim }
-                                    val shellHasRadius = remember("MainActivity_shellHasRadius") {
-                                        derivedStateOf { bottomSheetConfigState.value.shellRadius > 0f }
-                                    }
                                     val showAnimFill = remember("MainActivity_showAnimFill") {
                                         derivedStateOf {
                                             shellAnimatingForDraw || shellFillAnim.value > 0.001f
                                         }
-                                    }
-                                    val shellShapeCache = remember(density) {
-                                        object {
-                                            var lastRadius = Float.NaN
-                                            var shape: Shape = RectangleShape
-                                            fun get(): Shape {
-                                                val r = bottomSheetConfigState.value.shellRadius
-                                                if (r != lastRadius) {
-                                                    lastRadius = r
-                                                    shape = if (r <= 0f) {
-                                                        RectangleShape
-                                                    } else {
-                                                        RoundedRectangle(with(density) { r.toDp() })
-                                                    }
-                                                }
-                                                return shape
-                                            }
-                                        }
-                                    }
-                                    val shellShapeProvider: () -> Shape = remember(shellShapeCache) {
-                                        { shellShapeCache.get() }
                                     }
                                     val velocityThreshold = with(density) { 300.dp.toPx() }
 
@@ -2332,15 +2339,6 @@ class MainActivity : BaseActivity() {
                                             }
                                         }
                                     )
-                                    // 运动期装饰层门禁的绘制期副本 + 廉价描边的几何/配色。
-                                    // 全部在 draw 阶段读取，不新增逐帧重组。
-                                    val shellDecorOffForDraw by rememberUpdatedState(
-                                        shellDecorationsOff(
-                                            glassProbe,
-                                            shellDragDisplaced.value,
-                                            playerMotionJob.value != null
-                                        )
-                                    )
                                     val shellBackdropDrawEnabled by rememberUpdatedState(glassProbe.shellBackdropDraw)
                                     val shellColorForDraw by rememberUpdatedState(color)
                                     val shellSurfaceAlphaForDraw by rememberUpdatedState(hazeSurfaceAlpha)
@@ -2421,6 +2419,8 @@ class MainActivity : BaseActivity() {
                                                 containerTintProvider = tintColorProvider,
                                                 freezeSample = searchChromeGlassFrozen,
                                                 modifier = compactAlignModifier
+                                                    .zIndex(if (hidePlayerChromeFully) -1f else 0f)
+                                                    .appChromeGate(hidePlayerChromeFully)
                                                     .navigationBarsPadding()
                                                     .fillMaxWidth(0.93f)
                                                     .graphicsLayer {
@@ -2454,36 +2454,9 @@ class MainActivity : BaseActivity() {
                                     // 顶边由 progress 驱动，底边按底部 inset 保持与导航栏的间隙。
                                     Box(
                                         Modifier
-                                            // 将 shellWidth / shellHeight / leftInset / rightInset / bottomInset
-                                            // 全部下沉到 Layout 阶段测量与放置：offsetY 120Hz 动画不再触发整棵壳重组。
-                                            // 报告高度包含底部留白（bottomInsetPx），确保 RenderNode 裁剪边界、
-                                            // 脏区刷新与无障碍命中框完整包住外壳像素（无负 Y 越界）。
-                                            .layout { measurable, constraints ->
-                                                val cfg = bottomSheetConfigState.value
-                                                val totalWidth = if (constraints.hasBoundedWidth) {
-                                                    constraints.maxWidth
-                                                } else {
-                                                    constraints.minWidth
-                                                }
-                                                val leftInsetPx = cfg.shellLeftInsetPx.roundToInt().coerceAtLeast(0)
-                                                val rightInsetPx = cfg.shellRightInsetPx.roundToInt().coerceAtLeast(0)
-                                                val innerWidth = (totalWidth - leftInsetPx - rightInsetPx).coerceAtLeast(0)
-                                                val bottomInsetPx = cfg.shellBottomInset.roundToInt()
-                                                    .coerceIn(0, constraints.maxHeight)
-                                                val maxInnerHeight = (constraints.maxHeight - bottomInsetPx).coerceAtLeast(0)
-                                                val heightPx = cfg.shellHeightPx.roundToInt()
-                                                    .coerceIn(0, maxInnerHeight)
-                                                val placeable = measurable.measure(
-                                                    Constraints.fixed(innerWidth, heightPx)
-                                                )
-                                                layout(
-                                                    totalWidth,
-                                                    (heightPx + bottomInsetPx)
-                                                        .coerceIn(constraints.minHeight, constraints.maxHeight)
-                                                ) {
-                                                    placeable.placeRelative(leftInsetPx, 0)
-                                                }
-                                            }
+                                            .zIndex(if (hidePlayerChromeFully) -1f else 0f)
+                                            .appChromeGate(hidePlayerChromeFully)
+                                            .playerShellPlacement(bottomSheetConfigState)
                                             .graphicsLayer {
                                                 // 搜索输入态平滑退场/进场：仅承载 alpha/translationY，不在此处 clip，
                                                 // 否则 drawBackdrop 内的 Shadow.Default 外投影会被提前裁掉（与底栏/收缩态圆钮不同步）。
@@ -2548,21 +2521,10 @@ class MainActivity : BaseActivity() {
                                                                 )
                                                             }
                                                         },
-                                                        // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层。
+                                                        // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层；
+                                                        // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 null 避免遮挡底栏。
                                                         highlight = { null },
-                                                        shadow = {
-                                                            val progress = bottomSheetConfigState.value.progress
-                                                            if (!glassProbe.shellShadow ||
-                                                                shellDecorOffForDraw ||
-                                                                searchChromeAnimatingOrHiddenState.value ||
-                                                                progress >= 0.5f
-                                                            ) null
-                                                            else com.kyant.backdrop.shadow.Shadow.Default.copy(
-                                                                // 与 highlight 的门禁对齐：0.5 处 alpha 正好为 0，
-                                                                // 避免阴影在 0.5 还有一半不透明度时被硬切掉。
-                                                                alpha = 1f - smoothStep(0f, 0.50f, progress)
-                                                            )
-                                                        },
+                                                        shadow = null,
                                                         onDrawBackdrop = liquidShellOnDrawBackdrop,
                                                         onDrawSurface = {
                                                             // 动画期不画材质表面：由统一的纯色过渡层接管（颜色
@@ -2610,18 +2572,10 @@ class MainActivity : BaseActivity() {
                                                                 blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
                                                             }
                                                         },
-                                                        // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层。
+                                                        // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层；
+                                                        // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 null 避免遮挡底栏。
                                                         highlight = { null },
-                                                        shadow = {
-                                                            val progress = bottomSheetConfigState.value.progress
-                                                            if (shellDecorOffForDraw ||
-                                                                searchChromeAnimatingOrHiddenState.value ||
-                                                                progress >= 0.5f
-                                                            ) null
-                                                            else com.kyant.backdrop.shadow.Shadow.Default.copy(
-                                                                alpha = 1f - smoothStep(0f, 0.50f, progress)
-                                                            )
-                                                        },
+                                                        shadow = null,
                                                         innerShadow = { null },
                                                         onDrawBackdrop = plainShellOnDrawBackdrop,
                                                         onDrawSurface = {
@@ -2882,6 +2836,7 @@ class MainActivity : BaseActivity() {
                                                         parentHeightPx = orientedBgH,
                                                         nowPage = nowPageNowPlaying.value,
                                                         coverPageProgress = { coverPageProgress.value },
+                                                        barStyleProgress = { barStyleProgress.value },
                                                         coverGeometry = coverGeometry,
                                                         artworkUri = { MediaViewModelObject.bitmap.value },
                                                         isAudioPlaying = { isPlaying.value },
@@ -2934,6 +2889,7 @@ class MainActivity : BaseActivity() {
                                                         coverGeometry.page = it
                                                         coverGeometry.refreshReady()
                                                         coverGeometry.updateBarInPageRect()
+                                                        coverGeometry.updateBottomBarInPageRect()
                                                     }
                                             ) {
                                             NowPlaying(
@@ -2963,6 +2919,11 @@ class MainActivity : BaseActivity() {
                                                     coverGeometry.bar = coords
                                                     coverGeometry.refreshReady()
                                                     coverGeometry.updateBarInPageRect()
+                                                },
+                                                bottomBarCoverCoordsOnChanged = { coords ->
+                                                    coverGeometry.bottomBar = coords
+                                                    coverGeometry.refreshReady()
+                                                    coverGeometry.updateBottomBarInPageRect()
                                                 },
                                                 albumCoverSuppressed = {
                                                     coverLayerActive.value
@@ -3194,6 +3155,7 @@ class MainActivity : BaseActivity() {
                                                     ?: bottomSheetConfigState.value.progress
                                             },
                                             pageProgress = { coverPageProgress.value },
+                                            barStyleProgress = { barStyleProgress.value },
                                             active = { coverLayerActive.value },
                                             geometry = coverGeometry,
                                             bitmap = { MediaViewModelObject.bitmap.value },
@@ -3207,7 +3169,12 @@ class MainActivity : BaseActivity() {
 
                                     // 玻璃弹层宿主槽：必须在壳 Box 之外（壳有 clip(shellShape)）；
                                     // 本层与壳同处全屏未缩放坐标系，anchorBounds 与采样映射同系。
-                                    Box(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .zIndex(if (hidePlayerChromeFully) -1f else 0f)
+                                            .appChromeGate(hidePlayerChromeFully)
+                                    ) {
                                         playerOverlayHost.slots.forEach { (slotKey, slot) ->
                                             key(slotKey) { slot.content.value?.invoke() }
                                         }
@@ -3216,6 +3183,34 @@ class MainActivity : BaseActivity() {
                                 }
                             }
 
+                            // 弹窗
+                            YosWrapper {
+                                val showCornerSetDialog =
+                                    remember("MainActivity_showCornerSetDialog") {
+                                        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !SettingsLibrary.ScreenCornerSet)
+                                    }
+
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && showCornerSetDialog.value) {
+                                    ScreenCornerSetDialog {
+                                        showCornerSetDialog.value = false
+                                    }
+                                } else {
+                                    CheckAndRequestPermission()
+                                }
+                            }
+                                }
+                            }
+
+                        // 注册在 NavHost 之后，使展开播放器优先处理系统返回；
+                        // 仍置于动画 Shell 外，避免 alpha/clip/位移影响回调生命周期。
+                        // 系统返回直接收起全屏播放器，不逐层退出歌词/播放列表页；
+                        // 那两页回 Album 只由页内点击 PlayingBar 触发，与拖拽收起行为一致。
+                        val playerBackEnabled = remember("MainActivity_playerBackEnabled") {
+                            derivedStateOf { bottomSheetConfigState.value.progress > 0.01f }
+                        }
+                        BackHandler(enabled = playerBackEnabled.value) {
+                            animatePlayerTo(0f)
+                        }
                         }
                             },
                             detailContent = { item, isClosing, isBackActive, isSettled, onRequestClose ->
@@ -3931,32 +3926,33 @@ private class CoverMorphGeometry {
     var page: LayoutCoordinates? = null
     var mini: LayoutCoordinates? = null
     var album: LayoutCoordinates? = null
-    // 顶栏 PlayingBar 69dp 小封面（歌词/播放列表页）。它常驻组合（在 AnimatedContent
-    // 之外），所以任何时候都能上报；页面封面端点按 q 在 bar 与 album 之间插值。
+    // 顶栏 PlayingBar 69dp 小封面（经典歌词 / 播放列表 / 评论页）。它常驻组合（在 AnimatedContent
+    // 之外），所以任何时候都能上报；页面封面端点按 q 在小封面栏与 album 之间插值。
     var bar: LayoutCoordinates? = null
+    // 「底部信息栏」歌词页 48dp 小封面（紧贴进度条正上方）。同样常驻组合上报。
+    var bottomBar: LayoutCoordinates? = null
     var hero: LayoutCoordinates? = null
 
-    /**
-     * 几何是否就绪。用 Boolean 而不是判断上面的引用：Boolean 是不可变值，
-     * 写进 MutableState 能正常触发失效；而 LayoutCoordinates 每次回调都是
-     * 同一实例，写进 State 会被等值比较判为"没变"而不失效（此前动画
-     * 时有时无的根因）。所以坐标放普通字段、就绪标志放 State。
-     *
-     * album 只在 Album 页组合时可用，bar 常驻；只要有一个页面封面端点可用即可
-     * 解算（缺 album 时退化为 bar，反之亦然）。
-     */
     val ready = mutableStateOf(false)
     val barInPageRect = mutableStateOf<Rect?>(null)
+    val bottomBarInPageRect = mutableStateOf<Rect?>(null)
 
     fun refreshReady() {
         ready.value = shell != null && page != null && mini != null &&
-                (album != null || bar != null)
+                (album != null || bar != null || bottomBar != null)
     }
 
     fun updateBarInPageRect() {
         val computed = localRect(page, bar)
         if (computed != null && barInPageRect.value != computed) {
             barInPageRect.value = computed
+        }
+    }
+
+    fun updateBottomBarInPageRect() {
+        val computed = localRect(page, bottomBar)
+        if (computed != null && bottomBarInPageRect.value != computed) {
+            bottomBarInPageRect.value = computed
         }
     }
 
@@ -3969,6 +3965,9 @@ private class CoverMorphGeometry {
 
     // 顶栏 69dp 小封面在外壳内容坐标系中的矩形。
     fun barInHero(hero: LayoutCoordinates?): Rect? = localRect(hero, bar)
+
+    // 底部信息栏 48dp 小封面在外壳内容坐标系中的矩形。
+    fun bottomBarInHero(hero: LayoutCoordinates?): Rect? = localRect(hero, bottomBar)
 
     // 全屏 Album 封面在**外壳内容坐标系**中的矩形。
     //
@@ -4038,6 +4037,7 @@ private fun ProgressivePlayerShellBackground(
     parentHeightPx: Int,
     nowPage: String,
     coverPageProgress: () -> Float,
+    barStyleProgress: () -> Float,
     coverGeometry: CoverMorphGeometry,
     artworkUri: () -> android.net.Uri?,
     isAudioPlaying: () -> Boolean,
@@ -4147,9 +4147,19 @@ private fun ProgressivePlayerShellBackground(
     }
 
     val statusTopPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx().toFloat()
+    val barStyleT = barStyleProgress().coerceIn(0f, 1f)
     val morphTargetRect = if (!isLandscapeMode && parentWidthPx > 0 && parentHeightPx > 0) {
-        val cachedBar = coverGeometry.barInPageRect.value
-        val rawBar = localRect(coverGeometry.page, coverGeometry.bar) ?: cachedBar
+        val cachedTop = coverGeometry.barInPageRect.value
+        val rawTop = localRect(coverGeometry.page, coverGeometry.bar) ?: cachedTop
+        val cachedBottom = coverGeometry.bottomBarInPageRect.value
+        val rawBottom = localRect(coverGeometry.page, coverGeometry.bottomBar) ?: cachedBottom
+        val rawBar = when {
+            rawTop != null && rawBottom != null -> lerpRect(rawTop, rawBottom, barStyleT)
+            barStyleT > 0.5f && rawBottom != null -> rawBottom
+            rawTop != null -> rawTop
+            rawBottom != null -> rawBottom
+            else -> null
+        }
         if (rawBar != null && rawBar.width > 1f && rawBar.height > 1f) {
             Rect(
                 left = (rawBar.left / viewportW).coerceIn(0f, 1f),
@@ -4222,6 +4232,7 @@ private fun resolveMorphFrame(
     hero: LayoutCoordinates?,
     progress: Float,
     pageProgress: Float,
+    barStyleProgress: Float,
     basePx: Float,
     handoffRect: Rect? = null,
     // 全屏静态封面端点模式：album 端点是 1.12×层宽的出血方图，本就合法超出壳宽，
@@ -4229,10 +4240,18 @@ private fun resolveMorphFrame(
     fullScreen: Boolean = false
 ): MorphFrame? {
     val mini = geometry.miniInHero(hero) ?: return null
-    // 页面封面端点：q=0 顶栏 69dp 小封面、q=1 大封面。两个端点都在时按 q 直线插值；
-    // 只有一个可用时退化为该端点（Album 页 album 可用、歌词/播放列表页 album 随
-    // 页面离开组合而不可用，此时 q 也必然为 0，退化为 bar 与插值结果一致）。
-    val bar = geometry.barInHero(hero)
+    // 页面小封面端点：按 barStyleProgress 在顶栏 69dp 与底部信息栏 48dp 之间插值；
+    // 页面封面端点再按 pageProgress 在小封面端点与大封面之间插值。
+    val topBar = geometry.barInHero(hero)
+    val bottomBar = geometry.bottomBarInHero(hero)
+    val barT = barStyleProgress.coerceIn(0f, 1f)
+    val bar = when {
+        topBar != null && bottomBar != null -> lerpRect(topBar, bottomBar, barT)
+        barT > 0.5f && bottomBar != null -> bottomBar
+        topBar != null -> topBar
+        bottomBar != null -> bottomBar
+        else -> null
+    }
     val album = geometry.albumInHero(hero)
     val pageCover = handoffRect ?: when {
         album != null && bar != null -> lerpRect(bar, album, pageProgress.coerceIn(0f, 1f))
@@ -4339,6 +4358,7 @@ private fun PlayerVinylHost(state: PlayerVinylArtworkState) {
 private fun CoverMorphLayer(
     progress: () -> Float,
     pageProgress: () -> Float,
+    barStyleProgress: () -> Float,
     active: () -> Boolean,
     geometry: CoverMorphGeometry,
     bitmap: () -> Any?,
@@ -4453,6 +4473,7 @@ private fun CoverMorphLayer(
                             geometry.hero,
                             progress(),
                             pageProgress(),
+                            barStyleProgress(),
                             basePx,
                             handoffRect = handoffRect,
                             fullScreen = false
@@ -4490,6 +4511,7 @@ private fun CoverMorphLayer(
                 geometry.hero,
                 progress(),
                 pageProgress(),
+                barStyleProgress(),
                 basePx,
                 handoffRect = handoffRect,
                 fullScreen = fullScreenEndpoint
@@ -5026,7 +5048,11 @@ private fun TabletMiniContent(
         ShuffleToggleButton(
             shuffleModeEnabledLambda = { shuffleEnabledState.value },
             onShuffleChanged = { shuffleEnabledState.value = it },
-            buttonSize = 34.dp
+            buttonSize = 34.dp,
+            iconSize = 40.dp,
+            enabled = progressGate,
+            useOverlayEffect = false,
+            adaptiveMiniBar = true
         )
         Spacer(modifier = Modifier.width(16.dp))
         TransportIconButton(
@@ -5056,7 +5082,11 @@ private fun TabletMiniContent(
         RepeatToggleButton(
             repeatModeLambda = { repeatModeState.intValue },
             onRepeatChanged = { repeatModeState.intValue = it },
-            buttonSize = 34.dp
+            buttonSize = 34.dp,
+            iconSize = 40.dp,
+            enabled = progressGate,
+            useOverlayEffect = false,
+            adaptiveMiniBar = true
         )
 
         // --- 中：封面 + 标题/歌手 ---

@@ -258,6 +258,15 @@ private class DrawBackdropElement(
     }
 }
 
+internal fun shouldReuseFrozenBackdropSample(
+    frozen: Boolean,
+    hasCachedLayer: Boolean,
+    cachedBackdropVersion: Int,
+    currentBackdropVersion: Int,
+): Boolean = frozen &&
+    hasCachedLayer &&
+    (cachedBackdropVersion == currentBackdropVersion || currentBackdropVersion == 0)
+
 private class DrawBackdropNode(
     var backdrop: Backdrop,
     var shapeProvider: ShapeProvider,
@@ -386,7 +395,13 @@ private class DrawBackdropNode(
 
         val version = backdrop.contentVersion
         val frozen = freezeSample?.invoke() == true
-        if (frozen && hasCachedLayer && (cachedBackdropVersion > 0 || version == 0)) {
+        if (shouldReuseFrozenBackdropSample(
+                frozen = frozen,
+                hasCachedLayer = hasCachedLayer,
+                cachedBackdropVersion = cachedBackdropVersion,
+                currentBackdropVersion = version,
+            )
+        ) {
             drawDownsampledLayer(layer, padding, scale)
             if (secActive) {
                 drawDownsampledLayer(secLayer!!, secPad, secScale)
@@ -554,9 +569,12 @@ private class DrawBackdropNode(
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
             if (backdrop.isCoordinatesDependent) {
-                if (freezeSample?.invoke() == true &&
-                    hasCachedLayer &&
-                    (cachedBackdropVersion > 0 || backdrop.contentVersion == 0)
+                if (shouldReuseFrozenBackdropSample(
+                        frozen = freezeSample?.invoke() == true,
+                        hasCachedLayer = hasCachedLayer,
+                        cachedBackdropVersion = cachedBackdropVersion,
+                        currentBackdropVersion = backdrop.contentVersion,
+                    )
                 ) {
                     return
                 }

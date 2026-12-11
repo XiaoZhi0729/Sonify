@@ -5,6 +5,7 @@ package yos.music.player.ui.pages
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.EaseOutQuart
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blankj.utilcode.util.TimeUtils
+import kotlinx.coroutines.launch
 import yos.music.player.ui.widgets.basic.navigationBarsPadding
 import yos.music.player.ui.widgets.basic.statusBarsPadding
 import yos.music.player.code.utils.lrc.LyricEntry
@@ -369,17 +372,72 @@ internal fun NowPlayingLandscape(
         // ── 右栏：歌词 / 队列 / 评论 ─────────────────────────────────────────────
         // 整屏定位（上 72dp / 下 56dp），不再挂在上面那块 96/44 的内容区里，
         // 也不跟着左列做 contentLift 平移——歌词区因此拿到 672dp 可视高度。
+        // 采用懒加载 + 保活常驻（KeepAliveSubPageHost）：切走只做水平滑出/淡出并跳过 place，
+        // 不再销毁整棵歌词/队列/评论树，来回切换零重建卡顿。
         val previousPage = remember { mutableStateOf(outerPage) }
-        val paneSlideIn = slideInHorizontally(
-            animationSpec = tween(durationMillis = 365, easing = FastOutSlowInEasing),
-            initialOffsetX = { fullWidth -> fullWidth }
-        ) + fadeIn(animationSpec = tween(250))
-        val paneSlideOut = slideOutHorizontally(
-            animationSpec = tween(durationMillis = 274, easing = FastOutSlowInEasing),
-            targetOffsetX = { fullWidth -> fullWidth }
-        ) + fadeOut(animationSpec = tween(205))
-        val paneFadeIn = fadeIn(animationSpec = tween(250))
-        val paneFadeOut = fadeOut(animationSpec = tween(205))
+        val lyricAlpha = remember { Animatable(if (outerPage == Lyric) 1f else 0f) }
+        val listAlpha = remember { Animatable(if (outerPage == PlayingList) 1f else 0f) }
+        val commentAlpha = remember { Animatable(if (outerPage == Comment) 1f else 0f) }
+        val lyricSlideX = remember { Animatable(if (outerPage == Lyric) 0f else 1f) }
+        val listSlideX = remember { Animatable(if (outerPage == PlayingList) 0f else 1f) }
+        val commentSlideX = remember { Animatable(if (outerPage == Comment) 0f else 1f) }
+
+        LaunchedEffect(outerPage, showMiniPlayer) {
+            val from = previousPage.value
+            previousPage.value = outerPage
+            val slideInSpec = tween<Float>(durationMillis = 365, easing = FastOutSlowInEasing)
+            val slideOutSpec = tween<Float>(durationMillis = 274, easing = FastOutSlowInEasing)
+            val fadeInSpec = tween<Float>(durationMillis = 250)
+            val fadeOutSpec = tween<Float>(durationMillis = 205)
+
+            if (showMiniPlayer) {
+                lyricAlpha.snapTo(if (outerPage == Lyric) 1f else 0f)
+                listAlpha.snapTo(if (outerPage == PlayingList) 1f else 0f)
+                commentAlpha.snapTo(if (outerPage == Comment) 1f else 0f)
+                lyricSlideX.snapTo(if (outerPage == Lyric) 0f else 1f)
+                listSlideX.snapTo(if (outerPage == PlayingList) 0f else 1f)
+                commentSlideX.snapTo(if (outerPage == Comment) 0f else 1f)
+                return@LaunchedEffect
+            }
+
+            fun animatePane(
+                targetPage: String,
+                alphaAnim: Animatable<Float, *>,
+                slideAnim: Animatable<Float, *>,
+            ) {
+                val entering = outerPage == targetPage
+                val leaving = from == targetPage && outerPage != targetPage
+                when {
+                    entering && from == Album -> {
+                        launch {
+                            slideAnim.snapTo(1f)
+                            slideAnim.animateTo(0f, slideInSpec)
+                        }
+                        launch { alphaAnim.animateTo(1f, fadeInSpec) }
+                    }
+                    entering -> {
+                        launch { slideAnim.snapTo(0f) }
+                        launch { alphaAnim.animateTo(1f, fadeInSpec) }
+                    }
+                    leaving && outerPage == Album -> {
+                        launch { slideAnim.animateTo(1f, slideOutSpec) }
+                        launch { alphaAnim.animateTo(0f, fadeOutSpec) }
+                    }
+                    leaving -> {
+                        launch { slideAnim.snapTo(0f) }
+                        launch { alphaAnim.animateTo(0f, fadeOutSpec) }
+                    }
+                    else -> {
+                        launch { alphaAnim.snapTo(0f) }
+                        launch { slideAnim.snapTo(1f) }
+                    }
+                }
+            }
+
+            animatePane(Lyric, lyricAlpha, lyricSlideX)
+            animatePane(PlayingList, listAlpha, listSlideX)
+            animatePane(Comment, commentAlpha, commentSlideX)
+        }
 
         // 固定右栏尺寸，内容只在 X 轴平移；不使用 AnimatedContent 的尺寸变换，
         // 因此不会出现从右下向左上的斜向/缩放运动。
@@ -390,12 +448,14 @@ internal fun NowPlayingLandscape(
                 .fillMaxWidth(rightPaneFraction)
                 .padding(top = rightPaneTopPadding, bottom = rightPaneBottomPadding)
         ) {
-            // 从 Album 打开歌词时水平滑入；从队列切到歌词时只淡入淡出。
-            AnimatedVisibility(
-                visible = outerPage == Lyric,
-                enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
-                exit = if (outerPage == PlayingList || outerPage == Comment) paneFadeOut else paneSlideOut,
-                modifier = Modifier.fillMaxSize()
+            // 从 Album 打开歌词时水平滑入；从队列/评论切到歌词时只淡入淡出。
+            KeepAliveSubPageHost(
+                isSelected = outerPage == Lyric,
+                isVisible = { outerPage == Lyric || lyricAlpha.value > 0.001f },
+                modifier = Modifier.graphicsLayer {
+                    translationX = size.width * lyricSlideX.value
+                    alpha = lyricAlpha.value
+                }
             ) {
                 Lyric(
                     lyricState = lyricState,
@@ -424,12 +484,14 @@ internal fun NowPlayingLandscape(
                 )
             }
 
-            // 从 Album 打开队列时水平滑入；从歌词切到队列时只淡入淡出。
-            AnimatedVisibility(
-                visible = outerPage == PlayingList,
-                enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
-                exit = if (outerPage == Lyric || outerPage == Comment) paneFadeOut else paneSlideOut,
-                modifier = Modifier.fillMaxSize()
+            // 从 Album 打开队列时水平滑入；从歌词/评论切到队列时只淡入淡出。
+            KeepAliveSubPageHost(
+                isSelected = outerPage == PlayingList,
+                isVisible = { outerPage == PlayingList || listAlpha.value > 0.001f },
+                modifier = Modifier.graphicsLayer {
+                    translationX = size.width * listSlideX.value
+                    alpha = listAlpha.value
+                }
             ) {
                 PlayingList(
                     shuffleModeEnabledLambda = { shuffleModeEnabled.value },
@@ -438,26 +500,28 @@ internal fun NowPlayingLandscape(
                     repeatModeOnChanged = { repeatMode.intValue = it },
                     thisMusicPlayingLambda = thisMusicPlayingLambda,
                     heightFraction = 1f,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    active = !showMiniPlayer && outerPage == PlayingList,
                 )
             }
 
             // 评论：与歌词/队列同款编排（从 Album 进横滑入，页间切换只淡入淡出）
-            AnimatedVisibility(
-                visible = outerPage == Comment,
-                enter = if (previousPage.value == Album) paneSlideIn else paneFadeIn,
-                exit = if (outerPage == Lyric || outerPage == PlayingList) paneFadeOut else paneSlideOut,
-                modifier = Modifier.fillMaxSize()
+            KeepAliveSubPageHost(
+                isSelected = outerPage == Comment,
+                isVisible = { outerPage == Comment || commentAlpha.value > 0.001f },
+                modifier = Modifier.graphicsLayer {
+                    translationX = size.width * commentSlideX.value
+                    alpha = commentAlpha.value
+                }
             ) {
                 SongCommentsPanel(
                     hash = thisMusicPlayingLambda()?.kugouHash(),
                     onOpenLogin = onOpenLogin,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    active = !showMiniPlayer && outerPage == Comment,
                 )
             }
         }
-        // 在本次状态切换的 transition 参数读取完后再记录当前页，保留上一次页面用于下一次判断。
-        SideEffect { previousPage.value = outerPage }
 
         // 右上角悬浮控制：仅在歌词页显示（人声分离药丸向下展开 + 翻译切换按钮）
         AnimatedVisibility(
@@ -1009,8 +1073,35 @@ private fun NowPlayingLandscapePhone(
             val coverSize = coverPlayVisible + playInset * 2f
 
             val page = nowPageLambda()
-            val paneFadeIn = fadeIn(animationSpec = tween(durationMillis = 260))
-            val paneFadeOut = fadeOut(animationSpec = tween(durationMillis = 200))
+            val phoneLyricAlpha = remember { Animatable(if (page == Lyric) 1f else 0f) }
+            val phoneListAlpha = remember { Animatable(if (page == PlayingList) 1f else 0f) }
+            val phoneCommentAlpha = remember { Animatable(if (page == Comment) 1f else 0f) }
+            LaunchedEffect(page, showMiniPlayer) {
+                if (showMiniPlayer) {
+                    phoneLyricAlpha.snapTo(if (page == Lyric) 1f else 0f)
+                    phoneListAlpha.snapTo(if (page == PlayingList) 1f else 0f)
+                    phoneCommentAlpha.snapTo(if (page == Comment) 1f else 0f)
+                } else {
+                    launch {
+                        phoneLyricAlpha.animateTo(
+                            if (page == Lyric) 1f else 0f,
+                            tween(if (page == Lyric) 260 else 200)
+                        )
+                    }
+                    launch {
+                        phoneListAlpha.animateTo(
+                            if (page == PlayingList) 1f else 0f,
+                            tween(if (page == PlayingList) 260 else 200)
+                        )
+                    }
+                    launch {
+                        phoneCommentAlpha.animateTo(
+                            if (page == Comment) 1f else 0f,
+                            tween(if (page == Comment) 260 else 200)
+                        )
+                    }
+                }
+            }
 
             // 封面：左缘按红框取 start=49dp（播放态内缩 4dp 后视觉左缘≈53dp），
             // 在内容区垂直居中；不再作为 Row 子项，避免右列高度反过来封顶封面。
@@ -1118,11 +1209,10 @@ private fun NowPlayingLandscapePhone(
                             )
                         }
 
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = page == Lyric,
-                            enter = paneFadeIn,
-                            exit = paneFadeOut,
-                            modifier = Modifier.fillMaxSize()
+                        KeepAliveSubPageHost(
+                            isSelected = page == Lyric,
+                            isVisible = { page == Lyric || phoneLyricAlpha.value > 0.001f },
+                            modifier = Modifier.graphicsLayer { alpha = phoneLyricAlpha.value }
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Lyric(
@@ -1145,11 +1235,10 @@ private fun NowPlayingLandscapePhone(
                             }
                         }
 
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = page == PlayingList,
-                            enter = paneFadeIn,
-                            exit = paneFadeOut,
-                            modifier = Modifier.fillMaxSize()
+                        KeepAliveSubPageHost(
+                            isSelected = page == PlayingList,
+                            isVisible = { page == PlayingList || phoneListAlpha.value > 0.001f },
+                            modifier = Modifier.graphicsLayer { alpha = phoneListAlpha.value }
                         ) {
                             PlayingList(
                                 shuffleModeEnabledLambda = { shuffleModeEnabled.value },
@@ -1158,20 +1247,21 @@ private fun NowPlayingLandscapePhone(
                                 repeatModeOnChanged = { repeatMode.intValue = it },
                                 thisMusicPlayingLambda = thisMusicPlayingLambda,
                                 heightFraction = 1f,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                active = !showMiniPlayer && page == PlayingList,
                             )
                         }
 
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = page == Comment,
-                            enter = paneFadeIn,
-                            exit = paneFadeOut,
-                            modifier = Modifier.fillMaxSize()
+                        KeepAliveSubPageHost(
+                            isSelected = page == Comment,
+                            isVisible = { page == Comment || phoneCommentAlpha.value > 0.001f },
+                            modifier = Modifier.graphicsLayer { alpha = phoneCommentAlpha.value }
                         ) {
                             SongCommentsPanel(
                                 hash = thisMusicPlayingLambda()?.kugouHash(),
                                 onOpenLogin = onOpenLogin,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                active = !showMiniPlayer && page == Comment,
                             )
                         }
                     }

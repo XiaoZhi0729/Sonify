@@ -1,6 +1,9 @@
 package yos.music.player.ui.pages.settings.performance.userinterface
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -28,13 +34,16 @@ import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import yos.music.player.R
+import yos.music.player.ui.theme.AccentColorSource
 import yos.music.player.ui.theme.AppAccentColors
+import yos.music.player.ui.theme.LocalMonetThemeStatus
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.mochi.MochiAccentSwatch
 import yos.music.player.ui.widgets.mochi.MochiBlurText
 import yos.music.player.ui.widgets.mochi.MochiColorPickerSheet
 import yos.music.player.ui.widgets.mochi.MochiHapticProfile
 import yos.music.player.ui.widgets.mochi.MochiHaptics
+import yos.music.player.ui.widgets.mochi.MochiSegmentedControl
 import yos.music.player.ui.widgets.mochi.MochiSheetDetent
 import yos.music.player.ui.widgets.mochi.rememberMochiSheetState
 
@@ -42,15 +51,25 @@ import yos.music.player.ui.widgets.mochi.rememberMochiSheetState
 fun ThemeColorCard(
     selectedSpecProvider: () -> String,
     recentsProvider: () -> String,
+    sourceProvider: () -> AccentColorSource = { AccentColorSource.Manual },
+    onSelectSource: (AccentColorSource) -> Unit = {},
     onSelectPreset: (String) -> Unit,
     onSelectCustom: (Color) -> Unit,
 ) {
     val spec = selectedSpecProvider()
     val recentsRaw = recentsProvider()
+    val rawSource = sourceProvider()
     val dark = isFlamingoInDarkMode()
+    val availableSources = remember { AccentColorSource.availableSources() }
+    val activeSource = if (rawSource in availableSources) rawSource else AccentColorSource.Manual
+    val isManualMode = activeSource == AccentColorSource.Manual
+
     val activePreset = AppAccentColors.findPreset(spec)
     val customColor = AppAccentColors.parseCustomColor(spec)
-    val resolvedColor = AppAccentColors.resolve(spec, dark)
+    val manualResolvedColor = AppAccentColors.resolve(spec, dark)
+    val monetStatus = LocalMonetThemeStatus.current
+    val displayedColor = monetStatus?.livePrimary ?: manualResolvedColor
+    val isCoverFallback = activeSource == AccentColorSource.Cover && (monetStatus?.isUsingFallback == true)
     val recents = remember(recentsRaw) { AppAccentColors.parseRecents(recentsRaw) }
 
     val view = LocalView.current
@@ -60,22 +79,66 @@ fun ThemeColorCard(
         initial = MochiSheetDetent.Medium,
         mediumFraction = 0.72f,
     )
-    var draft by remember { mutableStateOf(customColor ?: resolvedColor) }
+    var draft by remember { mutableStateOf(customColor ?: manualResolvedColor) }
     var dirty by remember { mutableStateOf(false) }
 
-    val label = activePreset?.let { stringResource(it.nameRes) }
+    val manualLabel = activePreset?.let { stringResource(it.nameRes) }
         ?: stringResource(R.string.settings_performance_ui_accent_color_custom)
-    val hexText = AppAccentColors.formatHex(resolvedColor)
+    val label = when (activeSource) {
+        AccentColorSource.Manual -> manualLabel
+        AccentColorSource.Wallpaper -> stringResource(R.string.settings_performance_ui_accent_source_wallpaper)
+        AccentColorSource.Cover -> if (isCoverFallback) {
+            stringResource(R.string.settings_performance_ui_accent_source_cover_fallback)
+        } else {
+            stringResource(R.string.settings_performance_ui_accent_source_cover)
+        }
+    }
+    val hexText = AppAccentColors.formatHex(displayedColor)
     val customLabel = stringResource(R.string.settings_performance_ui_accent_color_custom)
     val pickerTitle = stringResource(R.string.settings_performance_ui_accent_color_picker_title)
+    val sourceLabels = availableSources.map { source ->
+        when (source) {
+            AccentColorSource.Manual -> stringResource(R.string.settings_performance_ui_accent_source_manual)
+            AccentColorSource.Wallpaper -> stringResource(R.string.settings_performance_ui_accent_source_wallpaper)
+            AccentColorSource.Cover -> stringResource(R.string.settings_performance_ui_accent_source_cover)
+        }
+    }
+    val selectedSourceIndex = availableSources.indexOf(activeSource).coerceAtLeast(0)
 
     Column(Modifier.fillMaxWidth()) {
+        MochiSegmentedControl(
+            selectedIndex = selectedSourceIndex,
+            onSelect = { idx ->
+                availableSources.getOrNull(idx)?.let { chosen ->
+                    if (chosen != activeSource) {
+                        onSelectSource(chosen)
+                    }
+                }
+            },
+            items = sourceLabels,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 4.dp),
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.5.dp, end = 18.5.dp, top = 14.dp, bottom = 4.dp),
+                .padding(start = 18.5.dp, end = 18.5.dp, top = 10.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .border(
+                        width = 0.5.dp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+                        shape = CircleShape,
+                    ),
+            )
+            Spacer(Modifier.width(8.dp))
             MochiBlurText(
                 text = label,
                 style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
@@ -121,13 +184,16 @@ fun ThemeColorCard(
                             if (i < AppAccentColors.Presets.size) {
                                 val preset = AppAccentColors.Presets[i]
                                 val swatchColor = if (dark) preset.dark else preset.light
-                                val selected = activePreset?.id == preset.id
+                                val selected = isManualMode && activePreset?.id == preset.id
                                 MochiAccentSwatch(
                                     color = swatchColor,
                                     selected = selected,
                                     onClick = {
                                         if (!selected) {
                                             haptics.tick()
+                                            if (!isManualMode) {
+                                                onSelectSource(AccentColorSource.Manual)
+                                            }
                                             onSelectPreset(preset.id)
                                         }
                                     },
@@ -137,9 +203,9 @@ fun ThemeColorCard(
                             } else {
                                 MochiAccentSwatch(
                                     color = customColor,
-                                    selected = customColor != null,
+                                    selected = isManualMode && customColor != null,
                                     onClick = {
-                                        draft = customColor ?: resolvedColor
+                                        draft = customColor ?: displayedColor
                                         dirty = false
                                         sheetState.show()
                                     },
@@ -168,6 +234,9 @@ fun ThemeColorCard(
         onDismiss = {
             if (dirty) {
                 haptics.tick()
+                if (!isManualMode) {
+                    onSelectSource(AccentColorSource.Manual)
+                }
                 onSelectCustom(draft)
                 dirty = false
             }

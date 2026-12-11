@@ -16,12 +16,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -162,19 +162,21 @@ internal fun FadingMarqueeText(
                             placeable.placeRelative(x = -bleedPx, y = 0)
                         }
                     }
-                    .then(
-                        if (useOverlayEffect) {
-                            // overlayEffect 自带 Offscreen + BlendMode.Plus，不能再外包 SrcOver Offscreen 层
-                            Modifier.overlayEffect()
-                        } else {
-                            Modifier.graphicsLayer {
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                        }
-                    )
+                    // 使用显式 saveLayer 包裹 drawContent() 与 DstOut 渐隐：
+                    // basicMarquee 内部持有独立 GraphicsLayer，滚动时每帧只重绘子层，
+                    // 外层挂 CompositingStrategy.Offscreen 在部分 HWUI 路径下会导致 DstOut 渐隐突然失效；
+                    // 改为同步 saveLayer（复用缓存的 Paint/Rect/Brush，零逐帧分配）即可保证滚动全程左右渐隐稳定不丢，
+                    // 且通过 layerPaint.blendMode = Plus 无缝兼容歌手行的叠亮效果。
                     .drawWithCache {
                         val hasLeftFade = leftFadePx > 0.5f && size.width > leftFadePx
                         val hasRightFade = rightFadePx > 0.5f && size.width > rightFadePx
+                        val layerPaint = Paint().apply {
+                            if (useOverlayEffect) {
+                                blendMode = BlendMode.Plus
+                            }
+                        }
+                        val padY = 4.dp.toPx()
+                        val layerRect = Rect(0f, -padY, size.width, size.height + padY)
                         val leftBrush = if (hasLeftFade) {
                             Brush.horizontalGradient(
                                 0f to Color.Black,
@@ -195,6 +197,8 @@ internal fun FadingMarqueeText(
                         val rightTopLeft = Offset(size.width - rightFadePx, 0f)
                         val rightSize = Size(rightFadePx, size.height)
                         onDrawWithContent {
+                            val canvas = drawContext.canvas
+                            canvas.saveLayer(layerRect, layerPaint)
                             drawContent()
                             if (leftBrush != null) {
                                 drawRect(
@@ -212,6 +216,7 @@ internal fun FadingMarqueeText(
                                     blendMode = BlendMode.DstOut,
                                 )
                             }
+                            canvas.restore()
                         }
                     }
             ) {

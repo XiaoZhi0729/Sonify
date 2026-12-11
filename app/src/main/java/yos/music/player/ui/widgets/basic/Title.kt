@@ -1088,6 +1088,12 @@ internal val LocalTitleBarGlass = compositionLocalOf<TitleBarGlassContext?> { nu
 internal val LocalTitleBarMenuBackdrop = compositionLocalOf<Backdrop?> { null }
 
 /**
+ * 顶栏采样源（页面 Hero / 封面）的刷新世代信号：当封面或渐进模糊在转场中途到达并触发
+ * `LayerBackdrop` 单帧补录时，递增该世代以同帧唤醒独立图层中的顶栏玻璃圆钮重采一次。
+ */
+internal val LocalTitleBackdropContentEpoch = compositionLocalOf<(() -> Int)?> { null }
+
+/**
  * 设置页玻璃弹层（LiquidDropdown）的采样源：Title 页滚动内容层背景。
  * 弹层用它对背后的列表内容做 vibrancy+blur 玻璃化；无上下文时弹层走近实色兜底。
  */
@@ -1295,7 +1301,10 @@ fun TitleBar(
     backIconTint: Color? = null,
     // 全屏封面详情页（Hero 出血到状态栏背后）：即使未滚动也保持顶栏圆钮玻璃底可见，
     // 避免纯图标落在封面高亮或杂色角落时难以辨认。
-    alwaysShowButtonGlass: Boolean = false
+    alwaysShowButtonGlass: Boolean = false,
+    // 页面采样源的刷新世代回调（可选）：转场中途若底层 Hero 到位并补录了 backdrop，
+    // 读该回调可同帧唤醒玻璃圆钮单次重采，常规静止/转场帧保持零开销冻结。
+    backdropContentEpoch: (() -> Int)? = null,
 ) {
     val barVisible = barBackgroundVisible ?: showSmallTitle
     val buttonGlassVisible = alwaysShowButtonGlass || barVisible.value
@@ -1315,8 +1324,9 @@ fun TitleBar(
     val barSurfaceBackdrop = rememberLayerBackdrop()
     val barGlassBackdrop = rememberCombinedBackdrop(backdrop, barSurfaceBackdrop)
     val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
-    val freezeGlassSample: () -> Boolean = remember(pageTransition, backdrop) {
+    val freezeGlassSample: () -> Boolean = remember(pageTransition, backdrop, backdropContentEpoch) {
         {
+            backdropContentEpoch?.invoke()
             (pageTransition?.isTransitioning?.value == true ||
                 yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
                 backdrop.contentVersion > 0
@@ -1513,13 +1523,15 @@ fun TitleBar(
                                         shadowAlpha = { glassShadowAlpha.value },
                                         freezeSample = freezeGlassSample,
                                     ),
-                                    LocalTitleBarMenuBackdrop provides barGlassBackdrop
+                                    LocalTitleBarMenuBackdrop provides barGlassBackdrop,
+                                    LocalTitleBackdropContentEpoch provides backdropContentEpoch,
                                 ) {
                                     rightBarIcon()
                                 }
                             } else {
                                 CompositionLocalProvider(
-                                    LocalTitleBarMenuBackdrop provides barGlassBackdrop
+                                    LocalTitleBarMenuBackdrop provides barGlassBackdrop,
+                                    LocalTitleBackdropContentEpoch provides backdropContentEpoch,
                                 ) {
                                     rightBarIcon()
                                 }

@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -185,7 +187,8 @@ private fun likesText(likes: Int): String =
 internal fun SongCommentsPanel(
     hash: String?,
     onOpenLogin: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -193,7 +196,7 @@ internal fun SongCommentsPanel(
         if (hash.isNullOrBlank()) CommentUiSession()
         else commentUiSessions.getOrPut(hash) { CommentUiSession() }
     }
-    val state = remember(hash) { SongCommentsState(scope, session) }
+    val state = remember(hash) { SongCommentsState(scope, session, initialHash = hash) }
     val keyboard = LocalSoftwareKeyboardController.current
     val clipboard = LocalClipboardManager.current
 
@@ -202,10 +205,10 @@ internal fun SongCommentsPanel(
     // 两笔补偿会叠加——输入框被顶到屏幕中部，同一窗口里的封面/标题/控件也一起上移。
     // 而且 pan 只在收到新的 bringIntoView 请求时重算，用户一打字光标移动触发重算、
     // pan 归零，于是出现「点输入框整体抬高、打一个字又落回来」。
-    // 只在评论面板组合期间生效，onDispose 还原：搜索页/登录页等没有任何 IME 处理的
+    // 只在评论面板处于活跃显示态时生效，切走或 onDispose 还原：搜索页/登录页等没有任何 IME 处理的
     // 页面仍然依赖系统自动让位，全局改会把它们的输入框埋到键盘下面。
     val hostWindow = remember(context) { context.findActivity()?.window }
-    AcquireWindowSoftInputAdjustNothing(hostWindow, enabled = hostWindow != null)
+    AcquireWindowSoftInputAdjustNothing(hostWindow, enabled = active && hostWindow != null)
 
     LaunchedEffect(hash) {
         state.bind(hash)
@@ -220,6 +223,24 @@ internal fun SongCommentsPanel(
     val focusRequester = remember { FocusRequester() }
     val listState = remember(hash) {
         LazyListState(session.firstVisibleIndex, session.firstVisibleOffset)
+    }
+
+    // 保活模式下切走/切回评论页：切走时收起键盘与瞬态弹窗并落盘会话，切回时按冷却时间静默刷新
+    LaunchedEffect(active) {
+        if (!active) {
+            keyboard?.hide()
+            showLoginDialog = false
+            pendingDelete = null
+            pendingMore = null
+            session.draft = text
+            session.sortMode = state.sortMode
+            session.firstVisibleIndex = listState.firstVisibleItemIndex
+            session.firstVisibleOffset = listState.firstVisibleItemScrollOffset
+            session.expanded = state.expandedContents.toSet()
+            session.replyTarget = state.replyTarget
+        } else {
+            state.onBecameActive()
+        }
     }
 
     // 离开评论页前把 UI 会话写回：评论页在 AnimatedContent 内，切页即销毁
@@ -580,6 +601,9 @@ private class FloorState {
     var total by mutableIntStateOf(0)
 }
 
+/** 同曲重进静默刷新的冷却时间：45 秒内来回切换不再重复发网络请求。 */
+private const val CommentSilentRefreshCooldownMs = 45_000L
+
 /** 同曲重进时的内存快照（不落盘：规避 Gson 混淆键名漂移）。 */
 private data class Snapshot(
     val mixSongId: Long,
@@ -591,7 +615,8 @@ private data class Snapshot(
     val latestPage: Int,
     val hottestPage: Int,
     val latestHasMore: Boolean,
-    val hottestHasMore: Boolean
+    val hottestHasMore: Boolean,
+    val fetchedAtMs: Long = android.os.SystemClock.elapsedRealtime()
 )
 
 private val commentCache = object : LinkedHashMap<String, Snapshot>(8, 0.75f, true) {
@@ -602,7 +627,8 @@ private val commentCache = object : LinkedHashMap<String, Snapshot>(8, 0.75f, tr
 @Stable
 private class SongCommentsState(
     private val scope: CoroutineScope,
-    private val session: CommentUiSession
+    private val session: CommentUiSession,
+    initialHash: String? = null
 ) {
 
     var songKey by mutableStateOf("")
@@ -653,6 +679,19 @@ private class SongCommentsState(
     val expandedContents = mutableStateSetOf<String>().apply { addAll(session.expanded) }
 
     private var loadJob: Job? = null
+    private var lastFetchedAtMs: Long = 0L
+
+    init {
+        // 同步恢复内存快照：让首帧直接进入 "ok" 态，避免切进评论页先闪一下“加载中”
+        if (!initialHash.isNullOrBlank()) {
+            commentCache[initialHash]?.let { cached ->
+                songKey = initialHash
+                localSong = false
+                restore(cached)
+                lastFetchedAtMs = cached.fetchedAtMs
+            }
+        }
+    }
 
     val activeList: List<KugouComment>
         get() = if (sortMode == CommentSortMode.Hottest) hottest else latest
@@ -688,18 +727,31 @@ private class SongCommentsState(
             songKey = ""
             return
         }
-        if (hash == songKey) return
+        if (hash == songKey) {
+            onBecameActive()
+            return
+        }
         songKey = hash
         localSong = false
         resetForSong()
-        // 同曲重进：先用内存快照秒显，再静默刷新（评论会变，不能只信缓存）
+        // 同曲重进：先用内存快照秒显，冷却时间外再静默合并刷新（不重置分页，不来回狂发请求）
         val cached = commentCache[hash]
         if (cached != null) {
             restore(cached)
-            refreshSilently(delayMs = 0)
+            lastFetchedAtMs = cached.fetchedAtMs
+            onBecameActive()
         } else {
             loadFirst()
         }
+    }
+
+    /** 面板切回前台时，仅当距离上次拉取超过冷却时间才静默合并刷新。 */
+    fun onBecameActive() {
+        if (localSong || songKey.isEmpty() || firstLoading || refreshing || mixSongId <= 0L) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastFetchedAtMs > 0L && now - lastFetchedAtMs < CommentSilentRefreshCooldownMs) return
+        lastFetchedAtMs = now
+        refreshSilently(delayMs = 0, merge = true)
     }
 
     /** bind() 的同步重置之后再恢复跨页面的 UI 会话（展开态 / 回复目标）。 */
@@ -725,6 +777,8 @@ private class SongCommentsState(
 
     private fun saveSnapshot() {
         if (songKey.isEmpty() || mixSongId <= 0) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        lastFetchedAtMs = now
         commentCache[songKey] = Snapshot(
             mixSongId = mixSongId,
             childrenId = childrenId,
@@ -735,7 +789,8 @@ private class SongCommentsState(
             latestPage = latestPage,
             hottestPage = hottestPage,
             latestHasMore = latestHasMore,
-            hottestHasMore = hottestHasMore
+            hottestHasMore = hottestHasMore,
+            fetchedAtMs = now
         )
     }
 
@@ -1914,8 +1969,8 @@ private fun CommentsComposer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            // 与列表/分组标题同一条 30dp 左边线，避免输入框比正文宽 8dp
-            .padding(horizontal = 30.dp)
+            // 与底部信息栏封面/按钮及进度条可见两端（26dp）左右齐平对齐
+            .padding(horizontal = yos.music.player.ui.pages.BottomPlayingBarHorizontalPadding)
             .padding(top = 4.dp, bottom = 4.dp)
     ) {
         if (replyToName != null) {
@@ -1959,7 +2014,7 @@ private fun CommentsComposer(
                 modifier = Modifier
                     .weight(1f)
                     .height(inputHeight)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(ContinuousRoundedRectangle(18.dp))
                     .background(Color.White.copy(alpha = 0.1f))
                     // 点药丸任意位置都聚焦：BasicTextField 的空态命中区只有文字行，
                     // 上下 padding 里点不到时键盘拉不起来。
@@ -2025,7 +2080,7 @@ private fun CommentsComposer(
             Box(
                 modifier = Modifier
                     .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(ContinuousCapsule)
                     .background(Color.White.copy(alpha = if (enabled) 0.18f else 0.07f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

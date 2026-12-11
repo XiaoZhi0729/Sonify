@@ -3,6 +3,8 @@ package com.kyant.backdrop.backdrops
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -51,6 +53,20 @@ private class Combined2Backdrops(
     override val contentVersion: Int
         get() = backdrop1.contentVersion * 31 + backdrop2.contentVersion
 
+    override fun sampleBoundsTopLeft(coordinates: LayoutCoordinates?): Offset =
+        when {
+            backdrop1.isCoordinatesDependent -> backdrop1.sampleBoundsTopLeft(coordinates)
+            backdrop2.isCoordinatesDependent -> backdrop2.sampleBoundsTopLeft(coordinates)
+            else -> Offset.Zero
+        }
+
+    override fun sampleBoundsBottomRight(coordinates: LayoutCoordinates?, size: Size): Offset =
+        when {
+            backdrop1.isCoordinatesDependent -> backdrop1.sampleBoundsBottomRight(coordinates, size)
+            backdrop2.isCoordinatesDependent -> backdrop2.sampleBoundsBottomRight(coordinates, size)
+            else -> Offset.Zero
+        }
+
     override fun DrawScope.drawBackdrop(
         density: Density,
         coordinates: LayoutCoordinates?,
@@ -77,6 +93,22 @@ private class Combined3Backdrops(
         get() = (backdrop1.contentVersion * 31 + backdrop2.contentVersion) * 31 +
             backdrop3.contentVersion
 
+    override fun sampleBoundsTopLeft(coordinates: LayoutCoordinates?): Offset =
+        when {
+            backdrop1.isCoordinatesDependent -> backdrop1.sampleBoundsTopLeft(coordinates)
+            backdrop2.isCoordinatesDependent -> backdrop2.sampleBoundsTopLeft(coordinates)
+            backdrop3.isCoordinatesDependent -> backdrop3.sampleBoundsTopLeft(coordinates)
+            else -> Offset.Zero
+        }
+
+    override fun sampleBoundsBottomRight(coordinates: LayoutCoordinates?, size: Size): Offset =
+        when {
+            backdrop1.isCoordinatesDependent -> backdrop1.sampleBoundsBottomRight(coordinates, size)
+            backdrop2.isCoordinatesDependent -> backdrop2.sampleBoundsBottomRight(coordinates, size)
+            backdrop3.isCoordinatesDependent -> backdrop3.sampleBoundsBottomRight(coordinates, size)
+            else -> Offset.Zero
+        }
+
     override fun DrawScope.drawBackdrop(
         density: Density,
         coordinates: LayoutCoordinates?,
@@ -102,6 +134,20 @@ private class CombinedBackdrops(
             for (b in backdrops) v = v * 31 + b.contentVersion
             return v
         }
+
+    override fun sampleBoundsTopLeft(coordinates: LayoutCoordinates?): Offset {
+        for (b in backdrops) {
+            if (b.isCoordinatesDependent) return b.sampleBoundsTopLeft(coordinates)
+        }
+        return Offset.Zero
+    }
+
+    override fun sampleBoundsBottomRight(coordinates: LayoutCoordinates?, size: Size): Offset {
+        for (b in backdrops) {
+            if (b.isCoordinatesDependent) return b.sampleBoundsBottomRight(coordinates, size)
+        }
+        return Offset.Zero
+    }
 
     override fun DrawScope.drawBackdrop(
         density: Density,

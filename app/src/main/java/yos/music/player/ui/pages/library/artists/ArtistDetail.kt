@@ -406,7 +406,9 @@ fun ArtistDetail(
     }
     val heroScrolledOut = remember(listState) {
         derivedStateOf {
-            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "Hero" }
+            val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) return@derivedStateOf listState.firstVisibleItemIndex > 0
+            val info = visible.firstOrNull { it.key == "Hero" }
             info == null || info.offset + info.size <= 0
         }
     }

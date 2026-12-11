@@ -2,12 +2,13 @@ package yos.music.player.ui.theme
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -15,16 +16,20 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import yos.music.player.data.libraries.SettingsLibrary
-import yos.music.player.ui.widgets.basic.YosWrapper
 import yos.music.player.ui.widgets.basic.SonifyDialogHost
+import yos.music.player.ui.widgets.basic.YosWrapper
+import kotlin.math.roundToInt
 
 private val DarkColorScheme = darkColorScheme(
     primary = primaryDark,
@@ -55,6 +60,85 @@ private val TransparentSelectionColors = TextSelectionColors(
     backgroundColor = Color(0x33808080)
 )
 
+private const val ThemeTransitionDurationMs = 280
+private const val ThemeTransitionSteps = 10
+private val ThemeTransitionSpec = tween<Float>(
+    durationMillis = ThemeTransitionDurationMs,
+    easing = FastOutSlowInEasing,
+)
+
+@Immutable
+private data class ThemeColorBundle(
+    val primary: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val background: Color,
+    val onBackground: Color,
+    val secondary: Color,
+    val onSecondary: Color,
+) {
+    fun applyTo(base: ColorScheme): ColorScheme = base.copy(
+        primary = primary,
+        onPrimary = AppAccentColors.onPrimaryFor(primary),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        background = background,
+        surface = background,
+        onBackground = onBackground,
+        onSurface = onBackground,
+        secondary = secondary,
+        onSecondary = onSecondary,
+    )
+
+    companion object {
+        fun lerp(from: ThemeColorBundle, to: ThemeColorBundle, fraction: Float): ThemeColorBundle {
+            if (fraction <= 0f) return from
+            if (fraction >= 1f) return to
+            return ThemeColorBundle(
+                primary = lerp(from.primary, to.primary, fraction),
+                primaryContainer = lerp(from.primaryContainer, to.primaryContainer, fraction),
+                onPrimaryContainer = lerp(from.onPrimaryContainer, to.onPrimaryContainer, fraction),
+                background = lerp(from.background, to.background, fraction),
+                onBackground = lerp(from.onBackground, to.onBackground, fraction),
+                secondary = lerp(from.secondary, to.secondary, fraction),
+                onSecondary = lerp(from.onSecondary, to.onSecondary, fraction),
+            )
+        }
+    }
+}
+
+/**
+ * 单路量化主题色过渡：
+ * 用 1 个 Animatable 替代 7 路并行 animateColorAsState，并量化为 [ThemeTransitionSteps] 档，
+ * 既保持丝滑过渡，又把 120Hz 屏幕下的根部 MaterialTheme 重组与顶栏模糊重录次数压低约 75%。
+ */
+@Composable
+private fun rememberAnimatedThemeColors(target: ThemeColorBundle): ThemeColorBundle {
+    val displayed = remember { mutableStateOf(target) }
+    val progress = remember { Animatable(1f) }
+
+    LaunchedEffect(target) {
+        val start = displayed.value
+        if (start == target) return@LaunchedEffect
+        progress.snapTo(0f)
+        var lastStep = 0
+        progress.animateTo(1f, ThemeTransitionSpec) {
+            val step = (value * ThemeTransitionSteps).roundToInt()
+            if (step != lastStep) {
+                lastStep = step
+                displayed.value = ThemeColorBundle.lerp(
+                    start,
+                    target,
+                    step.toFloat() / ThemeTransitionSteps,
+                )
+            }
+        }
+        displayed.value = target
+    }
+
+    return displayed.value
+}
+
 @Composable
 fun YosMusicTheme(
     darkTheme: Boolean = isFlamingoInDarkMode(),
@@ -62,23 +146,69 @@ fun YosMusicTheme(
     accentColor: Color? = null,
     content: @Composable () -> Unit
 ) {
-    val targetPrimary = accentColor ?: AppAccentColors.resolve(SettingsLibrary.AccentColor, darkTheme)
-    val animatedPrimary by animateColorAsState(
-        targetValue = targetPrimary,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "yosThemePrimary",
+    val context = LocalContext.current
+    val configuredSource = AccentColorSource.fromId(SettingsLibrary.AccentColorSource)
+    val effectiveSource = if (dynamicColor) AccentColorSource.Wallpaper else configuredSource
+    val manualPrimary = AppAccentColors.resolve(SettingsLibrary.AccentColor, darkTheme)
+    val coverSeed = rememberNowPlayingMonetSeed(
+        enabled = accentColor == null && effectiveSource == AccentColorSource.Cover
     )
-    val animatedOnPrimary = AppAccentColors.onPrimaryFor(animatedPrimary)
 
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val (targetPrimary, isUsingFallback) = when {
+        accentColor != null -> accentColor to false
+        effectiveSource == AccentColorSource.Wallpaper -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val sysPrimary = if (darkTheme) {
+                    dynamicDarkColorScheme(context).primary
+                } else {
+                    dynamicLightColorScheme(context).primary
+                }
+                sysPrimary to false
+            } else {
+                manualPrimary to true
+            }
         }
-
-        darkTheme -> DarkColorScheme.copy(primary = animatedPrimary, onPrimary = animatedOnPrimary)
-        else -> LightColorScheme.copy(primary = animatedPrimary, onPrimary = animatedOnPrimary)
+        effectiveSource == AccentColorSource.Cover -> {
+            if (coverSeed != null) {
+                MonetThemeEngine.resolveCoverAccent(coverSeed, darkTheme) to false
+            } else {
+                manualPrimary to true
+            }
+        }
+        else -> manualPrimary to false
     }
+
+    val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val monetSurfaceTint = SettingsLibrary.MonetSurfaceTint
+    val targetBundle = remember(targetPrimary, darkTheme, monetSurfaceTint) {
+        val surfaces = if (monetSurfaceTint) {
+            MonetThemeEngine.resolveMonetSurfaces(targetPrimary, darkTheme)
+        } else {
+            null
+        }
+        ThemeColorBundle(
+            primary = targetPrimary,
+            primaryContainer = surfaces?.primaryContainer ?: baseScheme.primaryContainer,
+            onPrimaryContainer = surfaces?.onPrimaryContainer ?: baseScheme.onPrimaryContainer,
+            background = surfaces?.background ?: baseScheme.background,
+            onBackground = surfaces?.onBackground ?: baseScheme.onBackground,
+            secondary = surfaces?.secondary ?: baseScheme.secondary,
+            onSecondary = surfaces?.onSecondary ?: baseScheme.onSecondary,
+        )
+    }
+
+    val activeBundle = rememberAnimatedThemeColors(targetBundle)
+    val colorScheme = remember(baseScheme, activeBundle) {
+        activeBundle.applyTo(baseScheme)
+    }
+    val monetStatus = remember(effectiveSource, targetPrimary, isUsingFallback) {
+        MonetThemeStatus(
+            source = effectiveSource,
+            livePrimary = targetPrimary,
+            isUsingFallback = isUsingFallback,
+        )
+    }
+
     val view = LocalView.current
     if (!view.isInEditMode) {
         YosWrapper {
@@ -100,7 +230,8 @@ fun YosMusicTheme(
         content = {
             CompositionLocalProvider(
                 LocalTextSelectionColors provides TransparentSelectionColors,
-                LocalOverscrollFactory provides null
+                LocalOverscrollFactory provides null,
+                LocalMonetThemeStatus provides monetStatus,
             ) {
                 SonifyDialogHost(content)
             }

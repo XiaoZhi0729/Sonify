@@ -133,7 +133,20 @@ private fun PlaybackSettingContent() {
 
         GroupSpacer()
 
-        // ---------------- 3. 界面元素 ----------------
+        // ---------------- 3. 歌词页排版 ----------------
+        ListHeader(content = stringResource(id = R.string.settings_playback_section_lyric_layout))
+        RoundColumn {
+            LyricLayoutStyleOptions(
+                styleProvider = { SettingsLibrary.nowPlayingLyricLayoutStyle },
+                onStyleChange = { style ->
+                    SettingsLibrary.setNowPlayingLyricLayoutStyle(style)
+                }
+            )
+        }
+
+        GroupSpacer()
+
+        // ---------------- 4. 界面元素 ----------------
         ListHeader(content = stringResource(id = R.string.settings_playback_section_controls))
         RoundColumn {
             SwitchItem(
@@ -175,6 +188,15 @@ private fun PlaybackSettingContent() {
                         !SettingsLibrary.NowPlayingAutoHideStatusBar
                 },
                 checkedLambda = { SettingsLibrary.NowPlayingAutoHideStatusBar }
+            )
+            Divider()
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_bluetooth_device_name),
+                onClick = {
+                    SettingsLibrary.NowPlayingShowBluetoothDeviceName =
+                        !SettingsLibrary.NowPlayingShowBluetoothDeviceName
+                },
+                checkedLambda = { SettingsLibrary.NowPlayingShowBluetoothDeviceName }
             )
         }
 

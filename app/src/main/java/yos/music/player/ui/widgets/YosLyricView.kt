@@ -188,6 +188,7 @@ private const val LyricSungCoverMix = 0.3f
 // 与 NowPlaying.kt SDR 底部 DstIn 渐变遮罩完全一致的逐段不透明度曲线（仅在 hdrBrush != null 时传入，
 // 避免关闭 HDR 或不支持 HDR 时在外层遮罩之外再叠加一次衰减）。
 private val HdrBottomFadeStopsControlsVisible = listOf(1f, 0.233f, 0.043f, 0f)
+private val BottomHeaderFadeStops = listOf(1f, 0.55f, 0.18f, 0f)
 private val HdrBottomFadeStopsControlsHidden = listOf(1f, 0.262f, 0.124f, 0.032f, 0f)
 private val BottomFadeControlsVisible = LyricsFade.Range(
     7f / 17f,
@@ -332,6 +333,8 @@ fun YosLyricViewLib(
     startInset: Dp = 16.dp,
     endInset: Dp = 16.dp,
     lastLineObstructionFraction: Float = 0f,
+    activeAnchorFraction: Float = LYRIC_ACTIVE_ANCHOR_FRACTION,
+    customBottomFadeEndFraction: Float? = null,
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
     playbackSpeed: () -> Float = { 1f },
@@ -443,11 +446,62 @@ fun YosLyricViewLib(
         if (value != positionState.intValue) positionState.intValue = value
     }
     LaunchedEffect(active, entries, lyricCoverUri) {
-        if (active) syncPositionNow()
+        syncPositionNow()
     }
+    val latestLyrics by rememberUpdatedState(lyrics)
     LaunchedEffect(active, lifecycleOwner) {
-        if (!active) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (!active) {
+                // 歌词页保活隐藏期间：不跑 60fps 逐字扫光，仅低频检查「是否换句或大幅 seek」，
+                // 换句时静默推进 positionState（此时 firstFollow=true 走 snap、且外层跳过绘制），
+                // 做到零 GPU 开销、极低 CPU 开销，同时保证再次打开歌词瞬间已停在当前句。
+                var lastTrackedLineIdx = -2
+                fun findLineIndex(posMs: Int): Int {
+                    val lines = latestLyrics.lines
+                    if (lines.isEmpty()) return -1
+                    var lo = 0
+                    var hi = lines.lastIndex
+                    var ans = -1
+                    while (lo <= hi) {
+                        val mid = (lo + hi) ushr 1
+                        if (lines[mid].start <= posMs) {
+                            ans = mid
+                            lo = mid + 1
+                        } else {
+                            hi = mid - 1
+                        }
+                    }
+                    return ans
+                }
+                fun syncIfLineChanged() {
+                    val posMs = latestLiveTime()
+                    val lineIdx = findLineIndex(posMs)
+                    if (lineIdx != lastTrackedLineIdx || abs(posMs - positionState.intValue) >= 3_000) {
+                        lastTrackedLineIdx = lineIdx
+                        syncPositionNow()
+                    }
+                }
+                syncIfLineChanged()
+                launch {
+                    snapshotFlow { MainViewModelObject.scrubPositionMs.value }
+                        .collect { scrub ->
+                            if (scrub != null) {
+                                lastTrackedLineIdx = findLineIndex(scrub)
+                                syncPositionNow()
+                            }
+                        }
+                }
+                snapshotFlow { latestIsPlaying() }
+                    .collectLatest { playing ->
+                        syncIfLineChanged()
+                        if (!playing) return@collectLatest
+                        while (isActive) {
+                            delay(450L)
+                            syncIfLineChanged()
+                        }
+                    }
+                return@repeatOnLifecycle
+            }
             syncPositionNow()
             launch {
                 snapshotFlow { MainViewModelObject.scrubPositionMs.value }
@@ -490,11 +544,22 @@ fun YosLyricViewLib(
             ) { onBackClick() }
     ) {
         if (entries.isEmpty()) {
-            Text(
-                text = uiConfig.noLrcText,
-                color = Color(0x66FFFFFF),
-                modifier = Modifier.align(Alignment.Center)
-            )
+            val emptyHolderModifier = if (customBottomFadeEndFraction != null && weightLambda()) {
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(customBottomFadeEndFraction.coerceIn(0.35f, 1f))
+            } else {
+                Modifier.fillMaxSize()
+            }
+            Box(
+                modifier = emptyHolderModifier,
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = uiConfig.noLrcText,
+                    color = Color(0x66FFFFFF),
+                )
+            }
         } else {
             // 库内部左右各留 16dp，封面是 32dp；这里再补 16dp，两侧与封面齐平
             // （平板横屏传 16/4：左留白保持不变，右侧只留 4dp，行宽多出 12dp）
@@ -504,8 +569,11 @@ fun YosLyricViewLib(
                 // 常量 32dp inset 会把 anchor−inset 压到 0，渐隐带整条消失变成硬边。
                 // 这里按实际高度算出收窄后的 inset 再交给库，两层同时保住。
                 val topFadeInset = with(localDensity) {
-                    lyricTopFadeInsetPx(maxHeight.toPx(), LYRIC_TOP_FADE_INSET_DP.dp.toPx())
-                        .toDp()
+                    lyricTopFadeInsetPx(
+                        viewportHeightPx = maxHeight.toPx(),
+                        insetPx = LYRIC_TOP_FADE_INSET_DP.dp.toPx(),
+                        anchorFraction = activeAnchorFraction,
+                    ).toDp()
                 }
                 val bottomContentPadding = with(localDensity) {
                     lyricBottomContentPaddingPx(maxHeight.toPx(), lastLineObstructionFraction)
@@ -607,12 +675,18 @@ fun YosLyricViewLib(
                         }
                     }
                 }
-                // 进入页面后的第一次跟随用瞬时定位：离开歌词页期间播放位置已经变了，
-                // 回来时不要从旧位置滚过去。之后恢复正常补间。
+                // 进入（或保活切回）歌词页后的第一次跟随用瞬时定位：离开歌词页期间播放位置已经变了，
+                // 回来时不要从旧位置滚过去。之后迅速恢复正常补间与弹性链。
                 var firstFollow by remember { mutableStateOf(true) }
-                LaunchedEffect(Unit) {
-                    delay(600)
-                    firstFollow = false
+                LaunchedEffect(active) {
+                    if (active) {
+                        firstFollow = true
+                        syncPositionNow()
+                        delay(250)
+                        firstFollow = false
+                    } else {
+                        firstFollow = true
+                    }
                 }
                 val latestOnScrollDown by rememberUpdatedState(onScrollDown)
                 val swipeDownThresholdPx = with(localDensity) { 12.dp.toPx() }
@@ -811,9 +885,18 @@ fun YosLyricViewLib(
                     maxBlurRadius = focusBlurMaxPx,
                     showTranslation = translationLambda(),
                     showPhonetic = showPhoneticSetting,
-                    anchor = LyricsAnchor.Fraction(LYRIC_ACTIVE_ANCHOR_FRACTION),
+                    anchor = LyricsAnchor.Fraction(activeAnchorFraction),
                     topFade = LyricsFade.ToAnchor(topFadeInset),
-                    bottomFade = if (weightLambda()) {
+                    bottomFade = if (customBottomFadeEndFraction != null && weightLambda()) {
+                        val (fadeStart, fadeEnd) = lyricBottomFadeRangeForVisibleEnd(
+                            customBottomFadeEndFraction
+                        )
+                        LyricsFade.Range(
+                            fadeStart,
+                            fadeEnd,
+                            alphaStops = BottomHeaderFadeStops,
+                        )
+                    } else if (weightLambda()) {
                         BottomFadeControlsVisible
                     } else {
                         BottomFadeControlsHidden
@@ -823,7 +906,10 @@ fun YosLyricViewLib(
                         if (firstFollow) snap() else tween(650, easing = FastOutSlowInEasing),
                     // 柔和档（KASUMI）沿用库默认柔和弹性链；迅捷档（LYRICS_X）正常跟随走 LyricsXSpring，
                     // 非参考态使用临界阻尼 LyricFollowScrollChain。
-                    scrollChain = if (motionStyle == LyricsMotionStyle.KASUMI) {
+                    // 隐藏保活与刚切回首帧窗口（firstFollow=true）关闭弹簧链，确保走 snap() 瞬时就位。
+                    scrollChain = if (firstFollow) {
+                        null
+                    } else if (motionStyle == LyricsMotionStyle.KASUMI) {
                         gentleScrollChain
                     } else {
                         LyricFollowScrollChain

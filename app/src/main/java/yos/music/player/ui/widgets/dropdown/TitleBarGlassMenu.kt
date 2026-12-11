@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.ui.widgets.basic.LocalTitleBackdropContentEpoch
 import yos.music.player.ui.widgets.basic.LocalTitleBarGlass
 import yos.music.player.ui.widgets.basic.LocalTitleBarMenuBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
@@ -104,6 +106,12 @@ fun TitleBarGlassMenu(
     Box(
         modifier = modifier
             .size(42.dp)
+            .onPlaced { coordinates ->
+                if (host != null) {
+                    coordHolder.slotCoords = coordinates
+                    coordHolder.syncRelative()
+                }
+            }
             .onGloballyPositioned { coordinates ->
                 if (host != null) {
                     coordHolder.slotCoords = coordinates
@@ -126,14 +134,28 @@ fun TitleBarGlassMenu(
     val materialAlpha = if (!glassOn) 1f else if (barGlass != null) barGlass.backdropAlpha() else 1f
     val pageBackdrop = LocalTitlePageBackdrop.current ?: remember { emptyBackdrop() }
     val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
-    val fallbackFreezeSample: () -> Boolean = remember(pageTransition, pageBackdrop) {
+    val backdropContentEpoch = LocalTitleBackdropContentEpoch.current
+    val fallbackFreezeSample: () -> Boolean = remember(pageTransition, pageBackdrop, backdropContentEpoch) {
         {
+            backdropContentEpoch?.invoke()
             (pageTransition?.isTransitioning?.value == true ||
                 yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
                 pageBackdrop.contentVersion > 0
         }
     }
-    val resolvedFreezeSample = barGlass?.freezeSample ?: fallbackFreezeSample
+    val baseFreezeSample = barGlass?.freezeSample ?: fallbackFreezeSample
+    // 槽位相对坐标尚未同步完成（relTopPx/relRightDeltaPx 为 NaN）前绝不冻结采样，
+    // 避免首次挂载落在回退 17dp 坐标处时把错误位置采进玻璃缓存并锁死整个转场。
+    val resolvedFreezeSample: () -> Boolean = remember(baseFreezeSample, host, relTopPx, relRightDeltaPx, slotTopPx) {
+        {
+            isTitleBarMenuCoordsReady(
+                useRelativeCoords = host != null,
+                relTopPx = relTopPx.floatValue,
+                relRightDeltaPx = relRightDeltaPx.floatValue,
+                slotTopPx = slotTopPx.floatValue,
+            ) && baseFreezeSample()
+        }
+    }
     // 采样源优先级（从高到低）：
     // - 液态玻璃开启：调用方显式传的 backdrop > 顶栏玻璃上下文 > 顶栏菜单采样源 > 页面内容层；
     // - 液态玻璃关闭：直接采样页面原始内容层（避免在已模糊的 barSurfaceBackdrop 上二次叠糊，
@@ -221,6 +243,17 @@ fun TitleBarGlassMenu(
     }
 }
 
+internal fun isTitleBarMenuCoordsReady(
+    useRelativeCoords: Boolean,
+    relTopPx: Float,
+    relRightDeltaPx: Float,
+    slotTopPx: Float,
+): Boolean = if (useRelativeCoords) {
+    !relTopPx.isNaN() && !relRightDeltaPx.isNaN()
+} else {
+    slotTopPx > 0f
+}
+
 /**
  * 全屏菜单层（原版 MorePopupMenus 的 Box 结构逐条对应）：
  * 外层 Box(fillMaxSize) → scrim（展开时）+ 平移层（槽顶 - 阴影留白，TopEnd 对齐）。
@@ -244,6 +277,11 @@ private fun TitleBarMenuLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onPlaced { coordinates ->
+                if (useRelativeCoords) {
+                    onLayerPositioned(coordinates)
+                }
+            }
             .onGloballyPositioned { coordinates ->
                 if (useRelativeCoords) {
                     onLayerPositioned(coordinates)

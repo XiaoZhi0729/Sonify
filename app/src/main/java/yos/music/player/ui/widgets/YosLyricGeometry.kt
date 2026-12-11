@@ -13,9 +13,28 @@ internal const val LYRIC_TOP_FADE_INSET_DP = 32f
  * 渐隐带退化成 0 高度 = 硬边（底部渐隐走 Fraction，线性于视口高，所以短视口不会这样塌）。
  * 视口 ≥ 4 × inset（约 533dp，竖屏与平板横屏都满足）时上限不起作用，结果与旧公式逐像素一致。
  */
-internal fun lyricTopFadeInsetPx(viewportHeightPx: Float, insetPx: Float): Float {
-    val anchorPx = viewportHeightPx.coerceAtLeast(0f) * LYRIC_ACTIVE_ANCHOR_FRACTION
+internal fun lyricTopFadeInsetPx(
+    viewportHeightPx: Float,
+    insetPx: Float,
+    anchorFraction: Float = LYRIC_ACTIVE_ANCHOR_FRACTION,
+): Float {
+    val anchorPx = viewportHeightPx.coerceAtLeast(0f) * anchorFraction
     return insetPx.coerceIn(0f, anchorPx * 0.5f)
+}
+
+/**
+ * 底部信息栏（BottomHeader）歌词排版下的底部渐隐起止比例（相对歌词视口高度）。
+ *
+ * [visibleBottomEndFraction] 为底部信息栏顶边在歌词视口中的归一化纵坐标；
+ * 渐隐带控制在视口 12% 高度并在底部信息栏顶边处完全淡出（alpha = 0），
+ * 让当前句下方的预告歌词保持自然可见，在翻译/人声分离药丸高度处柔和隐没，消除空洞留白。
+ */
+internal fun lyricBottomFadeRangeForVisibleEnd(
+    visibleBottomEndFraction: Float,
+): Pair<Float, Float> {
+    val end = visibleBottomEndFraction.coerceIn(0.35f, 0.85f)
+    val start = (end - 0.12f).coerceIn(0.20f, (end - 0.06f).coerceAtLeast(0.20f))
+    return start to end
 }
 
 internal fun lyricTopMaskEndPx(viewportHeightPx: Float, insetPx: Float): Float =

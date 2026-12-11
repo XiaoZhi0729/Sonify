@@ -35,6 +35,7 @@ fun ArtistsTapText(
     marqueeEnabled: Boolean = true,
     leftFadeWidth: Dp = 14.dp,
     rightFadeWidth: Dp = 20.dp,
+    enabled: Boolean = true,
     onArtistClick: (String) -> Unit = {}
 ) {
     val raw = artistsName ?: placeholder
@@ -49,7 +50,7 @@ fun ArtistsTapText(
         leftFadeWidth = leftFadeWidth,
         rightFadeWidth = rightFadeWidth,
         useOverlayEffect = true,
-        textModifier = if (artistsName != null) {
+        textModifier = if (enabled && artistsName != null) {
             Modifier.pointerInput(annotated) {
                 detectTapGestures { pos ->
                     val result = layoutResult ?: return@detectTapGestures

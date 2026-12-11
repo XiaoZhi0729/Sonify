@@ -27,6 +27,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 连接蓝牙音频设备时是否在播放页显示设备名称
+     */
+    var NowPlayingShowBluetoothDeviceName by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_nowplaying_show_bluetooth_device_name",
+        initialValue = true
+    )
+
+    /**
      * 是否在进度条上标出高潮起点（在线歌曲，数据来自酷狗服务端预计算）。
      *
      * 关闭时不发 `/song/climax` 请求——不只是不画，还省掉一次网络往返。
@@ -75,6 +84,24 @@ object SettingsLibrary {
         dataSaverInterface = SettingsSaver,
         key = "settings_performance_ui_accent_color_recents",
         initialValue = ""
+    )
+
+    /**
+     * 主题色来源："manual"（手动）| "wallpaper"（系统壁纸，Android 12+）| "cover"（正在播放封面）
+     */
+    var AccentColorSource by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_accent_color_source",
+        initialValue = yos.music.player.ui.theme.AccentColorSource.Manual.id
+    )
+
+    /**
+     * 界面莫奈染色：开启后背景与卡片随当前主题色呈现柔和莫奈色调（对所有主题色来源生效）
+     */
+    var MonetSurfaceTint by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_monet_surface_tint",
+        initialValue = false
     )
 
     /**
@@ -634,6 +661,22 @@ object SettingsLibrary {
     }
 
     /**
+     * 竖屏歌词页排版：经典顶部信息栏（top_header）vs 底部信息栏（bottom_header）。
+     */
+    var NowPlayingLyricLayout by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_nowplaying_lyric_layout",
+        initialValue = NowPlayingLyricLayoutStyle.TopHeader.storageValue
+    )
+
+    val nowPlayingLyricLayoutStyle: NowPlayingLyricLayoutStyle
+        get() = NowPlayingLyricLayoutStyle.fromStorage(NowPlayingLyricLayout)
+
+    fun setNowPlayingLyricLayoutStyle(style: NowPlayingLyricLayoutStyle) {
+        NowPlayingLyricLayout = style.storageValue
+    }
+
+    /**
      * 专辑动态封面：在线歌曲存在官方 MP4 动态封面时，在播放页大封面上静音循环播放。
      */
     var NowPlayingDynamicCover by mutableDataSaverStateOf(
@@ -1003,9 +1046,12 @@ object SettingsLibrary {
         SettingsSaver.clearAll()
         NowPlayingShowVolumeBar = true
         NowPlayingShowCommentsEntry = true
+        NowPlayingShowBluetoothDeviceName = true
         CustomTheme = "Auto"
         AccentColor = yos.music.player.ui.theme.AppAccentColors.DefaultId
         AccentColorRecents = ""
+        AccentColorSource = yos.music.player.ui.theme.AccentColorSource.Manual.id
+        MonetSurfaceTint = false
         ScreenCornerSet = false
         ScreenCorner = "30"
         SongSort = SongSortEnum.MUSIC_TITLE.ordinal
@@ -1060,6 +1106,7 @@ object SettingsLibrary {
         TrackBackdropGradient = false
         NowplayingStaticFullScreenAlbum = false
         NowplayingVinylCover = false
+        NowPlayingLyricLayout = NowPlayingLyricLayoutStyle.TopHeader.storageValue
         NowPlayingDynamicCover = true
         NowPlayingDynamicCoverMobile = false
         BarBlurEffect = false

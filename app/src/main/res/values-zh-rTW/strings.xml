@@ -492,6 +492,7 @@
     <string name="settings_performance_ui_nowplaying_dynamic_cover">專輯動態封面</string>
     <string name="settings_performance_ui_nowplaying_dynamic_cover_mobile">允許行動網路下載入動態封面</string>
     <string name="settings_performance_ui_nowplaying_auto_hide_status_bar">播放頁隱藏狀態列</string>
+    <string name="settings_performance_ui_nowplaying_show_bluetooth_device_name">顯示藍牙裝置名稱</string>
     <string name="settings_performance_ui_theme">主題</string>
     <string name="settings_performance_ui_theme_light">淺色</string>
     <string name="settings_performance_ui_theme_dark">深色</string>
@@ -909,6 +910,12 @@
     <string name="settings_performance_ui_accent_color_title">主題色</string>
     <string name="settings_performance_ui_accent_color_custom">自訂</string>
     <string name="settings_performance_ui_accent_color_picker_title">自訂主題色</string>
+    <string name="settings_performance_ui_accent_source_manual">手動</string>
+    <string name="settings_performance_ui_accent_source_wallpaper">系統桌布</string>
+    <string name="settings_performance_ui_accent_source_cover">播放封面</string>
+    <string name="settings_performance_ui_accent_source_cover_fallback">播放封面・預設色</string>
+    <string name="settings_performance_ui_monet_surface_tint_title">介面莫奈染色</string>
+    <string name="settings_performance_ui_monet_surface_tint_desc">背景與卡片隨主題色呈現柔和莫奈色調</string>
     <string name="accent_color_red">紅色</string>
     <string name="accent_color_pink">粉紅色</string>
     <string name="accent_color_orange">橙色</string>
@@ -1028,6 +1035,9 @@
     <string name="settings_playback_cover_style_fullscreen">全螢幕鋪滿</string>
     <string name="settings_playback_cover_style_vinyl">黑膠唱片</string>
     <string name="settings_playback_section_background">背景</string>
+    <string name="settings_playback_section_lyric_layout">歌詞頁排版</string>
+    <string name="settings_playback_lyric_layout_top_header">經典頂部</string>
+    <string name="settings_playback_lyric_layout_bottom_header">底部資訊</string>
     <string name="settings_playback_section_controls">介面元素</string>
     <string name="settings_playback_preview_sample_title">正在聆聽</string>
     <string name="settings_playback_preview_sample_artist">Sonify 音樂</string>

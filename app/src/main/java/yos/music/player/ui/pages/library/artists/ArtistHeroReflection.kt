@@ -13,6 +13,7 @@ import android.graphics.RuntimeShader
 import android.hardware.HardwareBuffer
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.pow
@@ -367,6 +368,22 @@ half4 main(float2 coord) {
  * 翻转后纵向拉伸铺满整条带（竖屏 2.8:1）。中区与两侧翼均用同一源纵向边界翻转绘制，
  * 横向与纵向接缝同步对齐。
  */
+internal fun drawHeroPhotoAndReflection(
+    canvas: Canvas,
+    src: Bitmap,
+    widthPx: Int,
+    photoHeightPx: Int,
+    bandHeightPx: Int,
+    extendSides: Boolean,
+) = drawPhotoAndStretchedReflection(
+    canvas = canvas,
+    src = src,
+    widthPx = widthPx,
+    photoHeightPx = photoHeightPx,
+    bandHeightPx = bandHeightPx,
+    extendSides = extendSides,
+)
+
 private fun drawPhotoAndStretchedReflection(
     canvas: Canvas,
     src: Bitmap,
@@ -375,6 +392,7 @@ private fun drawPhotoAndStretchedReflection(
     bandHeightPx: Int,
     extendSides: Boolean
 ) {
+    if (src.width <= 0 || src.height <= 0 || widthPx <= 0 || photoHeightPx <= 0) return
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
     val centerW = layout.centerWidthPx.toFloat()
@@ -588,16 +606,33 @@ private fun applyReflectionFade(
  * 所以渐隐必须由调用方在位图 alpha 上补（见 [applyReflectionFade]），而硬件位图不可写。
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+internal fun createHeroReflectionRenderEffect(
+    widthPx: Int,
+    photoHeightPx: Int,
+    bandHeightPx: Int,
+    maxBlurRadiusPx: Float,
+    extendSides: Boolean = false,
+    blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
+): androidx.compose.ui.graphics.RenderEffect =
+    ArtistHeroReflectionApi33.buildChainRenderEffect(
+        widthPx = widthPx,
+        photoHeightPx = photoHeightPx,
+        bandHeightPx = bandHeightPx,
+        maxBlurRadiusPx = maxBlurRadiusPx,
+        extendSides = extendSides,
+        blurStartPhotoFraction = blurStartPhotoFraction,
+    ).asComposeRenderEffect()
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private object ArtistHeroReflectionApi33 {
-    fun bake(
-        src: Bitmap,
+    fun buildChainRenderEffect(
         widthPx: Int,
         photoHeightPx: Int,
         bandHeightPx: Int,
         maxBlurRadiusPx: Float,
         extendSides: Boolean,
         blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
-    ): Bitmap {
+    ): RenderEffect {
         val total = photoHeightPx + bandHeightPx
         val blurStart = photoHeightPx * blurStartPhotoFraction
         val layout = resolveArtistHeroHorizontalLayout(widthPx, photoHeightPx, extendSides)
@@ -611,10 +646,6 @@ private object ArtistHeroReflectionApi33 {
             setFloatUniform("maxRadius", maxBlurRadiusPx)
             setFloatUniform("blurPower", ArtistReflectionBlurPower)
         }
-        val node = RenderNode("artistHeroBake").apply { setPosition(0, 0, widthPx, total) }
-        val canvas = node.beginRecording(widthPx, total)
-        drawPhotoAndStretchedReflection(canvas, src, widthPx, photoHeightPx, bandHeightPx, extendSides)
-        node.endRecording()
         // 两道链式效果：32 采样渐进散焦 → 8 点去噪（大半径下抖动细噪必须压，
         // 与 TitleBarProgressiveBlur 的双 shader 管线同构）
         val blurEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
@@ -629,7 +660,33 @@ private object ArtistHeroReflectionApi33 {
             setFloatUniform("blurPower", ArtistReflectionBlurPower)
         }
         val denoiseEffect = RenderEffect.createRuntimeShaderEffect(denoise, "content")
-        node.setRenderEffect(RenderEffect.createChainEffect(blurEffect, denoiseEffect))
+        return RenderEffect.createChainEffect(blurEffect, denoiseEffect)
+    }
+
+    fun bake(
+        src: Bitmap,
+        widthPx: Int,
+        photoHeightPx: Int,
+        bandHeightPx: Int,
+        maxBlurRadiusPx: Float,
+        extendSides: Boolean,
+        blurStartPhotoFraction: Float = ArtistReflectionBlurStartPhotoFraction,
+    ): Bitmap {
+        val total = photoHeightPx + bandHeightPx
+        val node = RenderNode("artistHeroBake").apply { setPosition(0, 0, widthPx, total) }
+        val canvas = node.beginRecording(widthPx, total)
+        drawPhotoAndStretchedReflection(canvas, src, widthPx, photoHeightPx, bandHeightPx, extendSides)
+        node.endRecording()
+        node.setRenderEffect(
+            buildChainRenderEffect(
+                widthPx = widthPx,
+                photoHeightPx = photoHeightPx,
+                bandHeightPx = bandHeightPx,
+                maxBlurRadiusPx = maxBlurRadiusPx,
+                extendSides = extendSides,
+                blurStartPhotoFraction = blurStartPhotoFraction,
+            )
+        )
         val renderer = HardwareRenderer()
         val reader = android.media.ImageReader.newInstance(
             widthPx, total, PixelFormat.RGBA_8888, 1,
