@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +92,8 @@ import coil.request.SuccessResult
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.tatarka.google.material.hct.Hct
 import me.tatarka.google.material.palettes.TonalPalette
@@ -98,6 +102,8 @@ import me.tatarka.google.material.score.Score
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.artistsName
+import yos.music.player.data.listentogether.ListenTogetherObject
+import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.ui.navigation.cirro.CirroCornerSpec
 import yos.music.player.ui.navigation.cirro.CirroSprings
@@ -227,6 +233,7 @@ fun AudioOutputButtonTrigger(
     val colors = rememberCirroAudioOutputColors(coverUri)
     val mochiToast = LocalMochiToast.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Pre-instantiate MediaRouter2 once so opening the popup does zero Binder IPC on Frame 0.
     val prewarmedOutputs = remember(context) { AudioOutputRoutes.create(context) }
 
@@ -242,9 +249,15 @@ fun AudioOutputButtonTrigger(
         containerColor = colors.container,
         maxWidth = side,
         attachment = AudioBottomPopupAttachment { dismiss ->
+            val session = ListenTogetherObject.activeSession?.takeIf { !it.closed }
+            @Suppress("UNUSED_VARIABLE")
+            val tick = ListenTogetherObject.sessionTick
+            val inRoom = session != null
+            var leaving by remember { mutableStateOf(false) }
+
             Row(
                 modifier = Modifier
-                    .wrapContentWidth()
+                    .then(if (inRoom) Modifier.fillMaxWidth() else Modifier.wrapContentWidth())
                     .height(ShareListeningHeight)
                     .clip(remember { Capsule() })
                     .drawBehind { drawRect(colors.container()) }
@@ -253,11 +266,29 @@ fun AudioOutputButtonTrigger(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {
-                            dismiss()
-                            if (mochiToast != null) {
-                                mochiToast.show("一起听功能即将上线")
+                            if (inRoom) {
+                                dismiss()
+                                scope.launch {
+                                    delay(200)
+                                    ListenTogetherObject.openRoomHub()
+                                }
+                            } else if (KugouAccountState.userid.isNullOrEmpty()) {
+                                dismiss()
+                                if (mochiToast != null) {
+                                    mochiToast.show("请先登录酷狗账号后再使用一起听")
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "请先登录酷狗账号后再使用一起听",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             } else {
-                                Toast.makeText(context, "一起听功能即将上线", Toast.LENGTH_SHORT).show()
+                                dismiss()
+                                scope.launch {
+                                    delay(200)
+                                    ListenTogetherObject.openCreateRoomSheet()
+                                }
                             }
                         },
                     )
@@ -272,14 +303,84 @@ fun AudioOutputButtonTrigger(
                     modifier = Modifier.size(24.dp),
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "一起听",
-                    color = colors.content(),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (inRoom && session != null) {
+                    val memberText = if (session.capacity > 0) {
+                        "${session.members.size}/${session.capacity}"
+                    } else {
+                        "${session.members.size} 人"
+                    }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = session.roomName.ifBlank { "一起听" },
+                            color = colors.content(),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            text = memberText,
+                            color = colors.contentVariant(),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    if (leaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = colors.content(),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(
+                            text = if (session.isOwner) "解散" else "退出",
+                            color = colors.selectedTint(),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clickable(
+                                    enabled = !leaving,
+                                    role = Role.Button,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        if (leaving) return@clickable
+                                        leaving = true
+                                        val shouldDismissRoom = session.isOwner
+                                        scope.launch {
+                                            try {
+                                                ListenTogetherObject.exitRoom(dismiss = shouldDismissRoom)
+                                                ListenTogetherObject.emitToast(
+                                                    if (shouldDismissRoom) "已解散房间" else "已离开房间"
+                                                )
+                                                dismiss()
+                                            } finally {
+                                                leaving = false
+                                            }
+                                        }
+                                    },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "一起听",
+                        color = colors.content(),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         },
         menuContent = {
