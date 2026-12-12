@@ -42,16 +42,17 @@ fun BackdropEffectScope.dualLayerLiquidGlass(
         refractionAmountPx > 0.01f
 
     // 1. 主层（清晰 + 提鲜 + 折射），padding 始终保持 0f
+    //    当启用 lens 时把 saturation 融合进折射 AGSL，省去独立 ColorFilterEffect 的整张离屏渲染 pass。
     downsampleScale = sharpDownsampleScale
-    if (saturation != 1f) {
-        colorControls(saturation = saturation)
-    }
     if (hasLens) {
         lens(
             refractionHeight = refractionHeightPx,
             refractionAmount = refractionAmountPx,
             chromaticAberration = chromaticAberration,
+            saturation = saturation,
         )
+    } else if (saturation != 1f) {
+        colorControls(saturation = saturation)
     }
 
     // 2. 副层（大半径柔雾 + 同饱和度 + 同几何折射，以 alpha = mix 叠在主层上方）
@@ -60,8 +61,36 @@ fun BackdropEffectScope.dualLayerLiquidGlass(
     //   彻底消除 Clamp 边界 1px 拉伸导致的整体明暗闪动。
     if (!hasHaze) {
         secondaryRenderEffect = null
+        secondaryBackdrop = null
         secondaryPadding = 0f
         secondaryAlpha = 0f
+        return
+    }
+
+    // 若主背景已提供同 sigma + 同 0.5x 比例的共享预模糊柔雾条带（如底栏 + 迷你播放器共用 navBackdrop），
+    // 直接采该预模糊层并只跑单趟 lens(saturation)，省去重复的 6 趟金字塔 BlurEffect。
+    val sharedHaze = sharedHazeBackdrop?.takeIf { it.matches(hazeSigmaPx, hazeDownsampleScale) }
+    if (sharedHaze != null) {
+        var secEffect: RenderEffect? = null
+        if (hasLens) {
+            secEffect = createLensRenderEffect(
+                refractionHeight = refractionHeightPx,
+                refractionAmount = refractionAmountPx,
+                scale = hazeDownsampleScale,
+                shaderKeyPrefix = "Haze",
+                paddingOverride = 0f,
+                chromaticAberration = chromaticAberration,
+                saturation = saturation,
+            )
+        }
+        if (secEffect == null && saturation != 1f) {
+            secEffect = ColorFilterEffect(null, colorControlsColorFilter(saturation = saturation))
+        }
+        secondaryBackdrop = sharedHaze
+        secondaryDownsampleScale = hazeDownsampleScale
+        secondaryPadding = 0f
+        secondaryRenderEffect = secEffect
+        secondaryAlpha = mix
         return
     }
 
@@ -74,9 +103,6 @@ fun BackdropEffectScope.dualLayerLiquidGlass(
         radiusY = blurRadiusPx,
         edgeTreatment = TileMode.Clamp
     )
-    if (saturation != 1f) {
-        secEffect = ColorFilterEffect(secEffect, colorControlsColorFilter(saturation = saturation))
-    }
     if (hasLens) {
         val secLens = createLensRenderEffect(
             refractionHeight = refractionHeightPx,
@@ -85,19 +111,25 @@ fun BackdropEffectScope.dualLayerLiquidGlass(
             shaderKeyPrefix = "Haze",
             paddingOverride = secPad,
             chromaticAberration = chromaticAberration,
+            saturation = saturation,
         )
         if (secLens != null) {
             secEffect = secEffect.chain(secLens)
+        } else if (saturation != 1f) {
+            secEffect = ColorFilterEffect(secEffect, colorControlsColorFilter(saturation = saturation))
         }
+    } else if (saturation != 1f) {
+        secEffect = ColorFilterEffect(secEffect, colorControlsColorFilter(saturation = saturation))
     }
 
+    secondaryBackdrop = null
     secondaryDownsampleScale = hazeDownsampleScale
     secondaryPadding = secPad
     secondaryRenderEffect = secEffect
     secondaryAlpha = mix
 }
 
-private fun sigmaToAndroidBlurRadiusPx(sigmaPx: Float): Float {
+internal fun sigmaToAndroidBlurRadiusPx(sigmaPx: Float): Float {
     // Skia SkBlurMask::ConvertRadiusToSigma: sigma = 0.57735f * radius + 0.5f
     return ((sigmaPx - 0.5f) / 0.57735f).coerceAtLeast(0.5f)
 }

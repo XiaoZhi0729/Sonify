@@ -174,6 +174,7 @@ import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.RoundedRectangle
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.recordSharedHaze
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -3340,6 +3341,25 @@ class MainActivity : BaseActivity() {
                 }
             }
         }
+        val navHazeEnabled = remember(
+            bottomScrimHeight,
+            backdropSuppressed,
+            searchChromeVisibility,
+        ) {
+            {
+                SettingsLibrary.BarBlurEffect &&
+                    !backdropSuppressed() &&
+                    bottomScrimHeight > 0.dp &&
+                    searchChromeVisibility.value > 0.01f
+            }
+        }
+        val navHazeSigmaPx = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Float> {
+            {
+                val scale = yos.music.player.ui.widgets.liquid.glassBlurScale.coerceIn(0f, 2f)
+                if (scale <= 0.001f) 0f
+                else (yos.music.player.ui.widgets.liquid.Ios27GlassMaterial.HAZE_SIGMA_DP * scale).dp.toPx()
+            }
+        }
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -3352,6 +3372,12 @@ class MainActivity : BaseActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .recordSharedHaze(
+                        source = navBackdrop,
+                        sigmaPx = navHazeSigmaPx,
+                        downsampleScale = yos.music.player.ui.widgets.liquid.Ios27GlassMaterial.HAZE_DOWNSAMPLE_SCALE,
+                        enabled = navHazeEnabled,
+                    )
                     .layerBackdrop(
                         backdrop = navBackdrop,
                         enabled = navBackdropEnabled,

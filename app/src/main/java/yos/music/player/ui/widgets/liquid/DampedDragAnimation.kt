@@ -5,6 +5,9 @@ import androidx.compose.animation.core.AnimationConstants
 import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatorMutex
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -71,6 +74,7 @@ class DampedDragAnimation(
     private val velocityTracker = VelocityTracker()
 
     private var isHeld = false
+    private var isHeldState by mutableStateOf(false)
     private var pressJob: Job? = null
     private var releaseJob: Job? = null
     private var valueJob: Job? = null
@@ -90,6 +94,7 @@ class DampedDragAnimation(
     val progress: Float get() = (value - valueRange.start) / (valueRange.endInclusive - valueRange.start)
     val targetValue: Float get() = pendingTargetValue
     val pressProgress: Float get() = pressProgressAnimation.value
+    val isPressed: Boolean get() = isHeldState
     val scaleX: Float get() = scaleXAnimation.value
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
@@ -151,6 +156,7 @@ class DampedDragAnimation(
 
     fun press() {
         isHeld = true
+        isHeldState = true
         releaseJob?.cancel()
         releaseJob = null
         velocityIdleResetJob?.cancel()
@@ -166,6 +172,7 @@ class DampedDragAnimation(
 
     fun release() {
         isHeld = false
+        isHeldState = false
         velocityIdleResetJob?.cancel()
         velocityIdleResetJob = null
         velocityTracker.resetTracking()

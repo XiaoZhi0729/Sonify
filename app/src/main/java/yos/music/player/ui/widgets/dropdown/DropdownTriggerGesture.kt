@@ -16,7 +16,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.util.fastFirstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
@@ -108,7 +108,8 @@ fun Modifier.dropdownTriggerGesture(
     val coords = remember { TriggerCoords() }
 
     Modifier
-        .onGloballyPositioned { coords.value = it }
+        // onPlaced 仅在布局放置时记录引用，触控时再按实时坐标树做 localToRoot，避免滚屏时全表每行触发全局位置回调
+        .onPlaced { coords.value = it }
         .pointerInput(state) {
             val longPressMs = viewConfiguration.longPressTimeoutMillis
             val slop = viewConfiguration.touchSlop

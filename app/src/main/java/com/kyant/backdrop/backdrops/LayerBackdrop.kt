@@ -76,6 +76,13 @@ class LayerBackdrop internal constructor(
     override var contentVersion: Int = 0
         internal set
 
+    /** 条带裁剪录制时，离屏纹理 (0,0) 对应原始 producer 节点坐标系中的起点偏移（像素）。 */
+    internal var recordedOffsetX: Float = 0f
+    internal var recordedOffsetY: Float = 0f
+
+    /** 同源共享 `0.5×` 预模糊柔雾层（可选，由 `.recordSharedHaze` 挂接，供多个玻璃控件复用同一趟大模糊）。 */
+    internal var sharedHazeBackdrop: SharedHazeBackdrop? by mutableStateOf(null)
+
     internal var layerCoordinates: LayoutCoordinates? by mutableStateOf(null)
 
     private var inverseLayerScope: InverseLayerScope? = null
@@ -122,7 +129,7 @@ class LayerBackdrop internal constructor(
                     // TODO: outer transformations lead to wrong position calculation
                     coordinates.positionInWindow() - layerCoordinates.positionInWindow()
                 }
-            translate(-offset.x, -offset.y)
+            translate(-offset.x + recordedOffsetX, -offset.y + recordedOffsetY)
         }) {
             drawLayer(graphicsLayer)
         }

@@ -57,11 +57,21 @@ uniform float4 cornerRadii;
 uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depthEffect;
+uniform float saturation;
 
 $RoundedRectSDF
 
 float circleMap(float x) {
     return 1.0 - sqrt(1.0 - x * x);
+}
+
+half4 applySaturation(half4 color, float sat) {
+    if (sat == 1.0) {
+        return color;
+    }
+    half luma = dot(color.rgb, half3(0.213, 0.715, 0.072));
+    color.rgb = clamp(mix(half3(luma), color.rgb, half(sat)), half3(0.0), half3(color.a));
+    return color;
 }
 
 half4 main(float2 coord) {
@@ -71,7 +81,7 @@ half4 main(float2 coord) {
     
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
     if (-sd >= refractionHeight) {
-        return content.eval(coord);
+        return applySaturation(content.eval(coord), saturation);
     }
     sd = min(sd, 0.0);
     
@@ -80,7 +90,7 @@ half4 main(float2 coord) {
     float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * normalize(centeredCoord));
     
     float2 refractedCoord = coord + d * grad;
-    return content.eval(refractedCoord);
+    return applySaturation(content.eval(refractedCoord), saturation);
 }"""
 
 @Language("AGSL")
@@ -94,11 +104,21 @@ uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depthEffect;
 uniform float chromaticAberration;
+uniform float saturation;
 
 $RoundedRectSDF
 
 float circleMap(float x) {
     return 1.0 - sqrt(1.0 - x * x);
+}
+
+half4 applySaturation(half4 color, float sat) {
+    if (sat == 1.0) {
+        return color;
+    }
+    half luma = dot(color.rgb, half3(0.213, 0.715, 0.072));
+    color.rgb = clamp(mix(half3(luma), color.rgb, half(sat)), half3(0.0), half3(color.a));
+    return color;
 }
 
 half4 main(float2 coord) {
@@ -108,7 +128,7 @@ half4 main(float2 coord) {
     
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
     if (-sd >= refractionHeight) {
-        return content.eval(coord);
+        return applySaturation(content.eval(coord), saturation);
     }
     sd = min(sd, 0.0);
     
@@ -122,34 +142,34 @@ half4 main(float2 coord) {
     
     half4 color = half4(0.0);
     
-    half4 red = content.eval(refractedCoord + dispersedCoord);
+    half4 red = applySaturation(content.eval(refractedCoord + dispersedCoord), saturation);
     color.r += red.r / 3.5;
     color.a += red.a / 7.0;
     
-    half4 orange = content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
+    half4 orange = applySaturation(content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0)), saturation);
     color.r += orange.r / 3.5;
     color.g += orange.g / 7.0;
     color.a += orange.a / 7.0;
     
-    half4 yellow = content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
+    half4 yellow = applySaturation(content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0)), saturation);
     color.r += yellow.r / 3.5;
     color.g += yellow.g / 3.5;
     color.a += yellow.a / 7.0;
     
-    half4 green = content.eval(refractedCoord);
+    half4 green = applySaturation(content.eval(refractedCoord), saturation);
     color.g += green.g / 3.5;
     color.a += green.a / 7.0;
     
-    half4 cyan = content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
+    half4 cyan = applySaturation(content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0)), saturation);
     color.g += cyan.g / 3.5;
     color.b += cyan.b / 3.0;
     color.a += cyan.a / 7.0;
     
-    half4 blue = content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
+    half4 blue = applySaturation(content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0)), saturation);
     color.b += blue.b / 3.0;
     color.a += blue.a / 7.0;
     
-    half4 purple = content.eval(refractedCoord - dispersedCoord);
+    half4 purple = applySaturation(content.eval(refractedCoord - dispersedCoord), saturation);
     color.r += purple.r / 7.0;
     color.b += purple.b / 3.0;
     color.a += purple.a / 7.0;

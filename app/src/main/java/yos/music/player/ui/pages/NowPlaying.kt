@@ -439,6 +439,32 @@ internal fun resolveBottomPlayingBarVisibility(
         page == NowPlayingPage.Album
 }
 
+@Composable
+private fun PlayingBarWarmupDriver(
+    showMiniPlayer: Boolean,
+    coverLayerActiveNow: State<Boolean>,
+    page: String,
+    barWarm: MutableState<Boolean>,
+    barWarmed: MutableState<Boolean>,
+) {
+    if (barWarmed.value) return
+    val coverLayerActive = coverLayerActiveNow.value
+    LaunchedEffect(showMiniPlayer, coverLayerActive, page) {
+        if (canWarmPlayingBar(showMiniPlayer, coverLayerActive, page, barWarmed.value)) {
+            try {
+                withFrameNanos { }
+                barWarm.value = true
+                repeat(4) { withFrameNanos { } }
+                barWarmed.value = true
+            } finally {
+                barWarm.value = false
+            }
+        } else {
+            barWarm.value = false
+        }
+    }
+}
+
 // 底部控件带占内容区高度的比例（控制层 fillMaxHeight(0.402f)）。
 // 评论页据此让出空间：控件带顶部有 40dp 常驻 clickable 死区，输入框落进去会点不动。
 internal const val PlayerControlBandFraction = 0.402f
@@ -845,8 +871,21 @@ internal fun NowPlaying(
         val showControl = rememberSaveable(key = "NowPlaying_showControl") {
             mutableStateOf(!showMiniPlayer)
         }
+        // 冷启动幕布退场且空闲后静默预热 PlayerControl（收起态外层 progress<=0.001 门控零绘制、
+        // 进度条轮询 active=!showMiniPlayer 零计时），消除首次展开播放页到 p=0.16 时的冷挂载尖刺。
+        var controlPrewarmed by remember { mutableStateOf(!showMiniPlayer) }
+        LaunchedEffect(Unit) {
+            if (!controlPrewarmed) {
+                delay(1200L)
+                controlPrewarmed = true
+                if (nowPageLambda() != Lyric) {
+                    showControl.value = true
+                }
+            }
+        }
         LaunchedEffect(showMiniPlayer, page) {
             if (!showMiniPlayer) {
+                controlPrewarmed = true
                 showControl.value = true
             }
             if (page == Comment || page == PlayingList) {
@@ -1078,7 +1117,9 @@ internal fun NowPlaying(
             val listAlpha = remember { Animatable(if (page == PlayingList) 1f else 0f) }
             val commentAlpha = remember { Animatable(if (page == Comment) 1f else 0f) }
             val slidePrevPage = remember { mutableStateOf(page) }
-            LaunchedEffect(page, skipPageTransition) {
+            val skipPageTransitionState = rememberUpdatedState(skipPageTransition)
+            LaunchedEffect(page) {
+                val skipNow = skipPageTransitionState.value
                 val from = slidePrevPage.value
                 slidePrevPage.value = page
                 val lyricTarget = if (page == Lyric) 0f else 1f
@@ -1091,7 +1132,7 @@ internal fun NowPlaying(
                 val toComment = (from == Album && page == Comment) ||
                         (from == Comment && page == Album)
                 when {
-                    skipPageTransition -> {
+                    skipNow -> {
                         lyricSlide.snapTo(lyricTarget)
                         listSlide.snapTo(listTarget)
                         commentSlide.snapTo(commentTarget)
@@ -1184,12 +1225,12 @@ internal fun NowPlaying(
             // 文字字号随 morph 进度渐变（与封面/滑移同款 spring）：1=大封面档
             // （标题 19.5sp / 歌手 18.5sp），0=顶部条档（16.5/15sp）。共享元素 morph
             // 只动边界不缩放文字内容——字号必须由这里驱动，飞行中才平滑变大变小。
-            val titleFontProgress = remember { Animatable(1f) }
-            LaunchedEffect(page, skipPageTransition) {
+            val titleFontProgress = remember { Animatable(if (page == Album) 1f else 0f) }
+            LaunchedEffect(page) {
                 val target = if (page == Album) 1f else 0f
-                if (skipPageTransition) {
-                    titleFontProgress.snapTo(target)
-                } else {
+                if (skipPageTransitionState.value) {
+                    if (titleFontProgress.value != target) titleFontProgress.snapTo(target)
+                } else if (titleFontProgress.targetValue != target || kotlin.math.abs(titleFontProgress.value - target) > 0.001f) {
                     titleFontProgress.animateTo(target, MorphFloatSpec)
                 }
             }
@@ -1205,8 +1246,10 @@ internal fun NowPlaying(
                         else -> 0f
                     }
                     if (showMiniPlayer) {
-                        alphaAnim.snapTo(targetAlpha)
-                    } else {
+                        if (alphaAnim.value != targetAlpha) {
+                            alphaAnim.snapTo(targetAlpha)
+                        }
+                    } else if (alphaAnim.targetValue != targetAlpha || kotlin.math.abs(alphaAnim.value - targetAlpha) > 0.001f) {
                         alphaAnim.animateTo(
                             targetAlpha,
                             animationSpec = MorphFloatSpec
@@ -1232,11 +1275,11 @@ internal fun NowPlaying(
             val portraitHandleAlpha = remember {
                 Animatable(if (portraitHandleVisible) 1f else 0f)
             }
-            LaunchedEffect(portraitHandleVisible, skipPageTransition) {
+            LaunchedEffect(portraitHandleVisible) {
                 val target = if (portraitHandleVisible) 1f else 0f
-                if (skipPageTransition) {
-                    portraitHandleAlpha.snapTo(target)
-                } else {
+                if (skipPageTransitionState.value) {
+                    if (portraitHandleAlpha.value != target) portraitHandleAlpha.snapTo(target)
+                } else if (portraitHandleAlpha.targetValue != target || kotlin.math.abs(portraitHandleAlpha.value - target) > 0.001f) {
                     portraitHandleAlpha.animateTo(target, MorphFloatSpec)
                 }
             }
@@ -1701,134 +1744,50 @@ internal fun NowPlaying(
                                 }
                     }
 
-                    // 顶部 PlayingBar + 底部信息栏 PlayingBar：同处于 SharedTransitionLayout 内、
-                    // 全局单实例常驻（AnimatedContent 之外），任何页面切换共享同一组共享元素 key：
-                    // - 经典顶部模式 / 队列 / 评论：点亮顶部 69dp PlayingBar；
-                    // - 底部信息歌词模式：点亮底部 48dp PlayingBar（紧贴进度条正上方 16dp）。
+                    // 顶部 PlayingBar 与底部信息栏 PlayingBar 严格互斥（按 isBottomHeaderLyricLayout 择一挂载）：
+                    // 省去常态下第二套整屏 BoxWithConstraints(SubcomposeLayout) + PlayingBar + MoreMenu 节点，
+                    // 并把预热与 coverLayerActiveNow 收口到 derivedStateOf / 叶子驱动，杜绝展开首帧触发 PlayingBar 重组。
                     YosWrapper {
-                        // 外壳单封面层是否正在接管（= 过渡进行中）。读 albumCoverSuppressed
-                        // 这个 lambda 会订阅其内部读到的 State，故这里能实时跟随外壳动画生命周期。
                         val coverLayerActiveNow = remember {
                             derivedStateOf { albumCoverSuppressed() }
                         }
-                        var barWarm by remember { mutableStateOf(false) }
-                        var barWarmed by remember { mutableStateOf(false) }
+                        val barWarm = remember(isBottomHeaderLyricLayout) { mutableStateOf(false) }
+                        val barWarmed = remember(isBottomHeaderLyricLayout) { mutableStateOf(false) }
                         val isBarPage = isPlayingBarPage(page)
                         val isTopBarPage = isTopPlayingBarPage(page, isBottomHeaderLyricLayout)
                         val isBottomBarPage = isBottomPlayingBarPage(page, isBottomHeaderLyricLayout)
                         LaunchedEffect(isBarPage) {
                             if (isBarPage) {
-                                barWarmed = true
+                                barWarmed.value = true
                             }
                         }
-                        LaunchedEffect(showMiniPlayer, coverLayerActiveNow.value, page) {
-                            if (canWarmPlayingBar(showMiniPlayer, coverLayerActiveNow.value, page, barWarmed)) {
-                                try {
-                                    withFrameNanos { }
-                                    barWarm = true
-                                    repeat(4) { withFrameNanos { } }
-                                    barWarmed = true
-                                } finally {
-                                    barWarm = false
+                        PlayingBarWarmupDriver(
+                            showMiniPlayer = showMiniPlayer,
+                            coverLayerActiveNow = coverLayerActiveNow,
+                            page = page,
+                            barWarm = barWarm,
+                            barWarmed = barWarmed,
+                        )
+                        if (!isBottomHeaderLyricLayout) {
+                            val topBarVisible by remember(page, showMiniPlayer) {
+                                derivedStateOf {
+                                    resolveTopPlayingBarVisibility(
+                                        page = page,
+                                        bottomHeaderLyricLayout = false,
+                                        barWarm = barWarm.value,
+                                        showMiniPlayer = showMiniPlayer,
+                                        coverLayerActive = coverLayerActiveNow.value,
+                                    )
                                 }
-                            } else {
-                                barWarm = false
                             }
-                        }
-                        val topBarVisible = resolveTopPlayingBarVisibility(
-                            page = page,
-                            bottomHeaderLyricLayout = isBottomHeaderLyricLayout,
-                            barWarm = barWarm,
-                            showMiniPlayer = showMiniPlayer,
-                            coverLayerActive = coverLayerActiveNow.value,
-                        )
-                        val bottomBarVisible = resolveBottomPlayingBarVisibility(
-                            page = page,
-                            bottomHeaderLyricLayout = isBottomHeaderLyricLayout,
-                            barWarm = barWarm,
-                            showMiniPlayer = showMiniPlayer,
-                            coverLayerActive = coverLayerActiveNow.value,
-                        )
-                        Box(
-                            Modifier
-                                .zIndex(if (isTopBarPage) 2f else 0f)
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(top = 22.dp)
-                                .then(
-                                    if (isTopBarPage) {
-                                        Modifier.clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {}
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        ) {
-                            PlayingBar(
-                                modifier = Modifier,
-                                coverSuppressed = {
-                                    coverLayerActiveNow.value || !isTopBarPage
-                                },
-                                coverInteractive = isTopBarPage,
-                                interactive = isTopBarPage,
-                                coverCoordsOnChanged = barCoverCoordsOnChanged,
-                                coverState = coverState,
-                                albumUrlLambda = {
-                                    thisMusicPlaying.value?.thumb
-                                },
-                                musicPlayingLambda = { thisMusicPlaying.value },
-                                titleModifier = Modifier.sharedElementWithCallerManagedVisibility(
-                                    sharedContentState = rememberSharedContentState(
-                                        key = ShareTitleKey
-                                    ),
-                                    visible = topBarVisible,
-                                    boundsTransform = MorphBoundsSpec
-                                ),
-                                actionsModifier = Modifier.sharedElementWithCallerManagedVisibility(
-                                    sharedContentState = rememberSharedContentState(
-                                        key = ShareActionsKey
-                                    ),
-                                    visible = topBarVisible,
-                                    boundsTransform = MorphBoundsSpec
-                                ),
-                                titleScaleProvider = { (16.5f + 3f * titleFontProgress.value) / 16.5f },
-                                artistScaleProvider = { (15f + 3.5f * titleFontProgress.value) / 15f },
-                                marqueeEnabled = !showMiniPlayer && isTopBarPage,
-                                onAlbumClick = {
-                                    nowPageOnChanged(Album)
-                                },
-                                onArtistClick = onOpenArtist,
-                                onOpenAlbum = onOpenAlbum
-                            )
-                        }
-
-                        // 「底部信息栏」歌词页的 48dp 小封面信息栏：使用与控件带同源的
-                        // BoxWithConstraints 定位，底边严格锚定在进度条顶边上方 16dp，
-                        // 并随 phonePortraitShift 与 volumeHiddenShift 同步位移。
-                        BoxWithConstraints(
-                            Modifier
-                                .zIndex(if (isBottomBarPage) 2f else 0f)
-                                .fillMaxSize()
-                                .statusBarsPadding()
-                                .navigationBarsPadding()
-                                .then(phonePortraitShift)
-                        ) {
-                            val bottomBarBandHeight =
-                                playerControlBandHeight(maxHeight, controlBandFraction)
-                            val bottomBarBottomPadding = (
-                                bottomBarBandHeight - 52.dp - volumeHiddenShift +
-                                    BottomPlayingBarGapAboveProgress
-                            ).coerceAtLeast(0.dp)
                             Box(
                                 Modifier
-                                    .align(Alignment.BottomCenter)
+                                    .zIndex(if (isTopBarPage) 2f else 0f)
                                     .fillMaxWidth()
-                                    .padding(bottom = bottomBarBottomPadding)
+                                    .statusBarsPadding()
+                                    .padding(top = 22.dp)
                                     .then(
-                                        if (isBottomBarPage) {
+                                        if (isTopBarPage) {
                                             Modifier.clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
@@ -1841,19 +1800,12 @@ internal fun NowPlaying(
                             ) {
                                 PlayingBar(
                                     modifier = Modifier,
-                                    coverSize = BottomPlayingBarCoverSize,
-                                    horizontalPadding = BottomPlayingBarHorizontalPadding,
-                                    topPadding = 0.dp,
-                                    rowHeight = BottomPlayingBarHeight,
-                                    titleFontSize = 17.5.sp,
-                                    artistFontSize = 15.sp,
-                                    textEndPadding = 12.dp,
                                     coverSuppressed = {
-                                        coverLayerActiveNow.value || !isBottomBarPage
+                                        coverLayerActiveNow.value || !isTopBarPage
                                     },
-                                    coverInteractive = isBottomBarPage,
-                                    interactive = isBottomBarPage,
-                                    coverCoordsOnChanged = bottomBarCoverCoordsOnChanged,
+                                    coverInteractive = isTopBarPage,
+                                    interactive = isTopBarPage,
+                                    coverCoordsOnChanged = barCoverCoordsOnChanged,
                                     coverState = coverState,
                                     albumUrlLambda = {
                                         thisMusicPlaying.value?.thumb
@@ -1863,25 +1815,116 @@ internal fun NowPlaying(
                                         sharedContentState = rememberSharedContentState(
                                             key = ShareTitleKey
                                         ),
-                                        visible = bottomBarVisible,
+                                        visible = topBarVisible,
                                         boundsTransform = MorphBoundsSpec
                                     ),
                                     actionsModifier = Modifier.sharedElementWithCallerManagedVisibility(
                                         sharedContentState = rememberSharedContentState(
                                             key = ShareActionsKey
                                         ),
-                                        visible = bottomBarVisible,
+                                        visible = topBarVisible,
                                         boundsTransform = MorphBoundsSpec
                                     ),
-                                    titleScaleProvider = { (17.5f + 2f * titleFontProgress.value) / 17.5f },
+                                    titleScaleProvider = { (16.5f + 3f * titleFontProgress.value) / 16.5f },
                                     artistScaleProvider = { (15f + 3.5f * titleFontProgress.value) / 15f },
-                                    marqueeEnabled = !showMiniPlayer && isBottomBarPage,
+                                    marqueeEnabled = !showMiniPlayer && isTopBarPage,
                                     onAlbumClick = {
                                         nowPageOnChanged(Album)
                                     },
                                     onArtistClick = onOpenArtist,
                                     onOpenAlbum = onOpenAlbum
                                 )
+                            }
+                        } else {
+                            val bottomBarVisible by remember(page, showMiniPlayer) {
+                                derivedStateOf {
+                                    resolveBottomPlayingBarVisibility(
+                                        page = page,
+                                        bottomHeaderLyricLayout = true,
+                                        barWarm = barWarm.value,
+                                        showMiniPlayer = showMiniPlayer,
+                                        coverLayerActive = coverLayerActiveNow.value,
+                                    )
+                                }
+                            }
+                            // 「底部信息栏」歌词页的 48dp 小封面信息栏：使用与控件带同源的
+                            // BoxWithConstraints 定位，底边严格锚定在进度条顶边上方 16dp，
+                            // 并随 phonePortraitShift 与 volumeHiddenShift 同步位移。
+                            BoxWithConstraints(
+                                Modifier
+                                    .zIndex(if (isBottomBarPage) 2f else 0f)
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .then(phonePortraitShift)
+                            ) {
+                                val bottomBarBandHeight =
+                                    playerControlBandHeight(maxHeight, controlBandFraction)
+                                val bottomBarBottomPadding = (
+                                    bottomBarBandHeight - 52.dp - volumeHiddenShift +
+                                        BottomPlayingBarGapAboveProgress
+                                ).coerceAtLeast(0.dp)
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(bottom = bottomBarBottomPadding)
+                                        .then(
+                                            if (isBottomBarPage) {
+                                                Modifier.clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = {}
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    PlayingBar(
+                                        modifier = Modifier,
+                                        coverSize = BottomPlayingBarCoverSize,
+                                        horizontalPadding = BottomPlayingBarHorizontalPadding,
+                                        topPadding = 0.dp,
+                                        rowHeight = BottomPlayingBarHeight,
+                                        titleFontSize = 17.5.sp,
+                                        artistFontSize = 15.sp,
+                                        textEndPadding = 12.dp,
+                                        coverSuppressed = {
+                                            coverLayerActiveNow.value || !isBottomBarPage
+                                        },
+                                        coverInteractive = isBottomBarPage,
+                                        interactive = isBottomBarPage,
+                                        coverCoordsOnChanged = bottomBarCoverCoordsOnChanged,
+                                        coverState = coverState,
+                                        albumUrlLambda = {
+                                            thisMusicPlaying.value?.thumb
+                                        },
+                                        musicPlayingLambda = { thisMusicPlaying.value },
+                                        titleModifier = Modifier.sharedElementWithCallerManagedVisibility(
+                                            sharedContentState = rememberSharedContentState(
+                                                key = ShareTitleKey
+                                            ),
+                                            visible = bottomBarVisible,
+                                            boundsTransform = MorphBoundsSpec
+                                        ),
+                                        actionsModifier = Modifier.sharedElementWithCallerManagedVisibility(
+                                            sharedContentState = rememberSharedContentState(
+                                                key = ShareActionsKey
+                                            ),
+                                            visible = bottomBarVisible,
+                                            boundsTransform = MorphBoundsSpec
+                                        ),
+                                        titleScaleProvider = { (17.5f + 2f * titleFontProgress.value) / 17.5f },
+                                        artistScaleProvider = { (15f + 3.5f * titleFontProgress.value) / 15f },
+                                        marqueeEnabled = !showMiniPlayer && isBottomBarPage,
+                                        onAlbumClick = {
+                                            nowPageOnChanged(Album)
+                                        },
+                                        onArtistClick = onOpenArtist,
+                                        onOpenAlbum = onOpenAlbum
+                                    )
+                                }
                             }
                         }
                     }
@@ -1955,10 +1998,14 @@ internal fun NowPlaying(
                             val controlVisible = showControl.value
                             val controlAlpha by animateFloatAsState(
                                 targetValue = if (controlVisible) 1f else 0f,
-                                animationSpec = tween(
-                                    durationMillis = 220,
-                                    easing = FastOutSlowInEasing
-                                ),
+                                animationSpec = if (showMiniPlayer) {
+                                    snap()
+                                } else {
+                                    tween(
+                                        durationMillis = 220,
+                                        easing = FastOutSlowInEasing
+                                    )
+                                },
                                 label = "PortraitControlAlpha"
                             )
                             // 淡出结束（alpha==0）后不再放置控件节点（layout 0x0 且不 place）：
@@ -1968,7 +2015,7 @@ internal fun NowPlaying(
                             val controlMounted by remember {
                                 derivedStateOf { controlAlpha > 0f }
                             }
-                            val controlKeepAlive = !showMiniPlayer || controlMounted
+                            val controlKeepAlive = !showMiniPlayer || controlMounted || controlPrewarmed
 
                             // 人声分离药丸与翻译按钮均住在外层加高的控件带中，
                             // 按 pillsBottomY 精确对齐底边：
@@ -2346,6 +2393,10 @@ private fun ColumnScope.Album(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .drawWithContent {
+                                    // 外壳单封面层接管期间跳过整棵大封面绘制（省掉 1000×1000 的 24dp BlurMaskFilter DropShadow + 图片绘制）。
+                                    if (!suppressed()) drawContent()
+                                }
                                 .graphicsLayer {
                                     compositingStrategy = CompositingStrategy.ModulateAlpha
                                     // 在外壳单封面层接管期间隐藏本节点：读 State 发生在
@@ -3851,15 +3902,21 @@ internal fun ActionButtonsRow(
         }
     }
 
-    NowPlayingMoreMenu(
-        visible = moreMenuOpen,
-        anchorBounds = moreAnchorBounds,
-        onAnchorProgress = moreFollow::onProgress,
-        onOpenArtist = onOpenArtist,
-        onOpenAlbum = onOpenAlbum,
-        dragSelectState = moreDragSelect,
-        onDismiss = { moreMenuOpen = false }
-    )
+    // 首次点击「更多」前不挂载二级级联弹层子树（省掉多组 Animatable / LaunchedEffect 与歌词行扫描）；
+    // 使用普通非快照标志位记录首次展开状态，避免组合期写 MutableState 引发额外重组，打开后保持挂载播完退场。
+    val moreMenuEverOpened = remember { booleanArrayOf(false) }
+    if (moreMenuOpen) moreMenuEverOpened[0] = true
+    if (moreMenuEverOpened[0]) {
+        NowPlayingMoreMenu(
+            visible = moreMenuOpen,
+            anchorBounds = moreAnchorBounds,
+            onAnchorProgress = moreFollow::onProgress,
+            onOpenArtist = onOpenArtist,
+            onOpenAlbum = onOpenAlbum,
+            dragSelectState = moreDragSelect,
+            onDismiss = { moreMenuOpen = false }
+        )
+    }
 }
 
 /** 更多菜单的段落：Root = 两级都收起（只看到根列表），Speed/Sleep/Playlists = 对应子面板展开。*/
@@ -4569,6 +4626,10 @@ private fun PlayingBar(
             modifier = Modifier
                 .size(coverSize)
                 .onGloballyPositioned { coverCoordsOnChanged(it) }
+                .drawWithContent {
+                    // 非栏页或外壳单封面层接管期间完全跳过小封面绘制（省掉 24dp BlurMaskFilter DropShadow 与图片重绘）。
+                    if (!coverSuppressed()) drawContent()
+                }
                 .graphicsLayer {
                     // 过渡期由外壳单封面层绘制本封面，本节点在图层面隐藏
                     // （读 State 只失效图层，不触发重组、不改布局占位）。
@@ -5690,10 +5751,8 @@ internal fun PlayerControl(
                                     onControlGesture(false)
                                 }
                             }
-                            // Track 端点已内缩 capInset = trackStrokeWidth/2 + 1dp，墨迹完全在节点盒内，
-                            // 使用默认 expand=0dp 走 HWUI RenderNode 硬件缓存，省去每帧未缓存 saveLayer。
-                            .overlayEffect()
-                            .graphicsLayer { alpha = sliderControlAlphaState.value }
+                            // 合并 overlayEffect 与 sliderControlAlpha 为单层 Offscreen graphicsLayer，避免双层嵌套 FBO。
+                            .overlayEffect { sliderControlAlphaState.value }
                             .layout { measurable, constraints ->
                                 val hPx = (sliderTrackHeightState.value + 6.dp).roundToPx()
                                     .coerceIn(constraints.minHeight, constraints.maxHeight)
@@ -5993,9 +6052,8 @@ internal fun PlayerControl(
                     //println("重组：控制区域内部 - 底部栏")
                     Row(
                         modifier = Modifier
-                            .overlayEffect()
                             .fillMaxWidth()
-                            .alpha(0.4f),
+                            .overlayEffect { 0.4f },
                         horizontalArrangement = Arrangement.Center
                     ) {
                         LyricsEntryButton(
@@ -6217,9 +6275,8 @@ private fun VolumeSlider(
         modifier = Modifier
             .padding(horizontal = volumeSideInset)
             .padding(bottom = 12.dp)
-            // 音量条图标与轨道均在 Row 布局边界内，使用默认 expand=0dp 命中 HWUI 硬件缓存。
-            .overlayEffect()
-            .graphicsLayer { alpha = volumeAlphaState.value }
+            // 合并 overlayEffect 与 volumeAlpha 为单层 Offscreen graphicsLayer，避免双层嵌套 FBO。
+            .overlayEffect { volumeAlphaState.value }
     ) {
         Icon(
             painter = painterResource(id = R.drawable.ic_nowplaying_volume),

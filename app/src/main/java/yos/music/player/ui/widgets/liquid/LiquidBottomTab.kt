@@ -19,6 +19,13 @@ import com.kyant.shapes.Capsule
 internal val LocalLiquidBottomTabScale =
     staticCompositionLocalOf { { 1f } }
 
+/**
+ * 指示器处于静止（无按压/拖动/切换动画）时，由底栏主行直接用强调色绘制当前选中 Tab，
+ * 避免每帧重复跑 `.alpha(0f)` 隐藏行 + `tabsBackdrop` + `tabIndicator` 第二趟玻璃管线。
+ */
+internal val LocalLiquidBottomTabDirectAccent =
+    staticCompositionLocalOf { { false } }
+
 @Composable
 fun RowScope.LiquidBottomTab(
     onClick: () -> Unit,

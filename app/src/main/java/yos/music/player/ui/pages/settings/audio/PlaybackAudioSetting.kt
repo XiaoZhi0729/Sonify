@@ -8,7 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -61,47 +61,51 @@ fun PlaybackAudioSetting(navController: NavController) =
             onBack = { navController.popBackStackSafely() },
             titleHorizontalPadding = 34.5.dp,
             content = {
-                item("playback_audio") {
-                    PlaybackAudioSettingContent()
+                // 1. 音质
+                item("playback_audio_quality") {
+                    OnlineQualitySection()
+                }
+
+                // 2. 队列与记录
+                item("playback_audio_queue") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_queue))
+                        QueueAndHistorySection()
+                    }
+                }
+
+                // 3. 歌曲过渡（开启后渐进式展开子参数）
+                item("playback_audio_transition") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_transition))
+                        TransitionSection()
+                    }
+                }
+
+                // 4. 设备与后台
+                item("playback_audio_device") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_device))
+                        DeviceAndBackgroundSection()
+                    }
+                }
+
+                // 5. 音频引擎 (ExoPlayer)
+                item("playback_audio_engine") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_engine))
+                        AudioEngineSection()
+                        ListFooter(content = stringResource(id = R.string.settings_playback_audio_engine_hint))
+                        GroupSpacer()
+                    }
                 }
             }
         )
     }
-
-@Composable
-private fun PlaybackAudioSettingContent() {
-    Column(Modifier.fillMaxSize()) {
-        // 1. 音质
-        OnlineQualitySection()
-
-        GroupSpacer()
-
-        // 2. 队列与记录
-        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_queue))
-        QueueAndHistorySection()
-
-        GroupSpacer()
-
-        // 3. 歌曲过渡（开启后渐进式展开子参数）
-        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_transition))
-        TransitionSection()
-
-        GroupSpacer()
-
-        // 4. 设备与后台
-        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_device))
-        DeviceAndBackgroundSection()
-
-        GroupSpacer()
-
-        // 5. 音频引擎 (ExoPlayer)
-        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_engine))
-        AudioEngineSection()
-        ListFooter(content = stringResource(id = R.string.settings_playback_audio_engine_hint))
-
-        GroupSpacer()
-    }
-}
 
 @Composable
 private fun OnlineQualitySection() {

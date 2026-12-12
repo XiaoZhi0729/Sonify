@@ -2,10 +2,10 @@ package com.kyant.backdrop.backdrops
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
@@ -14,7 +14,10 @@ import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.IntSize
 import com.kyant.backdrop.internal.recordLayer
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -50,6 +53,9 @@ private class LayerBackdropElement(
 
     override fun update(node: LayerBackdropNode) {
         if (node.backdrop != backdrop) {
+            node.backdrop.graphicsLayer.compositingStrategy = CompositingStrategy.Auto
+            node.backdrop.recordedOffsetX = 0f
+            node.backdrop.recordedOffsetY = 0f
             node.backdrop.layerCoordinates = null
             node.backdrop = backdrop
         }
@@ -91,6 +97,39 @@ private class LayerBackdropElement(
 }
 
 private var activeParentRecordDepth = 0
+
+internal data class CroppedBackdropStrip(
+    val offsetX: Float,
+    val offsetY: Float,
+    val width: Int,
+    val height: Int,
+)
+
+/**
+ * 将 `clipRect` 规整到节点 `[0..fullSize]` 像素网格内的离屏条带区域。
+ * 规整到整数边界后：
+ * - 离屏条带本身与屏幕 1:1 像素对齐，保持 0.5x 柔雾盒式降采样零闪烁；
+ * - 下游通过 `translate(-offset + recordedOffset)` 采样时与未裁剪路径完全逐像素等价。
+ */
+internal fun computeCroppedBackdropStrip(
+    clip: Rect,
+    fullSize: Size,
+): CroppedBackdropStrip? {
+    if (fullSize.width <= 0f || fullSize.height <= 0f) return null
+    val left = floor(clip.left).coerceIn(0f, fullSize.width)
+    val top = floor(clip.top).coerceIn(0f, fullSize.height)
+    val right = ceil(clip.right).coerceIn(left, fullSize.width)
+    val bottom = ceil(clip.bottom).coerceIn(top, fullSize.height)
+    val stripW = (right - left).roundToInt()
+    val stripH = (bottom - top).roundToInt()
+    if (stripW <= 0 || stripH <= 0) return null
+    return CroppedBackdropStrip(
+        offsetX = left,
+        offsetY = top,
+        width = stripW,
+        height = stripH,
+    )
+}
 
 internal enum class LayerBackdropRecordDecision {
     /** 跳过录制（禁用、无需重录，或已在父级录制二遍中由首遍录完的嵌套层）。 */
@@ -135,8 +174,22 @@ private class LayerBackdropNode(
     private var needsRecord = true
     private var recordedW = 0
     private var recordedH = 0
+    private var lastAttachedCoordinates: LayoutCoordinates? = null
 
     fun markNeedsRecord() { needsRecord = true }
+
+    private fun syncLayerCoordinates(coordinates: LayoutCoordinates) {
+        val prev = backdrop.layerCoordinates
+        // LayoutCoordinates 通常按实例比较 equals。位置/尺寸未变时不要换实例，
+        // 否则下游读 layerCoordinates 的 draw 节点会被无意义地整批 invalidate。
+        val changed = prev == null ||
+            prev.isAttached != coordinates.isAttached ||
+            prev.positionInWindow() != coordinates.positionInWindow() ||
+            prev.size != coordinates.size
+        if (changed) {
+            backdrop.layerCoordinates = coordinates
+        }
+    }
 
     override fun ContentDrawScope.draw() {
         val isEnabled = enabled?.invoke() != false
@@ -145,6 +198,9 @@ private class LayerBackdropNode(
         val force = if (isEnabled) mustRecord?.invoke() == true else false
         val shouldRecord = isEnabled &&
             (recordKey == null || force || needsRecord || recordedW != w || recordedH != h)
+        if (isEnabled) {
+            lastAttachedCoordinates?.takeIf { it.isAttached }?.let { syncLayerCoordinates(it) }
+        }
         val clip = if (shouldRecord) clipRect?.invoke(this@draw) else null
 
         val decision = decideLayerBackdropDraw(
@@ -168,10 +224,13 @@ private class LayerBackdropNode(
             LayerBackdropRecordDecision.RECORD_AND_BLIT -> {
                 // 单遍直出只会遍历子树一次，不递增 activeParentRecordDepth，
                 // 让子树中的嵌套 layerBackdrop（如 LiquidSwitch 的 trackBackdrop）在本次遍历中完成录制。
+                backdrop.graphicsLayer.compositingStrategy = CompositingStrategy.Auto
                 val recorded = recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) {
                     backdrop.onDraw(this@draw)
                 }
                 if (recorded) {
+                    backdrop.recordedOffsetX = 0f
+                    backdrop.recordedOffsetY = 0f
                     needsRecord = false
                     recordedW = w
                     recordedH = h
@@ -192,16 +251,49 @@ private class LayerBackdropNode(
                 } else {
                     drawContent()
                 }
+                val strip = if (clip != null) computeCroppedBackdropStrip(clip, size) else null
+                val fullSize = size
+                // 有裁剪条带（顶栏 200dp / 底栏 ~180dp）时，将背景层缩小并切为 Offscreen 离屏条带：
+                // HWUI 只光栅化该条带 1 遍，所有顶/底玻璃层（Sharp + Haze + 渐进模糊）采样时
+                // 只需单次纹理贴图，避免每帧重复回放整页 1280×2772 LazyColumn DisplayList 5~7 遍。
+                backdrop.graphicsLayer.compositingStrategy = if (strip != null) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
                 activeParentRecordDepth++
                 val recorded = try {
-                    recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) {
-                        if (clip != null) {
-                            clipRect(clip.left, clip.top, clip.right, clip.bottom) {
-                                this@draw.clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                    if (strip != null) {
+                        recordLayer(
+                            this@LayerBackdropNode,
+                            backdrop.graphicsLayer,
+                            size = IntSize(strip.width, strip.height),
+                        ) {
+                            // 恢复 fullSize，保证 onDraw 内的全屏底色 / tripleCanvasBrush 及子内容
+                            // 仍按完整页面尺寸绘制，再由平移 + 裁剪把目标条带精确落进离屏纹理。
+                            val stripSize = this@draw.drawContext.size
+                            this@draw.drawContext.size = fullSize
+                            try {
+                                val canvas = this@draw.drawContext.canvas
+                                canvas.save()
+                                canvas.clipRect(
+                                    0f,
+                                    0f,
+                                    strip.width.toFloat(),
+                                    strip.height.toFloat(),
+                                )
+                                canvas.translate(-strip.offsetX, -strip.offsetY)
+                                try {
                                     backdrop.onDraw(this@draw)
+                                } finally {
+                                    canvas.restore()
                                 }
+                            } finally {
+                                this@draw.drawContext.size = stripSize
                             }
-                        } else {
+                        }
+                    } else {
+                        recordLayer(this@LayerBackdropNode, backdrop.graphicsLayer) {
                             backdrop.onDraw(this@draw)
                         }
                     }
@@ -209,6 +301,8 @@ private class LayerBackdropNode(
                     activeParentRecordDepth--
                 }
                 if (recorded) {
+                    backdrop.recordedOffsetX = strip?.offsetX ?: 0f
+                    backdrop.recordedOffsetY = strip?.offsetY ?: 0f
                     needsRecord = false
                     recordedW = w
                     recordedH = h
@@ -220,23 +314,19 @@ private class LayerBackdropNode(
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (coordinates.isAttached) {
-            if (enabled?.invoke() == false && backdrop.contentVersion > 0 && backdrop.layerCoordinates != null) {
+            lastAttachedCoordinates = coordinates
+            if (enabled?.invoke() == false && backdrop.layerCoordinates != null) {
                 return
             }
-            val prev = backdrop.layerCoordinates
-            // LayoutCoordinates 通常按实例比较 equals。位置/尺寸未变时不要换实例，
-            // 否则下游读 layerCoordinates 的 draw 节点会被无意义地整批 invalidate。
-            val changed = prev == null ||
-                prev.isAttached != coordinates.isAttached ||
-                prev.positionInWindow() != coordinates.positionInWindow() ||
-                prev.size != coordinates.size
-            if (changed) {
-                backdrop.layerCoordinates = coordinates
-            }
+            syncLayerCoordinates(coordinates)
         }
     }
 
     override fun onDetach() {
+        lastAttachedCoordinates = null
+        backdrop.graphicsLayer.compositingStrategy = CompositingStrategy.Auto
+        backdrop.recordedOffsetX = 0f
+        backdrop.recordedOffsetY = 0f
         backdrop.layerCoordinates = null
     }
 }

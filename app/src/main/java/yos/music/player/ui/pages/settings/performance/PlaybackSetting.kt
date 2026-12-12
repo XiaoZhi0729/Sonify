@@ -6,7 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -46,6 +46,8 @@ import yos.music.player.ui.widgets.effects.pearmesh.isPearMeshSupported
 @Composable
 fun PlaybackSetting(navController: NavController) =
     SettingBackground {
+        val context = LocalContext.current
+        val meshSupported = remember(context) { isPearMeshSupported(context) }
         Title(
             title = stringResource(id = R.string.settings_playback_title),
             onBack = {
@@ -53,24 +55,100 @@ fun PlaybackSetting(navController: NavController) =
             },
             titleHorizontalPadding = 34.5.dp,
             content = {
-                item("playback") {
-                    PlaybackSettingContent()
+                // ---------------- 1. 封面 ----------------
+                item("playback_cover") {
+                    PlaybackCoverSection()
+                }
+
+                // ---------------- 2. 背景 ----------------
+                item("playback_background") {
+                    PlaybackBackgroundSection(meshSupported = meshSupported)
+                }
+
+                // ---------------- 3. 歌词页排版 ----------------
+                item("playback_lyric_layout") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_section_lyric_layout))
+                        RoundColumn {
+                            LyricLayoutStyleOptions(
+                                styleProvider = { SettingsLibrary.nowPlayingLyricLayoutStyle },
+                                onStyleChange = { style ->
+                                    SettingsLibrary.setNowPlayingLyricLayoutStyle(style)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // ---------------- 4. 界面元素 ----------------
+                item("playback_controls") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_section_controls))
+                        RoundColumn {
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_volume_bar),
+                                onClick = {
+                                    SettingsLibrary.NowPlayingShowVolumeBar =
+                                        !SettingsLibrary.NowPlayingShowVolumeBar
+                                },
+                                checkedLambda = { SettingsLibrary.NowPlayingShowVolumeBar }
+                            )
+                            Divider()
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_comments_entry),
+                                onClick = {
+                                    SettingsLibrary.NowPlayingShowCommentsEntry =
+                                        !SettingsLibrary.NowPlayingShowCommentsEntry
+                                },
+                                checkedLambda = { SettingsLibrary.NowPlayingShowCommentsEntry }
+                            )
+                            Divider()
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_climax_mark),
+                                onClick = {
+                                    val next = !SettingsLibrary.NowPlayingShowClimaxMark
+                                    SettingsLibrary.NowPlayingShowClimaxMark = next
+                                    if (next) {
+                                        SongClimaxState.onSettingEnabled()
+                                    } else {
+                                        SongClimaxState.onSettingDisabled()
+                                    }
+                                },
+                                checkedLambda = { SettingsLibrary.NowPlayingShowClimaxMark }
+                            )
+                            Divider()
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_auto_hide_status_bar),
+                                onClick = {
+                                    SettingsLibrary.NowPlayingAutoHideStatusBar =
+                                        !SettingsLibrary.NowPlayingAutoHideStatusBar
+                                },
+                                checkedLambda = { SettingsLibrary.NowPlayingAutoHideStatusBar }
+                            )
+                            Divider()
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_bluetooth_device_name),
+                                onClick = {
+                                    SettingsLibrary.NowPlayingShowBluetoothDeviceName =
+                                        !SettingsLibrary.NowPlayingShowBluetoothDeviceName
+                                },
+                                checkedLambda = { SettingsLibrary.NowPlayingShowBluetoothDeviceName }
+                            )
+                        }
+                        GroupSpacer()
+                    }
                 }
             }
         )
     }
 
+/** 1. 封面分组（独立组合体读取 SettingsLibrary，确保动态封面展开动画即时重组）。 */
 @Composable
-private fun PlaybackSettingContent() {
-    val context = LocalContext.current
-    val meshSupported = isPearMeshSupported(context)
+private fun PlaybackCoverSection() {
     val dynamicCoverEnabled = SettingsLibrary.NowPlayingDynamicCover
-    val meshActive = SettingsLibrary.NowplayingBackgroundEffect &&
-        SettingsLibrary.NowplayingBackgroundMode == SettingsLibrary.BACKGROUND_MODE_MESH &&
-        meshSupported
-
-    Column(Modifier.fillMaxSize()) {
-        // ---------------- 1. 封面 ----------------
+    Column(Modifier.fillMaxWidth()) {
         ListHeader(content = stringResource(id = R.string.settings_playback_section_cover))
         RoundColumn {
             CoverStyleOptions(
@@ -111,10 +189,17 @@ private fun PlaybackSettingContent() {
                 }
             }
         }
+    }
+}
 
+/** 2. 背景分组（独立组合体读取 SettingsLibrary，确保流体网格参数区即时展开/收起）。 */
+@Composable
+private fun PlaybackBackgroundSection(meshSupported: Boolean) {
+    val meshActive = SettingsLibrary.NowplayingBackgroundEffect &&
+        SettingsLibrary.NowplayingBackgroundMode == SettingsLibrary.BACKGROUND_MODE_MESH &&
+        meshSupported
+    Column(Modifier.fillMaxWidth()) {
         GroupSpacer()
-
-        // ---------------- 2. 背景 ----------------
         ListHeader(content = stringResource(id = R.string.settings_playback_section_background))
         RoundColumn {
             BackgroundModeSegmentedItem(meshSupported = meshSupported)
@@ -130,77 +215,6 @@ private fun PlaybackSettingContent() {
                 MeshSection()
             }
         }
-
-        GroupSpacer()
-
-        // ---------------- 3. 歌词页排版 ----------------
-        ListHeader(content = stringResource(id = R.string.settings_playback_section_lyric_layout))
-        RoundColumn {
-            LyricLayoutStyleOptions(
-                styleProvider = { SettingsLibrary.nowPlayingLyricLayoutStyle },
-                onStyleChange = { style ->
-                    SettingsLibrary.setNowPlayingLyricLayoutStyle(style)
-                }
-            )
-        }
-
-        GroupSpacer()
-
-        // ---------------- 4. 界面元素 ----------------
-        ListHeader(content = stringResource(id = R.string.settings_playback_section_controls))
-        RoundColumn {
-            SwitchItem(
-                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_volume_bar),
-                onClick = {
-                    SettingsLibrary.NowPlayingShowVolumeBar =
-                        !SettingsLibrary.NowPlayingShowVolumeBar
-                },
-                checkedLambda = { SettingsLibrary.NowPlayingShowVolumeBar }
-            )
-            Divider()
-            SwitchItem(
-                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_comments_entry),
-                onClick = {
-                    SettingsLibrary.NowPlayingShowCommentsEntry =
-                        !SettingsLibrary.NowPlayingShowCommentsEntry
-                },
-                checkedLambda = { SettingsLibrary.NowPlayingShowCommentsEntry }
-            )
-            Divider()
-            SwitchItem(
-                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_climax_mark),
-                onClick = {
-                    val next = !SettingsLibrary.NowPlayingShowClimaxMark
-                    SettingsLibrary.NowPlayingShowClimaxMark = next
-                    if (next) {
-                        SongClimaxState.onSettingEnabled()
-                    } else {
-                        SongClimaxState.onSettingDisabled()
-                    }
-                },
-                checkedLambda = { SettingsLibrary.NowPlayingShowClimaxMark }
-            )
-            Divider()
-            SwitchItem(
-                title = stringResource(id = R.string.settings_performance_ui_nowplaying_auto_hide_status_bar),
-                onClick = {
-                    SettingsLibrary.NowPlayingAutoHideStatusBar =
-                        !SettingsLibrary.NowPlayingAutoHideStatusBar
-                },
-                checkedLambda = { SettingsLibrary.NowPlayingAutoHideStatusBar }
-            )
-            Divider()
-            SwitchItem(
-                title = stringResource(id = R.string.settings_performance_ui_nowplaying_show_bluetooth_device_name),
-                onClick = {
-                    SettingsLibrary.NowPlayingShowBluetoothDeviceName =
-                        !SettingsLibrary.NowPlayingShowBluetoothDeviceName
-                },
-                checkedLambda = { SettingsLibrary.NowPlayingShowBluetoothDeviceName }
-            )
-        }
-
-        GroupSpacer()
     }
 }
 

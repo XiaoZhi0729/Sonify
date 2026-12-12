@@ -17,7 +17,8 @@ fun BackdropEffectScope.lens(
     @FloatRange(from = 0.0) refractionHeight: Float,
     @FloatRange(from = 0.0) refractionAmount: Float,
     depthEffect: Boolean = false,
-    chromaticAberration: Boolean = false
+    chromaticAberration: Boolean = false,
+    saturation: Float = 1f,
 ) {
     if (!isRuntimeShaderSupported()) return
     if (refractionHeight <= 0f || refractionAmount <= 0f) return
@@ -58,6 +59,7 @@ fun BackdropEffectScope.lens(
                 setFloatUniform("refractionHeight", refractionHeight * scale)
                 setFloatUniform("refractionAmount", -refractionAmount * scale)
                 setFloatUniform("depthEffect", if (depthEffect) 1f else 0f)
+                setFloatUniform("saturation", saturation)
                 if (chromaticAberration) {
                     setFloatUniform("chromaticAberration", 1f)
                 }
@@ -85,6 +87,7 @@ internal fun BackdropEffectScope.createLensRenderEffect(
     paddingOverride: Float = padding,
     depthEffect: Boolean = false,
     chromaticAberration: Boolean = false,
+    saturation: Float = 1f,
 ): androidx.compose.ui.graphics.RenderEffect? {
     if (!isRuntimeShaderSupported()) return null
     if (refractionHeight <= 0f || refractionAmount <= 0f) return null
@@ -114,6 +117,7 @@ internal fun BackdropEffectScope.createLensRenderEffect(
         setFloatUniform("refractionHeight", refractionHeight * scale)
         setFloatUniform("refractionAmount", -refractionAmount * scale)
         setFloatUniform("depthEffect", if (depthEffect) 1f else 0f)
+        setFloatUniform("saturation", saturation)
         if (chromaticAberration) {
             setFloatUniform("chromaticAberration", 1f)
         }

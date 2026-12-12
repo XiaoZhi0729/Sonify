@@ -533,8 +533,10 @@ private fun BaseTitleGrid(
             )
         }
     }
+    val statusBarTopPx = rawStatusBarsTopPx()
     val titleBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
-        overlayHost
+        overlayHost,
+        statusBarTopPx,
     ) {
         {
             if (overlayHost.slots.isNotEmpty()) null
@@ -542,7 +544,9 @@ private fun BaseTitleGrid(
                 0f,
                 0f,
                 size.width,
-                200.dp.toPx().coerceAtMost(size.height)
+                // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 24dp 渐进模糊尾 + 14dp 半径 = 状态栏 + 92dp；
+                // 留 +20dp 安全裕量（状态栏 + 112dp），避免把下方未进入顶栏的列表行拖进采样条带。
+                (statusBarTopPx + 112.dp.toPx()).coerceAtMost(size.height)
             )
         }
     }
@@ -711,8 +715,10 @@ private fun BaseTitleList(
             )
         }
     }
+    val statusBarTopPx = rawStatusBarsTopPx()
     val titleBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
-        overlayHost
+        overlayHost,
+        statusBarTopPx,
     ) {
         {
             if (overlayHost.slots.isNotEmpty()) null
@@ -720,7 +726,9 @@ private fun BaseTitleList(
                 0f,
                 0f,
                 size.width,
-                200.dp.toPx().coerceAtMost(size.height)
+                // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 24dp 渐进模糊尾 + 14dp 半径 = 状态栏 + 92dp；
+                // 留 +20dp 安全裕量（状态栏 + 112dp），避免把下方未进入顶栏的列表行拖进采样条带。
+                (statusBarTopPx + 112.dp.toPx()).coerceAtMost(size.height)
             )
         }
     }

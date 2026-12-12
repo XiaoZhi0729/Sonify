@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -150,6 +151,13 @@ fun MochiRefreshIndicator(
     color: Color = MochiProgressDefaults.activityColor(),
     scrollAway: () -> Float = { 0f },
 ) {
+    // 静止或普通列表滚动时完全卸载转圈节点：既不订阅 scrollAway，也不空跑 120Hz 动画。
+    val visible by remember(state) {
+        derivedStateOf {
+            state.isRefreshing || state.overscrollY() > 0.5f || state.holding.value > 0.001f
+        }
+    }
+    if (!visible) return
     MochiActivityIndicator(
         modifier.graphicsLayer {
             val gap = state.gap()

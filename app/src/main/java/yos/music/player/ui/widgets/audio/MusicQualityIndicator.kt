@@ -308,8 +308,7 @@ fun MusicQualityIndicator(onExpandedChanged: (Boolean) -> Unit = {}) {
                         contentDescription = "dolby_atmos",
                         modifier = Modifier
                             .height(19.dp)
-                            .overlayEffect()
-                            .alpha(0.45f)
+                            .overlayEffect { 0.45f }
                     )
                 } else if (music.value != null) {
                     // 过渡态只保留无底座纯文字并逐字柔波浮起与扫光辉光；非过渡态恢复标准音质胶囊底框
@@ -387,18 +386,23 @@ fun MusicQualityIndicator(onExpandedChanged: (Boolean) -> Unit = {}) {
             }
         }
 
-        QualitySheet(
-            uiModel = ui,
-            expanded = menuOpen && !isTransitioning,
-            anchorBounds = anchorBounds,
-            onFractionProgress = capsuleFollow::onProgress,
-            onDismiss = { menuOpen = false },
-            dragSelectState = qualityDragSelect,
-            onSelect = { tier ->
-                // 在线选档：只改本首。已证明不可用的行不会走到这里（置灰行不响应点击）
-                MediaController.requestQualityForCurrentSong(tier)
-            }
-        )
+        val sheetExpanded = menuOpen && !isTransitioning
+        val sheetEverOpened = remember { booleanArrayOf(false) }
+        if (sheetExpanded) sheetEverOpened[0] = true
+        if (sheetEverOpened[0]) {
+            QualitySheet(
+                uiModel = ui,
+                expanded = sheetExpanded,
+                anchorBounds = anchorBounds,
+                onFractionProgress = capsuleFollow::onProgress,
+                onDismiss = { menuOpen = false },
+                dragSelectState = qualityDragSelect,
+                onSelect = { tier ->
+                    // 在线选档：只改本首。已证明不可用的行不会走到这里（置灰行不响应点击）
+                    MediaController.requestQualityForCurrentSong(tier)
+                }
+            )
+        }
     }
 }
 

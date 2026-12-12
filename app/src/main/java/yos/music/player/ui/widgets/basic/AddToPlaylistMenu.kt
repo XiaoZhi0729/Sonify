@@ -177,13 +177,12 @@ fun SongAddToPlaylistButton(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val mochiToast = LocalMochiToast.current
-    // 与主页右上角「更多」同一套联动：面板揭示进度回传，按钮随之让位/收缩并淡出。
-    // 锚点仍由外层未变换的 Box 捕获，变换只作用在内层图标。
-    val follow = rememberLiquidDropdownFollowState()
-
     var expanded by remember { mutableStateOf(false) }
     var retainedForExit by remember { mutableStateOf(false) }
     val menuActive = expanded || retainedForExit
+    // 与主页右上角「更多」同一套联动：面板揭示进度回传，按钮随之让位/收缩并淡出。
+    // 锚点仍由外层未变换的 Box 捕获，变换只作用在内层图标；仅菜单存活时挂载观察协程。
+    val follow = rememberLiquidDropdownFollowState(active = menuActive)
     val artistName = if (menuActive) music.artistsList?.firstOrNull()?.trim().orEmpty() else ""
     val artistNavigator = if (menuActive) LocalArtistNavigator.current else null
     val canOpenArtist = menuActive && artistNavigator != null &&
@@ -209,6 +208,7 @@ fun SongAddToPlaylistButton(
         val menuAccount = KugouAccountState.userid
         if (menuAccount != anchor.openedAccount) {
             LaunchedEffect(menuAccount) {
+                follow.reset()
                 expanded = false
                 retainedForExit = false
             }

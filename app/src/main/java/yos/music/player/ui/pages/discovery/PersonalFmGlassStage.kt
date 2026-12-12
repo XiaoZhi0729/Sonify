@@ -72,6 +72,7 @@ internal fun PersonalFmGlassStage(
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassHighlight: (() -> Highlight?)? = if (glassOn) classyabaBlackRim else null
+    val shapeProvider = remember(shape) { { shape } }
 
     Box(modifier) {
         // ---- 1. 采样源 ----
@@ -104,12 +105,13 @@ internal fun PersonalFmGlassStage(
                     .then(glassModifier)
                     .drawBackdrop(
                         backdrop = backdrop,
-                        shape = { shape },
+                        shape = shapeProvider,
                         effects = if (glassOn) glassEffects else frostedEffects,
                         // 液态玻璃边缘：浅色与深色统一使用 iOS 27 立体描边；磨砂态不加边缘高光。
                         highlight = glassHighlight,
                         shadow = null,
-                        onDrawSurface = if (glassOn) glassSurface else frostedSurface
+                        onDrawSurface = if (glassOn) glassSurface else frostedSurface,
+                        cacheRenderedSurface = true,
                     )
                     .then(
                         if (glassOn) Modifier.classyabaWhiteEdge(shape) else Modifier

@@ -97,13 +97,17 @@ fun Settings(navController: NavController) =
             },
             titleHorizontalPadding = 34.5.dp,
             content = {
-                item("settings") {
-                    Column(Modifier.fillMaxSize()) {
-                        // 酷狗账号横幅卡（Apple 设置页顶部账号卡风格：左头像、右名称与签到/会员状态）。
-                        SettingsAccountCard(
-                            onClick = { navController.toUI(UI.Settings.KugouLogin) }
-                        )
+                // 按分组拆成独立 LazyColumn item，让屏外卡片/开关可被裁剪回收，
+                // 避免整页在顶栏/底栏玻璃采样条带中被重复回放。
+                item("settings_account") {
+                    // 酷狗账号横幅卡（Apple 设置页顶部账号卡风格：左头像、右名称与签到/会员状态）。
+                    SettingsAccountCard(
+                        onClick = { navController.toUI(UI.Settings.KugouLogin) }
+                    )
+                }
 
+                item("settings_library") {
+                    Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_library_title))
                         RoundColumn {
@@ -176,7 +180,11 @@ fun Settings(navController: NavController) =
                                 }
                             }
                         }
+                    }
+                }
 
+                item("settings_play") {
+                    Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
                         // 播放设置：合并原播放行为、在线音质、ExoPlayer 为统一二级页入口
                         RoundColumn {
@@ -197,7 +205,11 @@ fun Settings(navController: NavController) =
                                 navController.toUI(UI.Settings.PlaybackAudioSetting)
                             }
                         }
+                    }
+                }
 
+                item("settings_performance") {
+                    Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_performance))
                         RoundColumn {
@@ -226,7 +238,11 @@ fun Settings(navController: NavController) =
                                 navController.toUI(UI.Settings.NotificationSetting)
                             }
                         }
+                    }
+                }
 
+                item("settings_general") {
+                    Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_general))
                         RoundColumn {
@@ -245,7 +261,11 @@ fun Settings(navController: NavController) =
                                 navController.toUI(UI.Settings.DonateSupport)
                             }
                         }
+                    }
+                }
 
+                item("settings_diagnostics") {
+                    Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
                         // 诊断组：只读的解码器清单 + 落盘开关 + 导出报告，三件事都是"出了问题才来翻"，
                         // 不该和「关于/储存」这种日常入口混在同一张卡里。
@@ -261,7 +281,11 @@ fun Settings(navController: NavController) =
                             Divider()
                             DiagExportItem()
                         }
+                    }
+                }
 
+                item("settings_reset") {
+                    Column(Modifier.fillMaxWidth()) {
                         // 一键重置所有设置为默认值（登录凭证在独立 MMKV，不受影响）
                         GroupSpacerMedium()
                         RoundColumn {
@@ -272,40 +296,37 @@ fun Settings(navController: NavController) =
                                 showResetConfirm.value = true
                             }
                         }
-                        if (showResetConfirm.value) {
-                            OptionDialog(
-                                icon = {},
-                                title = stringResource(id = R.string.settings_others_reset),
-                                subTitle = stringResource(id = R.string.settings_others_reset_confirm),
-                                content = null,
-                                positiveContent = stringResource(id = R.string.settings_others_reset),
-                                negativeContent = stringResource(id = R.string.common_cancel),
-                                destructive = true,
-                                onPositive = {
-                                    showResetConfirm.value = false
-                                    SettingsLibrary.resetAllToDefaults()
-                                    // 这个开关也存放在 settings MMKV，但声明在 KugouVipRepository，就地复位
-                                    KugouVipRepository.AutoReceiveVip = true
-                                    // 诊断模块读的是内存副本，不同步就会"重置了还在按旧值写/不写"
-                                    YosDiagnostics.setLoggingEnabled(SettingsLibrary.DiagLogEnabled)
-                                    YosDiagnostics.setColorOsLyricDiagEnabled(SettingsLibrary.ColorOsLyricDiagEnabled)
-                                    Toast.makeText(
-                                        context,
-                                        R.string.settings_others_reset_done,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                onNegative = { showResetConfirm.value = false },
-                                onDismissRequest = { showResetConfirm.value = false }
-                            )
-                        }
                     }
                 }
-
-                /*item("blank") {
-                    Spacer(modifier = Modifier.height(15.dp))
-                }*/
             })
+
+        if (showResetConfirm.value) {
+            OptionDialog(
+                icon = {},
+                title = stringResource(id = R.string.settings_others_reset),
+                subTitle = stringResource(id = R.string.settings_others_reset_confirm),
+                content = null,
+                positiveContent = stringResource(id = R.string.settings_others_reset),
+                negativeContent = stringResource(id = R.string.common_cancel),
+                destructive = true,
+                onPositive = {
+                    showResetConfirm.value = false
+                    SettingsLibrary.resetAllToDefaults()
+                    // 这个开关也存放在 settings MMKV，但声明在 KugouVipRepository，就地复位
+                    KugouVipRepository.AutoReceiveVip = true
+                    // 诊断模块读的是内存副本，不同步就会"重置了还在按旧值写/不写"
+                    YosDiagnostics.setLoggingEnabled(SettingsLibrary.DiagLogEnabled)
+                    YosDiagnostics.setColorOsLyricDiagEnabled(SettingsLibrary.ColorOsLyricDiagEnabled)
+                    Toast.makeText(
+                        context,
+                        R.string.settings_others_reset_done,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onNegative = { showResetConfirm.value = false },
+                onDismissRequest = { showResetConfirm.value = false }
+            )
+        }
     }
 
 

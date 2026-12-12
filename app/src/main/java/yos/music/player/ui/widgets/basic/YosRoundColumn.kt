@@ -20,11 +20,20 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 
 private val defaultCorner = 18.5.dp
 private val defaultPadding = 16.dp
+private val defaultRoundColumnShape = ContinuousRoundedRectangle(defaultCorner)
+private val defaultTopRoundColumnShape = ContinuousRoundedRectangle(
+    topStart = defaultCorner,
+    topEnd = defaultCorner
+)
+private val defaultBottomRoundColumnShape = ContinuousRoundedRectangle(
+    bottomStart = defaultCorner,
+    bottomEnd = defaultCorner
+)
 
 @Composable
 fun RoundColumn(
     @SuppressLint("ModifierParameter") modifier: Modifier = Modifier.padding(horizontal = defaultPadding),
-    shape: Shape = ContinuousRoundedRectangle(defaultCorner),
+    shape: Shape = defaultRoundColumnShape,
     backgroundColor: Color = MaterialTheme.colorScheme.onSecondary,
     content: @Composable () -> Unit
 ) = /*Card(
@@ -94,10 +103,7 @@ class RoundColumnLazyListScope(private val lazyListScope: LazyListScope) : LazyL
 
                 it == 0 -> {
                     RoundColumn(
-                        shape = ContinuousRoundedRectangle(
-                            topStart = defaultCorner,
-                            topEnd = defaultCorner
-                        ),
+                        shape = defaultTopRoundColumnShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = defaultPadding)
@@ -108,10 +114,7 @@ class RoundColumnLazyListScope(private val lazyListScope: LazyListScope) : LazyL
 
                 it == (count - 1) -> {
                     RoundColumn(
-                        shape = ContinuousRoundedRectangle(
-                            bottomStart = defaultCorner,
-                            bottomEnd = defaultCorner
-                        ),
+                        shape = defaultBottomRoundColumnShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = defaultPadding)

@@ -24,16 +24,21 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.toColorInt
@@ -125,6 +130,20 @@ fun LiquidTopBarButton(
         )
     }
 
+    val shadowLayer = rememberGraphicsLayer()
+    val shadowCache = remember {
+        object {
+            var recorded = false
+            var w = -1f
+            var h = -1f
+            var density = Float.NaN
+            var spreadBucket = -1
+            var color = 0
+            var light = false
+            var pad = 0f
+        }
+    }
+
     Box(
         modifier = modifier
             // 按压缩放 + 拖动倾斜作用在整个按钮（投影/玻璃/边缘光/图标同一图层），
@@ -148,27 +167,60 @@ fun LiquidTopBarButton(
                 onDrawBehind {
                     val spread = shadowAlpha()
                     if (spread > 0.01f) {
-                        val blurRadius = (10f * density * spread).coerceAtLeast(0.1f)
-                        val shadowSpread = (if (isLightTheme) 1f else 2f) * density * spread
-                        val shadowOffsetY = if (isLightTheme) 3.5f * density * spread else 0f
-                        val outerRadius = size.minDimension / 2f + shadowSpread
-                        val innerRadius = size.minDimension / 2f
-                        path.rewind()
-                        path.addCircle(center.x, center.y + shadowOffsetY, outerRadius, Path.Direction.CW)
-                        path.addCircle(center.x, center.y, innerRadius, Path.Direction.CCW)
-                        paint.color = android.graphics.Color.argb(
-                            (android.graphics.Color.alpha(shadowColor) * 3.2f).coerceAtMost(255f).toInt(),
-                            android.graphics.Color.red(shadowColor),
-                            android.graphics.Color.green(shadowColor),
-                            android.graphics.Color.blue(shadowColor)
-                        )
-                        if (blurRadius != lastBlur) {
-                            lastBlur = blurRadius
-                            paint.maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+                        val spreadBucket = (spread.coerceIn(0f, 1f) * 255f).toInt()
+                        val canReuse = shadowCache.recorded &&
+                            shadowCache.w == size.width &&
+                            shadowCache.h == size.height &&
+                            shadowCache.density == density &&
+                            shadowCache.spreadBucket == spreadBucket &&
+                            shadowCache.color == shadowColor &&
+                            shadowCache.light == isLightTheme
+                        if (!canReuse) {
+                            val blurRadius = (10f * density * spread).coerceAtLeast(0.1f)
+                            val shadowSpread = (if (isLightTheme) 1f else 2f) * density * spread
+                            val shadowOffsetY = if (isLightTheme) 3.5f * density * spread else 0f
+                            val outerRadius = size.minDimension / 2f + shadowSpread
+                            val innerRadius = size.minDimension / 2f
+                            path.rewind()
+                            path.addCircle(center.x, center.y + shadowOffsetY, outerRadius, Path.Direction.CW)
+                            path.addCircle(center.x, center.y, innerRadius, Path.Direction.CCW)
+                            paint.color = android.graphics.Color.argb(
+                                (android.graphics.Color.alpha(shadowColor) * 3.2f).coerceAtMost(255f).toInt(),
+                                android.graphics.Color.red(shadowColor),
+                                android.graphics.Color.green(shadowColor),
+                                android.graphics.Color.blue(shadowColor)
+                            )
+                            if (blurRadius != lastBlur) {
+                                lastBlur = blurRadius
+                                paint.maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+                            }
+                            val pad = ceil(blurRadius * 2.5f + shadowSpread + shadowOffsetY + 2f * density)
+                            val layerW = ceil(size.width + pad * 2f).toInt().coerceAtLeast(1)
+                            val layerH = ceil(size.height + pad * 2f).toInt().coerceAtLeast(1)
+                            shadowLayer.compositingStrategy = CompositingStrategy.Offscreen
+                            shadowLayer.record(IntSize(layerW, layerH)) {
+                                drawIntoCanvas { canvas ->
+                                    canvas.save()
+                                    canvas.translate(pad, pad)
+                                    canvas.nativeCanvas.drawPath(path, paint)
+                                    canvas.restore()
+                                }
+                            }
+                            shadowCache.recorded = true
+                            shadowCache.w = size.width
+                            shadowCache.h = size.height
+                            shadowCache.density = density
+                            shadowCache.spreadBucket = spreadBucket
+                            shadowCache.color = shadowColor
+                            shadowCache.light = isLightTheme
+                            shadowCache.pad = pad
                         }
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawPath(path, paint)
+                        translate(-shadowCache.pad, -shadowCache.pad) {
+                            drawLayer(shadowLayer)
                         }
+                    } else if (shadowCache.recorded) {
+                        shadowLayer.compositingStrategy = CompositingStrategy.Auto
+                        shadowCache.recorded = false
                     }
                 }
             },

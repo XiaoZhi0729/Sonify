@@ -988,6 +988,10 @@ class LiquidDropdownFollowState internal constructor(
         }
         pivotX.floatValue = progress.pivotX
     }
+
+    internal fun reset() {
+        fraction.floatValue = 0f
+    }
 }
 
 /**
@@ -1037,6 +1041,7 @@ fun Modifier.liquidDropdownAnchorFollow(state: LiquidDropdownFollowState): Modif
 fun rememberLiquidDropdownFollowState(
     shift: Dp = 6.dp,
     openScale: Float = 0.9f,
+    active: Boolean = true,
 ): LiquidDropdownFollowState {
     val density = LocalDensity.current
     val state = remember(shift, openScale, density) {
@@ -1045,23 +1050,31 @@ fun rememberLiquidDropdownFollowState(
             openScale = openScale.coerceIn(0.5f, 1f),
         )
     }
-    LaunchedEffect(state) {
-        var prevFraction = state.fraction.floatValue
-        var visible = state.hidden.value < 0.5f
-        var animJob: Job? = null
-        snapshotFlow { state.fraction.floatValue }.collect { current ->
-            val isEntering = current >= prevFraction
-            prevFraction = current
-            val newVisible =
-                if (isEntering) current < FollowHideThreshold else current < FollowShowThreshold
-            if (newVisible != visible) {
-                visible = newVisible
-                animJob?.cancel()
-                animJob = launch {
-                    state.hidden.animateTo(
-                        targetValue = if (newVisible) 0f else 1f,
-                        animationSpec = FollowAlphaAnimSpec,
-                    )
+    // 列表行未展开菜单时（active=false 且状态已归零）跳过 LaunchedEffect + snapshotFlow 协程分配
+    val needsObserver by remember(state, active) {
+        androidx.compose.runtime.derivedStateOf {
+            active || state.hidden.value > 0.001f || state.fraction.floatValue > 0.001f
+        }
+    }
+    if (needsObserver) {
+        LaunchedEffect(state) {
+            var prevFraction = state.fraction.floatValue
+            var visible = state.hidden.value < 0.5f
+            var animJob: Job? = null
+            snapshotFlow { state.fraction.floatValue }.collect { current ->
+                val isEntering = current >= prevFraction
+                prevFraction = current
+                val newVisible =
+                    if (isEntering) current < FollowHideThreshold else current < FollowShowThreshold
+                if (newVisible != visible) {
+                    visible = newVisible
+                    animJob?.cancel()
+                    animJob = launch {
+                        state.hidden.animateTo(
+                            targetValue = if (newVisible) 0f else 1f,
+                            animationSpec = FollowAlphaAnimSpec,
+                        )
+                    }
                 }
             }
         }

@@ -248,6 +248,7 @@ fun AudioOutputButtonTrigger(
         modifier = modifier,
         containerColor = colors.container,
         maxWidth = side,
+        callerContentKey = callerContentKey,
         attachment = AudioBottomPopupAttachment { dismiss ->
             val session = ListenTogetherObject.activeSession?.takeIf { !it.closed }
             @Suppress("UNUSED_VARIABLE")

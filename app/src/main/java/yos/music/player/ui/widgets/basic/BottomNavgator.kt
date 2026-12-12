@@ -63,6 +63,7 @@ import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.liquid.LiquidBottomTab
 import yos.music.player.ui.widgets.liquid.LiquidBottomTabs
 import yos.music.player.ui.widgets.liquid.LiquidCompactNavigationButton
+import yos.music.player.ui.widgets.liquid.LocalLiquidBottomTabDirectAccent
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -328,8 +329,9 @@ fun BottomNavigator(
                     items.forEachIndexed { index, item ->
                         LiquidBottomTab(onClick = { selectTab(index) }) {
                             val selected = index == selectedIndex
-                            // 纯色胶囊没有玻璃采样着色，选中的图标/文字直接用强调色。
-                            val tint = if (solidCapsule && selected) accentColor else contentColor
+                            // 纯色胶囊或玻璃静止态（未按压/拖动/切 Tab 动画）直接用强调色绘制当前选中图标/文字。
+                            val useDirectAccent = solidCapsule || LocalLiquidBottomTabDirectAccent.current()
+                            val tint = if (useDirectAccent && selected) accentColor else contentColor
                             Icon(
                                 painter = painterResource(item.iconResId),
                                 contentDescription = item.label,

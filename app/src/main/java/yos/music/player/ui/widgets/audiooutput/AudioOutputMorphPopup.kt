@@ -32,6 +32,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -195,6 +196,7 @@ internal fun AudioBottomPopupTrigger(
     callerCorners: CirroCornerSpec = remember { CirroCornerSpec(14.dp) },
     enabled: Boolean = true,
     maxWidth: Dp = Dp.Infinity,
+    callerContentKey: Any? = null,
     attachment: AudioBottomPopupAttachment? = null,
     content: @Composable (openMenu: () -> Unit) -> Unit,
 ) {
@@ -207,6 +209,22 @@ internal fun AudioBottomPopupTrigger(
     val latestCorners = rememberUpdatedState(corners)
     val latestMaxWidth = rememberUpdatedState(maxWidth)
     val latestAttachment = rememberUpdatedState(attachment)
+    val recordEpoch = remember { mutableIntStateOf(0) }
+    // 用非快照普通对象缓存上次录制尺寸/代数，避免 drawWithContent 内写 Snapshot State 触发向后写入与冗余重绘。
+    val recordCache = remember {
+        object {
+            var size: Size = Size.Unspecified
+            var epoch: Int = -1
+        }
+    }
+    LaunchedEffect(callerContentKey) {
+        recordEpoch.intValue++
+        if (callerContentKey != null) {
+            // AnimatedContent 图标切换约 220ms，稳定后补录一次确保弹层起手抓取清晰静止图标。
+            delay(360L)
+            recordEpoch.intValue++
+        }
+    }
 
     val openMenu = remember(host, owner, padding, enabled, callerCorners, callerLayer, containerColor) {
         {
@@ -251,20 +269,33 @@ internal fun AudioBottomPopupTrigger(
         modifier = modifier
             .onGloballyPositioned { callerCoordinates ->
                 coordinates.value = callerCoordinates
-                host?.coordinates?.takeIf { it.isAttached }?.let {
-                    callerPosition.value =
-                        it.localBoundingBoxOf(callerCoordinates, clipBounds = false).center
+                if (host?.request?.owner === owner) {
+                    host.coordinates?.takeIf { it.isAttached }?.let {
+                        callerPosition.value =
+                            it.localBoundingBoxOf(callerCoordinates, clipBounds = false).center
+                    }
                 }
             }
             .drawWithContent {
                 val isActive = host?.request?.owner === owner
                 if (!isActive) {
-                    callerLayer.blendMode = BlendMode.SrcOver
-                    callerLayer.alpha = 1f
-                    callerLayer.scaleX = 1f
-                    callerLayer.scaleY = 1f
-                    callerLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(callerLayer)
+                    val currentEpoch = recordEpoch.intValue
+                    val needRecord = callerLayer.size == IntSize.Zero ||
+                        recordCache.size != size ||
+                        recordCache.epoch != currentEpoch
+                    if (needRecord) {
+                        callerLayer.blendMode = BlendMode.SrcOver
+                        callerLayer.alpha = 1f
+                        callerLayer.scaleX = 1f
+                        callerLayer.scaleY = 1f
+                        callerLayer.pivotOffset = Offset.Unspecified
+                        callerLayer.record { this@drawWithContent.drawContent() }
+                        recordCache.size = size
+                        recordCache.epoch = currentEpoch
+                        drawLayer(callerLayer)
+                    } else {
+                        drawContent()
+                    }
                 }
             },
         contentAlignment = Alignment.Center,
@@ -308,6 +339,7 @@ private fun AudioOutputPopupOverlaySlot(
     val window = remember(context) { context.findActivity()?.window }
     val view = LocalView.current
     val menuExpanded = state.expanded
+    var hadExpanded by remember { mutableStateOf(false) }
 
     // Defer hiding the nav bar slightly so frame 0 of the spring launches immediately without
     // colliding with HyperOS's WindowInsets relayout pass.
@@ -316,17 +348,18 @@ private fun AudioOutputPopupOverlaySlot(
         val controller = WindowCompat.getInsetsController(window, view)
         val navigationBars = WindowInsetsCompat.Type.navigationBars()
         if (menuExpanded) {
+            hadExpanded = true
             delay(16)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(navigationBars)
-        } else {
+        } else if (hadExpanded) {
             controller.show(navigationBars)
         }
     }
     DisposableEffect(window, view) {
         onDispose {
-            if (window != null) {
+            if (window != null && hadExpanded) {
                 WindowCompat.getInsetsController(window, view)
                     .show(WindowInsetsCompat.Type.navigationBars())
             }

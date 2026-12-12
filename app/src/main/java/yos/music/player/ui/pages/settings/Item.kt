@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -130,18 +129,19 @@ fun SelectItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.dropdownTriggerMeasure(trigger),
             ) {
+                val valueTextColor = LocalContentColor.current.let { it.copy(alpha = it.alpha * 0.4f) }
+                val arrowTint = MaterialTheme.colorScheme.onBackground.let { it.copy(alpha = it.alpha * 0.4f) }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    // 值文字 40% 透明是本行原有观感（原 contentAlpha 也只在 0.4 基线上淡出）
-                    modifier = Modifier
-                        .alpha(0.4f)
-                        .dropdownTriggerAlpha(trigger),
+                    // 值文字 40% 透明是本行原有观感（直接乘进颜色，避免外层 Modifier.alpha 触发 saveLayer）
+                    modifier = Modifier.dropdownTriggerAlpha(trigger),
                 ) {
                     Text(
                         text = resolvedValue,
                         fontSize = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        color = valueTextColor,
                         modifier = Modifier.widthIn(max = 152.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -149,7 +149,7 @@ fun SelectItem(
                         painter = painterResource(id = R.drawable.arrow_up_down),
                         contentDescription = "choose",
                         modifier = Modifier.height(16.dp),
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = arrowTint
                     )
                 }
                 LiquidOverlayDropdownPopup(
@@ -187,15 +187,17 @@ fun SelectItem(
 /** 收起态里的「当前值 + 箭头」副本（没有 0.4 alpha 的置灰：那是弹窗外那份的语义）。 */
 @Composable
 private fun DropdownValueCollapseContent(value: String) {
+    val valueTextColor = LocalContentColor.current.let { it.copy(alpha = it.alpha * 0.4f) }
+    val arrowTint = MaterialTheme.colorScheme.onBackground.let { it.copy(alpha = it.alpha * 0.4f) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.alpha(0.4f),
     ) {
         Text(
             text = value,
             fontSize = 15.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            color = valueTextColor,
             modifier = Modifier.widthIn(max = 152.dp),
         )
         Spacer(modifier = Modifier.width(8.dp))
@@ -203,7 +205,7 @@ private fun DropdownValueCollapseContent(value: String) {
             painter = painterResource(id = R.drawable.arrow_up_down),
             contentDescription = null,
             modifier = Modifier.height(16.dp),
-            tint = MaterialTheme.colorScheme.onBackground
+            tint = arrowTint
         )
     }
 }
@@ -288,11 +290,12 @@ fun SegmentedItem(
                 }
             }
     ) {
+        val contentColor = LocalContentColor.current
         Text(
             text = title,
             fontSize = 16.5.sp,
             lineHeight = 20.5.sp,
-            modifier = Modifier.alpha(0.94f),
+            color = contentColor.copy(alpha = contentColor.alpha * 0.94f),
         )
         if (desc != null) {
             Text(
@@ -388,19 +391,21 @@ fun DefaultItem(
                 leading()
             }
         }
+        val contentColor = LocalContentColor.current
         Column(
             Modifier
                 .weight(1f)
                 .align(Alignment.CenterVertically)
-                .alpha(0.94f)
         ) {
+            // 直接将 0.94f 透明度乘入文字色，避免外层 Column.alpha(0.94f) 为每一行设置项创建独立 saveLayer。
             if (titleHighLight) {
+                val primary = MaterialTheme.colorScheme.primary
                 Text(
                     text = title,
                     fontSize = 16.5.sp,
                     lineHeight = 20.5.sp,
                     // fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = primary.copy(alpha = primary.alpha * 0.94f)
                 )
             } else {
                 Text(
@@ -408,6 +413,7 @@ fun DefaultItem(
                     fontSize = 16.5.sp,
                     lineHeight = 20.5.sp,
                     // fontWeight = FontWeight.Medium,
+                    color = contentColor.copy(alpha = contentColor.alpha * 0.94f)
                 )
             }
 
@@ -416,7 +422,7 @@ fun DefaultItem(
                     text = desc,
                     fontSize = 13.2.sp,
                     lineHeight = 16.2.sp,
-                    color = LocalContentColor.current.copy(alpha = 0.5f),
+                    color = contentColor.copy(alpha = 0.5f * 0.94f),
                 )
             }
         }

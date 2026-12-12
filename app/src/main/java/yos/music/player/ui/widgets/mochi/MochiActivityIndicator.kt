@@ -37,13 +37,17 @@ fun MochiActivityIndicator(
     color: Color = MochiProgressDefaults.activityColor(),
     reveal: (() -> Float)? = null,
 ) {
-    val transition = rememberInfiniteTransition(label = "activity")
-    val phase by transition.animateFloat(
-        0f,
-        1f,
-        infiniteRepeatable(tween(CycleMillis, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase",
-    )
+    val phaseState = if (reveal == null) {
+        val transition = rememberInfiniteTransition(label = "activity")
+        transition.animateFloat(
+            0f,
+            1f,
+            infiniteRepeatable(tween(CycleMillis, easing = LinearEasing), RepeatMode.Restart),
+            label = "phase",
+        )
+    } else {
+        null
+    }
     val tick = remember { G2PathCache() }
     Canvas(
         modifier
@@ -55,6 +59,7 @@ fun MochiActivityIndicator(
         val width = r * 0.25f
         val rect = Rect(center.x + r - length, center.y - width / 2f, center.x + r, center.y + width / 2f)
         val shown = reveal?.invoke()?.let { (it.coerceIn(0f, 1f) * Spokes).toInt() }
+        val phase = phaseState?.value ?: 0f
         for (k in 0 until Spokes) {
             if (shown != null && k >= shown) break
             val a = if (shown != null) RevealAlpha else spokeAlpha((phase - k.toFloat() / Spokes + 1f) % 1f)

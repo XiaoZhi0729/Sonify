@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.kyant.backdrop.backdrops.SharedHazeBackdrop
 
 // 离屏模糊缓冲的降采样比例。模糊/折射在低分辨率缓冲上运算后放大回原尺寸，
 // 可显著降低 GPU 采样成本（成本按 1/scale² 下降）。0.42f 为固定降采样。
@@ -42,6 +43,12 @@ sealed interface BackdropEffectScope : Density, RuntimeShaderCache {
     /** 副柔雾层叠画透明度（0f = 关闭副层，0.72f = 28% 清晰 + 72% 柔雾） */
     var secondaryAlpha: Float
 
+    /** 副柔雾层独立采样源（非空时覆盖默认 backdrop，如共享预模糊柔雾层） */
+    var secondaryBackdrop: Backdrop?
+
+    /** 当前主 backdrop 挂接的共享预模糊柔雾源（由 DrawBackdropNode 提供，读取会自动登记 observeReads） */
+    val sharedHazeBackdrop: SharedHazeBackdrop?
+
     /** lens() 产生的 RuntimeShader，供 ImageShader 直采折射路径复用 */
     var lensShader: RuntimeShader?
 
@@ -63,6 +70,8 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     override var secondaryDownsampleScale: Float = 0.5f
     override var secondaryPadding: Float = 0f
     override var secondaryAlpha: Float = 0f
+    override var secondaryBackdrop: Backdrop? = null
+    override val sharedHazeBackdrop: SharedHazeBackdrop? get() = null
     override var lensShader: RuntimeShader? = null
     override var lensRefractionHeight: Float = 0f
     override var lensRefractionAmount: Float = 0f
@@ -104,6 +113,7 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         secondaryDownsampleScale = 0.5f
         secondaryPadding = 0f
         secondaryAlpha = 0f
+        secondaryBackdrop = null
         lensShader = null
         lensRefractionHeight = 0f
         lensRefractionAmount = 0f
@@ -123,6 +133,7 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         secondaryDownsampleScale = 0.5f
         secondaryPadding = 0f
         secondaryAlpha = 0f
+        secondaryBackdrop = null
         lensShader = null
         lensRefractionHeight = 0f
         lensRefractionAmount = 0f

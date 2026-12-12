@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -87,6 +88,40 @@ import kotlin.math.sign
  */
 private val NavContainerOnDrawBackdrop: DrawScope.(drawBackdrop: DrawScope.() -> Unit) -> Unit = {
     if (GlassProbe.current.navContainerSample) it()
+}
+
+/**
+ * 判定底栏是否需要运行第二套选中放大镜管线（`containerSurfaceBackdrop` 导出 + 隐形生产者行 `tabsBackdrop` + `tabIndicator` 透镜）。
+ *
+ * 静止/页面滚动时（无按压、无拖动、无缩放、无切 Tab 弹簧、无阻尼位移），底栏容器本身已完整保留实时
+ * iOS 27 双层液态玻璃，选中态只需在主行上叠加 10% 胶囊底板并直绘强调色图标文字即可，视觉 1:1 无损，
+ * 同时彻底省掉每帧重复执行第二趟玻璃管线与 4 份隐藏图标文字绘制。
+ */
+internal fun shouldActivateBottomTabGlassIndicator(
+    solidCapsule: Boolean,
+    containerGlassEnabled: Boolean,
+    hiddenProducerEnabled: Boolean,
+    tabGlassEnabled: Boolean,
+    isPressed: Boolean,
+    pressProgress: Float,
+    velocity: Float,
+    scaleX: Float,
+    scaleY: Float,
+    animatedValue: Float,
+    currentIndex: Int,
+    selectedIndex: Int,
+    panelOffset: Float,
+): Boolean {
+    if (solidCapsule) return false
+    if (!containerGlassEnabled || !hiddenProducerEnabled || !tabGlassEnabled) return true
+    return isPressed ||
+        pressProgress > 0.001f ||
+        abs(velocity) > 0.001f ||
+        abs(scaleX - 1f) > 0.001f ||
+        abs(scaleY - 1f) > 0.001f ||
+        abs(animatedValue - currentIndex.toFloat()) > 0.001f ||
+        abs(animatedValue - selectedIndex.toFloat()) > 0.001f ||
+        abs(panelOffset) > 0.01f
 }
 
 @Composable
@@ -261,8 +296,87 @@ fun LiquidBottomTabs(
                 }
             )
         }
-        val isPressingTabs by remember(dampedDragAnimation) {
+        val isPressingTabsState = remember(dampedDragAnimation) {
             derivedStateOf { dampedDragAnimation.pressProgress > 0.001f }
+        }
+        val isPressingTabs by isPressingTabsState
+        val canUseSettledGlassFastPath =
+            !solidCapsule && containerGlassEnabled && hiddenProducerEnabled && tabGlassEnabled
+        val isTabIndicatorActiveState = remember(
+            dampedDragAnimation,
+            maxTabIndex,
+            solidCapsule,
+            containerGlassEnabled,
+            hiddenProducerEnabled,
+            tabGlassEnabled,
+        ) {
+            derivedStateOf {
+                shouldActivateBottomTabGlassIndicator(
+                    solidCapsule = solidCapsule,
+                    containerGlassEnabled = containerGlassEnabled,
+                    hiddenProducerEnabled = hiddenProducerEnabled,
+                    tabGlassEnabled = tabGlassEnabled,
+                    isPressed = dampedDragAnimation.isPressed,
+                    pressProgress = dampedDragAnimation.pressProgress,
+                    velocity = dampedDragAnimation.velocity,
+                    scaleX = dampedDragAnimation.scaleX,
+                    scaleY = dampedDragAnimation.scaleY,
+                    animatedValue = dampedDragAnimation.value,
+                    currentIndex = currentIndex,
+                    selectedIndex = latestSelectedTabIndex.value().fastCoerceIn(0, maxTabIndex),
+                    panelOffset = panelOffset,
+                )
+            }
+        }
+        val exportContainerSurfaceEnabled: () -> Boolean = remember(
+            isTabIndicatorActiveState,
+            isPressingTabsState,
+        ) {
+            { isTabIndicatorActiveState.value && !isPressingTabsState.value }
+        }
+        val directAccentProvider: () -> Boolean = remember(
+            canUseSettledGlassFastPath,
+            isTabIndicatorActiveState,
+        ) {
+            { canUseSettledGlassFastPath && !isTabIndicatorActiveState.value }
+        }
+        val tabsBackdropFresh = remember {
+            object {
+                var recordedWhileActive = false
+            }
+        }
+        val hiddenProducerDrawGate = remember(isTabIndicatorActiveState, tabsBackdropFresh) {
+            Modifier.drawWithContent {
+                if (isTabIndicatorActiveState.value) {
+                    drawContent()
+                } else {
+                    tabsBackdropFresh.recordedWhileActive = false
+                }
+            }
+        }
+        val tabIndicatorDrawGate = remember(isTabIndicatorActiveState) {
+            Modifier.drawWithContent {
+                if (isTabIndicatorActiveState.value) {
+                    drawContent()
+                }
+            }
+        }
+        val tabsBackdropEnabled: () -> Boolean = remember(
+            isTabIndicatorActiveState,
+            freezeSample,
+            tabsBackdrop,
+            tabsBackdropFresh,
+        ) {
+            {
+                if (!isTabIndicatorActiveState.value) {
+                    false
+                } else if (!tabsBackdropFresh.recordedWhileActive || tabsBackdrop.contentVersion == 0) {
+                    tabsBackdropFresh.recordedWhileActive = true
+                    true
+                } else {
+                    freezeSample?.invoke() != true
+                }
+            }
         }
         val isTabIndicatorTransforming by remember(dampedDragAnimation) {
             derivedStateOf {
@@ -462,8 +576,38 @@ fun LiquidBottomTabs(
             }
         }
 
+        val settledGlassIndicatorBehind = remember(
+            dampedDragAnimation,
+            isLightTheme,
+            isLtr,
+            tabWidth,
+            canUseSettledGlassFastPath,
+            isTabIndicatorActiveState,
+        ) {
+            Modifier
+                .graphicsLayer {}
+                .drawBehind {
+                    if (!canUseSettledGlassFastPath || isTabIndicatorActiveState.value) return@drawBehind
+                    val inset = 4f.dp.toPx()
+                    val pillHeight = (size.height - inset * 2f).coerceAtLeast(0f)
+                    val pillWidth = tabWidth.coerceAtLeast(0f)
+                    val maxX = (size.width - inset * 2f - pillWidth).coerceAtLeast(0f)
+                    val raw = if (isLtr) dampedDragAnimation.value * pillWidth
+                    else (size.width - inset * 2f) - (dampedDragAnimation.value + 1f) * pillWidth
+                    val x = inset + raw.coerceIn(0f, maxX)
+                    val corner = androidx.compose.ui.geometry.CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                    drawRoundRect(
+                        color = if (isLightTheme) Color.Black.copy(0.1f) else Color.White.copy(0.1f),
+                        topLeft = Offset(x, inset),
+                        size = androidx.compose.ui.geometry.Size(pillWidth, pillHeight),
+                        cornerRadius = corner,
+                    )
+                }
+        }
+
         CompositionLocalProvider(
-            LocalGlassContentColor provides null
+            LocalGlassContentColor provides null,
+            LocalLiquidBottomTabDirectAccent provides directAccentProvider,
         ) {
             // 磨砂/玻璃两分支都是 backdrop 库同类型的 DrawBackdropElement 且同槽位，
             // 运行时翻转开关会被 Compose 原地 update（不重建节点录制管线），模糊层从此
@@ -514,12 +658,16 @@ fun LiquidBottomTabs(
                                     shadow = glassShadow,
                                     // 静止时 pressProgress==0 传 null，允许 DrawBackdropNode 命中缓存跳过重录。
                                     layerBlock = if (isPressingTabs) glassLayerBlock else null,
-                                    // 采样 + 记录（探针关掉采样时连 record 一起停）。
+                                    // 采样 + 记录（静止滚动时 exportEnabled=false 跳过离屏导出，仅在切换/按压需要采样时启用）。
                                     exportedBackdrop = containerSurfaceBackdrop,
+                                    exportEnabled = exportContainerSurfaceEnabled,
                                     onDrawBackdrop = containerOnDrawBackdrop,
                                     onDrawSurface = containerSurfaceDraw,
                                     freezeSample = freezeSample
                                 )
+                                // 静止时在容器实时玻璃上直接叠加 10% 选中胶囊底板（置于 tint 之前，与激活态叠色顺序 1:1 对齐，
+                                // 独立子 RenderNode 隔离绘制失效，不牵动 drawBackdrop 与 ios27GlassEdge）
+                                .then(settledGlassIndicatorBehind)
                                 // 动态提取色 tint 与白色提亮高光覆盖层（子 RenderNode，不牵动 drawBackdrop 重录）
                                 .then(containerTintOverlay)
                                 .then(containerHighlightOverlay)
@@ -545,11 +693,12 @@ fun LiquidBottomTabs(
                 Modifier
                     .clearAndSetSemantics {}
                     .alpha(0f)
+                    .then(hiddenProducerDrawGate)
                     .then(
                         if (hiddenProducerEnabled && !solidCapsule) {
                             Modifier.layerBackdrop(
                                 backdrop = tabsBackdrop,
-                                enabled = { freezeSample?.invoke() != true || tabsBackdrop.contentVersion == 0 }
+                                enabled = tabsBackdropEnabled
                             )
                         } else Modifier
                     )
@@ -598,6 +747,7 @@ fun LiquidBottomTabs(
                 }
                 .then(if (enableInteractiveHighlight) interactiveHighlight.gestureModifier else Modifier)
                 .then(dampedDragAnimation.modifier)
+                .then(tabIndicatorDrawGate)
                 .then(
                     // 无玻璃材质：选中胶囊底板已移至底层 Row 图标文字之下（solidIndicatorBehind），
                     // 顶层 Box 仅保留手势拖拽，不再覆盖压暗图标文字。

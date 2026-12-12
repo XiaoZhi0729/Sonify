@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -32,6 +34,7 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberBackdrop
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
@@ -61,6 +64,12 @@ import yos.music.player.ui.widgets.mochi.MochiSlider
  * [backdrop] 必须是"不会包含自身"的采样源 —— 本页在 `Title` 的录制子树内，
  * 传页面 backdrop 会自引用递归（SIGSEGV），设置页内按 LiquidSwitch 的先例传画布色兜底。
  */
+private val LiquidSliderCapsuleShapeProvider: () -> Shape = { Capsule }
+private val LiquidSliderThumbShadow = Shadow(
+    radius = 4f.dp,
+    color = Color.Black.copy(alpha = 0.05f)
+)
+
 @Composable
 fun LiquidSlider(
     value: () -> Float,
@@ -173,8 +182,28 @@ fun LiquidSlider(
                 }
         }
 
+        val trackBackdropEnabled = remember(dampedDragAnimation) {
+            { isLiquidControlGlassActive(dampedDragAnimation.isPressed, dampedDragAnimation.pressProgress) }
+        }
+        val glassActive by remember(dampedDragAnimation) {
+            derivedStateOf {
+                isLiquidControlGlassActive(dampedDragAnimation.isPressed, dampedDragAnimation.pressProgress)
+            }
+        }
+        val thumbBackdrop = rememberCombinedBackdrop(
+            backdrop,
+            rememberBackdrop(trackBackdrop) { drawBackdrop ->
+                val progress = dampedDragAnimation.pressProgress
+                val scaleX = lerp(2f / 3f, 1f, progress)
+                val scaleY = lerp(0f, 1f, progress)
+                scale(scaleX, scaleY) {
+                    drawBackdrop()
+                }
+            }
+        )
+
         Box(
-            Modifier.layerBackdrop(trackBackdrop),
+            Modifier.layerBackdrop(trackBackdrop, enabled = trackBackdropEnabled),
             contentAlignment = Alignment.CenterStart,
         ) {
             // 轨道（纯绘制）：trackBackdrop 仅包住 6dp 轨道本身，与 demo 对齐；
@@ -225,19 +254,16 @@ fun LiquidSlider(
                 //   两处都挂的话是同一个 pointerInput 双份循环，互相抢事件
                 //   （按下时谁先进入 awaitEachGesture 谁赢，另一个永远收不到抬手）。
                 .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(
-                        backdrop,
-                        rememberBackdrop(trackBackdrop) { drawBackdrop ->
-                            val progress = dampedDragAnimation.pressProgress
-                            val scaleX = lerp(2f / 3f, 1f, progress)
-                            val scaleY = lerp(0f, 1f, progress)
-                            scale(scaleX, scaleY) {
-                                drawBackdrop()
-                            }
-                        }
-                    ),
-                    shape = { Capsule },
+                    backdrop = if (glassActive) thumbBackdrop else emptyBackdrop(),
+                    shape = LiquidSliderCapsuleShapeProvider,
                     effects = {
+                        if (!isLiquidControlGlassActive(
+                                dampedDragAnimation.isPressed,
+                                dampedDragAnimation.pressProgress
+                            )
+                        ) {
+                            return@drawBackdrop
+                        }
                         val progress = dampedDragAnimation.pressProgress
                         blur(8f.dp.toPx() * (1f - progress))
                         lens(
@@ -248,24 +274,27 @@ fun LiquidSlider(
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = progress
-                        )
+                        if (progress <= 0.001f) {
+                            null
+                        } else {
+                            Highlight.Ambient.copy(
+                                width = Highlight.Ambient.width / 1.5f,
+                                blurRadius = Highlight.Ambient.blurRadius / 1.5f,
+                                alpha = progress
+                            )
+                        }
                     },
-                    shadow = {
-                        Shadow(
-                            radius = 4f.dp,
-                            color = Color.Black.copy(alpha = 0.05f)
-                        )
-                    },
+                    shadow = { LiquidSliderThumbShadow },
                     innerShadow = {
                         val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = 4f.dp * progress,
-                            alpha = progress
-                        )
+                        if (progress <= 0.001f) {
+                            null
+                        } else {
+                            InnerShadow(
+                                radius = 4f.dp * progress,
+                                alpha = progress
+                            )
+                        }
                     },
                     layerBlock = {
                         scaleX = dampedDragAnimation.scaleX
@@ -276,7 +305,11 @@ fun LiquidSlider(
                     },
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
-                        drawRect(Color.White.copy(alpha = 1f - progress))
+                        if (progress <= 0.001f) {
+                            drawRect(Color.White)
+                        } else {
+                            drawRect(Color.White.copy(alpha = 1f - progress))
+                        }
                     }
                 )
                 .size(40f.dp, 24f.dp)

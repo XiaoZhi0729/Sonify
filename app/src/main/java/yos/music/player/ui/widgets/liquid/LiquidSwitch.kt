@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberBackdrop
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
@@ -75,6 +78,13 @@ import kotlin.math.abs
  * （直接读底层状态的 lambda）校准内部视觉位置，状态没变就弹回原位，
  * 保证与 CupertinoSwitch 相同的"改不动"观感，绝不出现视觉与状态脱钩。
  */
+internal fun isLiquidControlGlassActive(
+    isPressed: Boolean,
+    pressProgress: Float,
+): Boolean = isPressed || pressProgress > 0.001f
+
+private val LiquidCapsuleShapeProvider: () -> Shape = { Capsule }
+
 @Composable
 fun LiquidSwitch(
     checked: Boolean,
@@ -198,6 +208,23 @@ fun LiquidSwitch(
     } else {
         rememberCombinedBackdrop(backgroundBackdrop, trackScaleBackdrop)
     }
+    // 静息态（未按压且 pressProgress ≈ 0）下，拇指表面被 100% 不透明纯白完全遮盖，
+    // 后方 blur/lens 与轨道录制完全不可见；跳过静息期的 trackBackdrop 录制与 drawBackdrop 模糊层，
+    // 按下首帧（isPressed 同步置 true）立即无缝切回完整实时玻璃球。
+    val trackBackdropEnabled = remember(dampedDragAnimation) {
+        { isLiquidControlGlassActive(dampedDragAnimation.isPressed, dampedDragAnimation.pressProgress) }
+    }
+    val glassActive by remember(dampedDragAnimation) {
+        derivedStateOf {
+            isLiquidControlGlassActive(dampedDragAnimation.isPressed, dampedDragAnimation.pressProgress)
+        }
+    }
+    val thumbShadow = remember(s) {
+        Shadow(
+            radius = (4f * s).dp,
+            color = Color.Black.copy(alpha = 0.05f)
+        )
+    }
 
     Box(
         modifier
@@ -207,7 +234,7 @@ fun LiquidSwitch(
     ) {
         Box(
             Modifier
-                .layerBackdrop(trackBackdrop)
+                .layerBackdrop(trackBackdrop, enabled = trackBackdropEnabled)
                 .clip(Capsule)
                 .drawBehind {
                     drawRect(lerp(trackColor, accentColor, dampedDragAnimation.value))
@@ -224,9 +251,16 @@ fun LiquidSwitch(
                         else lerp(-edgePadding, -(edgePadding + dragWidth), fraction).dp.toPx()
                 }
                 .drawBackdrop(
-                    backdrop = thumbBackdrop,
-                    shape = { Capsule },
+                    backdrop = if (glassActive) thumbBackdrop else emptyBackdrop(),
+                    shape = LiquidCapsuleShapeProvider,
                     effects = {
+                        if (!isLiquidControlGlassActive(
+                                dampedDragAnimation.isPressed,
+                                dampedDragAnimation.pressProgress
+                            )
+                        ) {
+                            return@drawBackdrop
+                        }
                         downsampleScale = 1f
                         val progress = dampedDragAnimation.pressProgress
                         blur((8f * s).dp.toPx() * (1f - progress) * glassBlurScale)
@@ -238,24 +272,27 @@ fun LiquidSwitch(
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = progress
-                        )
+                        if (progress <= 0.001f) {
+                            null
+                        } else {
+                            Highlight.Ambient.copy(
+                                width = Highlight.Ambient.width / 1.5f,
+                                blurRadius = Highlight.Ambient.blurRadius / 1.5f,
+                                alpha = progress
+                            )
+                        }
                     },
-                    shadow = {
-                        Shadow(
-                            radius = (4f * s).dp,
-                            color = Color.Black.copy(alpha = 0.05f)
-                        )
-                    },
+                    shadow = { thumbShadow },
                     innerShadow = {
                         val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = (4f * s).dp * progress,
-                            alpha = progress
-                        )
+                        if (progress <= 0.001f) {
+                            null
+                        } else {
+                            InnerShadow(
+                                radius = (4f * s).dp * progress,
+                                alpha = progress
+                            )
+                        }
                     },
                     layerBlock = {
                         scaleX = dampedDragAnimation.scaleX
@@ -266,7 +303,11 @@ fun LiquidSwitch(
                     },
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
-                        drawRect(Color.White.copy(alpha = 1f - progress))
+                        if (progress <= 0.001f) {
+                            drawRect(Color.White)
+                        } else {
+                            drawRect(Color.White.copy(alpha = 1f - progress))
+                        }
                     }
                 )
                 .size(thumbWidth.dp, thumbHeight.dp)
