@@ -321,6 +321,7 @@ interface UI {
             // 播放页专属设置的独立二级页（音量条/评论入口/高潮片段/全屏封面/背景）
             const val PlaybackSetting = "PlaybackSetting"
             const val GlassEffectSetting = "GlassEffectSetting"
+            const val AppIconSetting = "AppIconSetting"
             const val NotificationSetting = "NotificationSetting"
             const val KugouLogin = "KugouLogin"
             const val KugouVipSignIn = "KugouVipSignIn"

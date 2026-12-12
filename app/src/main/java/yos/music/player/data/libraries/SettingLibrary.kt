@@ -105,6 +105,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 桌面图标样式（[AppIconStyle] 的存储值）
+     */
+    var AppIcon by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_app_icon",
+        initialValue = AppIconStyle.Classic.storageValue
+    )
+
+    /**
      * 是否已设置过屏幕圆角大小
      */
     var ScreenCornerSet by mutableDataSaverStateOf(
@@ -1052,6 +1061,7 @@ object SettingsLibrary {
         AccentColorRecents = ""
         AccentColorSource = yos.music.player.ui.theme.AccentColorSource.Manual.id
         MonetSurfaceTint = false
+        AppIcon = AppIconStyle.Classic.storageValue
         ScreenCornerSet = false
         ScreenCorner = "30"
         SongSort = SongSortEnum.MUSIC_TITLE.ordinal

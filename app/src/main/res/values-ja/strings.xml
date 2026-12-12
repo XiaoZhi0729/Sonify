@@ -1041,4 +1041,29 @@
     <string name="lyrics_share_replace_message_char">この行は文字数制限を超えるため追加できません。選択する場合は現在の選択を置き換えてください。</string>
     <string name="lyrics_share_replace_message_line">選択できる行数の上限に達しました。この行を選ぶには現在の選択を置き換えてください。</string>
     <string name="lyrics_share_replace_confirm">置き換える</string>
+    <!-- 桌面图标 -->
+    <string name="settings_app_icon_title">アプリアイコン</string>
+    <string name="settings_app_icon_current">現在のアイコン</string>
+    <string name="settings_app_icon_header">アイコンスタイル</string>
+    <string name="settings_app_icon_desc">スタイルをタップするとホーム画面のアイコンがすぐに切り替わります。反映まで少し時間がかかるランチャーもあります。</string>
+    <string name="settings_app_icon_entry_title">アプリアイコン</string>
+    <string name="settings_app_icon_entry_desc">ホーム画面に表示するアイコンの質感と配色を変更します</string>
+    <string name="settings_app_icon_failed">アプリアイコンを変更できませんでした。もう一度お試しください。</string>
+    <string name="app_icon_style_classic">クラシック</string>
+    <string name="app_icon_style_gold">金箔</string>
+    <string name="app_icon_style_green">深緑</string>
+    <string name="app_icon_style_amber">琥珀</string>
+    <string name="app_icon_style_graphite">黒鉛</string>
+    <string name="app_icon_style_obsidian">黒曜石</string>
+    <string name="app_icon_style_neon">ネオン</string>
+    <string name="app_icon_style_indigo">インディゴ</string>
+    <string name="app_icon_style_violet">暮紫</string>
+    <string name="app_icon_style_taupe">ウォームグレー</string>
+    <string name="app_icon_style_sakura">桜</string>
+    <string name="app_icon_style_rainbow">レインボー</string>
+    <string name="app_icon_style_vinyl">レコード</string>
+    <string name="app_icon_style_blueprint">設計図</string>
+    <string name="app_icon_style_dots_light">ドット白</string>
+    <string name="app_icon_style_dots_dark">ドット黒</string>
+    <string name="app_icon_style_dots_red">ドット赤</string>
 </resources>

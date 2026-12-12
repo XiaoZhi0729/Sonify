@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_icon_gold_back">#1F1E1C</color>
+    <color name="launcher_icon_green_back">#1B442F</color>
+    <color name="launcher_icon_amber_back">#C79E58</color>
+    <color name="launcher_icon_graphite_back">#1F1F22</color>
+    <color name="launcher_icon_obsidian_back">#F5F5F7</color>
+    <color name="launcher_icon_neon_back">#2E2625</color>
+    <color name="launcher_icon_indigo_back">#303585</color>
+    <color name="launcher_icon_violet_back">#513651</color>
+    <color name="launcher_icon_taupe_back">#A5927F</color>
+    <color name="launcher_icon_sakura_back">#D79FA6</color>
+    <color name="launcher_icon_rainbow_back">#6F9D84</color>
+    <color name="launcher_icon_vinyl_back">#202428</color>
+    <color name="launcher_icon_blueprint_back">#154CA0</color>
+    <color name="launcher_icon_dots_light_back">#ECECE7</color>
+    <color name="launcher_icon_dots_dark_back">#0E0E0F</color>
+    <color name="launcher_icon_dots_red_back">#0D0D0E</color>
+</resources>

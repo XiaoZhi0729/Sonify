@@ -21,6 +21,7 @@ import yos.music.player.ui.pages.settings.performance.LyricMotionSetting
 import yos.music.player.ui.pages.settings.performance.LyricSetting
 import yos.music.player.ui.pages.settings.performance.NotificationSetting
 import yos.music.player.ui.pages.settings.performance.PlaybackSetting
+import yos.music.player.ui.pages.settings.performance.userinterface.AppIconSetting
 import yos.music.player.ui.pages.settings.performance.userinterface.GlassEffectSetting
 import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomTab
 import yos.music.player.ui.pages.settings.performance.userinterface.LayoutCustomizationSetting
@@ -85,6 +86,7 @@ fun NavGraphBuilder.settingsGraph(
     }
     composable(UI.Settings.PlaybackSetting) { PlaybackSetting(navController) }
     composable(UI.Settings.GlassEffectSetting) { GlassEffectSetting(navController) }
+    composable(UI.Settings.AppIconSetting) { AppIconSetting(navController) }
     composable(UI.Settings.NotificationSetting) { NotificationSetting(navController) }
     composable(UI.Settings.KugouLogin) { KugouLogin(navController) }
     composable(UI.Settings.KugouVipSignIn) { KugouVipSignIn(navController) }

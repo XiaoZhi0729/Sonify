@@ -1071,4 +1071,29 @@
     <string name="lyrics_share_replace_message_char">此行超出字元數限制，無法加入所選內容。若仍要選取，請取代。</string>
     <string name="lyrics_share_replace_message_line">已達最多可選行數，無法加入所選內容。若仍要選取，請取代。</string>
     <string name="lyrics_share_replace_confirm">取代</string>
+    <!-- 桌面图标 -->
+    <string name="settings_app_icon_title">桌面圖示</string>
+    <string name="settings_app_icon_current">目前圖示</string>
+    <string name="settings_app_icon_header">圖示樣式</string>
+    <string name="settings_app_icon_desc">點按即可更換桌面上的圖示並立即生效。部分桌面需要稍候片刻才會重新整理。</string>
+    <string name="settings_app_icon_entry_title">桌面圖示</string>
+    <string name="settings_app_icon_entry_desc">更換桌面上的圖示材質與配色</string>
+    <string name="settings_app_icon_failed">桌面圖示切換失敗，請稍後重試</string>
+    <string name="app_icon_style_classic">經典</string>
+    <string name="app_icon_style_gold">鎏金</string>
+    <string name="app_icon_style_green">墨綠</string>
+    <string name="app_icon_style_amber">琥珀</string>
+    <string name="app_icon_style_graphite">石墨</string>
+    <string name="app_icon_style_obsidian">曜石</string>
+    <string name="app_icon_style_neon">霓虹</string>
+    <string name="app_icon_style_indigo">靛藍</string>
+    <string name="app_icon_style_violet">暮紫</string>
+    <string name="app_icon_style_taupe">暖灰</string>
+    <string name="app_icon_style_sakura">櫻粉</string>
+    <string name="app_icon_style_rainbow">彩虹</string>
+    <string name="app_icon_style_vinyl">黑膠</string>
+    <string name="app_icon_style_blueprint">藍圖</string>
+    <string name="app_icon_style_dots_light">點陣白</string>
+    <string name="app_icon_style_dots_dark">點陣黑</string>
+    <string name="app_icon_style_dots_red">點陣紅</string>
 </resources>

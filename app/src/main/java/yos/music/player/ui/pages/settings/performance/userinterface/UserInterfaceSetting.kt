@@ -3,6 +3,7 @@ package yos.music.player.ui.pages.settings.performance.userinterface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -11,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import yos.music.player.R
+import yos.music.player.data.libraries.AppIconStyle
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.UI
 import yos.music.player.ui.toUI
@@ -143,6 +145,24 @@ fun UserInterfaceSetting(navController: NavController) =
                                 },
                                 checkedLambda = { SettingsLibrary.TrackBackdropGradient }
                             )
+
+                            Divider()
+
+                            LabelItem(
+                                title = stringResource(id = R.string.settings_app_icon_entry_title),
+                                desc = stringResource(id = R.string.settings_app_icon_entry_desc),
+                                trailingValue = {
+                                    AppIconStyle.fromStorage(SettingsLibrary.AppIcon).displayName()
+                                },
+                                leading = {
+                                    AppIconPreview(
+                                        style = AppIconStyle.fromStorage(SettingsLibrary.AppIcon),
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            ) {
+                                navController.toUI(UI.Settings.AppIconSetting)
+                            }
                         }
                     }
                 }

@@ -1178,4 +1178,29 @@
     <string name="lyrics_share_replace_message_char">This line exceeds the character limit and cannot be added. To select it instead, replace your current selection.</string>
     <string name="lyrics_share_replace_message_line">Maximum line limit reached. To select this line instead, replace your current selection.</string>
     <string name="lyrics_share_replace_confirm">Replace</string>
+    <!-- 桌面图标 -->
+    <string name="settings_app_icon_title">App Icon</string>
+    <string name="settings_app_icon_current">Current Icon</string>
+    <string name="settings_app_icon_header">Icon Styles</string>
+    <string name="settings_app_icon_desc">Tap a style to apply it to your home screen right away. Some launchers take a moment to refresh the icon.</string>
+    <string name="settings_app_icon_entry_title">App Icon</string>
+    <string name="settings_app_icon_entry_desc">Change the material and color of the icon on your home screen</string>
+    <string name="settings_app_icon_failed">Couldn\'t change the app icon. Please try again.</string>
+    <string name="app_icon_style_classic">Classic</string>
+    <string name="app_icon_style_gold">Gilded</string>
+    <string name="app_icon_style_green">Deep Green</string>
+    <string name="app_icon_style_amber">Amber</string>
+    <string name="app_icon_style_graphite">Graphite</string>
+    <string name="app_icon_style_obsidian">Obsidian</string>
+    <string name="app_icon_style_neon">Neon Red</string>
+    <string name="app_icon_style_indigo">Indigo</string>
+    <string name="app_icon_style_violet">Dusk Purple</string>
+    <string name="app_icon_style_taupe">Taupe</string>
+    <string name="app_icon_style_sakura">Sakura Pink</string>
+    <string name="app_icon_style_rainbow">Rainbow</string>
+    <string name="app_icon_style_vinyl">Vinyl</string>
+    <string name="app_icon_style_blueprint">Blueprint</string>
+    <string name="app_icon_style_dots_light">Dot White</string>
+    <string name="app_icon_style_dots_dark">Dot Black</string>
+    <string name="app_icon_style_dots_red">Dot Red</string>
 </resources>

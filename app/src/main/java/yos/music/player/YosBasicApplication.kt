@@ -152,6 +152,8 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             yos.music.player.data.libraries.LocalLibraryLayoutStore.sections.value
             yos.music.player.data.libraries.LocalLibraryLayoutStore.heroCards.value
         }
+        // 桌面图标：按设置校正各图标启动入口的启用状态
+        yos.music.player.code.utils.others.LauncherIconManager.sync(this)
         // 主页发现流启动即预加载：不等主页组合就并行拉五个板块，骨架屏因此只闪很短一下。
         // **不加延迟**——加了就晚于主页首次组合里的 ensureFresh，预加载失去意义
         // （单飞去重后，谁先发谁生效）。请求本身在 IO 线程（KugouRepository 内部
