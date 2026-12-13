@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -535,7 +536,11 @@ private fun BaseTitleGrid(
         } else null
 
     val pageGradient = LocalPageGradient.current
-    val titleBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
+    val pageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
+    val pageColorState = rememberUpdatedState(pageColor)
+    // 使用默认 DefaultOnDraw + reuseContent = true：整页仅执行一遍录制并直接复用上屏，
+    // 顶部裁剪条带从同一份缓存显示列表切片，彻底省掉每帧滚动对 LazyVerticalGrid 的双遍绘制。
+    val titleBackdrop = rememberGlasmioLayerBackdrop()
     val overlayHost = remember { TitleOverlayHost() }
     val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
         derivedStateOf {
@@ -574,9 +579,17 @@ private fun BaseTitleGrid(
                         backdrop = titleBackdrop,
                         captureEnabled = captureEnabled,
                         maxCaptureHeight = maxCaptureHeight,
-                        reuseContent = false,
+                        reuseContent = true,
                     )
                     .trackBackdropPosition(titleBackdrop)
+                    .drawBehind {
+                        val active = pageGradient?.current()
+                        if (active != null) {
+                            drawRect(brush = active.brush)
+                        } else {
+                            drawRect(color = pageColorState.value)
+                        }
+                    }
                     .overScrollVertical(offsetObserver = refresh.offsetObserver)
                     .observeBottomChromePageScroll(state),
                 flingBehavior = rememberOverscrollFlingBehavior { state },
@@ -703,7 +716,11 @@ private fun BaseTitleList(
         } else null
 
     val pageGradient = LocalPageGradient.current
-    val titleBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
+    val pageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
+    val pageColorState = rememberUpdatedState(pageColor)
+    // 使用默认 DefaultOnDraw + reuseContent = true：整页仅执行一遍录制并直接复用上屏，
+    // 顶部裁剪条带从同一份缓存显示列表切片，彻底省掉每帧滚动对 LazyColumn 的双遍绘制。
+    val titleBackdrop = rememberGlasmioLayerBackdrop()
     val overlayHost = remember { TitleOverlayHost() }
     val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
         derivedStateOf {
@@ -741,9 +758,17 @@ private fun BaseTitleList(
                         backdrop = titleBackdrop,
                         captureEnabled = captureEnabled,
                         maxCaptureHeight = maxCaptureHeight,
-                        reuseContent = false,
+                        reuseContent = true,
                     )
                     .trackBackdropPosition(titleBackdrop)
+                    .drawBehind {
+                        val active = pageGradient?.current()
+                        if (active != null) {
+                            drawRect(brush = active.brush)
+                        } else {
+                            drawRect(color = pageColorState.value)
+                        }
+                    }
                     .overScrollVertical(offsetObserver = refresh.offsetObserver)
                     .observeBottomChromePageScroll(state),
                 flingBehavior = rememberOverscrollFlingBehavior { state },

@@ -1713,16 +1713,10 @@ class MainActivity : BaseActivity() {
                         val navBackdropRecorded = remember {
                             object { var recorded = false }
                         }
-                        val navBackdrop = rememberLayerBackdrop {
-                            // Observe scrimColorProvider in draw phase so stationary page backdrop animations
-                            // (which draw inside a child graphicsLayer) also invalidate and re-record navBackdrop
-                            // on the exact same frame as the bottom scrim.
-                            scrimColorProvider()
-                            // Producer 的全屏底层保持黑色；页面视觉层仍单独使用主题背景。
-                            drawRect(Color.Black)
-                            drawContent()
-                            navBackdropRecorded.recorded = true
-                        }
+                        // 默认 DefaultOnDraw 使 Glasmio LayerBackdrop.recordsContent == true，
+                        // 配合 NavPageVisual 的 conditionalLayerBackdrop(..., reuseContent = true) 实现全屏单遍录制并直绘上屏，
+                        // 避免每帧滚动把整棵 AppTabsShell 与嵌套顶栏 backdrop 重复绘制两遍。
+                        val navBackdrop = rememberLayerBackdrop()
                         GlassDiagnostics.state(
                             "nav_backdrop",
                             "instance=${System.identityHashCode(navBackdrop)} producerAlways=${glassProbe.producerAlwaysMounted}"
@@ -2031,6 +2025,7 @@ class MainActivity : BaseActivity() {
                                     scrimPointerEnabled = !hideChromeForSearchInput,
                                     backdropSuppressed = playerFullyCoversScreen,
                                     backdropRecordFrozen = mvBackdropRecordFrozen,
+                                    onNavBackdropRecorded = { navBackdropRecorded.recorded = true },
                                     contentStartInsetPx = if (isTabletMode) {
                                         { sidebarState.contentInsetPx }
                                     } else {
@@ -3349,6 +3344,7 @@ class MainActivity : BaseActivity() {
         backdropRecordFrozen: () -> Boolean = { false },
         contentStartInsetPx: () -> Int = { 0 },
         pageProgress: () -> Float = { 0f },
+        onNavBackdropRecorded: () -> Unit = {},
         content: @Composable () -> Unit
     ) {
         // This host remains in full-screen coordinates; scaling belongs to its child.
@@ -3392,17 +3388,19 @@ class MainActivity : BaseActivity() {
         // - 缩放支点落在右侧窗格自身中心，不向左飘进侧栏下方；
         // - 贴近侧栏的内侧圆角随 pageProgress 0→0.35 从 0dp 平滑过渡到外侧屏幕圆角，
         //   既消除静止直边切动画圆角的硬跳，又保证退远时四角圆角对称完整。
-        val paneLayoutModifier = Modifier.layout { measurable, constraints ->
-            val inset = contentStartInsetPx().coerceIn(0, (constraints.maxWidth - 1).coerceAtLeast(0))
-            val paneWidth = (constraints.maxWidth - inset).coerceAtLeast(1)
-            val placeable = measurable.measure(
-                constraints.copy(
-                    minWidth = constraints.minWidth.coerceAtMost(paneWidth),
-                    maxWidth = paneWidth,
+        val paneLayoutModifier = remember(contentStartInsetPx, isLtr) {
+            Modifier.layout { measurable, constraints ->
+                val inset = contentStartInsetPx().coerceIn(0, (constraints.maxWidth - 1).coerceAtLeast(0))
+                val paneWidth = (constraints.maxWidth - inset).coerceAtLeast(1)
+                val placeable = measurable.measure(
+                    constraints.copy(
+                        minWidth = constraints.minWidth.coerceAtMost(paneWidth),
+                        maxWidth = paneWidth,
+                    )
                 )
-            )
-            layout(constraints.maxWidth, placeable.height) {
-                placeable.place(if (isLtr) inset else 0, 0)
+                layout(constraints.maxWidth, placeable.height) {
+                    placeable.place(if (isLtr) inset else 0, 0)
+                }
             }
         }
         Box(
@@ -3420,8 +3418,18 @@ class MainActivity : BaseActivity() {
                     .conditionalLayerBackdrop(
                         backdrop = navBackdrop,
                         captureEnabled = navBackdropCaptureEnabled,
+                        reuseContent = true,
                     )
                     .trackBackdropPosition(navBackdrop)
+                    .drawBehind {
+                        // 在录制内容内读取 scrimColorProvider 建立绘制期状态依赖（保持页面切色时自动刷新），
+                        // 铺黑色底衬并配合 DefaultOnDraw + reuseContent=true 实现全屏单遍录制直绘上屏。
+                        scrimColorProvider()
+                        drawRect(Color.Black)
+                        if (navBackdropCaptureEnabled) {
+                            onNavBackdropRecorded()
+                        }
+                    }
             ) {
                 Box(
                     modifier = Modifier

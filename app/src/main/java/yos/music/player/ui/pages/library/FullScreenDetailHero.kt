@@ -131,8 +131,8 @@ import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.coverCacheKey
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
-import yos.music.player.ui.widgets.basic.rememberGlasmioTitleBackdrop
 import yos.music.player.ui.widgets.mochi.MochiRefreshIndicator
 import yos.music.player.ui.widgets.mochi.MochiRefreshState
 import yos.music.player.ui.widgets.mochi.mochiRefreshHold
@@ -297,10 +297,9 @@ internal fun FullScreenDetailScaffold(
         heroRevealed.value = true
     }
 
-    val titleBackdrop = rememberGlasmioTitleBackdrop(
-        pageColorOverride = if (useTrackGradient) themeBackground else effectiveColors.bgColor,
-        gradient = if (useTrackGradient) pageGradient else null,
-    )
+    // 使用默认 DefaultOnDraw + reuseContent = true：将整页底色 DetailPageBackdropFill 放入录制子树内，
+    // 让专辑/歌单详情页滚动时单遍录制直绘上屏，省去 2x 整页重绘开销。
+    val titleBackdrop = rememberLayerBackdrop()
     val overlayHost = remember { TitleOverlayHost() }
     val secondaryTextSource = rememberBackdropSecondaryTextSource(
         metaProvider = { effectiveColors.secondaryMetaStyle() },
@@ -624,16 +623,6 @@ internal fun FullScreenDetailScaffold(
                 darkIcons = statusBarDarkIcons,
             )
 
-            // 整页底色层（叶子绘制期读取动画色与透明度，避免 360~550ms 过渡期触发整页重组）
-            DetailPageBackdropFill(
-                useTrackGradient = useTrackGradient,
-                pageGradient = pageGradient,
-                themeBackground = themeBackground,
-                bgColorState = bgColorState,
-                placeholderBg = placeholderBg,
-                alphaState = backdropAlphaState,
-            )
-
             val heroOverscrollY = remember { mutableFloatStateOf(0f) }
             val statusBarTopPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx()
             val topBandCaptureHeight = remember(statusBarTopPx, density) {
@@ -717,10 +706,21 @@ internal fun FullScreenDetailScaffold(
                         backdrop = titleBackdrop,
                         captureEnabled = titleBackdropCaptureEnabled,
                         maxCaptureHeight = titleBackdropMaxCaptureHeight,
-                        reuseContent = false,
+                        reuseContent = true,
                     )
                     .trackBackdropPosition(titleBackdrop)
             ) {
+                // 整页底色层（放入录制子树内以启用 DefaultOnDraw + reuseContent=true 单遍录制，
+                // 仍由叶子绘制期读取动画色与透明度，避免 360~550ms 过渡期触发整页重组）
+                DetailPageBackdropFill(
+                    useTrackGradient = useTrackGradient,
+                    pageGradient = pageGradient,
+                    themeBackground = themeBackground,
+                    bgColorState = bgColorState,
+                    placeholderBg = placeholderBg,
+                    alphaState = backdropAlphaState,
+                )
+
                 // 全屏 Hero 背景层（照片 + 烘焙倒影 / 无封面柔和渐变）
                 if (!heroScrolledOut.value) {
                     if (noUsableCover) {

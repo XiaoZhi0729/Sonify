@@ -183,7 +183,6 @@ import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.FadeInContent
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.LiquidTopBarButton
-import yos.music.player.ui.widgets.basic.rememberGlasmioTitleBackdrop
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmerForPage
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -389,9 +388,9 @@ fun ArtistDetail(
     androidx.compose.runtime.SideEffect {
         paletteKey?.let { ArtistBackdrop.bind(resolvedId.value, it) }
     }
-    // 采样种子必须用**目标色**而不是逐帧动画值：底色 600ms 渐变期间每帧换种子会重建
-    // LayerBackdrop，把整页的录制层反复重录。
-    val pageBackdrop = rememberGlasmioTitleBackdrop(artworkColors.accent)
+    // 使用默认 DefaultOnDraw + reuseContent = true：将叶子底色层 ArtistBackdropFill 纳入录制子树，
+    // 无论底色渐变期还是稳态滚动期都只执行单遍录制并直绘上屏，零色差且省掉 2x 整页绘制。
+    val pageBackdrop = rememberLayerBackdrop()
     // 顶栏返回钮的采样源 = 页面原始内容 + 顶栏材质表面（与 TitleBar 同一套做法）：
     // 顶栏材质把自己的绘制结果导出进 barSurfaceBackdrop，圆钮采样组合层，
     // 钮内画面才是它背后真正的顶栏表面而不是栏下原始内容。
@@ -835,9 +834,7 @@ fun ArtistDetail(
             val registration = ArtistPageAppearance.register(entryId, scrimColorState, scrimTransition)
             onDispose { ArtistPageAppearance.unregister(entryId, registration) }
         }
-        // 全屏底色层：动画色在叶子组合里读（见 ArtistBackdropFill），避免渐变期整页重组。
-        // Glasmio 自定义 onDraw 的种子背景只进入离屏采样层、不上屏，因此底色层常驻显示真实页面底色。
-        ArtistBackdropFill(bgColorState, backdropAlpha)
+        // 全屏底色层已移入下方 pageBackdrop 录制子树内，配合 DefaultOnDraw + reuseContent = true 单遍录制上屏。
         // Hero item 视口偏移由 [heroOffsetInViewport] 在**放置期**直接向 LazyListState 取：
         // 曾用 snapshotFlow 采集进普通状态再绘制期读——那条链路每帧要走「布局写 layoutInfo
         // → 帧末通知 → 协程调度 → 写 State → 下一帧失效」，最低晚一帧且延迟不定，表现为
@@ -976,12 +973,13 @@ fun ArtistDetail(
         val topBandCaptureHeight = remember(statusBarTopPx, density) {
             with(density) { statusBarTopPx.toDp() + 140.dp }
         }
-        val hasRecordedBackdrop = remember(pageBackdrop) { mutableStateOf(false) }
+        // 使用纯引用标记避免在 drawWithContent 写入 Compose MutableState 引发首帧反向写入重组。
+        val hasRecordedBackdrop = remember(pageBackdrop) { BooleanArray(1) }
         val pageBackdropCaptureEnabled by remember(listState, overlayHost, hasRecordedBackdrop) {
             derivedStateOf {
                 val frozenForCallerTransition =
                     yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                        hasRecordedBackdrop.value &&
+                        hasRecordedBackdrop[0] &&
                         !listState.isScrollInProgress &&
                         !overlayHost.needsFullBackdrop
                 !frozenForCallerTransition
@@ -998,18 +996,20 @@ fun ArtistDetail(
                 .clipToBounds()
                 .drawWithContent {
                     drawContent()
-                    if (pageBackdropCaptureEnabled && !hasRecordedBackdrop.value) {
-                        hasRecordedBackdrop.value = true
+                    if (pageBackdropCaptureEnabled && !hasRecordedBackdrop[0]) {
+                        hasRecordedBackdrop[0] = true
                     }
                 }
                 .conditionalLayerBackdrop(
                     backdrop = pageBackdrop,
                     captureEnabled = pageBackdropCaptureEnabled,
                     maxCaptureHeight = pageBackdropMaxCaptureHeight,
-                    reuseContent = false,
+                    reuseContent = true,
                 )
                 .trackBackdropPosition(pageBackdrop)
         ) {
+            // 全屏底色层（叶子读取 bgColorState 保持 600ms 渐变期间整页零重组，同时为单遍录制提供实底）。
+            ArtistBackdropFill(placeholderAccent, bgColorState, backdropAlpha)
             // Hero 滚出视口（heroScrolledOut，组合期读取）时整层从组合中移除——即便
             // 采集/绘制链再出任何异常，也不可能残留「合成图钉在背景上」的僵尸层。
             // 统一由背景层承载无头像 / 烘焙图 / 未烘焙照片，顶部越界下拉时保持顶部钉住并等比撑开。
@@ -1766,6 +1766,7 @@ internal fun sampleArtistTopLuminance(bitmap: android.graphics.Bitmap, heroAspec
  */
 @Composable
 private fun ArtistBackdropFill(
+    placeholderColor: Color,
     colorState: androidx.compose.runtime.State<Color>,
     alpha: Float
 ) {
@@ -1773,7 +1774,12 @@ private fun ArtistBackdropFill(
     Box(
         Modifier
             .fillMaxSize()
-            .drawBehind { drawRect(color = color, alpha = alpha) }
+            .drawBehind {
+                drawRect(color = placeholderColor)
+                if (alpha > 0.001f) {
+                    drawRect(color = color, alpha = alpha)
+                }
+            }
     )
 }
 

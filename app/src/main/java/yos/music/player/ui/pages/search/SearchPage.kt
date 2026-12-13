@@ -145,6 +145,7 @@ import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
 import io.github.neoruaa.glasmio.glass.render.effects.blur
 import com.kyant.capsule.ContinuousCapsule
@@ -225,7 +226,6 @@ import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
 import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
-import yos.music.player.ui.widgets.basic.rememberGlasmioTitleBackdrop
 import yos.music.player.ui.widgets.basic.titleBarProgressiveBlur
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -1269,7 +1269,8 @@ fun SearchPage(
 
     val pageGradient = LocalPageGradient.current
     val fallbackPageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
-    val resultsBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
+    // 默认 DefaultOnDraw + reuseContent = true：结果列表单遍录制直绘上屏，省掉滚动双遍绘制。
+    val resultsBackdrop = rememberLayerBackdrop()
     val resultsOverlayHost = remember { TitleOverlayHost() }
 
     // 单一可迁移搜索栏：在浏览列表内与浮层定位（贴键盘 / 吸顶）之间迁移时保持同一组合节点，
@@ -2049,14 +2050,15 @@ private fun SearchResultsLayer(
                 resultsListState.firstVisibleItemScrollOffset > 0
         }
     }
-    val hasRecordedBackdrop = remember(resultsBackdrop) { mutableStateOf(false) }
+    // 使用纯引用数组替代 MutableState，避免在 drawWithContent 写入 State 触发首帧反向重组。
+    val hasRecordedBackdrop = remember(resultsBackdrop) { BooleanArray(1) }
     val resultsBackdropCaptureEnabled by remember(resultsListState, resultsAlphaProvider, hasRecordedBackdrop, resultsOverlayHost) {
         derivedStateOf {
             val hasOverlay = resultsOverlayHost.slots.isNotEmpty()
             val frozenForCallerTransition =
                 !hasOverlay &&
                     yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                    hasRecordedBackdrop.value &&
+                    hasRecordedBackdrop[0] &&
                     !resultsListState.isScrollInProgress
             !frozenForCallerTransition &&
                 resultsAlphaProvider() > 0.005f && (
@@ -2184,17 +2186,25 @@ private fun SearchResultsLayer(
                 .fillMaxSize()
                 .drawWithContent {
                     drawContent()
-                    if (resultsBackdropCaptureEnabled && !hasRecordedBackdrop.value) {
-                        hasRecordedBackdrop.value = true
+                    if (resultsBackdropCaptureEnabled && !hasRecordedBackdrop[0]) {
+                        hasRecordedBackdrop[0] = true
                     }
                 }
                 .conditionalLayerBackdrop(
                     backdrop = resultsBackdrop,
                     captureEnabled = resultsBackdropCaptureEnabled,
                     maxCaptureHeight = resultsBackdropMaxCaptureHeight,
-                    reuseContent = false,
+                    reuseContent = true,
                 )
                 .trackBackdropPosition(resultsBackdrop)
+                .drawBehind {
+                    val active = pageGradient?.current()
+                    if (active != null) {
+                        drawRect(brush = active.brush)
+                    } else {
+                        drawRect(color = fallbackPageColor)
+                    }
+                }
                 .overScrollVertical()
                 .observeBottomChromePageScroll(resultsListState),
             flingBehavior = rememberOverscrollFlingBehavior { resultsListState },

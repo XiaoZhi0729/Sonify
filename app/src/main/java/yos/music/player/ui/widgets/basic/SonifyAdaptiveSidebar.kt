@@ -667,13 +667,15 @@ fun SonifyAdaptiveSidebarHost(
         }
     }
 
-    val contentBoundsInWindow = {
-        val origin = coordinator.hostOrigin
-        val inset = insetProvider()
-        if (direction == LayoutDirection.Ltr) {
-            Rect(origin.x + inset, origin.y, origin.x + viewport.width, origin.y + viewport.height)
-        } else {
-            Rect(origin.x, origin.y, origin.x + viewport.width - inset, origin.y + viewport.height)
+    val contentBoundsInWindow = remember(coordinator, insetProvider, direction, viewport) {
+        {
+            val origin = coordinator.hostOrigin
+            val inset = insetProvider()
+            if (direction == LayoutDirection.Ltr) {
+                Rect(origin.x + inset, origin.y, origin.x + viewport.width, origin.y + viewport.height)
+            } else {
+                Rect(origin.x, origin.y, origin.x + viewport.width - inset, origin.y + viewport.height)
+            }
         }
     }
 
