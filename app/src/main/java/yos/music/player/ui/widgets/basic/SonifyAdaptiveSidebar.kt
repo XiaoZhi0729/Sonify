@@ -578,6 +578,7 @@ fun SonifyAdaptiveSidebarHost(
     sidebar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     showTopBar: Boolean = true,
+    hideSidebar: Boolean = !showTopBar,
     sidebarWidth: Dp = Dp.Unspecified,
     extendContentUnderSidebar: Boolean = true,
     occluded: () -> Boolean = { false },
@@ -597,10 +598,10 @@ fun SonifyAdaptiveSidebarHost(
         return
     }
 
-    val open = showTopBar && state.sidebarExpanded
+    val open = !hideSidebar && state.sidebarExpanded
     val coordinator = remember(state) { SonifyAdaptiveSidebarCoordinator(open) }
     val native = coordinator.motion
-    coordinator.usesTabMorph = showTopBar
+    coordinator.usesTabMorph = showTopBar && !hideSidebar
 
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -628,12 +629,14 @@ fun SonifyAdaptiveSidebarHost(
         Rect((viewport.width - panePixels).toFloat(), 0f, viewport.width.toFloat(), viewport.height.toFloat())
     }
     val tabsFrame = coordinator.measuredTabsBounds
-    LaunchedEffect(open, showTopBar, tabsFrame, sideFrame, density.density) {
-        if (!showTopBar) {
+    LaunchedEffect(open, hideSidebar, tabsFrame, sideFrame, density.density) {
+        if (hideSidebar) {
             native.snapTo(false)
         } else if (tabsFrame != null && sideFrame.width > 0f && sideFrame.height > 0f) {
             native.updateGeometry(tabsFrame, sideFrame, density.density)
             native.retarget(open)
+        } else if (open && !native.expanded && sideFrame.width > 0f && sideFrame.height > 0f) {
+            native.snapTo(true)
         }
     }
     LaunchedEffect(native.running) {
@@ -740,7 +743,7 @@ fun SonifyAdaptiveSidebarHost(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (showTopBar) {
+                    if (!hideSidebar && (showTopBar || native.running)) {
                         GlasmioBackdropProvider(contentBackdrop) {
                             CompositionLocalProvider(
                                 LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
@@ -812,7 +815,7 @@ fun SonifyAdaptiveSidebarHost(
 
                 // Child 4: Morph backplate + cross-blurring content previews
                 Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
-                    if (showTopBar && native.running && !occluded()) {
+                    if (!hideSidebar && native.running && !occluded()) {
                         GlasmioSidebarMorphSurface(
                             backdrop = contentBackdrop,
                             bounds = { native.bounds },

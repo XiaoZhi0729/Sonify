@@ -278,7 +278,6 @@ import yos.music.player.ui.widgets.basic.SonifyTabletSidebarContent
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.basic.houseGlasmioTabItem
 import yos.music.player.ui.widgets.basic.rememberSonifyAdaptiveSidebarState
-import yos.music.player.ui.widgets.basic.sonifyAdaptiveSidebarContent
 import yos.music.player.ui.widgets.effects.CoverArtworkCameraDistance
 import yos.music.player.ui.widgets.effects.CoverArtworkPressScaleDrop
 import yos.music.player.ui.widgets.effects.CoverArtworkState
@@ -1906,7 +1905,8 @@ class MainActivity : BaseActivity() {
                                     state = sidebarState,
                                     enabled = isTabletMode,
                                     contentBackdrop = navBackdrop,
-                                    showTopBar = !hideAppChrome && !hideChromeForSearchInput,
+                                    showTopBar = !hideAppChrome && !hideChromeForSearchInput && !hideBottomBarOnly,
+                                    hideSidebar = hideAppChrome,
                                     occluded = playerFullyCoversScreen,
                                     topBar = { availableWidth ->
                                         val topBarItems = remember(
@@ -2030,7 +2030,13 @@ class MainActivity : BaseActivity() {
                                     searchChromeVisibility = searchChromeVisibilityState,
                                     scrimPointerEnabled = !hideChromeForSearchInput,
                                     backdropSuppressed = playerFullyCoversScreen,
-                                    backdropRecordFrozen = mvBackdropRecordFrozen
+                                    backdropRecordFrozen = mvBackdropRecordFrozen,
+                                    contentStartInsetPx = if (isTabletMode) {
+                                        { sidebarState.contentInsetPx }
+                                    } else {
+                                        { 0 }
+                                    },
+                                    pageProgress = { bottomSheetConfigState.value.progress },
                                 ) {
                                     // 下拉的定位/高度上限要避开迷你条 + 底栏：把实测的底部
                                     // 遮罩高度传给房子内的所有 LiquidDropdown。
@@ -2039,14 +2045,7 @@ class MainActivity : BaseActivity() {
                                         LocalBottomChromeScrollHost provides bottomChromeScrollHost,
                                         yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
                                     ) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .then(
-                                                    if (isTabletMode) Modifier.sonifyAdaptiveSidebarContent()
-                                                    else Modifier
-                                                )
-                                        ) {
+                                        Box(Modifier.fillMaxSize()) {
                                             AppTabsShell(
                                                 selectedHouse = selectedHouse.value,
                                                 homeController = homeNavController,
@@ -2642,8 +2641,8 @@ class MainActivity : BaseActivity() {
                                             .appChromePointerGate(hideAppChrome || searchHidingMiniPlayer)
                                             .then(
                                                 // 落位静止（radius==0，RectangleShape）或动画期不挂
-                                                // Glasmio 玻璃节点：运动期由下方 showAnimFill + drawShellCheapRim
-                                                // 接管以保持 120Hz 零离屏模糊开销；静止圆角态 1:1 使用 Glasmio
+                                                // Glasmio 玻璃节点：运动期由下方中性不透明过渡底衬接管以保持
+                                                // 120Hz 零离屏模糊开销；静止圆角态 1:1 使用 Glasmio
                                                 // navigationGlassBackground，与底栏/紧凑圆钮共享同源 iOS 27 光学与内缘。
                                                 when {
                                                     shellGlassLive && SettingsLibrary.BarBlurEffect && glassProbe.shellGlass -> {
@@ -2682,65 +2681,36 @@ class MainActivity : BaseActivity() {
                                                     else -> Modifier
                                                 }
                                             )
-                                            // 动画期纯色覆盖层（0.2s 过渡淡入淡出）：动画开始淡入，
-                                            // 结束淡出露出原材质；两方向均 0.2s，不瞬间切换。
-                                            // 颜色与不透明度都跟随底栏渐隐遮罩（scrimColorProvider +
-                                            // bottomScrimAlpha，见文件级常量注释），与迷你条周围
-                                            // 环境观感同源。液态玻璃与关闭液态玻璃（Kyant
-                                            // drawBackdrop）两种材质都启用：关闭玻璃的分支表面层
-                                            // 在动画期停画，若没有这层接管颜色，迷你条会从
-                                            // "85% 表面色"跳到"模糊内容透底"再跳回——
-                                            // 这就是静止态与动画态色差的来源。
+                                            // 动画期中性过渡底衬（无专辑色闪烁、无 65% 半透穿底、无旧版未裁切廉价白边）：
+                                            // - 展开/收起运动期使用与静止玻璃及全屏底色同源的 shellColorForDraw：
+                                            //   在 progress 0→0.25 间从接近玻璃观感的 restGlassMatchAlpha 平滑拉满至 1f 不透明，
+                                            //   确保底栏与后台缩放页不穿透播放页，落位全屏（!shellHasRadius）像素级零跳变；
+                                            // - 收起落定回迷你条后，仅在圆角态（shellHasRadius）经 200ms 平滑淡出露出实时 Glasmio 液态玻璃。
                                             .then(
-                                                if (showAnimFill.value) {
-                                                    // 取值在绘制期读取（scrimColorProvider 读的都是快照
-                                                    // 状态）：艺人页转场逐帧混色只失效重绘，不重组这棵
-                                                    // 壳作用域；drawBehind 与 background 语义等价（画在
-                                                    // 后续内容之后/之下），只是把取值时机推迟到 draw。
+                                                if (showAnimFill.value && shellHasRadius.value) {
                                                     Modifier.drawBehind {
-                                                        val fillAlpha = if (shellAnimatingForDraw) 1f else shellFillAnimForDraw.value
+                                                        val progress = bottomSheetConfigState.value.progress
+                                                        val isDarkShell = shellColorForDraw.red < 0.5f
+                                                        val restGlassMatchAlpha = if (isDarkShell) 0.88f else 0.92f
+                                                        val fillAlpha = if (shellAnimatingForDraw) {
+                                                            lerp(
+                                                                restGlassMatchAlpha,
+                                                                1f,
+                                                                smoothStep(0f, 0.25f, progress)
+                                                            )
+                                                        } else {
+                                                            restGlassMatchAlpha * shellFillAnimForDraw.value
+                                                        }
                                                         if (fillAlpha > 0.001f) {
-                                                            // drawRect 没有 shape 参数：圆角矩形用 drawOutline
-                                                            // 画（语义等价 background(color, shellShape)）。
                                                             drawOutline(
                                                                 outline = shellShapeProvider().createOutline(
                                                                     size,
                                                                     layoutDirection,
                                                                     this
                                                                 ),
-                                                                color = scrimColorProvider()
-                                                                    .copy(alpha = bottomScrimAlpha * fillAlpha)
+                                                                color = shellColorForDraw.copy(alpha = fillAlpha)
                                                             )
                                                         }
-                                                    }
-                                                } else Modifier
-                                            )
-                                            // 运动期廉价描边：替代上方被摘掉的黑边环绕高光环与下方白高光层。
-                                            //
-                                            // 为什么需要它：运动期把三个昂贵装饰层（各一个壳尺寸上下的离屏
-                                            // 录制）全摘掉后，边缘会整个消失、起手/落位各一次硬切；这条用几条
-                                            // 绘制指令把观感补回来，成本与那三层差两个数量级。
-                                            //
-                                            // 挂在纯色覆盖层之后、白高光层之前：叠在壳面之上，与静止态的
-                                            // 叠层顺序（玻璃面 → 白边 → 黑环）一致。
-                                            //
-                                            // alpha 双语义：运动期按 progress 走 edgeFade 的补集（复刻"描边在
-                                            // 0.5 淡到 0"的原门禁，避免接近全屏时突然出现一圈描边）；落位后
-                                            // 复用 shellFillAnim 的 200ms 淡出，与重新出现的昂贵装饰层交叉过渡，
-                                            // 落位那一帧不会硬切。
-                                            .then(
-                                                if (glassProbe.motionCheapRim) {
-                                                    Modifier.drawBehind {
-                                                        val rimAlpha =
-                                                            if (shellDecorOffForDraw) {
-                                                                1f - smoothStep(0.30f, 0.50f, bottomSheetConfigState.value.progress)
-                                                            } else {
-                                                                shellFillAnimForDraw.value
-                                                            }
-                                                        drawShellCheapRim(
-                                                            shape = shellShapeProvider(),
-                                                            glowAlpha = rimAlpha,
-                                                        )
                                                     }
                                                 } else Modifier
                                             )
@@ -2886,7 +2856,9 @@ class MainActivity : BaseActivity() {
                                                         with(density) { orientedBgH.toDp() }
                                                     )
                                                     .graphicsLayer {
-                                                        alpha = bottomSheetConfigState.value.playerAlpha
+                                                        // 与全屏播放页 UI（smoothStep(0f, 0.45f, progress)）同拍显现，
+                                                        // 避免浅色模式下白色播放控件在前段浮在未显色的浅底上显得发灰发虚。
+                                                        alpha = smoothStep(0f, 0.55f, bottomSheetConfigState.value.progress)
                                                     }
                                             ) {
                                                 if (SettingsLibrary.NowplayingStaticFullScreenAlbum) {
@@ -3375,11 +3347,14 @@ class MainActivity : BaseActivity() {
         scrimPointerEnabled: Boolean = true,
         backdropSuppressed: () -> Boolean = { false },
         backdropRecordFrozen: () -> Boolean = { false },
+        contentStartInsetPx: () -> Int = { 0 },
+        pageProgress: () -> Float = { 0f },
         content: @Composable () -> Unit
     ) {
         // This host remains in full-screen coordinates; scaling belongs to its child.
-        // 生产者的 LayoutCoordinates 决定玻璃消费端（底栏/迷你条）的采样映射，
-        // 因此它必须留在全屏坐标系里；缩放只作用于其子节点。
+        // 生产者的 LayoutCoordinates 决定玻璃消费端（底栏/迷你条/侧栏延展）的采样映射，
+        // 因此它必须留在全屏坐标系里；缩放与圆角裁剪作用于右侧主内容窗格自身。
+        val isLtr = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Ltr
         val navBackdropCaptureEnabled by remember(
             bottomScrimHeight,
             backdropSuppressed,
@@ -3395,15 +3370,39 @@ class MainActivity : BaseActivity() {
         }
         val cornerShapeCache = remember {
             object {
-                var lastCorner = Dp.Unspecified
+                var lastInner = Dp.Unspecified
+                var lastOuter = Dp.Unspecified
                 var shape: RoundedCornerShape = RoundedCornerShape(0.dp)
-                fun get(corner: Dp): RoundedCornerShape {
-                    if (corner != lastCorner) {
-                        lastCorner = corner
-                        shape = RoundedCornerShape(corner)
+                fun get(inner: Dp, outer: Dp): RoundedCornerShape {
+                    if (inner != lastInner || outer != lastOuter) {
+                        lastInner = inner
+                        lastOuter = outer
+                        shape = RoundedCornerShape(
+                            topStart = inner,
+                            topEnd = outer,
+                            bottomEnd = outer,
+                            bottomStart = inner,
+                        )
                     }
                     return shape
                 }
+            }
+        }
+        // 平板侧栏展开时把缩放与圆角裁剪严格约束在右侧窗格 [inset..W] 内：
+        // - 缩放支点落在右侧窗格自身中心，不向左飘进侧栏下方；
+        // - 贴近侧栏的内侧圆角随 pageProgress 0→0.35 从 0dp 平滑过渡到外侧屏幕圆角，
+        //   既消除静止直边切动画圆角的硬跳，又保证退远时四角圆角对称完整。
+        val paneLayoutModifier = Modifier.layout { measurable, constraints ->
+            val inset = contentStartInsetPx().coerceIn(0, (constraints.maxWidth - 1).coerceAtLeast(0))
+            val paneWidth = (constraints.maxWidth - inset).coerceAtLeast(1)
+            val placeable = measurable.measure(
+                constraints.copy(
+                    minWidth = constraints.minWidth.coerceAtMost(paneWidth),
+                    maxWidth = paneWidth,
+                )
+            )
+            layout(constraints.maxWidth, placeable.height) {
+                placeable.place(if (isLtr) inset else 0, 0)
             }
         }
         Box(
@@ -3427,6 +3426,7 @@ class MainActivity : BaseActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(paneLayoutModifier)
                         // 页面缩放必须走**绘制期 canvas 变换**，不能用 graphicsLayer：
                         // graphicsLayer 会引入离屏层，而 scale 每帧变化 → 该全屏离屏层每帧重建，
                         // 连带子树里的 backdrop 生产者每帧按全屏尺寸重录（实测提交阶段 8.3ms、
@@ -3438,9 +3438,15 @@ class MainActivity : BaseActivity() {
                             }
                         }
                         .graphicsLayer {
-                            val corner = pageCorner.value
-                            if (corner > 0.dp) {
-                                shape = cornerShapeCache.get(corner)
+                            val outer = pageCorner.value
+                            if (outer > 0.dp) {
+                                val inset = contentStartInsetPx()
+                                val inner = if (inset > 0) {
+                                    outer * smoothStep(0f, 0.35f, pageProgress())
+                                } else {
+                                    outer
+                                }
+                                shape = cornerShapeCache.get(inner, outer)
                                 clip = true
                             } else {
                                 clip = false
@@ -3464,8 +3470,8 @@ class MainActivity : BaseActivity() {
             // **刻意画在 layerBackdrop 录制子树之外**：65% 遮罩会把玻璃采样输入
             // 压成均匀色，blur/lens 无纹理可透，底栏呈现"纯色板"。玻璃改为采样
             // 未遮罩的页面内容（纹理保留），遮罩只负责底栏周边的视觉压暗；可读性
-            // 由自适应内容色 + 自适应表面纱承担。遮罩仍复制页面的 scale+圆角裁剪
-            // 变换，展开/收起播放器时与页面同缩放、不越出页面边界。
+            // 由自适应内容色 + 自适应表面纱承担。遮罩仍复制页面的窗格位置 + scale + 圆角裁剪
+            // 变换，展开/收起播放器时与页面同缩放、不越出右侧窗格边界。
             if (bottomScrimHeight > 0.dp) {
                 // 渐隐段占整块遮罩的高度比例：0 在顶边，1 在页面底。实心段从
                 // 这个比例一直延伸到底边。
@@ -3475,15 +3481,22 @@ class MainActivity : BaseActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(paneLayoutModifier)
                         .drawWithContent {
                             scale(pageScale.value, pivot = center) {
                                 this@drawWithContent.drawContent()
                             }
                         }
                         .graphicsLayer {
-                            val corner = pageCorner.value
-                            if (corner > 0.dp) {
-                                shape = cornerShapeCache.get(corner)
+                            val outer = pageCorner.value
+                            if (outer > 0.dp) {
+                                val inset = contentStartInsetPx()
+                                val inner = if (inset > 0) {
+                                    outer * smoothStep(0f, 0.35f, pageProgress())
+                                } else {
+                                    outer
+                                }
+                                shape = cornerShapeCache.get(inner, outer)
                                 clip = true
                             } else {
                                 clip = false
@@ -5318,93 +5331,3 @@ private fun shellDecorationsOff(
     dragActive: Boolean,
     motionJobAlive: Boolean,
 ): Boolean = !probe.motionExpensiveDecorations && (dragActive || motionJobAlive)
-
-/**
- * 运动期的**廉价描边**：替代被 [shellDecorationsOff] 摘掉的黑边环绕高光环与白高光层。
- *
- * 只用绘制指令，不开任何离屏层、不建模糊、不跑 RuntimeShader —— 与原来三个
- * `highlightLayer.record()` / `shadowLayer.record()` 是全屏量级的差别。
- *
- * 目标观感对齐静止态的 ClassYaba 配方（数值见调用点的高光环与白高光层）：
- *  - 黑边整圈环绕、左右最深、上下保留 baseline（原 WrapHighlightStyle angle=0 / baseline=0.4）；
- *  - 白色提亮亮在上下直边（原 HighlightStyle.Default angle=90）；
- *  - 上下各一条 6dp 白渐变带（原白高光层的 onDrawSurface）。
- * 横向/纵向渐变是对原 AGSL 强度曲线的线性近似（falloff=0.9 本来也接近线性）。
- *
- * @param glowAlpha 整体淡出系数：运动期 1，落位后随 [animFillAlpha] 的 200ms 淡出一起退场，
- *   与重新出现的昂贵装饰层重叠一小段，避免落位那一帧出现描边的硬切。
- */
-private fun DrawScope.drawShellCheapRim(
-    shape: androidx.compose.ui.graphics.Shape,
-    glowAlpha: Float,
-) {
-    if (glowAlpha <= 0.001f) return
-    val outline = shape.createOutline(size, layoutDirection, this)
-
-    // ---- ① 黑边环绕（近似 plusDarker：左右最深，中线保留 baseline）----
-    val rimWidthPx = 0.36f.dp.toPx()
-    val rimColor = Color.Black.copy(alpha = 0.22f * glowAlpha)
-    drawOutline(
-        outline = outline,
-        brush = Brush.horizontalGradient(
-            0f to rimColor,
-            // 垂直中线 = 上下边缘处的最弱值（baseline × 最深处）
-            0.5f to rimColor.copy(alpha = rimColor.alpha * 0.4f),
-            1f to rimColor,
-        ),
-        style = Stroke(width = rimWidthPx),
-        blendMode = BlendMode.SrcOver,
-    )
-    val burnColor = Color(0.70f, 0.70f, 0.70f, 0.85f * glowAlpha)
-    drawOutline(
-        outline = outline,
-        brush = Brush.horizontalGradient(
-            0f to burnColor,
-            0.5f to burnColor.copy(alpha = burnColor.alpha * 0.4f),
-            1f to burnColor,
-        ),
-        style = Stroke(width = rimWidthPx),
-        blendMode = BlendMode.ColorBurn,
-    )
-
-    // ---- ② 白色提亮边（近似 HighlightStyle.Default angle=90：亮在上下直边）----
-    val edgeColor = Color.White.copy(alpha = 0.20f * glowAlpha)
-    drawOutline(
-        outline = outline,
-        brush = Brush.verticalGradient(
-            0f to edgeColor,
-            // 左右中线处最弱（原 Default 的强度在 angle 垂直中点归零，这里留一丝以免断边）
-            0.5f to edgeColor.copy(alpha = edgeColor.alpha * 0.15f),
-            1f to edgeColor,
-        ),
-        style = Stroke(width = 1f.dp.toPx()),
-        blendMode = BlendMode.Plus,
-    )
-
-    // ---- ③ 上下两条白渐变带（几何逐值照搬原配方：6dp 高度与 Plus 叠加；只降浅色 alpha）----
-    val glowBandAlpha = 0.1f
-    val glowColor = Color.White.copy(alpha = glowBandAlpha * glowAlpha)
-    val glowH = 6.dp.toPx()
-    if (size.height <= glowH * 2f || size.width <= 0f) return
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to glowColor,
-            1f to Color.Transparent,
-            startY = 0f,
-            endY = glowH,
-        ),
-        size = Size(size.width, glowH),
-        blendMode = BlendMode.Plus,
-    )
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to Color.Transparent,
-            1f to glowColor,
-            startY = size.height - glowH,
-            endY = size.height,
-        ),
-        topLeft = Offset(0f, size.height - glowH),
-        size = Size(size.width, glowH),
-        blendMode = BlendMode.Plus,
-    )
-}
