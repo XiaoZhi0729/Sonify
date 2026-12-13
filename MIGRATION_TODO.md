@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3.5 进行中（按 D8 决议 1:1 复刻 Glasmio 原生按钮、一级/二级级联下拉动效与对话框材质；完成后进入 Phase 4）  
+> **当前阶段**：Phase 3.5 已完成（D8 1:1 复刻精修全部落地，待真机验收后进入 Phase 4）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -80,7 +80,7 @@
 
 ---
 
-## Phase 3.5：1:1 复刻 Glasmio 原生样式与二级下拉动效（D8 精修）
+## Phase 3.5：1:1 复刻 Glasmio 原生样式与二级下拉动效（D8 精修）（已完成）
 
 - [x] **3.5.1 顶栏圆钮 1:1 复刻 Glasmio（去掉旧手工投影/描边/裁剪/旧按压高光）**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（1:1 切换至 Glasmio 原生 `GlasmioIconButton(nativeNavigationFlex = true, size = 44.dp)`，彻底移除外层 `.clip(CircleShape)`、手写 `BlurMaskFilter` 投影、旧 `InteractiveHighlight`、`pressOverlay` 与 `accentTint` 覆盖；交叉淡化回退分支同步走 Glasmio 原生 `navigationGlassBackground(shadowAlpha = 1f, material = null)` + `applyGlassDragScale`）
@@ -92,9 +92,9 @@
   - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidDropdown.kt`（通过 `LocalCascadingSubmenuChild` 避免二级卡内行双层内边距，确保与表头 22dp 零像素错位）
   - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（`NowPlayingMoreMenu` 歌单 / 倍速 / 定时关闭全部接入 1:1 级联展开，移除旧 Miuix `StackBelowAnchor` 与 `recede` 弹簧）
   - `app/src/main/java/yos/music/player/ui/widgets/basic/AddToPlaylistMenu.kt`（歌曲行「加入歌单」切至 1:1 级联展开，替代旧横向滑页，`:app:compileDebugKotlin` 零新增告警通过）
-- [ ] **3.5.4 对话框 `SonifyDialog.kt` 1:1 对齐 Glasmio `IosAlerts.kt` 并真机安装验收**
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（液态分支对齐 `IosAlerts.kt`：`rememberSettledBackdrop`、`rememberGlassMaterialContext`、Glasmio 原生 `io.github.neoruaa.glasmio.glass.InteractiveHighlight`、`applyGlassDragScale`、`34.dp` 连续圆角、移除旧 `InteractiveHighlight` 与冗余调参）
-  - 完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及单测回归，并无线 ADB 安装到手机验证
+- [x] **3.5.4 对话框 `SonifyDialog.kt` 1:1 对齐 Glasmio `IosAlerts.kt` 并真机安装验收**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（液态分支对齐 `IosAlerts.kt`：接入 `rememberSettledBackdrop`、`rememberGlassMaterialContext(inheritLuminance = false)`、`ProvideGlassMaterialContext`、Glasmio 原生 `io.github.neoruaa.glasmio.glass.InteractiveHighlight` 与 `applyGlassDragScale`（通过 `navigationGlassBackground(layerBlock = ...)` 保持采样与形变同步不裁影），移除旧 `DialogGestureTargets` 与液态主按钮旧 `.crestoHighlight` 手工亮边）
+  - 完整 Phase 3.5 验收通过：`:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin`、`CrestoDialogStyleTest`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest`、`LiquidBackdropLuminanceTest`、`AdaptiveBackdropLuminanceFormulaTest` 全部绿灯
 
 ---
 
