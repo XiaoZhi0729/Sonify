@@ -39,7 +39,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -168,7 +168,7 @@ fun LiquidGlassDropdownMenu(
     offsetPx: () -> Offset = { Offset.Zero },
     materialAlpha: Float = 1f,
     contentColor: Color? = null,
-    idleIconTint: Color? = null,
+    @Suppress("UNUSED_PARAMETER") idleIconTint: Color? = null,
     @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -233,6 +233,16 @@ fun LiquidGlassDropdownMenu(
     val buttonShapeProvider = remember(buttonShape) { { buttonShape } }
     val collapsedVisible = !morphActive
     val materialVisible = if (glassOn) materialAlpha else 1f
+    val buttonDragLayerBlock: GraphicsLayerScope.() -> Unit = {
+        if (glassOn && collapsedVisible) {
+            applyGlassDragScale(
+                pressProgress = buttonHighlight.pressProgress,
+                offset = buttonHighlight.offset,
+                nativeButtonLift = true,
+                allowPressOvershoot = true,
+            )
+        }
+    }
 
     CompositionLocalProvider(
         LocalGlassSurfaceBrightness provides 1f,
@@ -249,14 +259,6 @@ fun LiquidGlassDropdownMenu(
                     translationX = o.x
                     translationY = o.y
                     alpha = if (collapsedVisible) 1f else 0f
-                    if (glassOn && collapsedVisible) {
-                        applyGlassDragScale(
-                            pressProgress = buttonHighlight.pressProgress,
-                            offset = buttonHighlight.offset,
-                            nativeButtonLift = true,
-                            allowPressOvershoot = true,
-                        )
-                    }
                 }
                 .size(ButtonDiameter)
                 .onGloballyPositioned { coords ->
@@ -275,7 +277,7 @@ fun LiquidGlassDropdownMenu(
         ) {
             key(glassOn) {
                 if (glassOn) {
-                    // 1:1 Glasmio 原生导航圆钮材质与原生外投影（绝不在外层 clip 裁掉阴影与玻璃边缘）
+                    // 1:1 Glasmio 原生导航圆钮材质、外投影与按压弹性（layerBlock 直传进 navigationGlassBackground，与 GlasmioIconButton 一致）
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -287,12 +289,13 @@ fun LiquidGlassDropdownMenu(
                                 navigationMaterial = true,
                                 innerShadows = innerShadows,
                                 isDark = materialContext.isDark,
+                                containerAlphaMultiplier = 1.25f,
                                 materialContext = materialContext,
                                 pressProgressState = pressProgressState,
                                 appearance = appearance,
                                 material = null,
                                 shadowAlpha = 1f,
-                                layerBlock = null,
+                                layerBlock = buttonDragLayerBlock,
                             )
                             .then(buttonHighlight.modifier),
                     )
@@ -329,6 +332,7 @@ fun LiquidGlassDropdownMenu(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
+                        .graphicsLayer(buttonDragLayerBlock)
                         .clip(CircleShape)
                         .drawWithContent {
                             if (collapsedVisible && size.width > 0f && size.height > 0f) {
@@ -338,15 +342,6 @@ fun LiquidGlassDropdownMenu(
                                 drawLayer(iconPortalLayer)
                             } else if (collapsedVisible) {
                                 drawContent()
-                            }
-                        }
-                        .graphicsLayer {
-                            val idleTint = idleIconTint
-                            if (glassOn && idleTint != null && materialVisible < 0.999f) {
-                                val presence = materialVisible.coerceIn(0f, 1f)
-                                colorFilter = ColorFilter.tint(
-                                    androidx.compose.ui.graphics.lerp(idleTint, triggerIconTint, presence),
-                                )
                             }
                         }
                         .then(

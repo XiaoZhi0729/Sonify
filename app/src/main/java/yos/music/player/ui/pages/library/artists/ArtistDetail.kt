@@ -154,11 +154,9 @@ import yos.music.player.ui.navigation.artistSecondaryTextStyle
 import yos.music.player.ui.navigation.computeArtistBrightInDarkFactor
 import yos.music.player.ui.navigation.computeHeroCoverDimAlpha
 import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
-import yos.music.player.ui.navigation.accentTintOf
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.PageScrimTransition
 import yos.music.player.ui.pages.library.drawHeroSmoothAlphaMask
-import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
@@ -696,10 +694,6 @@ fun ArtistDetail(
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
         LocalTitlePageBackdrop provides pageBackdrop,
-        // 顶栏玻璃圆钮的表面 tint：与底栏胶囊同一套（固定表面色 + 歌手图提取色 tint）。
-        // 用 artworkColors.accent（remember 值，非动画色），不在组合期读 bgColorState ——
-        // 那会让整页在 600ms 底色渐变期间逐帧重组（见上方注释）。
-        LocalTitleBarAccentTint provides accentTintOf(artworkColors.accent, isDark),
         LocalTitleOverlayHost provides overlayHost,
         LocalBackdropSecondaryText provides secondaryTextSource,
     ) {
@@ -1585,10 +1579,9 @@ fun ArtistDetail(
                                 contentDescription = stringResource(R.string.artist_detail_back),
                                 iconSize = 18.dp,
                                 iconOffset = DpOffset((-2).dp, 0.dp),
-                                backdropAlpha = { if (!noUsableAvatar && (artistBrightDarkFactor > 0.001f || statusBarDarkIcons)) 1f else barAlpha },
-                                shadowAlpha = { if (!noUsableAvatar && (artistBrightDarkFactor > 0.001f || statusBarDarkIcons)) 1f else barAlpha },
-                                // 圆底未出现时图标压在歌手图底色上：按状态栏明暗与页面文字色自适应
-                                idleIconTint = if (!barVisible && statusBarDarkIcons) Color(0xFF161616) else contentColor,
+                                backdropAlpha = { 1f },
+                                shadowAlpha = { 1f },
+                                idleIconTint = null,
                                 draggable = true,
                                 freezeSample = artistBackGlassFreezeSample,
                             )

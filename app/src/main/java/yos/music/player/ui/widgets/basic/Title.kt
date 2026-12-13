@@ -390,19 +390,6 @@ private fun BaseTitle(
 val LocalTitlePageColor = compositionLocalOf<Color?> { null }
 
 /**
- * 顶栏液态玻璃圆钮（返回键 / 「更多」）的表面 tint：**封面提取色**，由页面下发。
- *
- * 与底栏胶囊完全同一套范式（见 `LiquidBottomTabs.containerTintProvider`）：表面色是
- * 固定白 / `#1C1C1E` 半透明，tint 画在表面色之上、描边高光之下，浓度与 HSV 整形
- * 都交给 [yos.music.player.ui.navigation.accentTintOf]（明度/饱和度被钳在安全区间，
- * 所以无论封面是纯黑还是纯白，白色表面色都透得出来，固定的黑/白图标色不会糊）。
- *
- * 未提供时（无提取色的页面，如设置页、本地音乐）不叠 tint，等价于纯固定表面色，
- * 与底栏在无染色页上的表现一致。
- */
-val LocalTitleBarAccentTint = compositionLocalOf<Color?> { null }
-
-/**
  * 顶栏模糊的 tint 色：页面底色，或（封面取色渐变激活时）渐变的平均色。
  *
  * 必须走平均色而不是顶端色：顶栏下方覆盖的是渐变的顶部若干百分比，而模糊采样会
@@ -1203,7 +1190,6 @@ fun TitleBarIcon(
         val legacyPageBackdrop = LocalTitlePageBackdrop.current
         val pageBackdrop: GlasmioBackdrop? = LocalTitlePageGlasmioBackdrop.current
             ?: legacyPageBackdrop?.let { rememberGlasmioBackdrop(it) }
-        val accentTint = LocalTitleBarAccentTint.current
         val frostedScale = frostedBlurScale
         val surfaceColor = frostedTopBarSurfaceColor(isLightTheme)
         val borderColor = frostedTopBarBorderColor(isLightTheme)
@@ -1217,12 +1203,9 @@ fun TitleBarIcon(
             }
         val circleShapeProvider = remember { { CircleShape } }
         val frostedSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-            remember(surfaceColor, accentTint) {
+            remember(surfaceColor) {
                 {
                     drawRect(surfaceColor)
-                    if (accentTint != null && accentTint.alpha > 0.005f) {
-                        drawRect(accentTint)
-                    }
                 }
             }
         val backdropModifier = if (pageBackdrop != null) {
