@@ -21,13 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import com.kyant.capsule.ContinuousRoundedRectangle
 import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
@@ -153,8 +152,7 @@ internal fun MusicGallerySettingsSheet(
         val onSurface = MaterialTheme.colorScheme.onSurface
         val cardColor = if (isDark) Color(0xFF2C2C2E) else Color.White
         val cardShape = remember { ContinuousRoundedRectangle(18.dp) }
-        val drawSwitchCard: DrawScope.() -> Unit = remember(cardColor) { { drawRect(cardColor) } }
-        val switchBackdrop = rememberCanvasBackdrop(drawSwitchCard)
+        val switchBackdrop = rememberCanvasBackdrop(cardColor)
 
         fun setFollowPlayback(follow: Boolean) {
             if (!follow && followPlayback) {
@@ -245,7 +243,7 @@ internal fun MusicGallerySettingsSheet(
                                 setFollowPlayback(follow)
                             },
                             checkedState = { SettingsLibrary.GalleryFollowPlaybackBackground },
-                            contentBackdrop = switchBackdrop,
+                            glasmioBackdrop = switchBackdrop,
                         )
                     }
 
