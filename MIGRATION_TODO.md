@@ -1,0 +1,132 @@
+# Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
+
+> **当前阶段**：Phase 0 执行中（基线：`master@7ea742c`，分支：`feat/migrate-glasmio`，D1~D7 已全部确认）  
+> **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
+
+---
+
+## Phase 0：准备、依赖接入与主题桥接（当前批次）
+
+- [x] **0.1 确认 D1~D7 决策并从 `7ea742c` 切出 `feat/migrate-glasmio` 分支**
+- [ ] **0.2 Gradle 依赖接入与冲突清理**
+  - `app/build.gradle`：`minSdk` 升至 `31`，引入 `io.github.neoruaa.glasmio:glasmio-ui:0.1.6`，移除 `io.github.kyant0:shapes:1.0.0` 与未使用的 `dev.chrisbanes.haze:*`（`:liquid_menu_core` 保留至 Phase 2 移除）；核查 `JavaVersion` / Compose 版本对齐
+  - 删除 `app/src/main/java/com/kyant/capsule/`（16 文件，消除与 `io.github.kyant0:capsule:2.1.3` 的 Duplicate Class 冲突）
+  - 验证全仓 24 个 `com.kyant.capsule.*` 与 14 个 `com.kyant.shapes.*` 调用点编译通过（重点核查 `MochiPrimitives.kt`、`ListenTogether*.kt`、`CirroCornerMaskClip.kt`、`NavigationCaller.kt`）
+- [ ] **0.3 主题桥接与临时共存桥接器**
+  - `app/src/main/java/yos/music/player/ui/theme/Theme.kt`（在 `YosMusicTheme` 内接入 `GlasmioTheme` + `GlassColors` + `GlassAppearance(glassDiffusion)` + `GlasmioShapes`，避免双层 `MaterialTheme` 嵌套）
+  - 新增临时桥接 `app/src/main/java/yos/music/player/ui/widgets/liquid/GlasmioBackdropBridge.kt`（实现 `com.kyant.backdrop.Backdrop` ↔ `io.github.neoruaa.glasmio.glass.render.Backdrop` 零拷贝互转，Phase 6 删除）
+  - 验证 `:app:assembleDebug` 绿灯并提交基线节点
+
+---
+
+## Phase 1：基础工具、独立原子控件与玻璃设置面板
+
+- [ ] **1.1 播放壳独立阴影去 Backdrop internal 依赖**
+  - `app/src/main/java/yos/music/player/PlayerShellShadow.kt`（移除 `com.kyant.backdrop.internal.blur` 与 `shadow.Shadow`）
+  - `app/src/test/java/yos/music/player/PlayerShellShadowTest.kt`（验证通过）
+- [ ] **1.2 液态开关迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSwitch.kt`（`YosSwitch` / `LiquidSwitch` 底层切至 `GlasmioSwitch`；验证 7 处调用方及 `SliderSwitchRecompositionTest.kt`）
+- [ ] **1.3 液态滑块迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSlider.kt`（`YosSlider` / `LiquidSlider` 底层切至 `GlasmioSlider`；验证 `LyricSetting.kt`、`DataStorage.kt`、`ScreenCornerSetDialog.kt` 与 `LyricSettingTest.kt`）
+- [ ] **1.4 玻璃调参面板、设置页与引导页**
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBlurStrength.kt`（按 D5 对齐 `GlassAppearance.glassDiffusion` / 模糊倍率）
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassTuningPanel.kt`（预览卡切至 `GlasmioBackdropHost` + `GlassSurface`）
+  - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/GlassEffectSetting.kt`
+  - `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（`rememberCanvasBackdrop` 迁移，复用迁移后的顶栏按钮）
+
+---
+
+## Phase 2：对话框与下拉菜单体系（同步淘汰 `:liquid_menu_core`）
+
+- [ ] **2.1 对话框体系迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（`SonifyDialogHost` 切至 Glasmio `LayerBackdrop` + `LocalBlurBackdrop` / `rememberCrossWindowBackdrop`；`DialogPanel` 切至 `GlasmioAlertSurface` / `GlassSurface(NavigationGlassMaterial.RegularMedium)`，保持对外 22 处调用签名兼容）
+  - 评估清理 `app/src/main/java/yos/music/player/ui/widgets/basic/DialogMaterial.kt` 与 `GlassBoxShadow.kt`
+- [ ] **2.2 下拉菜单底层引擎切换至 Glasmio（移除 `:liquid_menu_core`）**
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（从 `yos.music.player.liquidmenu.*` 切至 `io.github.neoruaa.glasmio.glass.*` / `ui.*`）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidMenuPipelinePrewarm.kt`（改为 Glasmio 预热或清理）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyBackdropBridge.kt`（移除或合并至临时总桥接）
+  - `settings.gradle`、`app/build.gradle` 移除 `:liquid_menu_core` 并删除 `liquid_menu_core/` 整目录
+- [ ] **2.3 顶栏玻璃菜单与列表下拉组件统一收口**
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownCompat.kt`（移除 `com.kyant.backdrop.edgelight`）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/TitleBarGlassMenu.kt`
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/ListPopupLayout.kt` & `LiquidDropdownLayout.kt`
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidGlassDropdownMenu.kt` & `ListPopup.kt`
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidDropdown.kt` & 清理 `LiquidDropdownLegacy.kt`
+  - 核查 `DropdownTrigger.kt` / `DropdownTriggerGesture.kt` / `DropdownPanelDragSelect.kt`
+  - 运行 `LiquidDropdownWidthTest.kt`、`SonifyLiquidMenuViewportTest.kt`
+
+---
+
+## Phase 3：顶栏按钮、渐进模糊、自适应亮度与页面骨架 `Title.kt`
+
+- [ ] **3.1 顶栏渐进模糊迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/TitleBarProgressiveBlur.kt`（去掉 `internal.RuntimeShaderEffect` 与 `freezeSample`，切至 Glasmio `progressiveBackdropBlur` / `runtimeShaderEffect`）
+- [ ] **3.2 顶栏液态圆钮迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（切至 `GlasmioIconButton` / `GlassSurface(NavigationGlassMaterial.RegularSmall)`，保留 `backdropAlpha` / `idleIconTint` / 拖动微倾交互）
+  - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistActionButtons.kt`（解耦对 `circleEdgeLight` 的依赖或迁至原生高亮）
+- [ ] **3.3 自适应亮度体系迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/BackdropAdaptiveLuminance.kt`（移除 `com.kyant.backdrop.effects.colorControls`，接入 Glasmio `BackdropLuminance` / `sampleBackdropLuminance` / `core.LocalGlassContentColor`）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidBackdropLuminance.kt`
+  - 验证 `LiquidBackdropLuminanceTest.kt` 与 `AdaptiveBackdropLuminanceFormulaTest.kt`
+- [ ] **3.4 全站页面骨架 `Title.kt` 迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/Title.kt`（`rememberTitleBackdrop`、`LocalTitlePageBackdrop`、`LocalTitleBarMenuBackdrop`、`BaseTitleGrid`/`BaseTitleList`、`TitleBar`、`TitleBarIcon` 全量切换至 Glasmio `LayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `GlasmioBackdropProvider`）
+
+---
+
+## Phase 4：底部导航栏与主壳层 `MainActivity`
+
+- [ ] **4.1 底部导航栏迁移（按 D7 决议：保留定制布局/迷你播放器联动/动态取色，内核切至 Glasmio `GlassSurface` + `nativeControlLens`）**
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidBottomTabs.kt` & `LiquidBottomTab.kt`（使用 `GlassSurface` / `navigationGlassBackground` + `nativeControlLens(NativeControlLensStyle.Tab)` 替换旧 backdrop 渲染与指示器内核）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/BottomNavgator.kt`（切换至 Glasmio `Backdrop`、`Shadow`、`core.LocalGlassContentColor`）
+  - 运行 `LiquidBottomTabsIdleGateTest.kt`
+- [ ] **4.2 底栏设置预览页迁移**
+  - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/BottomBarSetting.kt`
+- [ ] **4.3 主壳层 `MainActivity.kt` 迁移**
+  - `app/src/main/java/yos/music/player/MainActivity.kt`（`navBackdrop` / `playerBackdrop` 切至 Glasmio `LayerBackdrop` / `GlasmioBackdropHost`；移除 `recordSharedHaze`；`PlayerShell` 液态/磨砂双分支切至 Glasmio `GlassSurface` / `drawBackdrop`；适配 `core.LocalGlassContentColor`）
+  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（同步 `LocalGlassContentColor` 与 `LocalTitlePageBackdrop` 引用）
+  - `app/src/main/java/yos/music/player/code/utils/others/GlassProbe.kt` & `GlassDiagnostics.kt`（同步探针口径）
+
+---
+
+## Phase 5：各业务页面与调试页直调点收口
+
+- [ ] **5.1 发现页 / 私人 FM**
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStage.kt`（移除 `recordKey`/`mustRecord`/`cacheRenderedSurface`，切至 Glasmio `GlasmioBackdropHost` / `GlassSurface`）
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmSection.kt`
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/OnlineAlbumDetail.kt`
+- [ ] **5.2 资料库与详情页**
+  - `app/src/main/java/yos/music/player/ui/pages/library/FullScreenDetailHero.kt`
+  - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `conditionalLayerBackdrop` + `rememberCombinedBackdrop` + `drawPlainBackdrop`）
+  - `app/src/main/java/yos/music/player/ui/pages/library/albums/AlbumInfo.kt`
+  - `app/src/main/java/yos/music/player/ui/pages/library/playlists/OnlinePlaylistDetail.kt`
+- [ ] **5.3 搜索页与音乐画廊**
+  - `app/src/main/java/yos/music/player/ui/pages/search/SearchPage.kt`
+  - `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt`
+  - `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGallerySettingsSheet.kt`
+- [ ] **5.4 MV 播放浮层**
+  - `app/src/main/java/yos/music/player/ui/pages/mv/MvPlayerOverlay.kt`（`videoBackdrop` 切至 `layerBackdrop(reuseContent = true)` / `conditionalLayerBackdrop`，按钮切至 `GlassSurface(NavigationGlassMaterial.Clear)` 或 `GlasmioIconButton`）
+- [ ] **5.5 演示页与调试页**
+  - `app/src/main/java/yos/music/player/ui/pages/demo/ProgressiveBlurDemoPage.kt`
+  - `app/src/debug/java/yos/music/player/debug/DiagnosticActivity.kt`
+  - `app/src/debug/java/yos/music/player/debug/DropdownLabActivity.kt`
+
+---
+
+## Phase 6：彻底移除旧库、测试迁移与全量回归
+
+- [ ] **6.1 清理已废弃的自研玻璃实现与临时桥接**
+  - 删除 `GlasmioBackdropBridge.kt`（临时桥接）
+  - 删除或清理已完全被 Glasmio 替代的旧文件：`Ios27GlassMaterial.kt`、`Ios27GlassEdge.kt`、`ClassyabaButtonBorder.kt`、`WrapHighlightStyle.kt`、`GlassDragScale.kt`、`InteractiveHighlight.kt`、`DampedDragAnimation.kt`、`DragGestureInspector.kt`
+- [ ] **6.2 整目录删除旧 `com.kyant.backdrop`**
+  - 删除 `app/src/main/java/com/kyant/backdrop/`（41 文件）
+  - 删除 `app/src/test/java/com/kyant/backdrop/`（2 文件：`LayerBackdropRecordDecisionTest.kt`, `InverseLayerScopeTest.kt`）
+  - 清理 `app/build.gradle` 残留依赖（检查 `org.jetbrains:annotations:26.1.0`）
+  - 全仓 grep 验证 `com.kyant.backdrop` 与 `yos.music.player.liquidmenu` 引用归零
+- [ ] **6.3 迁移测试与全量验收**
+  - `app/src/test/java/yos/music/player/ui/pages/library/DetailHeroTransitionLogicTest.kt`（移除 `shouldReuseFrozenBackdropSample` 旧引用）
+  - `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`
+  - `app/src/androidTest/java/yos/music/player/ui/widgets/liquid/GlassBlurSliderSwitchTest.kt`
+  - `app/src/androidTest/java/yos/music/player/ui/widgets/basic/SonifyDialogTest.kt` & `LiquidDropdownLifecycleTest.kt`
+  - 更新 `app/src/main/java/yos/music/player/ui/pages/settings/others/Acknowledgements.kt`（添加 Glasmio 开源致谢，清理已移除的 Haze/旧 Backdrop 说明）
+  - 运行 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` 全部通过
+  - 无线 ADB 安装到手机验证核心页面视觉、交互与帧率
