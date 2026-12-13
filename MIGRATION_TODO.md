@@ -1,21 +1,21 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 0 执行中（基线：`master@7ea742c`，分支：`feat/migrate-glasmio`，D1~D7 已全部确认）  
+> **当前阶段**：Phase 0 已全部完成（分支 `feat/migrate-glasmio`，基于 `master@7ea742c`），**下一步进入 Phase 1（1.1 `PlayerShellShadow.kt`）**  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
 
-## Phase 0：准备、依赖接入与主题桥接（当前批次）
+## Phase 0：准备、依赖接入与主题桥接（已完成）
 
 - [x] **0.1 确认 D1~D7 决策并从 `7ea742c` 切出 `feat/migrate-glasmio` 分支**
 - [x] **0.2 Gradle 依赖接入与冲突清理**
   - `app/build.gradle`：`minSdk` 升至 `31`，引入 `io.github.neoruaa.glasmio:glasmio-ui:0.1.6`，移除 `io.github.kyant0:shapes:1.0.0` 与未使用的 `dev.chrisbanes.haze:*`（`:liquid_menu_core` 保留至 Phase 2 移除）；`gradle.properties` 将 `kotlin.daemon.jvmargs` 提至 `-Xmx2560m`
   - 删除 `app/src/main/java/com/kyant/capsule/`（16 文件，消除与 `io.github.kyant0:capsule:2.1.3` 的 Duplicate Class 冲突）
   - 适配 `shapes:1.2.1`（`corners()` 与 `Capsule()`）：`CirroCornerMaskClip.kt`、`Lens.kt`、`HighlightStyle.kt`、`Ios27GlassEdge.kt`、`WrapHighlightStyle.kt`、`LiquidSlider.kt`、`LiquidSwitch.kt`，`:app:compileDebugKotlin` 编译通过
-- [ ] **0.3 主题桥接与临时共存桥接器**
-  - `app/src/main/java/yos/music/player/ui/theme/Theme.kt`（在 `YosMusicTheme` 内接入 `GlasmioTheme` + `GlassColors` + `GlassAppearance(glassDiffusion)` + `GlasmioShapes`，避免双层 `MaterialTheme` 嵌套）
-  - 新增临时桥接 `app/src/main/java/yos/music/player/ui/widgets/liquid/GlasmioBackdropBridge.kt`（实现 `com.kyant.backdrop.Backdrop` ↔ `io.github.neoruaa.glasmio.glass.render.Backdrop` 零拷贝互转，Phase 6 删除）
-  - 验证 `:app:assembleDebug` 绿灯并提交基线节点
+- [x] **0.3 主题桥接与临时共存桥接器**
+  - `app/src/main/java/yos/music/player/ui/theme/Theme.kt`（`YosMusicTheme` 委托 `GlasmioTheme` + `GlassColors` + `GlassAppearance(glassDiffusion)` + `GlasmioShapes`，关闭 `LocalGlasmioDisplayCutoutFixEnabled` 保护 `ProvideRawWindowInsets`）
+  - 新增临时桥接 `app/src/main/java/yos/music/player/ui/widgets/liquid/GlasmioBackdropBridge.kt`（实现 `com.kyant.backdrop.Backdrop` ↔ `io.github.neoruaa.glasmio.glass.render.Backdrop` 零拷贝互转与自动拆包，Phase 6 删除）
+  - 完整 `:app:assembleDebug`（Kotlin / DuplicateClasses / AarMetadata / Manifest / NativeLibs / Dex / APK 打包）全部绿灯通过
 
 ---
 

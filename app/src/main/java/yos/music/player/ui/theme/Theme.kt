@@ -9,7 +9,6 @@ import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -26,6 +25,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.GlasmioShapes
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.LocalGlasmioDisplayCutoutFixEnabled
+import io.github.neoruaa.glasmio.core.defaultGlassColors
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.widgets.basic.SonifyDialogHost
 import yos.music.player.ui.widgets.basic.YosWrapper
@@ -288,20 +293,49 @@ fun YosMusicTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        // 必须挂在 MaterialTheme 内部：MaterialTheme 自身会 provide
-        // LocalTextSelectionColors（handleColor = colorScheme.primary），
-        // 写在外部会被它覆盖回红色。
-        content = {
-            CompositionLocalProvider(
-                LocalTextSelectionColors provides TransparentSelectionColors,
-                LocalOverscrollFactory provides null,
-                LocalMonetThemeStatus provides monetStatus,
-            ) {
-                SonifyDialogHost(content)
+    val glassColors = remember(darkTheme, colorScheme) {
+        defaultGlassColors(isDark = darkTheme, accent = colorScheme.primary).copy(
+            content = colorScheme.onBackground,
+            secondaryContent = colorScheme.onSurfaceVariant,
+            groupedBackground = colorScheme.secondary,
+            elevatedBackground = colorScheme.onSecondary,
+            separator = colorScheme.outlineVariant,
+        )
+    }
+    val liquidGlassEnabled = SettingsLibrary.BarBlurEffect
+    val glassDiffusion = normalizeGlassDiffusion(SettingsLibrary.GlassBlurScale / 2f)
+    val glassAppearance = remember(liquidGlassEnabled, glassDiffusion) {
+        GlassAppearance(
+            liquidGlassEnabled = liquidGlassEnabled,
+            reduceTransparency = false,
+            adaptiveColorScheme = false,
+            glassDiffusion = glassDiffusion,
+        )
+    }
+    val glasmioShapes = remember { GlasmioShapes() }
+
+    // 关闭 Glasmio 自动刘海/Insets 修复：Sonify 已由 MainActivity.enableEdgeToEdge() +
+    // ProvideRawWindowInsets + StatusBarTopPin 统一接管，避免覆盖宿主 WindowInsetsAnimation 回调。
+    CompositionLocalProvider(LocalGlasmioDisplayCutoutFixEnabled provides false) {
+        GlasmioTheme(
+            isDark = darkTheme,
+            colorScheme = colorScheme,
+            typography = Typography,
+            colors = glassColors,
+            appearance = glassAppearance,
+            shapes = glasmioShapes,
+            // 必须挂在 GlasmioTheme（其内部调用 MaterialTheme）内部：MaterialTheme 自身会 provide
+            // LocalTextSelectionColors（handleColor = colorScheme.primary），
+            // 写在外部会被它覆盖回红色。
+            content = {
+                CompositionLocalProvider(
+                    LocalTextSelectionColors provides TransparentSelectionColors,
+                    LocalOverscrollFactory provides null,
+                    LocalMonetThemeStatus provides monetStatus,
+                ) {
+                    SonifyDialogHost(content)
+                }
             }
-        }
-    )
+        )
+    }
 }
