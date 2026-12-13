@@ -55,8 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.shadow.Shadow
+import com.kyant.backdrop.Backdrop as LegacyBackdrop
+import io.github.neoruaa.glasmio.core.LocalGlassContentColor
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.bottomChromeFade
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.isFlamingoInDarkMode
@@ -64,16 +65,14 @@ import yos.music.player.ui.widgets.liquid.LiquidBottomTab
 import yos.music.player.ui.widgets.liquid.LiquidBottomTabs
 import yos.music.player.ui.widgets.liquid.LiquidCompactNavigationButton
 import yos.music.player.ui.widgets.liquid.LocalLiquidBottomTabDirectAccent
-import kotlin.math.abs
-import kotlin.math.max
+import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 import kotlin.math.roundToInt
 
 @Stable
 data class NavItem(val label: String, val iconResId: Int)
 
-private val NavigationShadowOutset = Shadow.Default.let { shadow ->
-    shadow.radius * 2f + max(abs(shadow.offset.x.value), abs(shadow.offset.y.value)).dp
-}
+// 覆盖 Glasmio 原生 navigationGlassDropShadow 外投影与抬升形变的离屏留边
+private val NavigationShadowOutset = 52.dp
 
 /** Give the group-alpha layer room for out-of-bounds ink while preserving the tab layout. */
 private fun Modifier.bottomNavigationLayerOutset(outset: Dp): Modifier = layout { measurable, constraints ->
@@ -156,7 +155,7 @@ fun BottomNavigator(
     onTabReselected: (Int) -> Unit = {},
     items: List<NavItem>,
     modifier: Modifier,
-    backdrop: Backdrop,
+    backdrop: GlasmioBackdrop,
     enableInteractiveHighlight: Boolean = true,
     /** 底栏玻璃的三个子项，逐一对应消融位 navcontainer / navhidden / navtab。 */
     containerGlassEnabled: Boolean = true,
@@ -354,6 +353,46 @@ fun BottomNavigator(
     }
 }
 
+/** 过渡期旧 `com.kyant.backdrop.Backdrop` 重载（Phase 4.3 / 5.5 完成后移除）。 */
+@Composable
+fun BottomNavigator(
+    initialIndex: Int,
+    externalIndex: () -> Int,
+    onIndexChange: (Int) -> Unit,
+    onTabReselected: (Int) -> Unit = {},
+    items: List<NavItem>,
+    modifier: Modifier,
+    backdrop: LegacyBackdrop,
+    enableInteractiveHighlight: Boolean = true,
+    containerGlassEnabled: Boolean = true,
+    hiddenProducerEnabled: Boolean = true,
+    tabGlassEnabled: Boolean = true,
+    containerTintProvider: (() -> Color)? = null,
+    freezeSample: (() -> Boolean)? = null,
+    chromeProgress: () -> Float = { 0f },
+    compactTargetBounds: () -> Rect? = { null },
+    onExpandedNavigationBounds: (Rect) -> Unit = {},
+) {
+    BottomNavigator(
+        initialIndex = initialIndex,
+        externalIndex = externalIndex,
+        onIndexChange = onIndexChange,
+        onTabReselected = onTabReselected,
+        items = items,
+        modifier = modifier,
+        backdrop = rememberGlasmioBackdrop(backdrop),
+        enableInteractiveHighlight = enableInteractiveHighlight,
+        containerGlassEnabled = containerGlassEnabled,
+        hiddenProducerEnabled = hiddenProducerEnabled,
+        tabGlassEnabled = tabGlassEnabled,
+        containerTintProvider = containerTintProvider,
+        freezeSample = freezeSample,
+        chromeProgress = chromeProgress,
+        compactTargetBounds = compactTargetBounds,
+        onExpandedNavigationBounds = onExpandedNavigationBounds,
+    )
+}
+
 /**
  * Independent full-width overlay for compact actions. Bounds providers use window coordinates;
  * the overlay may be wider than the full navigation in split layouts.
@@ -361,7 +400,7 @@ fun BottomNavigator(
 @Composable
 fun CompactBottomNavigation(
     items: List<NavItem>,
-    backdrop: Backdrop,
+    backdrop: GlasmioBackdrop,
     chromeProgress: () -> Float,
     compactOriginIndex: () -> Int,
     onCompactSelected: (Int) -> Unit,
@@ -480,4 +519,40 @@ fun CompactBottomNavigation(
             }
         }
     }
+}
+
+/** 过渡期旧 `com.kyant.backdrop.Backdrop` 重载（Phase 4.3 完成后移除）。 */
+@Composable
+fun CompactBottomNavigation(
+    items: List<NavItem>,
+    backdrop: LegacyBackdrop,
+    chromeProgress: () -> Float,
+    compactOriginIndex: () -> Int,
+    onCompactSelected: (Int) -> Unit,
+    expandedNavigationBounds: () -> Rect?,
+    modifier: Modifier = Modifier,
+    compactButtonSize: Dp = 43.dp,
+    enabled: Boolean = true,
+    containerGlassEnabled: Boolean = true,
+    containerTintProvider: (() -> Color)? = null,
+    freezeSample: (() -> Boolean)? = null,
+    selectedIndex: () -> Int = compactOriginIndex,
+    compactRightIndex: () -> Int = { items.lastIndex },
+) {
+    CompactBottomNavigation(
+        items = items,
+        backdrop = rememberGlasmioBackdrop(backdrop),
+        chromeProgress = chromeProgress,
+        compactOriginIndex = compactOriginIndex,
+        onCompactSelected = onCompactSelected,
+        expandedNavigationBounds = expandedNavigationBounds,
+        modifier = modifier,
+        compactButtonSize = compactButtonSize,
+        enabled = enabled,
+        containerGlassEnabled = containerGlassEnabled,
+        containerTintProvider = containerTintProvider,
+        freezeSample = freezeSample,
+        selectedIndex = selectedIndex,
+        compactRightIndex = compactRightIndex,
+    )
 }

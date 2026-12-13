@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3.6 已完成（去顶栏按钮染色、Glasmio 原版单矩形滑动高亮与面板弹性、二级级联卡限高与动效修复全部落地，待真机验收后进入 Phase 4）  
+> **当前阶段**：Phase 4 推进中（4.1 底部导航栏 1:1 迁移至 Glasmio `navigationGlassBackground` + `nativeControlLens(TabBarIndicator)` 已完成，接下来迁移 4.2 `BottomBarSetting.kt` 与 4.3 `MainActivity.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -115,10 +115,11 @@
 
 ## Phase 4：底部导航栏与主壳层 `MainActivity`
 
-- [ ] **4.1 底部导航栏迁移（按 D7 决议：保留定制布局/迷你播放器联动/动态取色，内核切至 Glasmio `GlassSurface` + `nativeControlLens`）**
-  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidBottomTabs.kt` & `LiquidBottomTab.kt`（使用 `GlassSurface` / `navigationGlassBackground` + `nativeControlLens(NativeControlLensStyle.Tab)` 替换旧 backdrop 渲染与指示器内核）
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/BottomNavgator.kt`（切换至 Glasmio `Backdrop`、`Shadow`、`core.LocalGlassContentColor`）
-  - 运行 `LiquidBottomTabsIdleGateTest.kt`
+- [x] **4.1 底部导航栏迁移（按 D7 & D8 决议：保留定制布局/迷你播放器联动/动态取色，内核 1:1 切至 Glasmio `navigationGlassBackground` + `nativeControlLens(TabBarIndicator)` + `SonifyNavigationTabMotion`）**
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/liquid/SonifyNavigationTabMotion.kt`（1:1 复刻 Glasmio `NavigationTabMotion` 四组 UIKit 弹簧、`_UIFlexInteraction` 弹性形变、`sonifyTabLensGeometry` 与 `sonifyNavigationPlatterPressScale`）
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidBottomTabs.kt` & `LiquidBottomTab.kt`（外壳切至 Glasmio `navigationGlassBackground` + `layerBackdrop(ownBarBackdrop, reuseContent = true)`；指示器切至 `nativeControlLens(NativeControlLensStyle.TabBarIndicator)` + 独立隐藏 `tabsBackdrop` 选中内容源与 2 帧预热；紧凑圆钮切至 `navigationGlassBackground` + `applyGlassDragScale`，保留过渡期 `LegacyBackdrop` 重载）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/BottomNavgator.kt`（切至 Glasmio `Backdrop` 与 `core.LocalGlassContentColor`，移除旧 `Shadow`，保留过渡期 `LegacyBackdrop` 重载）
+  - `:app:compileDebugKotlin` 与 `LiquidBottomTabsIdleGateTest` 全部绿灯通过
 - [ ] **4.2 底栏设置预览页迁移**
   - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/BottomBarSetting.kt`
 - [ ] **4.3 主壳层 `MainActivity.kt` 迁移**
