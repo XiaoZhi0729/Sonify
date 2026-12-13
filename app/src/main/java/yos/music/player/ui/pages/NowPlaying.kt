@@ -160,6 +160,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -871,6 +872,9 @@ internal fun NowPlaying(
         val showControl = rememberSaveable(key = "NowPlaying_showControl") {
             mutableStateOf(!showMiniPlayer)
         }
+        val manualLyricsHidden = rememberSaveable(key = "NowPlaying_manualLyricsHidden") {
+            mutableStateOf(false)
+        }
         // 冷启动幕布退场且空闲后静默预热 PlayerControl（收起态外层 progress<=0.001 门控零绘制、
         // 进度条轮询 active=!showMiniPlayer 零计时），消除首次展开播放页到 p=0.16 时的冷挂载尖刺。
         var controlPrewarmed by remember { mutableStateOf(!showMiniPlayer) }
@@ -902,7 +906,6 @@ internal fun NowPlaying(
         // 只要按住或有面板展开，就不该自动隐藏，因此把这两路信号并入计时条件。
         // controlPointerPressed 由挂在 Surface 根节点上的观察层写入（见函数顶部），此处只读。
         val qualityMenuOpen = remember { mutableStateOf(false) }
-        val controlBusy = controlPointerPressed.value || qualityMenuOpen.value
 
         val translation = rememberSaveable(key = "NowPlaying_translation") {
             mutableStateOf(SettingsLibrary.NowPlayingTranslation)
@@ -919,33 +922,21 @@ internal fun NowPlaying(
         val isBottomHeaderLyricActive = isBottomHeaderLyricLayout && page == Lyric
         val isBottomHeaderSubPageActive = isBottomPlayingBarPage(page, isBottomHeaderLyricLayout)
 
-        // 触摸超时（横屏与「底部信息栏」歌词排版常显控件；经典顶部歌词排版保持 2.5s 自动隐藏）
-        YosWrapper {
-            LaunchedEffect(
-                showControl.value, page, lastClickTime.longValue, isLandscape, isBottomHeaderLyricActive, controlBusy
-            ) {
-                if (isLandscape || isBottomHeaderLyricActive) {
-                    if (!showControl.value) {
-                        showControl.value = true
-                    }
-                    return@LaunchedEffect
-                }
-                if (page != Lyric && !showControl.value) {
-                    showControl.value = true
-                }
-                // 有焦点（按住控件 / 音质面板展开）时不启动计时，控件保持常显；
-                // 焦点一释放 effect 因 controlBusy 变化重启，从那一刻重新计 2.5s。
-                if (showControl.value && !controlBusy) {
-                    val time = 2500L
-                    delay(time)
-                    withContext(Dispatchers.Main) {
-                        if (TimeUtils.getNowMills() - lastClickTime.longValue >= time && page == Lyric) {
-                            showControl.value = false
-                        }
-                    }
-                }
-            }
-        }
+        // 触摸超时（移植自 Kasumi PlayerControlAutoHide 并针对 Sonify 优化）：
+        // - 独立 RecomposeScope，读取按住/菜单/输出面板/播放状态与时间戳不触发外层 NowPlaying 重组；
+        // - 播放中 2.5s 自动隐藏；暂停时恢复自动隐藏的控件，但尊重手动拖歌词隐藏的选择；
+        // - 横屏与「底部信息栏」歌词排版常显控件。
+        PlayerControlAutoHide(
+            visible = showControl,
+            lyricsPage = page == Lyric,
+            playing = isPlayingStatusLambda,
+            landscape = isLandscape,
+            interacting = { controlPointerPressed.value || qualityMenuOpen.value },
+            lastInteractionMs = { lastClickTime.longValue },
+            playerVisible = !showMiniPlayer,
+            keepVisible = isBottomHeaderLyricActive,
+            manualLyricsHidden = manualLyricsHidden,
+        )
 
 
         // 播放控制回调：横竖屏共用一份
@@ -1034,6 +1025,13 @@ internal fun NowPlaying(
 
 
         // 实际显示区
+        CompositionLocalProvider(LocalPlayerManualLyricsScroll provides {
+            // 仅经典竖屏歌词页响应手动拖动隐藏控件；横屏与底部信息栏模式常显控件。
+            if (!isLandscape && !isBottomHeaderLyricLayout) {
+                manualLyricsHidden.value = true
+                showControl.value = false
+            }
+        }) {
         YosWrapper {
             if (isLandscape) {
                 // 横屏把手按用户参考图（红椭圆）标定：墨迹中心≈ y33dp（把手高 4.5dp，
@@ -1074,6 +1072,19 @@ internal fun NowPlaying(
                 )
                 return@YosWrapper
             }
+
+            // 竖屏底部控件显隐五层独立弹簧协调器（0=隐态下沉、1=显态就位）：
+            // 驱动 5 个功能层错落级联位移 + 景深微缩放 + 氛围暗幕 + 歌词羽化遮罩同步平推，
+            // 仅在 Draw / derived Layout 阶段读取，动画全程零重组、打断即刻自适应反向。
+            val portraitLayeredMotion = rememberPlayerControlLayeredMotion(
+                visible = showControl.value,
+                snapImmediately = showMiniPlayer,
+            )
+            val portraitMaskSlideDistancePx = with(pageDensity) {
+                PlayerControlMotionTier.Progress.slideDistanceDp.dp.toPx()
+            }
+            val portraitControlOcclusion = remember { PlayerControlOcclusion() }
+            val portraitHiddenTapRegion = remember { PlayerHiddenControlTapRegion() }
             /*
         val controlAlpha = animateFloatAsState(
             targetValue = if (showControl.value) 1f else 0f,
@@ -1492,7 +1503,39 @@ internal fun NowPlaying(
                         isVisible = { page == Lyric || lyricAlpha.value > 0.001f },
                         modifier = Modifier.graphicsLayer { alpha = lyricAlpha.value }
                     ) {
-                                Box(Modifier.fillMaxSize()) {
+                                val usePortraitOcclusionMask = !isBottomHeaderLyricLayout
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (usePortraitOcclusionMask) {
+                                                Modifier
+                                                    .playerHiddenControlsTapToReveal(
+                                                        region = portraitHiddenTapRegion,
+                                                        hidden = { !showControl.value },
+                                                        onReveal = {
+                                                            manualLyricsHidden.value = false
+                                                            showControl.value = true
+                                                            lastClickTime.longValue = TimeUtils.getNowMills()
+                                                        },
+                                                    )
+                                                    .playerLyricsControlMask(
+                                                        occlusion = portraitControlOcclusion,
+                                                        opacity = {
+                                                            computeTierAlpha(portraitLayeredMotion.backdropProgress)
+                                                        },
+                                                        translationY = {
+                                                            computeTierSlideOffsetY(
+                                                                progress = portraitLayeredMotion.backdropProgress,
+                                                                slideDistancePx = portraitMaskSlideDistancePx,
+                                                            )
+                                                        },
+                                                    )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
                                     YosWrapper {
                                         Lyric(
                                             lyricState = lyricScrollState,
@@ -1500,6 +1543,7 @@ internal fun NowPlaying(
                                             weightLambda = { showControl.value },
                                             translationLambda = { translation.value },
                                             onBackClick = {
+                                                manualLyricsHidden.value = false
                                                 showControl.value = true
                                                 lastClickTime.longValue =
                                                     TimeUtils.getNowMills()
@@ -1541,6 +1585,8 @@ internal fun NowPlaying(
                                             // 竖屏控件层压在底部：末句固定上抬到控件之上，不随控件显隐移动。
                                             lastLineObstructionFraction =
                                                 lyricObstructionFraction,
+                                            controlOcclusion = if (usePortraitOcclusionMask) portraitControlOcclusion else null,
+                                            controlVisibility = { portraitLayeredMotion.backdropProgress },
                                             active = !showMiniPlayer && page == Lyric,
                                             isPlaying = isPlayingStatusLambda
                                         )
@@ -1943,6 +1989,8 @@ internal fun NowPlaying(
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .then(phonePortraitShift)
+                        // 退场首帧立即交出触摸命中权给下方歌词，但淡出动画仍在透明歌词背后平滑播完。
+                        .zIndex(if (showControl.value) 1f else -1f)
                 ) {
                     val measuredAvailableHeight = maxHeight
                     val measuredBandHeight =
@@ -1990,31 +2038,12 @@ internal fun NowPlaying(
                     ) {
 
                         YosWrapper {
-                            // 歌词页控件显隐：用「常驻组合 + ModulateAlpha 承载动画 alpha」
-                            // 取代 AnimatedVisibility 的 fadeIn。AnimatedVisibility 的淡入会把
-                            // 子树离屏合成，内层 overlayEffect 的 Plus 加性提亮因此在透明底上失效
-                            // →途中发灰、结束才回亮。ModulateAlpha 则逐绘制调制 alpha，Plus
-                            // 仍直接叠加到真实背景，动画期间颜色保持稳定；同时保留渐显/渐隐与位移。
+                            // 歌词页控件五层波浪级联显隐（保留 Sonify 常驻零重建与 ModulateAlpha 零发灰优化）：
+                            // - 外层 playerControlKeepAliveHost 在五层全部退场完毕后跳过 place（零绘制、零幽灵命中）；
+                            // - 内部 5 层（药丸 / 进度条 / 传输键 / 音量条 / 底部 4 图标）各自运行独立弹簧与景深缩放；
+                            // - 显态稳态时每层（含顶部两颗药丸）自动撤掉 graphicsLayer，零静息图层开销、100% 保持 Plus 加性亮度。
                             val controlVisible = showControl.value
-                            val controlAlpha by animateFloatAsState(
-                                targetValue = if (controlVisible) 1f else 0f,
-                                animationSpec = if (showMiniPlayer) {
-                                    snap()
-                                } else {
-                                    tween(
-                                        durationMillis = 220,
-                                        easing = FastOutSlowInEasing
-                                    )
-                                },
-                                label = "PortraitControlAlpha"
-                            )
-                            // 淡出结束（alpha==0）后不再放置控件节点（layout 0x0 且不 place）：
-                            // 既彻底消除歌词上的幽灵命中区与绘制开销，又保持子树常驻组合，
-                            // 避免重显时同步重建 Slider / 音质面板 / 音量条 / 蓝牙 BroadcastReceiver
-                            // 造成首帧卡顿。
-                            val controlMounted by remember {
-                                derivedStateOf { controlAlpha > 0f }
-                            }
+                            val controlMounted = portraitLayeredMotion.isAnyVisible
                             val controlKeepAlive = !showMiniPlayer || controlMounted || controlPrewarmed
 
                             // 人声分离药丸与翻译按钮均住在外层加高的控件带中，
@@ -2027,37 +2056,21 @@ internal fun NowPlaying(
                             val lyricPillsAlphaActive by remember {
                                 derivedStateOf { alphaAnim.value > 0.001f }
                             }
-                            val lyricPillsMounted by remember {
-                                derivedStateOf { controlAlpha > 0f && alphaAnim.value > 0.001f }
-                            }
                             val lyricPillsComposed =
                                 (page == Lyric || lyricPillsAlphaActive) && controlKeepAlive
+                            val pillLayeredMotion = if (isBottomHeaderLyricLayout) null else portraitLayeredMotion
                             if (lyricPillsComposed) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .layout { measurable, constraints ->
-                                            val placeable = measurable.measure(constraints)
-                                            if (!lyricPillsMounted) {
-                                                layout(0, 0) {}
-                                            } else {
-                                                layout(placeable.width, placeable.height) {
-                                                    placeable.placeRelative(0, 0)
-                                                }
-                                            }
-                                        }
                                         .padding(top = vocalPillTopPadding, end = pillsHorizontalMargin)
                                         .height(VocalSeparationPillHeight)
-                                        .graphicsLayer {
-                                            val p = alphaAnim.value.coerceIn(0f, 1f)
-                                            val s = 0.88f + 0.12f * p
-                                            compositingStrategy =
-                                                CompositingStrategy.ModulateAlpha
-                                            scaleX = s
-                                            scaleY = s
-                                            transformOrigin = TransformOrigin(0.5f, 0.78f)
-                                            alpha = controlAlpha * p
-                                        },
+                                        .playerControlPillMotion(
+                                            motion = pillLayeredMotion,
+                                            pageAlpha = { alphaAnim.value },
+                                            directionSign = 1f,
+                                            transformOrigin = TransformOrigin(0.5f, 0.78f),
+                                        ),
                                     contentAlignment = Alignment.BottomCenter
                                 ) {
                                     VocalSeparationPill(enabled = controlVisible && page == Lyric)
@@ -2066,27 +2079,13 @@ internal fun NowPlaying(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .layout { measurable, constraints ->
-                                            val placeable = measurable.measure(constraints)
-                                            if (!lyricPillsMounted) {
-                                                layout(0, 0) {}
-                                            } else {
-                                                layout(placeable.width, placeable.height) {
-                                                    placeable.placeRelative(0, 0)
-                                                }
-                                            }
-                                        }
                                         .padding(top = translatePillTopPadding, start = pillsHorizontalMargin)
-                                        .graphicsLayer {
-                                            val p = alphaAnim.value.coerceIn(0f, 1f)
-                                            val s = 0.88f + 0.12f * p
-                                            compositingStrategy =
-                                                CompositingStrategy.ModulateAlpha
-                                            scaleX = s
-                                            scaleY = s
-                                            transformOrigin = TransformOrigin.Center
-                                            alpha = controlAlpha * p
-                                        }
+                                        .playerControlPillMotion(
+                                            motion = pillLayeredMotion,
+                                            pageAlpha = { alphaAnim.value },
+                                            directionSign = -1f,
+                                            transformOrigin = TransformOrigin.Center,
+                                        )
                                 ) {
                                     YosWrapper {
                                         TranslationToggleButton(
@@ -2106,20 +2105,34 @@ internal fun NowPlaying(
                             }
                             // 外层控件带为了容纳药丸（及底部信息栏）向上多留了 outerExtraTop，这里把它**钉回原尺寸
                             // 并贴底**：控件带内所有内容（传输键、进度条、底部 4 图标）几何基线不变。
+                            // 遮罩边界与隐藏态点按唤醒区域挂在这层静止容器上：控件隐藏跳过 place 时坐标依然精确，
+                            // 且开关音量条或窗口尺寸变化时能即时更新，重显首帧零错位。
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .height(measuredBandHeight)
+                                    .playerControlBounds(
+                                        occlusion = if (!isBottomHeaderLyricLayout) portraitControlOcclusion else null,
+                                        topInset = 52.dp + volumeHiddenShift,
+                                    )
+                                    .onGloballyPositioned {
+                                        val bounds = it.boundsInRoot()
+                                        val topOffset = with(pageDensity) { (52.dp + volumeHiddenShift).toPx() }
+                                        portraitHiddenTapRegion.bounds = bounds.copy(
+                                            top = minOf(bounds.bottom, bounds.top + topOffset)
+                                        )
+                                    }
                             ) {
                                 // 控件带上方的空点击层（吞掉落在留白上的点击，不让它穿透到下面的页面）。
-                                // 同步加上 volumeHiddenShift，避免遮挡下移后的标题行或底部 PlayingBar。
+                                // 顶边与 PlayerControl 的 52.dp + volumeHiddenShift 对齐，避免向上探出 12dp 死区
+                                // 遮挡大封面页标题行或底部信息栏（BottomPlayingBar）的收藏/更多按钮下半部分。
                                 YosWrapper {
                                     if (showControl.value && nowPageLambda() != Comment) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(top = 40.dp + volumeHiddenShift)
+                                                .padding(top = 52.dp + volumeHiddenShift)
                                                 .clickable(
                                                     interactionSource = remember { MutableInteractionSource() },
                                                     indication = null,
@@ -2130,25 +2143,12 @@ internal fun NowPlaying(
 
                                 if (controlKeepAlive) Column(
                                     Modifier
-                                        .layout { measurable, constraints ->
-                                            val placeable = measurable.measure(constraints)
-                                            if (!controlMounted) {
-                                                layout(0, 0) {}
-                                            } else {
-                                                layout(placeable.width, placeable.height) {
-                                                    placeable.placeRelative(0, 0)
-                                                }
-                                            }
-                                        }
                                         .fillMaxSize()
-                                        .graphicsLayer {
-                                            compositingStrategy =
-                                                CompositingStrategy.ModulateAlpha
-                                            // 只做渐显/渐隐，不做位移：歌词页控件会自动隐藏，
-                                            // 若给隐藏态加 translationY 会让整组控件淡出时向下沉，
-                                            // 与原版（淡出+向顶收缩）方向相反，观感错误。
-                                            alpha = controlAlpha
-                                        },
+                                        .playerControlKeepAliveHost(
+                                            visible = {
+                                                isBottomHeaderLyricLayout || portraitLayeredMotion.isAnyVisible
+                                            },
+                                        ),
                                     verticalArrangement = Arrangement.Bottom
                                 ) {
                                     PlayerControl(
@@ -2174,6 +2174,7 @@ internal fun NowPlaying(
                                                 refreshProgressTopFromBottom()
                                             }
                                         },
+                                        layeredMotion = if (!isBottomHeaderLyricLayout) portraitLayeredMotion else null,
                                         modifier = Modifier
                                             .padding(top = 52.dp + volumeHiddenShift)
                                             .padding(bottom = portraitBottomCompensation),
@@ -2207,6 +2208,7 @@ internal fun NowPlaying(
                 }
             }
 
+        }
         }
     }
     LyricsShareHost(
@@ -3595,16 +3597,27 @@ internal fun Lyric(
     lastLineObstructionFraction: Float = 0f,
     activeAnchorFraction: Float = LYRIC_ACTIVE_ANCHOR_FRACTION,
     customBottomFadeEndFraction: Float? = null,
+    controlOcclusion: PlayerControlOcclusion? = null,
+    controlVisibility: () -> Float = { 0f },
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
     contentSlideFraction: () -> Float = { 0f },
 ) = YosWrapper {
 
     val context = LocalContext.current
+    val placeholderGeometry = remember { PlayerLyricsPlaceholderGeometry() }
 
 
     Column(
-        modifier.fillMaxSize()
+        modifier
+            .fillMaxSize()
+            .then(
+                if (controlOcclusion != null) {
+                    Modifier.onGloballyPositioned { placeholderGeometry.page = it.boundsInRoot() }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         YosWrapper {
             Spacer(
@@ -3615,21 +3628,27 @@ internal fun Lyric(
                 }
             )
 
-            // 渐隐与不可见行裁剪已统一交由 KaraokeLyricsView 内部分区视口渐隐管线完成
-            // （中间清晰区零离屏 FBO 直绘，仅渐隐区单行局部遮罩），外层不再套全屏 saveLayer，
-            // 仅保留零成本的几何 clipRect 作为滑移/控件边界硬性兜底。
+            // 经典竖屏模式改由外层 playerLyricsControlMask 与控件同频平滑羽化（零 1 帧硬切）；
+            // 底部信息栏模式（customBottomFadeEndFraction != null）保留原有几何 clipRect。
             val lyricViewModifier = Modifier
-                .drawWithContent {
-                    val clipBottom = when {
-                        !weightLambda() -> size.height
-                        customBottomFadeEndFraction != null ->
-                            size.height * customBottomFadeEndFraction.coerceIn(0.35f, 0.90f)
-                        else -> size.height * (10f / 17f)
+                .then(
+                    if (controlOcclusion != null) {
+                        Modifier.onGloballyPositioned { placeholderGeometry.viewport = it.boundsInRoot() }
+                    } else if (customBottomFadeEndFraction != null) {
+                        Modifier.drawWithContent {
+                            val clipBottom = if (!weightLambda()) {
+                                size.height
+                            } else {
+                                size.height * customBottomFadeEndFraction.coerceIn(0.35f, 0.90f)
+                            }
+                            clipRect(0f, 0f, size.width, clipBottom) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    } else {
+                        Modifier
                     }
-                    clipRect(0f, 0f, size.width, clipBottom) {
-                        this@drawWithContent.drawContent()
-                    }
-                }
+                )
                 .clipToBounds()
                 .then(viewModifier)
 
@@ -3685,6 +3704,14 @@ internal fun Lyric(
                 lastLineObstructionFraction = lastLineObstructionFraction,
                 activeAnchorFraction = activeAnchorFraction,
                 customBottomFadeEndFraction = customBottomFadeEndFraction,
+                useOcclusionMask = controlOcclusion != null,
+                placeholderModifier = if (controlOcclusion == null) {
+                    Modifier
+                } else {
+                    Modifier.graphicsLayer {
+                        translationY = placeholderGeometry.offsetY(controlOcclusion, controlVisibility())
+                    }
+                },
                 active = active,
                 isPlaying = {
                     val readyAndPlaying =
@@ -5492,6 +5519,7 @@ internal fun PlayerControl(
     // 用窗口坐标会在播放页整体下移时把位移算成两倍（见调用点注释）。
     onProgressTopChanged: ((LayoutCoordinates) -> Unit)? = null,
     active: Boolean = true,
+    layeredMotion: PlayerControlLayeredMotion? = null,
     modifier: Modifier = Modifier
 ) {
     val playingDuration = rememberSaveable(key = "PlayerControl_playingDuration") {
@@ -5632,6 +5660,12 @@ internal fun PlayerControl(
                     activeTrackColor = Color.White,
                     inactiveTrackColor = Color(0x0DFFFFFF)
                 )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .playerControlMotionTier(layeredMotion, PlayerControlMotionTier.Progress),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                 YosWrapper {
                     //println("重组：控制区域内部 - 进度条")
                     Slider(
@@ -5848,6 +5882,7 @@ internal fun PlayerControl(
                         )
                     }
                 }
+                }
 
                 YosWrapper {
 
@@ -5877,7 +5912,9 @@ internal fun PlayerControl(
                                 )
                             )
                             BoxWithConstraints(
-                                Modifier.fillMaxWidth(),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .playerControlMotionTier(layeredMotion, PlayerControlMotionTier.Transport),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (maxWidth >= 600.dp) {
@@ -5957,6 +5994,10 @@ internal fun PlayerControl(
                                 Spacer(modifier = Modifier.weight(1f))
                                 NowPlayingListenTogetherCapsule(
                                     onOpenHub = { ListenTogetherObject.openRoomHub() },
+                                    modifier = Modifier.playerControlMotionTier(
+                                        layeredMotion,
+                                        PlayerControlMotionTier.Volume,
+                                    ),
                                 )
                                 // 底部图标行自带约 6dp 顶内边距，略微收紧下权重让上下视觉间距完全居中相等
                                 Spacer(modifier = Modifier.weight(0.82f))
@@ -6022,7 +6063,13 @@ internal fun PlayerControl(
             // 音量调节
             YosWrapper {
                 if (SettingsLibrary.NowPlayingShowVolumeBar) {
-                    VolumeSlider(context = context, onSlider, onControlGesture)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .playerControlMotionTier(layeredMotion, PlayerControlMotionTier.Volume),
+                    ) {
+                        VolumeSlider(context = context, onSlider, onControlGesture)
+                    }
                 }
             }
 
@@ -6035,6 +6082,7 @@ internal fun PlayerControl(
                     NowPlayingListenTogetherCapsule(
                         onOpenHub = { ListenTogetherObject.openRoomHub() },
                         modifier = Modifier
+                            .playerControlMotionTier(layeredMotion, PlayerControlMotionTier.Volume)
                             .padding(
                                 top = if (SettingsLibrary.NowPlayingShowVolumeBar) 0.dp else 6.dp,
                                 bottom = if (showBottomRow) 12.dp else 4.dp,
@@ -6053,6 +6101,7 @@ internal fun PlayerControl(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .playerControlMotionTier(layeredMotion, PlayerControlMotionTier.BottomDock)
                             .overlayEffect { 0.4f },
                         horizontalArrangement = Arrangement.Center
                     ) {

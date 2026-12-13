@@ -1073,6 +1073,7 @@ private fun NowPlayingLandscapePhone(
             val coverSize = coverPlayVisible + playInset * 2f
 
             val page = nowPageLambda()
+            val bottomOcclusion = remember { PlayerControlOcclusion() }
             val phoneLyricAlpha = remember { Animatable(if (page == Lyric) 1f else 0f) }
             val phoneListAlpha = remember { Animatable(if (page == PlayingList) 1f else 0f) }
             val phoneCommentAlpha = remember { Animatable(if (page == Comment) 1f else 0f) }
@@ -1085,19 +1086,19 @@ private fun NowPlayingLandscapePhone(
                     launch {
                         phoneLyricAlpha.animateTo(
                             if (page == Lyric) 1f else 0f,
-                            tween(if (page == Lyric) 260 else 200)
+                            PlayerControlsFadeSpec
                         )
                     }
                     launch {
                         phoneListAlpha.animateTo(
                             if (page == PlayingList) 1f else 0f,
-                            tween(if (page == PlayingList) 260 else 200)
+                            PlayerControlsFadeSpec
                         )
                     }
                     launch {
                         phoneCommentAlpha.animateTo(
                             if (page == Comment) 1f else 0f,
-                            tween(if (page == Comment) 260 else 200)
+                            PlayerControlsFadeSpec
                         )
                     }
                 }
@@ -1140,11 +1141,10 @@ private fun NowPlayingLandscapePhone(
                         .padding(end = 27.dp)
                 ) {
                     LandscapeTitleBlock(
-                        // 歌词页：把标题块与下方区域的间距从 20dp 收到 4dp，让歌词区向上
-                        // 延伸到歌手名那一行（用户：区域上方再延伸一点、到歌手名那块儿）；
-                        // 其他页（Album/队列）保持 20dp，不动已调好的控件间距。
+                        // Keep the fading controls and entering lyrics in one fixed viewport.
+                        // Changing this gap on page switch moved the controls up by 16dp mid-fade.
                         modifier = Modifier
-                            .padding(bottom = if (page == Lyric) 4.dp else 20.dp)
+                            .padding(bottom = 20.dp)
                             .padding(horizontal = 32.dp),
                         thisMusicPlayingLambda = thisMusicPlayingLambda,
                         onOpenArtist = onOpenArtist,
@@ -1158,19 +1158,17 @@ private fun NowPlayingLandscapePhone(
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
-                        val controlsAlphaState = animateFloatAsState(
-                            targetValue = if (page == Album) 1f else 0f,
-                            // snap：控件（含音量条/进度条）走 overlayEffect 的 Plus 提亮，
-                            // 若让 alpha 经 tween 中间态会被渲染进离屏层→Plus 失效、
-                            // 途中偏暗、结束才变亮。直接到位即无该过渡。
-                            animationSpec = snap(),
-                            label = "PhoneLandscapeControlsAlpha"
+                        val controlsAlphaState = rememberPlayerControlsFadeAlpha(
+                            visible = page == Album,
+                            snapImmediately = showMiniPlayer,
+                            label = "PhoneLandscapeControlsAlpha",
                         )
 
                         // 控件常驻组合：进度轮询与滑块位置都挂在它身上。
-                        // 这里用 alpha 收起而不是 AnimatedVisibility：后者的 content
-                        // 退场后会离开组合，sliderPosition（普通 remember）随之丢失，
-                        // 切回 Album 会看到进度条从 0 重新长到当前进度。
+                        // 使用 playerControlFadeHost（ModulateAlpha + 稳态撤层 + 隐态零 place）：
+                        // - 切换页时与右侧面板同走 220ms FastOutSlowInEasing 平滑交叉淡入淡出；
+                        // - ModulateAlpha 保持 overlayEffect Plus 加性提亮不发灰；
+                        // - 隐态跳过 place，零绘制开销且保留 sliderPosition 不重置。
                         PlayerControl(
                             isPlayingLambda = isPlayingStatusLambda,
                             isPlayingOnChanged = isPlayingOnChanged,
@@ -1189,7 +1187,9 @@ private fun NowPlayingLandscapePhone(
                             transportSpacing = 56.dp,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = controlsAlphaState.value },
+                                .playerControlFadeHost(
+                                    opacity = { controlsAlphaState.value },
+                                ),
                             onWhile = onWhile,
                             onControlGesture = onControlGesture,
                             active = !showMiniPlayer
@@ -1214,7 +1214,16 @@ private fun NowPlayingLandscapePhone(
                             isVisible = { page == Lyric || phoneLyricAlpha.value > 0.001f },
                             modifier = Modifier.graphicsLayer { alpha = phoneLyricAlpha.value }
                         ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .playerLyricsControlMask(
+                                        occlusion = bottomOcclusion,
+                                        featherTop = 20.dp,
+                                        featherBottom = 24.dp,
+                                        featherSides = 12.dp,
+                                    )
+                            ) {
                                 Lyric(
                                     lyricState = lyricState,
                                     lrcEntries = lrcEntries,
@@ -1274,6 +1283,7 @@ private fun NowPlayingLandscapePhone(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .playerControlBounds(bottomOcclusion)
                             .alpha(0.4f)
                             .padding(horizontal = 25.dp),
                         verticalAlignment = Alignment.CenterVertically

@@ -173,6 +173,9 @@ import yos.music.player.code.MediaController
 import yos.music.player.code.hdr.LyricHdr
 import yos.music.player.code.hdr.hdrSolidBrush
 import yos.music.player.code.utils.others.YosDiagnostics
+import yos.music.player.ui.pages.LocalPlayerManualLyricsScroll
+import yos.music.player.ui.pages.PlayerLyricsScrollAction
+import yos.music.player.ui.pages.PlayerLyricsScrollGestureTracker
 import yos.music.player.ui.widgets.lyricshare.LocalLyricsShareHost
 import yos.music.player.ui.widgets.lyricshare.LyricsShareSourceStyle
 import yos.music.player.ui.widgets.lyricshare.sharePhonetic
@@ -335,6 +338,8 @@ fun YosLyricViewLib(
     lastLineObstructionFraction: Float = 0f,
     activeAnchorFraction: Float = LYRIC_ACTIVE_ANCHOR_FRACTION,
     customBottomFadeEndFraction: Float? = null,
+    useOcclusionMask: Boolean = false,
+    placeholderModifier: Modifier = Modifier,
     active: Boolean = true,
     isPlaying: () -> Boolean = { true },
     playbackSpeed: () -> Float = { 1f },
@@ -544,7 +549,9 @@ fun YosLyricViewLib(
             ) { onBackClick() }
     ) {
         if (entries.isEmpty()) {
-            val emptyHolderModifier = if (customBottomFadeEndFraction != null && weightLambda()) {
+            val emptyHolderModifier = if (useOcclusionMask) {
+                Modifier.fillMaxSize().then(placeholderModifier)
+            } else if (customBottomFadeEndFraction != null && weightLambda()) {
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(customBottomFadeEndFraction.coerceIn(0.35f, 1f))
@@ -689,42 +696,32 @@ fun YosLyricViewLib(
                     }
                 }
                 val latestOnScrollDown by rememberUpdatedState(onScrollDown)
-                val swipeDownThresholdPx = with(localDensity) { 12.dp.toPx() }
-                val showControlsOnScrollDown = remember(swipeDownThresholdPx) {
+                val latestOnManualScrollHide by rememberUpdatedState(LocalPlayerManualLyricsScroll.current)
+                val swipeControlsThresholdPx = with(localDensity) { 12.dp.toPx() }
+                val lyricControlsNestedScroll = remember(swipeControlsThresholdPx) {
+                    val tracker = PlayerLyricsScrollGestureTracker(
+                        thresholdPx = swipeControlsThresholdPx,
+                        revealCooldownMs = 300L,
+                    )
                     object : NestedScrollConnection {
-                        private var downwardDragPx = 0f
-                        private var triggeredInGesture = false
-                        private var lastTriggerUptimeMs = 0L
-
                         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                             if (source == NestedScrollSource.UserInput) {
-                                if (available.y > 0f) {
-                                    downwardDragPx += available.y
-                                    if (downwardDragPx >= swipeDownThresholdPx) {
-                                        val now = android.os.SystemClock.uptimeMillis()
-                                        if (!triggeredInGesture || now - lastTriggerUptimeMs >= 300L) {
-                                            triggeredInGesture = true
-                                            lastTriggerUptimeMs = now
-                                            latestOnScrollDown()
-                                        }
-                                    }
-                                } else if (available.y < 0f) {
-                                    downwardDragPx = 0f
-                                    triggeredInGesture = false
+                                when (tracker.onUserScroll(available.y, android.os.SystemClock.uptimeMillis())) {
+                                    PlayerLyricsScrollAction.Reveal -> latestOnScrollDown()
+                                    PlayerLyricsScrollAction.Hide -> latestOnManualScrollHide()
+                                    PlayerLyricsScrollAction.None -> Unit
                                 }
                             }
                             return Offset.Zero
                         }
 
                         override suspend fun onPreFling(available: Velocity): Velocity {
-                            downwardDragPx = 0f
-                            triggeredInGesture = false
+                            tracker.reset()
                             return Velocity.Zero
                         }
 
                         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                            downwardDragPx = 0f
-                            triggeredInGesture = false
+                            tracker.reset()
                             return Velocity.Zero
                         }
                     }
@@ -860,7 +857,7 @@ fun YosLyricViewLib(
                             offsetObserver = { overscrollOffsetPx.floatValue = it },
                             applyVisualOffset = false,
                         )
-                        .nestedScroll(showControlsOnScrollDown),
+                        .nestedScroll(lyricControlsNestedScroll),
                     normalLineTextStyle = renderStyles.normal,
                     translationTextStyle = renderStyles.translation,
                     accompanimentLineTextStyle = renderStyles.accompaniment,
@@ -887,7 +884,11 @@ fun YosLyricViewLib(
                     showPhonetic = showPhoneticSetting,
                     anchor = LyricsAnchor.Fraction(activeAnchorFraction),
                     topFade = LyricsFade.ToAnchor(topFadeInset),
-                    bottomFade = if (customBottomFadeEndFraction != null && weightLambda()) {
+                    bottomFade = if (useOcclusionMask) {
+                        // 经典竖屏模式由外层 playerLyricsControlMask 与底部控件同频羽化，
+                        // 内部保持稳态全屏底渐隐，消除 1 帧硬切与控件显隐期 KaraokeLyricsView 重组。
+                        BottomFadeControlsHidden
+                    } else if (customBottomFadeEndFraction != null && weightLambda()) {
                         val (fadeStart, fadeEnd) = lyricBottomFadeRangeForVisibleEnd(
                             customBottomFadeEndFraction
                         )
