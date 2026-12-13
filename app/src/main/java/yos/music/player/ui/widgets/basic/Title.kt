@@ -77,6 +77,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1174,12 +1175,15 @@ internal fun TitleOverlayHostSlot(host: TitleOverlayHost) {
 fun TitleBarIcon(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    painter: Painter? = null,
+    iconSize: Dp = 23.dp,
+    contentDescription: String? = null,
     onBack: (() -> Unit)? = null,
     // 扁平分支（未开「工具栏液态玻璃」）的图标着色；默认主题红。
     // 玻璃分支无需此参数：LiquidTopBarButton 用固定表面色 + 页面提取色 tint。
     contentColor: Color? = null
 ) {
-    if (icon == null) return
+    val resolvedPainter = painter ?: icon?.let { rememberVectorPainter(it) } ?: return
     val glass = LocalTitleBarGlass.current
     if (glass != null) {
         // 液态玻璃圆钮（NexioSchedule LiquidTopBarButton 材质）：页面在顶部时是
@@ -1194,9 +1198,9 @@ fun TitleBarIcon(
             LiquidTopBarButton(
                 onClick = { onBack?.invoke() },
                 backdrop = glass.backdrop,
-                icon = rememberVectorPainter(icon),
-                contentDescription = null,
-                iconSize = 23.dp,
+                icon = resolvedPainter,
+                contentDescription = contentDescription,
+                iconSize = iconSize,
                 backdropAlpha = glass.backdropAlpha,
                 shadowAlpha = glass.shadowAlpha,
                 // 同返回键：圆底未出现时图标压在页面背景上，用页面文字色自适应
@@ -1269,9 +1273,9 @@ fun TitleBarIcon(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(23.dp),
+                painter = resolvedPainter,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(iconSize),
                 tint = iconTint
             )
         }

@@ -275,13 +275,49 @@ object SettingsLibrary {
     )
 
     /**
-     * 资料库页是否显示本地音乐分区（关掉后只保留在线音乐相关内容，本地内容入口全部隐藏）
+     * 资料库页是否显示本地音乐分区（历史兼容键，由 [libraryDisplayMode] 统一托管）
      */
     var ShowLocalLibrary by mutableDataSaverStateOf(
         dataSaverInterface = SettingsSaver,
         key = "settings_library_show_local_library",
         initialValue = true
     )
+
+    /**
+     * 资料库显示模式键（`""` 表示沿用历史 [ShowLocalLibrary] 迁移）
+     */
+    var LibraryDisplayModeKey by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_library_display_mode",
+        initialValue = ""
+    )
+
+    /**
+     * 新版资料库在「全部」模式下默认先进入的来源标签（`"online"` / `"local"`）
+     */
+    var DefaultLibraryTabKey by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_library_default_tab",
+        initialValue = LibrarySourceChoice.ONLINE.key
+    )
+
+    val libraryDisplayMode: LibraryDisplayMode
+        get() = LibraryDisplayMode.resolve(
+            storedKey = LibraryDisplayModeKey,
+            legacyShowLocal = ShowLocalLibrary
+        )
+
+    fun setLibraryDisplayMode(mode: LibraryDisplayMode) {
+        LibraryDisplayModeKey = mode.key
+        ShowLocalLibrary = mode.showsLocal
+    }
+
+    val defaultLibrarySource: LibrarySourceChoice
+        get() = LibrarySourceChoice.fromKey(DefaultLibraryTabKey)
+
+    fun setDefaultLibrarySource(source: LibrarySourceChoice) {
+        DefaultLibraryTabKey = source.key
+    }
 
     /**
      * 是否使用新版资料库布局（关闭时回退到经典列表布局）
@@ -921,6 +957,26 @@ object SettingsLibrary {
     )
 
     /**
+     * 应用内独立软件音量开关：true 时软件内音量滑杆（播放页、MV、音频输出面板）仅调节
+     * 播放器软件增益，不影响系统 STREAM_MUSIC 音量；false（默认）保持控制系统音量。
+     */
+    var UseAppSoftwareVolume by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_use_app_software_volume",
+        initialValue = false
+    )
+
+    /**
+     * 应用内软件音量滑杆比例（0.0f..1.0f，默认 1.0f）；开启独立音量时经感知曲线映射为
+     * 播放器主增益并跨进程重启持久化保存。
+     */
+    var AppSoftwareVolume by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_app_software_volume",
+        initialValue = yos.music.player.code.utils.player.AppVolumePolicy.DEFAULT_SLIDER_VOLUME
+    )
+
+    /**
      * 睡眠定时器到点行为：true=等当前曲自然播完再暂停；false=立即淡出暂停（默认，保持原行为）
      */
     var EnableFinishCurrentSongBeforePause by mutableDataSaverStateOf(
@@ -973,6 +1029,15 @@ object SettingsLibrary {
         dataSaverInterface = SettingsSaver,
         key = "settings_play_smart_transition_fx_intensity",
         initialValue = 1
+    )
+
+    /**
+     * 启动应用（冷启动）后自动播放音乐：默认关闭（保持原行为）。
+     */
+    var AutoPlayOnColdStart by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_auto_play_on_cold_start",
+        initialValue = false
     )
 
     /**
@@ -1080,6 +1145,8 @@ object SettingsLibrary {
         OnlineArtistsDescending = false
         NowPlayingTranslation = true
         ShowLocalLibrary = true
+        LibraryDisplayModeKey = LibraryDisplayMode.BOTH.key
+        DefaultLibraryTabKey = LibrarySourceChoice.ONLINE.key
         UseNewLibrary = true
         LibraryPinnedIds = ""
         RefreshEveryTime = false
@@ -1139,12 +1206,15 @@ object SettingsLibrary {
         ShowQualityDowngradeToast = true
         EnableExcludeSongsUnderOneMinute = true
         PlaybackSpeed = 1.0
+        UseAppSoftwareVolume = false
+        AppSoftwareVolume = yos.music.player.code.utils.player.AppVolumePolicy.DEFAULT_SLIDER_VOLUME
         EnableFinishCurrentSongBeforePause = false
         CrossfadeEnabled = false
         CrossfadeDuration =
             yos.music.player.code.utils.player.CrossfadePolicy.DEFAULT_DURATION_SEC.toString()
         CrossfadeMode = CROSSFADE_MODE_SMOOTH
         SmartTransitionFxIntensity = 1
+        AutoPlayOnColdStart = false
         AutoPlayOnBluetoothConnect = false
         SearchResultClickAction = SEARCH_CLICK_PLAY_SINGLE
         DiagLogEnabled = true

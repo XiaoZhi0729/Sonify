@@ -18,7 +18,7 @@ import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.navigation.popBackStackSafely
 
-private data class AckEntry(val name: String, val desc: String, val url: String)
+private data class AckEntry(val name: String, val desc: String, val url: String? = null)
 
 // 前两项为项目级上游，必须保持第一、第二的顺序
 private val ackProjects = listOf(
@@ -61,6 +61,26 @@ private val ackProjects = listOf(
         name = "ComposeOverscroll",
         desc = "列表越界回弹效果（overscroll_core 模块），由 cormor 开发（GPL-3.0）",
         url = "https://github.com/Cormor/ComposeOverscroll"
+    ),
+    AckEntry(
+        name = "Cirro",
+        desc = "连续卡片缩放导航引擎、弹簧动效、封面取色算法、音频输出切换面板与黑胶唱片模式的移植/参考来源，由 Nevodev 开发（PolyForm Noncommercial 1.0.0）",
+        url = "https://github.com/Nevodev/Cirro"
+    ),
+    AckEntry(
+        name = "Kasumi",
+        desc = "歌词页底部播放控件自动隐藏、显隐动效、底部羽化遮罩与柔和歌词动画曲线的移植/参考来源",
+        url = null
+    ),
+    AckEntry(
+        name = "LiveSort",
+        desc = "智能过渡（Crossfade）音频首尾特征分析（BPM 节拍、RMS 能量与静音尾段识别）的移植来源，由 LuN3cy 开发",
+        url = "https://github.com/LuN3cy/LiveSort"
+    ),
+    AckEntry(
+        name = "GZ Media Vinyl Visualizer Library",
+        desc = "黑胶唱片模式的盘面纹理素材来源（见 app/src/main/assets/vinyl/README.md）",
+        url = "https://www.gzna.com/vinyl-visualizer/library/"
     )
 )
 
@@ -136,9 +156,12 @@ fun Acknowledgements(navController: NavController) =
                         ListHeader(content = stringResource(id = R.string.settings_others_about_ack_projects))
                         RoundColumn {
                             ackProjects.forEach { entry ->
-                                LabelItem(title = entry.name, desc = entry.desc) {
-                                    startWeb(url = entry.url, context)
-                                }
+                                LabelItem(
+                                    title = entry.name,
+                                    desc = entry.desc,
+                                    showArrow = entry.url != null,
+                                    onClick = entry.url?.let { url -> { startWeb(url = url, context) } },
+                                )
                             }
                         }
                     }
@@ -152,9 +175,12 @@ fun Acknowledgements(navController: NavController) =
                         ListHeader(content = stringResource(id = R.string.settings_others_about_ack_libraries))
                         RoundColumn {
                             ackLibraries.forEach { entry ->
-                                LabelItem(title = entry.name, desc = entry.desc) {
-                                    startWeb(url = entry.url, context)
-                                }
+                                LabelItem(
+                                    title = entry.name,
+                                    desc = entry.desc,
+                                    showArrow = entry.url != null,
+                                    onClick = entry.url?.let { url -> { startWeb(url = url, context) } },
+                                )
                             }
                         }
                     }

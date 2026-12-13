@@ -1,6 +1,8 @@
 package yos.music.player.ui.navigation.cirro
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDeepLink
@@ -10,6 +12,29 @@ import androidx.navigation.NavOptions
 import androidx.navigation.Navigator
 import androidx.navigation.get
 import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * 非卡片（非 [NavigationCaller]）路由的可选转场样式。
+ */
+@Immutable
+sealed interface CirroRouteTransitionStyle {
+    /** 默认平滑淡入淡出。 */
+    data object PlainFade : CirroRouteTransitionStyle
+
+    /**
+     * 锚定入口方向的景深弹簧转场（例如主页右上角搜索入口 → 搜索页）：
+     * - 进入时页面从 [transformOrigin] 方向轻度放大并柔和浮现，底页同步轻微景深后退；
+     * - 返回时原路可打断地收回；
+     * - 若用户关闭「连续转场」，自动退化为 [PlainFade]。
+     */
+    @Immutable
+    data class OriginDepth(
+        val transformOrigin: TransformOrigin = TransformOrigin(0.84f, 0.08f),
+        val enterInitialScale: Float = 0.94f,
+        val enterTranslationYDp: Float = -8f,
+        val underlayMinScale: Float = 0.965f,
+    ) : CirroRouteTransitionStyle
+}
 
 /**
  * 面向 [CirroNavHost] 的公开 Jetpack Navigation [Navigator]。
@@ -58,6 +83,7 @@ class CirroComposeNavigator : Navigator<CirroComposeNavigator.Destination>() {
 
     class Destination(
         navigator: CirroComposeNavigator,
+        val transitionStyle: CirroRouteTransitionStyle = CirroRouteTransitionStyle.PlainFade,
         val content: @Composable (NavBackStackEntry) -> Unit,
     ) : NavDestination(navigator)
 
@@ -76,11 +102,13 @@ fun NavGraphBuilder.composable(
     route: String,
     arguments: List<NamedNavArgument> = emptyList(),
     deepLinks: List<NavDeepLink> = emptyList(),
+    transitionStyle: CirroRouteTransitionStyle = CirroRouteTransitionStyle.PlainFade,
     content: @Composable (NavBackStackEntry) -> Unit,
 ) {
     addDestination(
         CirroComposeNavigator.Destination(
             navigator = provider[CirroComposeNavigator::class],
+            transitionStyle = transitionStyle,
             content = content,
         ).apply {
             this.route = route

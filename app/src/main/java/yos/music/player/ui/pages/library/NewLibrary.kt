@@ -54,9 +54,12 @@ import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
+import yos.music.player.data.libraries.BottomBarLayoutStore
 import yos.music.player.data.libraries.FavPlayListLibrary
+import yos.music.player.data.libraries.LibraryDisplayMode
 import yos.music.player.data.libraries.LibraryLayoutStore
 import yos.music.player.data.libraries.LibrarySectionId
+import yos.music.player.data.libraries.LibrarySourceChoice
 import yos.music.player.data.libraries.LocalLibraryLayoutStore
 import yos.music.player.data.libraries.LocalLibrarySectionId
 import yos.music.player.data.libraries.MusicLibrary
@@ -223,11 +226,28 @@ fun NewLibrary(
     var localRoamIndex by rememberPageData("NewLibrary_local_roam_index") { 0 }
     var localScanning by remember { mutableStateOf(false) }
 
-    val showLocal = SettingsLibrary.ShowLocalLibrary
-    var selectedTab by rememberPageData("NewLibrary_selected_tab") { LibrarySourceTab.Online }
-    LaunchedEffect(showLocal) {
-        if (!showLocal && selectedTab == LibrarySourceTab.Local) {
-            selectedTab = LibrarySourceTab.Online
+    val displayMode = SettingsLibrary.libraryDisplayMode
+    val showOnline = displayMode.showsOnline
+    val initialTab = remember {
+        when (
+            BottomBarLayoutStore.resolveInitialLibrarySource(
+                displayMode = displayMode,
+                defaultSource = SettingsLibrary.defaultLibrarySource
+            )
+        ) {
+            LibrarySourceChoice.LOCAL -> LibrarySourceTab.Local
+            LibrarySourceChoice.ONLINE -> LibrarySourceTab.Online
+        }
+    }
+    var selectedTab by rememberPageData("NewLibrary_selected_tab") { initialTab }
+    val effectiveTab = when (displayMode) {
+        LibraryDisplayMode.LOCAL_ONLY -> LibrarySourceTab.Local
+        LibraryDisplayMode.ONLINE_ONLY -> LibrarySourceTab.Online
+        LibraryDisplayMode.BOTH -> selectedTab
+    }
+    LaunchedEffect(displayMode) {
+        if (effectiveTab != selectedTab) {
+            selectedTab = effectiveTab
         }
     }
 
@@ -257,7 +277,8 @@ fun NewLibrary(
     // 记录当前从本页触发播放的集合 key（配合全局 isPlaying 状态同步网格右下角的播放/暂停图标）
     var activeCollectionPlayKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isLoggedIn, accountUserid, authVersion) {
+    LaunchedEffect(showOnline, isLoggedIn, accountUserid, authVersion) {
+        if (!showOnline) return@LaunchedEffect
         DiscoveryObject.ensureFresh()
         PersonalFmObject.ensureLoaded()
         if (isLoggedIn) {
@@ -272,20 +293,20 @@ fun NewLibrary(
     }
 
     val playlistsRev = KugouSyncCoordinator.playlistsRevision.value
-    LaunchedEffect(playlistsRev) {
-        if (playlistsRev > 0 && isLoggedIn) {
+    LaunchedEffect(showOnline, playlistsRev) {
+        if (showOnline && playlistsRev > 0 && isLoggedIn) {
             UserPlaylistsObject.ensureLoaded(force = true)
         }
     }
     val artistsRev = KugouSyncCoordinator.artistsRevision.value
-    LaunchedEffect(artistsRev) {
-        if (artistsRev > 0 && isLoggedIn) {
+    LaunchedEffect(showOnline, artistsRev) {
+        if (showOnline && artistsRev > 0 && isLoggedIn) {
             FollowedArtistsObject.ensureLoaded(force = true)
         }
     }
     val albumsRev = KugouSyncCoordinator.albumsRevision.value
-    LaunchedEffect(albumsRev) {
-        if (albumsRev > 0 && isLoggedIn) {
+    LaunchedEffect(showOnline, albumsRev) {
+        if (showOnline && albumsRev > 0 && isLoggedIn) {
             CollectedAlbumsObject.ensureLoaded(force = true)
         }
     }
@@ -336,14 +357,61 @@ fun NewLibrary(
     }
     val recentSongsRaw = MusicLibrary.recentlyPlayed
     val recentSongs = remember(recentSongsRaw) { recentSongsRaw.take(10) }
-    val followedArtists = if (isLoggedIn) FollowedArtistsObject.artists.value else emptyList()
-    val collectedAlbums = if (isLoggedIn) CollectedAlbumsObject.albums.value else emptyList()
+    val onlineArtistsSort = SettingsLibrary.OnlineArtistsSort
+    val onlineArtistsDescending = SettingsLibrary.OnlineArtistsDescending
+    val rawFollowedArtists = if (isLoggedIn) FollowedArtistsObject.artists.value else emptyList()
+    val followedArtists = remember(rawFollowedArtists, onlineArtistsSort, onlineArtistsDescending) {
+        sortAndIndexLibraryItems(
+            items = rawFollowedArtists,
+            sortOrdinal = onlineArtistsSort,
+            descending = onlineArtistsDescending,
+            isSearching = false,
+            nameSelector = { it.name },
+        ).sortedItems
+    }
+
+    val collectedAlbumsSort = SettingsLibrary.CollectedAlbumsSort
+    val collectedAlbumsDescending = SettingsLibrary.CollectedAlbumsDescending
+    val rawCollectedAlbums = if (isLoggedIn) CollectedAlbumsObject.albums.value else emptyList()
+    val collectedAlbums = remember(rawCollectedAlbums, collectedAlbumsSort, collectedAlbumsDescending) {
+        sortAndIndexLibraryItems(
+            items = rawCollectedAlbums,
+            sortOrdinal = collectedAlbumsSort,
+            descending = collectedAlbumsDescending,
+            isSearching = false,
+            nameSelector = { it.name },
+            songCountSelector = { it.songCount },
+        ).sortedItems
+    }
+
+    val onlinePlaylistsSort = SettingsLibrary.OnlinePlaylistsSort
+    val onlinePlaylistsDescending = SettingsLibrary.OnlinePlaylistsDescending
     val collectedPlaylists = if (isLoggedIn) CollectedPlaylistsObject.entries.value else emptyList()
     val userPlaylists = if (isLoggedIn) UserPlaylistsObject.playlists.value else emptyList()
-    val mergedOnlinePlaylists = remember(userPlaylists, collectedPlaylists, isLoggedIn) {
-        if (!isLoggedIn) emptyList()
-        else CollectedPlaylistsObject.mergeEntries(userPlaylists)
-            .filterNot { it.source == 2 || (it.isDef == 1 && it.songCount == 0) }
+    val mergedOnlinePlaylists = remember(
+        userPlaylists,
+        collectedPlaylists,
+        isLoggedIn,
+        onlinePlaylistsSort,
+        onlinePlaylistsDescending
+    ) {
+        if (!isLoggedIn) {
+            emptyList()
+        } else {
+            val visible = CollectedPlaylistsObject.mergeEntries(userPlaylists)
+                .filterNot { it.source == 2 || (it.isDef == 1 && it.songCount == 0) }
+            val pinned = visible.filter { it.isDef != 0 }
+            val sortable = visible.filter { it.isDef == 0 }
+            val sorted = sortAndIndexLibraryItems(
+                items = sortable,
+                sortOrdinal = onlinePlaylistsSort,
+                descending = onlinePlaylistsDescending,
+                isSearching = false,
+                nameSelector = { it.name },
+                songCountSelector = { it.songCount },
+            ).sortedItems
+            pinned + sorted
+        }
     }
 
     val pinnedRaw = SettingsLibrary.LibraryPinnedIds
@@ -400,8 +468,8 @@ fun NewLibrary(
     val localFavoritesCount = localFavorites.size
     val localByUri = remember(localSongs) { localSongs.associateBy { it.uri } }
 
-    LaunchedEffect(selectedTab) {
-        if (selectedTab == LibrarySourceTab.Local) {
+    LaunchedEffect(effectiveTab) {
+        if (effectiveTab == LibrarySourceTab.Local) {
             LocalDailyRecommendObject.ensureToday()
         }
     }
@@ -464,6 +532,10 @@ fun NewLibrary(
 
     val localPlaylistPlaceholderRes = placeholderPlaylistDefaultRes()
     val hasLocalSongs = localSongs.isNotEmpty()
+    val localPlaylistsSort = SettingsLibrary.LocalPlaylistsSort
+    val localPlaylistsDescending = SettingsLibrary.LocalPlaylistsDescending
+    val localAlbumsSort = SettingsLibrary.LocalAlbumsSort
+    val localAlbumsDescending = SettingsLibrary.LocalAlbumsDescending
     val localCollectionEntries = remember(
         PlayListLibrary.playList,
         localFavorites,
@@ -472,8 +544,28 @@ fun NewLibrary(
         localByUri,
         pinnedSet,
         localPlaylistPlaceholderRes,
+        localPlaylistsSort,
+        localPlaylistsDescending,
+        localAlbumsSort,
+        localAlbumsDescending,
         context
     ) {
+        val sortedLocalPlaylists = sortAndIndexLibraryItems(
+            items = PlayListLibrary.playList,
+            sortOrdinal = localPlaylistsSort,
+            descending = localPlaylistsDescending,
+            isSearching = false,
+            nameSelector = { it.name },
+            songCountSelector = { it.songDataList.size },
+        ).sortedItems
+        val sortedLocalAlbums = sortAndIndexLibraryItems(
+            items = localAlbums,
+            sortOrdinal = localAlbumsSort,
+            descending = localAlbumsDescending,
+            isSearching = false,
+            nameSelector = { it },
+            songCountSelector = { MusicLibrary.Album[it].size },
+        ).sortedItems
         val favEntries = if (hasLocalSongs || localFavorites.isNotEmpty()) {
             val key = "lfav"
             listOf(
@@ -494,7 +586,7 @@ fun NewLibrary(
         } else {
             emptyList()
         }
-        val plEntries = PlayListLibrary.playList.map { pl ->
+        val plEntries = sortedLocalPlaylists.map { pl ->
             val resolved = pl.songDataList.mapNotNull { localByUri[it] }
             val key = "lpl:${pl.listID}"
             CollectionEntry.LocalPlaylistEntry(
@@ -512,7 +604,7 @@ fun NewLibrary(
                 )
             )
         }
-        val albEntries = localAlbums.mapNotNull { albumName ->
+        val albEntries = sortedLocalAlbums.mapNotNull { albumName ->
             val songs = MusicLibrary.Album[albumName]
             if (songs.isEmpty()) return@mapNotNull null
             val key = "lalb:$albumName"
@@ -790,7 +882,7 @@ fun NewLibrary(
             onRefresh = {
                 refreshing.value = true
                 scope.launch {
-                    if (selectedTab == LibrarySourceTab.Local && showLocal) {
+                    if (effectiveTab == LibrarySourceTab.Local) {
                         withContext(Dispatchers.IO) {
                             runCatching { MusicLibrary.scanMedia(context) }
                         }
@@ -828,7 +920,7 @@ fun NewLibrary(
                 )
             }
         ) {
-            if (showLocal) {
+            if (displayMode.showsSwitcher) {
                 item("segmented_control", contentType = "segmented_control") {
                     val pageGradient = LocalPageGradient.current
                     val isDark = isFlamingoInDarkMode()
@@ -839,7 +931,7 @@ fun NewLibrary(
                     }
                     val thumbColor = pageGradient?.averageColor(defaultThumb) ?: defaultThumb
                     MochiSegmentedControl(
-                        selectedIndex = if (selectedTab == LibrarySourceTab.Online) 0 else 1,
+                        selectedIndex = if (effectiveTab == LibrarySourceTab.Online) 0 else 1,
                         onSelect = { idx ->
                             selectedTab = if (idx == 0) LibrarySourceTab.Online else LibrarySourceTab.Local
                         },
@@ -858,7 +950,7 @@ fun NewLibrary(
                 }
             }
 
-            if (selectedTab == LibrarySourceTab.Local && showLocal) {
+            if (effectiveTab == LibrarySourceTab.Local) {
                 if (localSongs.isEmpty() && localCollectionEntries.isEmpty()) {
                     item("local_empty_card", contentType = "local_empty_card") {
                         LocalLibraryEmptyCard(

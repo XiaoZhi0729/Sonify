@@ -35,9 +35,10 @@ ICONS = [
     ("rainbow", "Gemini_Generated_Image_e30yu1e30yu1e30y.jpeg"),
     ("vinyl", "Gemini_Generated_Image_4i5aaw4i5aaw4i5a (1).jpeg"),
     ("blueprint", "Gemini_Generated_Image_iqoqariqoqariqoq.jpeg"),
-    ("dots_light", "Gemini_Generated_Image_njvt0anjvt0anjvt (1).jpeg"),
-    ("dots_dark", "Gemini_Generated_Image_njvt0anjvt0anjvt.jpeg"),
-    ("dots_red", "Gemini_Generated_Image_njvt0anjvt0anjvt (2).jpeg"),
+    ("dots_light", "Gemini_Generated_Image_84x9xt84x9xt84x9 (1).jpeg"),
+    ("dots_dark", "Gemini_Generated_Image_84x9xt84x9xt84x9 (2).jpeg"),
+    ("dots_red", "Gemini_Generated_Image_84x9xt84x9xt84x9.jpeg"),
+    ("prism", "Gemini_Generated_Image_ibzneibzneibznei.jpeg"),
 ]
 
 BASE_SIZE = 1080  # 设计稿统一缩放到的边长

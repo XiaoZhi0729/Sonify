@@ -174,6 +174,7 @@ object LibraryLayoutStore {
         val normalized = LibraryLayoutLogic.normalize(list)
         sections.value = normalized
         persist(normalized)
+        LocalLibraryLayoutStore.syncSectionsFromOnlineIfEnabled(normalized)
     }
 
     fun toggle(id: LibrarySectionId) = update(LibraryLayoutLogic.toggle(sections.value, id))
@@ -185,6 +186,7 @@ object LibraryLayoutStore {
         val normalized = LibraryLayoutLogic.normalizeHeroCards(order.map { it.key })
         heroCards.value = normalized
         persistHeroCards(normalized)
+        LocalLibraryLayoutStore.syncHeroCardsFromOnlineIfEnabled(normalized)
     }
 
     fun reorderHeroCards(from: Int, to: Int) =
@@ -193,6 +195,20 @@ object LibraryLayoutStore {
     fun reset() {
         update(LibraryLayoutLogic.default())
         updateHeroCards(LibraryLayoutLogic.defaultHeroCards())
+    }
+
+    /** 当本地资料库同步回写在线资料库时调用，仅写入在线不反向触发。 */
+    internal fun applySyncedFromLocal(list: List<LibrarySectionConfig>) {
+        val normalized = LibraryLayoutLogic.normalize(list)
+        sections.value = normalized
+        persist(normalized)
+    }
+
+    /** 当本地顶部卡片同步回写在线资料库时调用，仅写入在线不反向触发。 */
+    internal fun applySyncedHeroCardsFromLocal(order: List<OnlineHeroCardId>) {
+        val normalized = LibraryLayoutLogic.normalizeHeroCards(order.map { it.key })
+        heroCards.value = normalized
+        persistHeroCards(normalized)
     }
 
     private fun load(): List<LibrarySectionConfig> = runCatching {

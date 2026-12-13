@@ -86,6 +86,7 @@ import yos.music.player.code.utils.lrc.LyricEntry
 import yos.music.player.code.utils.lrc.LyricInfoSerializer
 import yos.music.player.code.MediaController as YosControllerObject
 import yos.music.player.code.livesort.LiveSortTransitionController
+import yos.music.player.code.utils.player.AppVolumeController
 import yos.music.player.code.utils.player.CrossfadeExo
 import yos.music.player.code.utils.player.LiveSortAudioAnalyzer
 import yos.music.player.code.vocalsep.VocalSeparationController
@@ -2686,7 +2687,9 @@ class YosPlaybackService : MediaSessionService() {
         //（11-03 真机事故：冻结 40 分钟，连诊断心跳都停写）。LOCAL 而不是 NETWORK——
         // 纯音频不需要 WifiLock，NETWORK 会额外持一把早已废弃的高性能 Wi-Fi 锁。
         player.setWakeMode(C.WAKE_MODE_LOCAL)
+        player.volume = AppVolumeController.currentMasterGain()
         currentPlayer = player
+        AppVolumeController.attachAudioPlayerProvider { currentPlayer }
 
         // ---------- 歌曲平滑过渡（Crossfade） ----------
         // 副 player 只在过渡窗口里发声，且不申请音频焦点（handleAudioFocus=false：它一旦去
@@ -3545,7 +3548,7 @@ class YosPlaybackService : MediaSessionService() {
         //    焦点控制就悄悄回来了（设置项在下次重启前形同虚设）。
         secondary.setAudioAttributes(attrs, SettingsLibrary.AudioAttributes)
         if (!CrossfadeExo.isContinuingSmartRelease()) {
-            secondary.volume = 1f
+            secondary.volume = AppVolumeController.currentMasterGain()
         }
         // ③ 重建会话外壳并迁移监听器/诊断心跳
         val newForwarding = makeForwardingPlayer(secondary)
@@ -3947,6 +3950,7 @@ class YosPlaybackService : MediaSessionService() {
         OnlineSkipState.detach()
         // 先退过渡：它持有副 player（独立于会话），放在 session 释放前后都会漏，显式收尾
         CrossfadeExo.release()
+        AppVolumeController.detachAudioPlayerProvider()
         mediaSession?.run {
             // player 是会话外壳（ForwardingPlayer），release 透传到当前真 player——
             // 无论是否发生过扶正，释放的都是音频真相那一侧

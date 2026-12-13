@@ -151,6 +151,13 @@
     <string name="permission_grant_desc">デバイス上のメディアファイルを読み取るために使用します。</string>
     <string name="settings_library_use_new_library">新しいライブラリを使用</string>
     <string name="settings_library_show_local_library">ローカルライブラリを表示</string>
+    <string name="settings_library_display_mode_title">ライブラリ表示内容</string>
+    <string name="settings_library_display_mode_desc">ライブラリに表示する音楽ソースを選択</string>
+    <string name="settings_library_display_mode_both">すべて</string>
+    <string name="settings_library_display_mode_online_only">オンラインのみ</string>
+    <string name="settings_library_display_mode_local_only">ローカルのみ</string>
+    <string name="settings_library_default_tab_title">ライブラリの既定タブ</string>
+    <string name="settings_library_default_tab_desc">ライブラリを開いたときに最初に表示するタブ</string>
     <string name="library_switch_to_classic">クラシック表示に切替</string>
     <string name="library_switch_to_new">新しい表示に切替</string>
     <string name="library_tab_online">オンライン</string>
@@ -232,6 +239,8 @@
     <string name="settings_play_crossfade_mode_desc">スムーズは固定秒数でクロスフェードします。スマートは曲の前後のリズム・音量・無音区間を解析し、最適なタイミングと音量バランス、フィルターとリバーブを自動調整します。</string>
     <string name="settings_play_crossfade_duration_auto">自動（スマート）</string>
     <string name="settings_play_smart_fx_intensity">音色と空間リバーブ</string>
+    <string name="settings_play_auto_play_on_cold_start">アプリ起動時に自動再生</string>
+    <string name="settings_play_auto_play_on_cold_start_desc">アプリのコールドスタート時に前回のキューを自動で再開します。</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">Bluetooth 接続時に自動再生</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">Bluetooth オーディオ機器が接続されると自動で再生を再開します。</string>
     <string name="settings_play_search_click_action">検索結果の曲をタップしたとき</string>
@@ -853,6 +862,8 @@
     <string name="library_section_hero_widgets_title">デイリーリコメンド＆ラジオ</string>
     <string name="library_local_section_hero_widgets_title">おすすめ＆ローカル漫遊</string>
     <string name="library_local_section_quick_pills_title">クイックアクセス</string>
+    <string name="library_local_sync_online_title">オンラインライブラリと同期</string>
+    <string name="library_local_sync_online_desc">共通セクションの並び順・表示とトップカード順を同期します（クイックアクセスは独立）</string>
     <string name="library_hero_card_listen_together">一緒に聴く</string>
     <string name="library_hero_cards_order_header">トップカードの並び順</string>
     <string name="library_edit_reset_title">レイアウトを初期化</string>
@@ -865,6 +876,11 @@
     <string name="bottom_bar_setting_launch_header">起動時のページ</string>
     <string name="bottom_bar_setting_launch_first">ボトムバーの最初のタブ</string>
     <string name="bottom_bar_setting_launch_first_desc">現在：%1$s</string>
+    <string name="bottom_bar_setting_launch_library_online">オンラインライブラリ</string>
+    <string name="bottom_bar_setting_launch_library_local">ローカルライブラリ</string>
+    <string name="bottom_bar_setting_launch_library_online_only_desc">オンラインライブラリのみ表示中</string>
+    <string name="bottom_bar_setting_launch_library_local_only_desc">ローカルライブラリのみ表示中</string>
+    <string name="bottom_bar_setting_launch_library_with_sub">%1$s（%2$s）</string>
     <string name="bottom_bar_setting_reset">初期設定に戻す</string>
     <string name="bottom_bar_setting_reset_confirm_title">初期設定に戻す</string>
     <string name="bottom_bar_setting_reset_confirm_message">初期設定に戻しますか？</string>
@@ -981,6 +997,9 @@
     <string name="settings_playback_audio_section_quality">音質</string>
     <string name="settings_playback_audio_section_queue">キューと履歴</string>
     <string name="settings_playback_audio_section_transition">クロスフェード</string>
+    <string name="settings_playback_audio_section_volume">音量</string>
+    <string name="settings_play_app_software_volume">アプリ内独立音量</string>
+    <string name="settings_play_app_software_volume_desc">オンにすると、アプリ内（再生画面・MV・出力パネル）の音量スライダーはシステム音量ではなくアプリ内の音量のみを調整します。</string>
     <string name="settings_playback_audio_section_device">デバイスとバックグラウンド</string>
     <string name="settings_playback_audio_section_engine">オーディオエンジン</string>
     <string name="settings_playback_audio_engine_hint">デコーダーなどの一部設定は、アプリを完全に再起動した後に反映されます。</string>
@@ -1066,4 +1085,5 @@
     <string name="app_icon_style_dots_light">ドット白</string>
     <string name="app_icon_style_dots_dark">ドット黒</string>
     <string name="app_icon_style_dots_red">ドット赤</string>
+    <string name="app_icon_style_prism">プリズム</string>
 </resources>

@@ -13,7 +13,8 @@
     <color name="launcher_icon_rainbow_back">#6F9D84</color>
     <color name="launcher_icon_vinyl_back">#202428</color>
     <color name="launcher_icon_blueprint_back">#154CA0</color>
-    <color name="launcher_icon_dots_light_back">#ECECE7</color>
-    <color name="launcher_icon_dots_dark_back">#0E0E0F</color>
-    <color name="launcher_icon_dots_red_back">#0D0D0E</color>
+    <color name="launcher_icon_dots_light_back">#EBEAE6</color>
+    <color name="launcher_icon_dots_dark_back">#1B1B1D</color>
+    <color name="launcher_icon_dots_red_back">#1B1B1C</color>
+    <color name="launcher_icon_prism_back">#EFEEF1</color>
 </resources>

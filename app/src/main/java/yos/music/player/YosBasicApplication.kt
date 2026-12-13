@@ -143,7 +143,14 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             // 把 DataSaver 状态创建到非全局快照里，主线程（设置页）再读即崩。
             yos.music.player.data.libraries.SettingsLibrary.AudioCacheCapMb
             yos.music.player.data.libraries.SettingsLibrary.ImageCacheCapMb
+            yos.music.player.data.libraries.SettingsLibrary.AutoPlayOnColdStart
             yos.music.player.data.libraries.SettingsLibrary.AutoPlayOnBluetoothConnect
+            yos.music.player.data.libraries.SettingsLibrary.ShowLocalLibrary
+            yos.music.player.data.libraries.SettingsLibrary.LibraryDisplayModeKey
+            yos.music.player.data.libraries.SettingsLibrary.DefaultLibraryTabKey
+            // 底栏与启动默认页：主线程先建好状态，避免冷启动首帧组合才读磁盘
+            yos.music.player.data.libraries.BottomBarLayoutStore.tabs.value
+            yos.music.player.data.libraries.BottomBarLayoutStore.launchTabKey.value
             // 主页板块布局：MMKV+Gson 落盘，主线程先建好状态，避免首帧组合才读磁盘
             yos.music.player.data.libraries.HomeLayoutStore.sections.value
             // 资料库板块布局：MMKV+Gson 落盘，主线程先建好状态，避免首帧组合才读磁盘
@@ -151,6 +158,7 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             yos.music.player.data.libraries.LibraryLayoutStore.heroCards.value
             yos.music.player.data.libraries.LocalLibraryLayoutStore.sections.value
             yos.music.player.data.libraries.LocalLibraryLayoutStore.heroCards.value
+            yos.music.player.data.libraries.LocalLibraryLayoutStore.syncWithOnline.value
         }
         // 桌面图标：按设置校正各图标启动入口的启用状态
         yos.music.player.code.utils.others.LauncherIconManager.sync(this)
@@ -178,13 +186,18 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         }
 
         // 资料库在线数据启动预热：歌单、关注歌手、收藏专辑、收藏歌单在首帧前就加载持久化快照并按 TTL 同步，
-        // 避免切到资料库（或本地 ↔ 在线切换）时才现拉导致卡顿或空白。
-        appIoScope.launch {
-            if (yos.music.player.native.KugouApiService.isLoggedIn()) {
-                runCatching { yos.music.player.data.objects.UserPlaylistsObject.ensureLoaded() }
-                runCatching { yos.music.player.data.objects.FollowedArtistsObject.ensureLoaded() }
-                runCatching { yos.music.player.data.objects.CollectedAlbumsObject.ensureLoaded() }
-                runCatching { yos.music.player.data.objects.CollectedPlaylistsObject.ensureLoaded() }
+        // 避免切到资料库（或本地 ↔ 在线切换）时才现拉导致卡顿或空白；仅本地资料库模式下跳过。
+        val preloadOnlineLibrary = runCatching {
+            yos.music.player.data.libraries.SettingsLibrary.libraryDisplayMode.showsOnline
+        }.getOrDefault(true)
+        if (preloadOnlineLibrary) {
+            appIoScope.launch {
+                if (yos.music.player.native.KugouApiService.isLoggedIn()) {
+                    runCatching { yos.music.player.data.objects.UserPlaylistsObject.ensureLoaded() }
+                    runCatching { yos.music.player.data.objects.FollowedArtistsObject.ensureLoaded() }
+                    runCatching { yos.music.player.data.objects.CollectedAlbumsObject.ensureLoaded() }
+                    runCatching { yos.music.player.data.objects.CollectedPlaylistsObject.ensureLoaded() }
+                }
             }
         }
 

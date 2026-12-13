@@ -101,6 +101,9 @@ import me.tatarka.google.material.quantize.QuantizerCelebi
 import me.tatarka.google.material.score.Score
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.code.utils.player.AppVolumeController
+import yos.music.player.code.utils.player.AppVolumePolicy
+import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.listentogether.ListenTogetherObject
 import yos.music.player.data.objects.KugouAccountState
@@ -497,15 +500,25 @@ private fun PlayerAudioOutputPanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val useAppVolume = SettingsLibrary.UseAppSoftwareVolume
+            val appVolumeLevel = AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
             devices.forEach { device ->
                 androidx.compose.runtime.key(device.id) {
                     AudioOutputRow(
                         device = device,
+                        useAppVolume = useAppVolume,
+                        appVolumeLevel = appVolumeLevel,
                         tint = colors.content,
                         selectedColor = colors.selectedColor,
                         selectedTint = colors.selectedTint,
                         onSelect = outputs::select,
-                        onVolume = outputs::setVolume,
+                        onVolume = { id, level ->
+                            if (SettingsLibrary.UseAppSoftwareVolume) {
+                                AppVolumeController.setSliderVolume(level)
+                            } else {
+                                outputs.setVolume(id, level)
+                            }
+                        },
                     )
                 }
             }
@@ -544,6 +557,8 @@ private fun PlayerAudioOutputPanel(
 @Composable
 private fun AudioOutputRow(
     device: AudioOutputDevice,
+    useAppVolume: Boolean,
+    appVolumeLevel: Float,
     tint: ColorProducer,
     selectedColor: ColorProducer,
     selectedTint: ColorProducer,
@@ -553,14 +568,20 @@ private fun AudioOutputRow(
     val capsule = remember { Capsule() }
     val isPhone = device.kind == AudioOutputKind.Speaker
     val deviceName = if (isPhone) "手机" else device.name
+    val effectiveLevel = if (useAppVolume && device.selected) appVolumeLevel else device.level
     val currentDevice by rememberUpdatedState(device)
+    val currentLevel by rememberUpdatedState(effectiveLevel)
     val changeVolume by rememberUpdatedState(onVolume)
 
     var width by remember { mutableFloatStateOf(1f) }
     var dragging by remember(device.id) { mutableStateOf(false) }
-    var dragLevel by remember(device.id) { mutableFloatStateOf(device.level) }
+    var dragLevel by remember(device.id) { mutableFloatStateOf(effectiveLevel) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val adjustable = device.selected && device.adjustable && device.maxVolume > 0
+    val adjustable = if (useAppVolume) {
+        device.selected
+    } else {
+        device.selected && device.adjustable && device.maxVolume > 0
+    }
 
     val input = if (adjustable) {
         Modifier
@@ -571,7 +592,7 @@ private fun AudioOutputRow(
                 },
                 orientation = Orientation.Horizontal,
                 onDragStarted = {
-                    dragLevel = currentDevice.level
+                    dragLevel = currentLevel
                     dragging = true
                 },
                 onDragStopped = { dragging = false },
@@ -583,11 +604,11 @@ private fun AudioOutputRow(
                 }
             }
             .semantics {
-                contentDescription = "${deviceName}音量"
+                contentDescription = if (useAppVolume) "软件音量" else "${deviceName}音量"
                 progressBarRangeInfo = ProgressBarRangeInfo(
-                    current = device.level,
+                    current = effectiveLevel,
                     range = 0f..1f,
-                    steps = (device.maxVolume - 1).coerceAtLeast(0),
+                    steps = if (useAppVolume) 0 else (device.maxVolume - 1).coerceAtLeast(0),
                 )
                 setProgress {
                     changeVolume(device.id, it.coerceIn(0f, 1f))
@@ -610,7 +631,7 @@ private fun AudioOutputRow(
                 val color = selectedColor()
                 drawRect(color, alpha = 0.25f)
                 if (device.selected) {
-                    val level = if (dragging) dragLevel else device.level
+                    val level = if (dragging) dragLevel else effectiveLevel
                     drawRect(
                         color = color,
                         topLeft = Offset(if (rtl) size.width * (1f - level) else 0f, 0f),

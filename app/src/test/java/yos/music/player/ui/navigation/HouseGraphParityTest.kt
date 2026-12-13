@@ -63,4 +63,23 @@ class HouseGraphParityTest {
             }
         }
     }
+
+    @Test
+    fun homeNavHostRegistersSearchAndSearchSubDestinations() {
+        val homeFile = File(navSourceDir, "HomeNavHost.kt")
+        assertTrue("HomeNavHost.kt 不存在：${homeFile.absolutePath}", homeFile.exists())
+        val source = homeFile.readText()
+        val requiredSearchRoutes = listOf(
+            "UI.Search",
+            "UI.SongRecognition",
+            "UI.IpZoneDetailPattern",
+            "UI.MusicGallery",
+        )
+        for (route in requiredSearchRoutes) {
+            assertTrue(
+                "HomeNavHost.kt 未注册 $route —— 当底栏隐藏搜索并从主页顶部进入搜索页时，跳转该子页会崩溃",
+                source.contains(route)
+            )
+        }
+    }
 }

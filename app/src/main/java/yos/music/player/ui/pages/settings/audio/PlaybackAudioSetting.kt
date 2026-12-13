@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.code.utils.others.BatteryOptimization
+import yos.music.player.code.utils.player.AppVolumeController
 import yos.music.player.code.utils.player.CrossfadeExo
 import yos.music.player.code.utils.player.CrossfadePolicy
 import yos.music.player.data.libraries.SettingsLibrary
@@ -84,7 +85,16 @@ fun PlaybackAudioSetting(navController: NavController) =
                     }
                 }
 
-                // 4. 设备与后台
+                // 4. 音量
+                item("playback_audio_volume") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_volume))
+                        VolumeSection()
+                    }
+                }
+
+                // 5. 设备与后台
                 item("playback_audio_device") {
                     Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
@@ -325,8 +335,34 @@ private fun TransitionSection() {
 }
 
 @Composable
+private fun VolumeSection() {
+    RoundColumn {
+        SwitchItem(
+            title = stringResource(id = R.string.settings_play_app_software_volume),
+            desc = stringResource(id = R.string.settings_play_app_software_volume_desc),
+            onClick = {
+                AppVolumeController.setUseAppSoftwareVolume(!SettingsLibrary.UseAppSoftwareVolume)
+            },
+            checkedLambda = { SettingsLibrary.UseAppSoftwareVolume }
+        )
+    }
+}
+
+@Composable
 private fun DeviceAndBackgroundSection() {
     RoundColumn {
+        SwitchItem(
+            title = stringResource(id = R.string.settings_play_auto_play_on_cold_start),
+            desc = stringResource(id = R.string.settings_play_auto_play_on_cold_start_desc),
+            onClick = {
+                SettingsLibrary.AutoPlayOnColdStart =
+                    !SettingsLibrary.AutoPlayOnColdStart
+            },
+            checkedLambda = { SettingsLibrary.AutoPlayOnColdStart }
+        )
+
+        Divider()
+
         SwitchItem(
             title = stringResource(id = R.string.settings_play_auto_play_on_bluetooth_connect),
             desc = stringResource(id = R.string.settings_play_auto_play_on_bluetooth_connect_desc),

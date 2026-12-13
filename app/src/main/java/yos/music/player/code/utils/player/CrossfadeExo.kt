@@ -69,6 +69,24 @@ object CrossfadeExo {
     @Volatile
     private var armingSuspended = false
 
+    private var lastPrimaryEnvelope: Float = 1f
+    private var lastSecondaryEnvelope: Float = 0f
+
+    fun isTransitionVolumeActive(): Boolean = phase == Phase.CROSSFADE || postReleaseAnim != null
+
+    /**
+     * 软件音量在过渡期间变化时，立即按最新主增益重算主/副播放器音量。
+     */
+    fun reapplyMasterGain() {
+        val master = AppVolumeController.currentMasterGain()
+        if (phase == Phase.CROSSFADE) {
+            runCatching { primary?.volume = AppVolumePolicy.scaleVolume(lastPrimaryEnvelope, master) }
+            runCatching { secondary?.volume = AppVolumePolicy.scaleVolume(lastSecondaryEnvelope, master) }
+        } else if (postReleaseAnim != null) {
+            runCatching { primary?.volume = AppVolumePolicy.scaleVolume(lastPrimaryEnvelope, master) }
+        }
+    }
+
     fun attach(
         primary: ExoPlayer,
         secondaryBuilder: () -> ExoPlayer,
@@ -360,8 +378,13 @@ object CrossfadeExo {
                 interpolator = LinearInterpolator()
                 addUpdateListener { animation ->
                     val t = animation.animatedValue as Float
-                    p.volume = CrossfadePolicy.volumeOut(1f, t)
-                    s.volume = CrossfadePolicy.volumeIn(t)
+                    val outEnv = CrossfadePolicy.volumeOut(1f, t)
+                    val inEnv = CrossfadePolicy.volumeIn(t)
+                    lastPrimaryEnvelope = outEnv
+                    lastSecondaryEnvelope = inEnv
+                    val master = AppVolumeController.currentMasterGain()
+                    p.volume = AppVolumePolicy.scaleVolume(outEnv, master)
+                    s.volume = AppVolumePolicy.scaleVolume(inEnv, master)
                 }
                 start()
             }
@@ -403,8 +426,11 @@ object CrossfadeExo {
         )
 
         runCatching {
-            p.volume = initialState.outgoingVolume
-            s.volume = initialState.incomingVolume
+            val master = AppVolumeController.currentMasterGain()
+            lastPrimaryEnvelope = initialState.outgoingVolume
+            lastSecondaryEnvelope = initialState.incomingVolume
+            p.volume = AppVolumePolicy.scaleVolume(lastPrimaryEnvelope, master)
+            s.volume = AppVolumePolicy.scaleVolume(lastSecondaryEnvelope, master)
             LiveSortTransitionController.updateOutgoingEffects(
                 initialState.outgoingDepth,
                 initialState.outgoingReverb,
@@ -438,9 +464,14 @@ object CrossfadeExo {
                     incomingRatio = outRatio,
                     userFxScale = userFxScale,
                 )
-                p.volume = if (p.currentMediaItemIndex != startIndex) 0f else state.outgoingVolume
+                val outEnv = if (p.currentMediaItemIndex != startIndex) 0f else state.outgoingVolume
                 val tailBlend = LiveSortTransitionPolicy.smoothStep(((outRatio - 0.75f) / 0.25f).coerceIn(0f, 1f))
-                s.volume = state.incomingVolume + (1f - state.incomingVolume) * tailBlend
+                val inEnv = (state.incomingVolume + (1f - state.incomingVolume) * tailBlend).coerceIn(0f, 1f)
+                lastPrimaryEnvelope = outEnv
+                lastSecondaryEnvelope = inEnv
+                val master = AppVolumeController.currentMasterGain()
+                p.volume = AppVolumePolicy.scaleVolume(outEnv, master)
+                s.volume = AppVolumePolicy.scaleVolume(inEnv, master)
                 LiveSortTransitionController.updateOutgoingEffects(
                     state.outgoingDepth,
                     state.outgoingReverb,
@@ -524,7 +555,9 @@ object CrossfadeExo {
                 userFxScale = userFxScale,
             )
         } else {
-            s.volume = 1f
+            lastPrimaryEnvelope = 1f
+            lastSecondaryEnvelope = 0f
+            s.volume = AppVolumeController.currentMasterGain()
             LiveSortTransitionController.resetAllEffects(immediate = false)
             setTransitionDisplayMode(null)
         }
@@ -575,7 +608,9 @@ object CrossfadeExo {
                 )
                 val tailProgress = ((elapsedMs - fromMs) / remainingReleaseMs.toFloat()).coerceIn(0f, 1f)
                 val tailBlend = LiveSortTransitionPolicy.smoothStep(((tailProgress - 0.65f) / 0.35f).coerceIn(0f, 1f))
-                promoted.volume = (state.incomingVolume + (1f - state.incomingVolume) * tailBlend).coerceIn(0f, 1f)
+                val promotedEnv = (state.incomingVolume + (1f - state.incomingVolume) * tailBlend).coerceIn(0f, 1f)
+                lastPrimaryEnvelope = promotedEnv
+                promoted.volume = AppVolumePolicy.scaleVolume(promotedEnv, AppVolumeController.currentMasterGain())
                 LiveSortTransitionController.updatePromotedEffects(
                     state.incomingDepth,
                     state.incomingReverb,
@@ -596,7 +631,8 @@ object CrossfadeExo {
                         }
                     }
                     if (!cancelled && primary === promoted) {
-                        promoted.volume = 1f
+                        lastPrimaryEnvelope = 1f
+                        promoted.volume = AppVolumeController.currentMasterGain()
                         LiveSortTransitionController.resetAllEffects(immediate = false)
                     }
                 }
@@ -609,7 +645,8 @@ object CrossfadeExo {
         postReleaseAnim?.cancel()
         postReleaseAnim = null
         if (restoreVolume) {
-            runCatching { primary?.volume = 1f }
+            lastPrimaryEnvelope = 1f
+            runCatching { primary?.volume = AppVolumeController.currentMasterGain() }
         }
         if (phase == Phase.IDLE) {
             setTransitionDisplayMode(null)
@@ -622,7 +659,8 @@ object CrossfadeExo {
         rampAnim = null
         cancelPostRelease(restoreVolume = restoreVolume, immediateEffects = true)
         if (restoreVolume) {
-            runCatching { primary?.volume = 1f }
+            lastPrimaryEnvelope = 1f
+            runCatching { primary?.volume = AppVolumeController.currentMasterGain() }
         }
         stopSecondary()
         toIdle()
@@ -656,6 +694,7 @@ object CrossfadeExo {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
             ) {
+                lastPrimaryEnvelope = 0f
                 runCatching { primary?.volume = 0f }
                 return
             }

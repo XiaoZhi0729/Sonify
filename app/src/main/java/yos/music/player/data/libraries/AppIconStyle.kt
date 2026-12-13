@@ -156,6 +156,14 @@ enum class AppIconStyle(
         previewBackRes = 0,
         previewFrontRes = R.drawable.launcher_icon_dots_red_preview,
         previewScale = 1f
+    ),
+    Prism(
+        storageValue = "prism",
+        aliasName = "Prism",
+        nameRes = R.string.app_icon_style_prism,
+        previewBackRes = 0,
+        previewFrontRes = R.drawable.launcher_icon_prism_preview,
+        previewScale = 1f
     );
 
     companion object {

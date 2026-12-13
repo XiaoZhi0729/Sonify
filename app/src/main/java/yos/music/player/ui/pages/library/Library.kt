@@ -75,6 +75,7 @@ private fun ClassicLibrary(
     onOpenSettings: () -> Unit,
     onOpenOnlinePlaylist: (PlaylistSelection) -> Unit
 ) {
+    val displayMode = SettingsLibrary.libraryDisplayMode
     // 顶栏右上角头像：与新版资料库保持一致（头像 + 更多）。
     val isLoggedIn = KugouAccountState.isLoggedIn
     val vipDetail = KugouVipState.vipDetail
@@ -114,8 +115,7 @@ private fun ClassicLibrary(
                         .fillMaxSize(),
                 ) {
                     // ---------- 本地音乐 ----------
-                    // 设置页「显示本地资料库」关闭时整块隐藏，只保留在线音乐分区
-                    if (SettingsLibrary.ShowLocalLibrary) {
+                    if (displayMode.showsLocal) {
                         ListHeader(
                             content = stringResource(id = R.string.library_section_local),
                             horizontalPadding = 20.dp
@@ -163,62 +163,66 @@ private fun ClassicLibrary(
                     }
 
                     // ---------- 在线音乐 ----------
-                    GroupSpacer()
-                    ListHeader(
-                        content = stringResource(id = R.string.settings_online_title),
-                        horizontalPadding = 20.dp
-                    )
+                    if (displayMode.showsOnline) {
+                        if (displayMode.showsSwitcher) {
+                            GroupSpacer()
+                        }
+                        ListHeader(
+                            content = stringResource(id = R.string.settings_online_title),
+                            horizontalPadding = 20.dp
+                        )
 
-                    // 在线艺人：选择 UI 与本地艺人一致，点击走酷狗歌手详情（artistId 空按名解析）
-                    SmallLabelItem(
-                        icon = painterResource(id = R.drawable.ic_library_link_icon_artists),
-                        label = stringResource(id = R.string.page_library_artists)
-                    ) {
-                        navController.toUI(UI.OnlineArtists)
-                    }
+                        // 在线艺人：选择 UI 与本地艺人一致，点击走酷狗歌手详情（artistId 空按名解析）
+                        SmallLabelItem(
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_artists),
+                            label = stringResource(id = R.string.page_library_artists)
+                        ) {
+                            navController.toUI(UI.OnlineArtists)
+                        }
 
-                    LibraryDivider()
+                        LibraryDivider()
 
-                    // 我的在线歌单（酷狗 Rust 链路，第二阶段：歌单 → 歌曲 → /song/url → Media3）；
-                    // 在线搜索已迁移至一级 Search Tab
-                    SmallLabelItem(
-                        icon = painterResource(id = R.drawable.ic_library_link_icon_album),
-                        label = stringResource(id = R.string.page_library_online_playlists)
-                    ) {
-                        navController.toUI(UI.OnlinePlaylists)
-                    }
+                        // 我的在线歌单（酷狗 Rust 链路，第二阶段：歌单 → 歌曲 → /song/url → Media3）；
+                        // 在线搜索已迁移至一级 Search Tab
+                        SmallLabelItem(
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_album),
+                            label = stringResource(id = R.string.page_library_online_playlists)
+                        ) {
+                            navController.toUI(UI.OnlinePlaylists)
+                        }
 
-                    LibraryDivider()
+                        LibraryDivider()
 
-                    // 图标着色走 SmallLabelItem 的默认值（MaterialTheme.colorScheme.primary），
-                    // 与同分区其他条目一致。曾硬编码 Color(0xFFF54047)：浅色主题下恰好等于 primary
-                    // 看不出问题，深色主题（primary = primaryDark = 0xFFE64366）就只有这一行色相偏红。
-                    SmallLabelItem(
-                        icon = painterResource(id = R.drawable.ic_library_link_icon_heart),
-                        label = stringResource(id = R.string.home_everyday_recommend_title)
-                    ) {
-                        navController.toUI(UI.EverydayRecommendDetail)
-                    }
+                        // 图标着色走 SmallLabelItem 的默认值（MaterialTheme.colorScheme.primary），
+                        // 与同分区其他条目一致。曾硬编码 Color(0xFFF54047)：浅色主题下恰好等于 primary
+                        // 看不出问题，深色主题（primary = primaryDark = 0xFFE64366）就只有这一行色相偏红。
+                        SmallLabelItem(
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_heart),
+                            label = stringResource(id = R.string.home_everyday_recommend_title)
+                        ) {
+                            navController.toUI(UI.EverydayRecommendDetail)
+                        }
 
-                    LibraryDivider()
+                        LibraryDivider()
 
-                    // 资料库›专辑：酷狗账号下收藏的在线专辑（样式对齐本地专辑网格）。
-                    // 收藏入口在在线专辑详情页操作行右侧的「+」（点后变「✓」）。
-                    SmallLabelItem(
-                        icon = painterResource(id = R.drawable.ic_library_link_icon_album),
-                        label = stringResource(id = R.string.page_library_albums)
-                    ) {
-                        navController.toUI(UI.CollectedAlbums)
-                    }
+                        // 资料库›专辑：酷狗账号下收藏的在线专辑（样式对齐本地专辑网格）。
+                        // 收藏入口在在线专辑详情页操作行右侧的「+」（点后变「✓」）。
+                        SmallLabelItem(
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_album),
+                            label = stringResource(id = R.string.page_library_albums)
+                        ) {
+                            navController.toUI(UI.CollectedAlbums)
+                        }
 
-                    // 音乐画廊：私人FM 队列封面的手势翻页画廊
-                    LibraryDivider()
+                        // 音乐画廊：私人FM 队列封面的手势翻页画廊
+                        LibraryDivider()
 
-                    SmallLabelItem(
-                        icon = painterResource(id = R.drawable.ic_library_link_icon_playlists),
-                        label = stringResource(id = R.string.page_music_gallery_title)
-                    ) {
-                        navController.toUI(UI.MusicGallery)
+                        SmallLabelItem(
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_playlists),
+                            label = stringResource(id = R.string.page_music_gallery_title)
+                        ) {
+                            navController.toUI(UI.MusicGallery)
+                        }
                     }
 
                     // 私人电台入口暂时隐藏（加载体验待优化）。恢复时取消注释即可，

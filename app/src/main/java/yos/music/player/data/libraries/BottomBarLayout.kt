@@ -23,6 +23,36 @@ enum class BottomBarTabId(val key: String) {
 }
 
 /**
+ * 冷启动默认目标页。
+ *
+ * `key` 为持久化标识（完全兼容旧版 `"home"` / `"favorites"` / `"library"` / `"search"`）；
+ * 资料库细分为 `"library_online"` 与 `"library_local"`，支持冷启动直达在线或本地资料库。
+ */
+enum class BottomBarLaunchTarget(
+    val key: String,
+    val tabId: BottomBarTabId,
+) {
+    Home("home", BottomBarTabId.Home),
+    Favorites("favorites", BottomBarTabId.Favorites),
+    Library("library", BottomBarTabId.Library),
+    LibraryOnline("library_online", BottomBarTabId.Library),
+    LibraryLocal("library_local", BottomBarTabId.Library),
+    Search("search", BottomBarTabId.Search);
+
+    companion object {
+        fun fromKey(key: String?): BottomBarLaunchTarget? =
+            if (key.isNullOrEmpty()) null else entries.firstOrNull { it.key == key }
+
+        fun fromTabId(tabId: BottomBarTabId): BottomBarLaunchTarget = when (tabId) {
+            BottomBarTabId.Home -> Home
+            BottomBarTabId.Favorites -> Favorites
+            BottomBarTabId.Library -> Library
+            BottomBarTabId.Search -> Search
+        }
+    }
+}
+
+/**
  * 底栏标签配置（持久化 DTO）。
  *
  * 每字段必须 @SerializedName 并加入 proguard-rules.pro 保留规则，
@@ -131,21 +161,76 @@ object BottomBarLayoutLogic {
      */
     fun resolveLaunchTab(tabs: List<BottomBarTabConfig>, preferredKey: String?): BottomBarTabId {
         val visibleIds = tabs.filter { it.visible }.mapNotNull { BottomBarTabId.fromKey(it.id) }
-        val preferred = BottomBarTabId.fromKey(preferredKey)
+        val preferred = BottomBarLaunchTarget.fromKey(preferredKey)?.tabId
         if (preferred != null && preferred in visibleIds) return preferred
         return visibleIds.firstOrNull() ?: BottomBarTabId.Home
     }
 
-    /** 若 [preferredKey] 当前已隐藏或非法，返回 null（代表回退为「跟随底栏第一项」）。 */
+    /** 若 [preferredKey] 所属底栏标签当前已隐藏或非法，返回 null（代表回退为「跟随底栏第一项」）。 */
     fun sanitizeLaunchTabKey(tabs: List<BottomBarTabConfig>, preferredKey: String?): String? {
-        if (preferredKey.isNullOrEmpty()) return null
-        val visibleKeys = tabs.asSequence().filter { it.visible }.map { it.id }.toSet()
-        return preferredKey.takeIf { it in visibleKeys }
+        val target = BottomBarLaunchTarget.fromKey(preferredKey) ?: return null
+        val visibleIds = tabs.asSequence()
+            .filter { it.visible }
+            .mapNotNull { BottomBarTabId.fromKey(it.id) }
+            .toSet()
+        return target.key.takeIf { target.tabId in visibleIds }
+    }
+
+    /**
+     * 解析冷启动时资料库应默认落在在线还是本地子页：
+     * - 若资料库模式为仅本地 / 仅在线，则强制落在唯一可用来源；
+     * - 若为全部显示，则优先采用显式冷启动子目标（`library_local` / `library_online`），
+     *   否则采用用户配置的 [defaultSource]。
+     */
+    fun resolveLaunchLibrarySource(
+        launchTabKey: String?,
+        displayMode: LibraryDisplayMode,
+        defaultSource: LibrarySourceChoice,
+    ): LibrarySourceChoice {
+        val preferred = when (BottomBarLaunchTarget.fromKey(launchTabKey)) {
+            BottomBarLaunchTarget.LibraryLocal -> LibrarySourceChoice.LOCAL
+            BottomBarLaunchTarget.LibraryOnline -> LibrarySourceChoice.ONLINE
+            else -> defaultSource
+        }
+        return displayMode.resolveSource(preferred)
+    }
+
+    /**
+     * 判断「启动默认页」列表中的某一行 [optionTarget] 是否应显示为已选中，
+     * 兼容历史 `"library"` 键以及切换资料库显示模式 / 经典资料库后的有效映射。
+     */
+    fun isLaunchTargetSelected(
+        launchTabKey: String?,
+        optionTarget: BottomBarLaunchTarget,
+        displayMode: LibraryDisplayMode,
+        useNewLibrary: Boolean,
+    ): Boolean {
+        val current = BottomBarLaunchTarget.fromKey(launchTabKey) ?: return false
+        if (current.tabId != optionTarget.tabId) return false
+        if (optionTarget.tabId != BottomBarTabId.Library) return current == optionTarget
+        if (!useNewLibrary || !displayMode.showsSwitcher) return true
+        return when (optionTarget) {
+            BottomBarLaunchTarget.LibraryOnline ->
+                current == BottomBarLaunchTarget.LibraryOnline || current == BottomBarLaunchTarget.Library
+            BottomBarLaunchTarget.LibraryLocal ->
+                current == BottomBarLaunchTarget.LibraryLocal
+            BottomBarLaunchTarget.Library ->
+                current == BottomBarLaunchTarget.Library
+            else -> false
+        }
     }
 
     /** 是否完全处于默认状态（默认顺序、全部可见、启动页跟随底栏第一项）。 */
     fun isDefault(tabs: List<BottomBarTabConfig>, launchTabKey: String?): Boolean =
         tabs == default() && launchTabKey.isNullOrEmpty()
+
+    /** 判断某标签当前是否在底栏可见。 */
+    fun isTabVisible(tabs: List<BottomBarTabConfig>, id: BottomBarTabId): Boolean =
+        tabs.any { it.id == id.key && it.visible }
+
+    /** 当底栏关闭「搜索」标签时，自动在主页顶栏集成搜索入口图标。 */
+    fun shouldShowHomeSearchShortcut(tabs: List<BottomBarTabConfig>): Boolean =
+        !isTabVisible(tabs, BottomBarTabId.Search)
 }
 
 /**
@@ -178,8 +263,23 @@ object BottomBarLayoutStore {
     fun resolveLaunchTab(): BottomBarTabId =
         BottomBarLayoutLogic.resolveLaunchTab(tabs.value, launchTabKey.value)
 
+    fun resolveInitialLibrarySource(
+        displayMode: LibraryDisplayMode,
+        defaultSource: LibrarySourceChoice,
+    ): LibrarySourceChoice = BottomBarLayoutLogic.resolveLaunchLibrarySource(
+        launchTabKey = launchTabKey.value,
+        displayMode = displayMode,
+        defaultSource = defaultSource,
+    )
+
     fun isDefault(): Boolean =
         BottomBarLayoutLogic.isDefault(tabs.value, launchTabKey.value)
+
+    fun isTabVisible(id: BottomBarTabId): Boolean =
+        BottomBarLayoutLogic.isTabVisible(tabs.value, id)
+
+    fun shouldShowHomeSearchShortcut(): Boolean =
+        BottomBarLayoutLogic.shouldShowHomeSearchShortcut(tabs.value)
 
     fun update(list: List<BottomBarTabConfig>) {
         val normalized = BottomBarLayoutLogic.normalize(list)
@@ -202,7 +302,11 @@ object BottomBarLayoutStore {
         update(BottomBarLayoutLogic.dragCommit(tabs.value, fromIndex, toIndex))
 
     fun setLaunchTab(id: BottomBarTabId?) {
-        val sanitized = BottomBarLayoutLogic.sanitizeLaunchTabKey(tabs.value, id?.key)
+        setLaunchTarget(id?.let(BottomBarLaunchTarget::fromTabId))
+    }
+
+    fun setLaunchTarget(target: BottomBarLaunchTarget?) {
+        val sanitized = BottomBarLayoutLogic.sanitizeLaunchTabKey(tabs.value, target?.key)
         launchTabKey.value = sanitized
         persistLaunchTabKey(sanitized)
     }

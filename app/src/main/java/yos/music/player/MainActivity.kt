@@ -326,6 +326,9 @@ class MainActivity : BaseActivity() {
      */
     private var playLaunchCurtain = false
 
+    /** 本次冷启动是否待在 onStart 中触发自动续播（由 ColdStartAutoPlayCoordinator 进程级防重）。 */
+    private var pendingColdStartAutoPlay = false
+
     /** 首次启动已拉起引导页，等待用户走完引导返回时再播放主页板块浮现动画。 */
     private var waitingOnboardingReveal by mutableStateOf(false)
 
@@ -462,6 +465,20 @@ class MainActivity : BaseActivity() {
                 this,
                 forceLogin = false,
                 fadeEnter = true
+            )
+        }
+        val hasExternalAudioIntent =
+            yos.music.player.code.ExternalAudioIntentHandler.extractAudioViewRequest(intent) != null
+        if (yos.music.player.code.evaluateLaunchGate(
+                isFreshActivityCreate = savedInstanceState == null,
+                hasExternalAudioIntent = hasExternalAudioIntent,
+                isOnboarding = needOnboarding,
+            )
+        ) {
+            pendingColdStartAutoPlay = true
+        } else if (savedInstanceState == null) {
+            yos.music.player.code.ColdStartAutoPlayCoordinator.consumeWithoutPlaying(
+                reason = if (hasExternalAudioIntent) "external_audio_intent" else "onboarding"
             )
         }
         val splashStartUptime = android.os.SystemClock.uptimeMillis()
@@ -867,8 +884,7 @@ class MainActivity : BaseActivity() {
                         // 用 derivedStateOf 折叠 BROWSE↔RESULTS 等非 INPUT 态切换，避免触发 MainActivity 顶层重组。
                         val hideChromeForSearchInput by remember(activeEntry) {
                             derivedStateOf {
-                                selectedHouse.value == HouseId.Search &&
-                                    activeEntry.value?.destination?.route == UI.Search &&
+                                activeEntry.value?.destination?.route == UI.Search &&
                                     SearchObject.displayMode.value == SearchDisplayMode.INPUT
                             }
                         }
@@ -3247,6 +3263,20 @@ class MainActivity : BaseActivity() {
                 }
             }
         }
+
+    override fun onStart() {
+        super.onStart()
+        if (pendingColdStartAutoPlay) {
+            pendingColdStartAutoPlay = false
+            yos.music.player.code.ColdStartAutoPlayCoordinator.onColdStartForeground(
+                context = this,
+                isStillForeground = {
+                    !isFinishing && !isDestroyed &&
+                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                },
+            )
+        }
+    }
 
     override fun onPause() {
         super.onPause()

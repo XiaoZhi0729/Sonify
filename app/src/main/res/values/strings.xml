@@ -238,6 +238,13 @@
     <string name="search_zone_empty">No content in this zone</string>
     <string name="settings_library_use_new_library">Use New Library</string>
     <string name="settings_library_show_local_library">Show Local Library</string>
+    <string name="settings_library_display_mode_title">Library Content</string>
+    <string name="settings_library_display_mode_desc">Choose which music sources appear in Library</string>
+    <string name="settings_library_display_mode_both">All</string>
+    <string name="settings_library_display_mode_online_only">Online Only</string>
+    <string name="settings_library_display_mode_local_only">Local Only</string>
+    <string name="settings_library_default_tab_title">Default Library Tab</string>
+    <string name="settings_library_default_tab_desc">Tab shown first when opening Library</string>
     <string name="library_switch_to_classic">Switch to Classic List</string>
     <string name="library_switch_to_new">Switch to New Library</string>
     <string name="library_tab_online">Online</string>
@@ -319,6 +326,8 @@
     <string name="settings_play_crossfade_mode_desc">Smooth uses a fixed equal-power fade; Smart analyzes intro/outro energy, tempo and trailing silence to adapt entry timing, loudness balance, underwater tone EQ and spatial reverb.</string>
     <string name="settings_play_crossfade_duration_auto">Auto (Smart)</string>
     <string name="settings_play_smart_fx_intensity">Tone &amp; Spatial Reverb</string>
+    <string name="settings_play_auto_play_on_cold_start">Auto-play on app launch</string>
+    <string name="settings_play_auto_play_on_cold_start_desc">Automatically resume the last queue when cold-starting the app.</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">Auto-play on Bluetooth connect</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">Automatically resume music when a Bluetooth audio device connects.</string>
     <string name="settings_play_search_click_action">When tapping a search result song</string>
@@ -990,6 +999,8 @@
     <string name="library_section_hero_widgets_title">Daily Recommends &amp; Radio</string>
     <string name="library_local_section_hero_widgets_title">Daily Picks &amp; Roam Cards</string>
     <string name="library_local_section_quick_pills_title">Quick Access Pills</string>
+    <string name="library_local_sync_online_title">Sync with Online Library</string>
+    <string name="library_local_sync_online_desc">Keep shared sections and top card order in sync; Quick Access Pills stays independent</string>
     <string name="library_hero_card_listen_together">Listen Together</string>
     <string name="library_hero_cards_order_header">Top Card Order</string>
     <string name="library_edit_reset_title">Reset Library Layout</string>
@@ -1002,6 +1013,11 @@
     <string name="bottom_bar_setting_launch_header">Startup Page</string>
     <string name="bottom_bar_setting_launch_first">First Bottom Bar Tab</string>
     <string name="bottom_bar_setting_launch_first_desc">Currently: %1$s</string>
+    <string name="bottom_bar_setting_launch_library_online">Online Library</string>
+    <string name="bottom_bar_setting_launch_library_local">Local Library</string>
+    <string name="bottom_bar_setting_launch_library_online_only_desc">Showing online library only</string>
+    <string name="bottom_bar_setting_launch_library_local_only_desc">Showing local library only</string>
+    <string name="bottom_bar_setting_launch_library_with_sub">%1$s (%2$s)</string>
     <string name="bottom_bar_setting_reset">Restore Defaults</string>
     <string name="bottom_bar_setting_reset_confirm_title">Restore Defaults</string>
     <string name="bottom_bar_setting_reset_confirm_message">Are you sure you want to restore default bottom bar settings?</string>
@@ -1118,6 +1134,9 @@
     <string name="settings_playback_audio_section_quality">Audio Quality</string>
     <string name="settings_playback_audio_section_queue">Queue &amp; History</string>
     <string name="settings_playback_audio_section_transition">Song Transitions</string>
+    <string name="settings_playback_audio_section_volume">Volume</string>
+    <string name="settings_play_app_software_volume">In-App Software Volume</string>
+    <string name="settings_play_app_software_volume_desc">When enabled, in-app volume sliders (Now Playing, MV, and output panel) adjust only app volume instead of system media volume.</string>
     <string name="settings_playback_audio_section_device">Devices &amp; Background</string>
     <string name="settings_playback_audio_section_engine">Audio Engine</string>
     <string name="settings_playback_audio_engine_hint">Some audio engine and decoder changes take effect after restarting the app.</string>
@@ -1203,4 +1222,5 @@
     <string name="app_icon_style_dots_light">Dot White</string>
     <string name="app_icon_style_dots_dark">Dot Black</string>
     <string name="app_icon_style_dots_red">Dot Red</string>
+    <string name="app_icon_style_prism">Prism</string>
 </resources>

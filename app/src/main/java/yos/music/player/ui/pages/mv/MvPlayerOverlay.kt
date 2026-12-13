@@ -137,6 +137,8 @@ import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.code.OnlineProxyHealth
 import yos.music.player.code.VolumeChangeReceiver
+import yos.music.player.code.utils.player.AppVolumeController
+import yos.music.player.code.utils.player.AppVolumePolicy
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.MvPlayerState
 import yos.music.player.data.repositories.KugouMvItem
@@ -337,7 +339,10 @@ private fun MvPlayerTheaterModal(
         }
     }
 
-    // 系统媒体音量状态（驱动右上角液态玻璃声音控制胶囊，并与实体音量键双向同步）
+    // 音量状态（驱动右上角液态玻璃声音控制胶囊）：
+    // 开启「应用内独立音量」时仅控制软件增益，否则与系统 STREAM_MUSIC 及实体音量键双向同步
+    val useAppVolume = SettingsLibrary.UseAppSoftwareVolume
+    val appVolumeSetting = SettingsLibrary.AppSoftwareVolume
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -345,26 +350,50 @@ private fun MvPlayerTheaterModal(
         audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     }
     var volumeFraction by remember(audioManager, maxVolume) {
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        mutableFloatStateOf((current.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f))
+        val initial = if (SettingsLibrary.UseAppSoftwareVolume) {
+            AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
+        } else {
+            val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            (current.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
+        }
+        mutableFloatStateOf(initial)
     }
     var lastNonZeroVolumeFraction by remember {
         mutableFloatStateOf(if (volumeFraction > 0.02f) volumeFraction else 0.5f)
     }
 
-    fun applySystemVolume(fraction: Float) {
-        val clamped = fraction.coerceIn(0f, 1f)
+    // 独立 MV ExoPlayer：延后至展开弹簧落稳（hasEverSettled=true）后再按需构建，
+    // 彻底消除点击 MV 卡片首帧（Frame 0）15~45ms 的主线程播放器/线程/音频焦点初始化尖峰。
+    var exoPlayer by remember(context) { mutableStateOf<ExoPlayer?>(null) }
+
+    fun applyVolume(fraction: Float) {
+        val clamped = AppVolumePolicy.sanitizeSliderVolume(fraction, fallback = 0f)
         volumeFraction = clamped
         if (clamped > 0.02f) lastNonZeroVolumeFraction = clamped
-        val targetStep = (clamped * maxVolume).roundToInt().coerceIn(0, maxVolume)
-        runCatching {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+        if (SettingsLibrary.UseAppSoftwareVolume) {
+            AppVolumeController.setSliderVolume(clamped)
+            exoPlayer?.volume = AppVolumeController.currentMasterGain()
+        } else {
+            val targetStep = (clamped * maxVolume).roundToInt().coerceIn(0, maxVolume)
+            runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+            }
         }
     }
 
-    // 延后到展开落稳后再向系统注册音量广播接收器，避免 Frame 0 触发 AMS Binder IPC
-    DisposableEffect(context, audioManager, maxVolume, hasEverSettled) {
-        if (!hasEverSettled) {
+    LaunchedEffect(exoPlayer, useAppVolume, appVolumeSetting) {
+        exoPlayer?.volume = AppVolumeController.currentMasterGain()
+        if (useAppVolume && !isAdjustingVolume) {
+            val target = AppVolumePolicy.sanitizeSliderVolume(appVolumeSetting)
+            volumeFraction = target
+            if (target > 0.02f) lastNonZeroVolumeFraction = target
+        }
+    }
+
+    // 延后到展开落稳后再向系统注册音量广播接收器，避免 Frame 0 触发 AMS Binder IPC；
+    // 开启软件独立音量时解绑系统广播，不随实体音量键跳动
+    DisposableEffect(context, audioManager, maxVolume, hasEverSettled, useAppVolume) {
+        if (!hasEverSettled || useAppVolume) {
             return@DisposableEffect onDispose { }
         }
         val currentStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -374,7 +403,7 @@ private fun MvPlayerTheaterModal(
             if (liveFrac > 0.02f) lastNonZeroVolumeFraction = liveFrac
         }
         val receiver = VolumeChangeReceiver { step ->
-            if (!isAdjustingVolume) {
+            if (!isAdjustingVolume && !SettingsLibrary.UseAppSoftwareVolume) {
                 val frac = (step.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
                 volumeFraction = frac
                 if (frac > 0.02f) lastNonZeroVolumeFraction = frac
@@ -463,10 +492,6 @@ private fun MvPlayerTheaterModal(
         tv.setTransform(videoTransformMatrix)
     }
 
-    // 独立 MV ExoPlayer：延后至展开弹簧落稳（hasEverSettled=true）后再按需构建，
-    // 彻底消除点击 MV 卡片首帧（Frame 0）15~45ms 的主线程播放器/线程/音频焦点初始化尖峰。
-    var exoPlayer by remember(context) { mutableStateOf<ExoPlayer?>(null) }
-
     fun ensureExoPlayer(): ExoPlayer {
         exoPlayer?.let { return it }
         val okClient = MvHttpClients.get(OnlineProxyHealth.isBypassed())
@@ -485,6 +510,7 @@ private fun MvPlayerTheaterModal(
             .apply {
                 setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
                 setHandleAudioBecomingNoisy(true)
+                volume = AppVolumeController.currentMasterGain()
                 textureViewRef?.let { setVideoTextureView(it) }
             }
             .also { exoPlayer = it }
@@ -1143,15 +1169,15 @@ private fun MvPlayerTheaterModal(
                             bumpHudTimer()
                         },
                         onVolumeChange = { frac ->
-                            applySystemVolume(frac)
+                            applyVolume(frac)
                             bumpHudTimer()
                         },
                         onToggleMute = {
                             if (volumeFraction <= 0.01f) {
-                                applySystemVolume(lastNonZeroVolumeFraction.coerceAtLeast(0.25f))
+                                applyVolume(lastNonZeroVolumeFraction.coerceAtLeast(0.25f))
                             } else {
                                 lastNonZeroVolumeFraction = volumeFraction
-                                applySystemVolume(0f)
+                                applyVolume(0f)
                             }
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             bumpHudTimer()

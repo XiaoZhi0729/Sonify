@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import yos.music.player.ui.navigation.cirro.LocalNavigationCallerLauncher
+import yos.music.player.ui.navigation.cirro.LocalPageTransitionState
 import yos.music.player.ui.navigation.cirro.navigationCaller
 import yos.music.player.ui.navigation.cirro.rememberNavigationCaller
 import yos.music.player.ui.widgets.mochi.LocalMochiMvLaunchState
@@ -295,6 +296,7 @@ private tailrec fun Context.findActivityWindow(): Window? = when (this) {
 fun SearchPage(
     navController: NavController,
     onOpenSettings: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     sharedTransitionScope: androidx.compose.animation.SharedTransitionScope? = null,
     animatedVisibilityScope: androidx.compose.animation.AnimatedVisibilityScope? = null,
     visible: Boolean = true,
@@ -433,6 +435,8 @@ fun SearchPage(
     }
     val resolvedVisible = visibleState?.value ?: visible
     val effectiveVisible = resolvedVisible && !isScreenOccluded && !isMvCovering
+    val currentEffectiveVisible by rememberUpdatedState(effectiveVisible)
+    val pageTransitionState = LocalPageTransitionState.current
     val mvPressDeformSuppressed = remember(mvLaunchState) {
         { mvLaunchState?.isTransitioning == true }
     }
@@ -495,10 +499,11 @@ fun SearchPage(
         }
     }
 
-    // 离开搜索页组合时若停在贴键盘输入态，安全回落，避免切回时出现悬空无键盘的输入态
+    // 离开搜索页组合时若停在贴键盘输入态，安全回落，避免切回时出现悬空无键盘的输入态；
+    // 仅当前实例处于活跃可见状态时回落，防止隐藏 house 的非活跃实例销毁误伤主页推入的搜索页。
     DisposableEffect(Unit) {
         onDispose {
-            if (SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+            if (currentEffectiveVisible && SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
                 val fallback = if (SearchObject.lastSearched.value != null && SearchObject.hasCachedResultsForFallback()) {
                     SearchDisplayMode.RESULTS
                 } else {
@@ -512,12 +517,12 @@ fun SearchPage(
         }
     }
 
-    // 浏览态下实时记住滚动位置
+    // 浏览态下实时记住滚动位置（仅活跃实例写入，避免隐藏实例覆盖）
     LaunchedEffect(browseListState) {
         snapshotFlow {
             browseListState.firstVisibleItemIndex to browseListState.firstVisibleItemScrollOffset
         }.collect { (idx, offset) ->
-            if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
+            if (currentEffectiveVisible && SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
                 SearchObject.browseScrollIndex = idx
                 SearchObject.browseScrollOffset = offset
             }
@@ -526,13 +531,23 @@ fun SearchPage(
 
     // 输入联想：仅在页面可见、输入态且关键词非空时拉取；
     // 从非输入态切入（如结果页再次点搜索框）跳过 250ms 打字防抖立即拉取，输入态内打字保持 250ms 防抖。
+    // 双实例保护：已处于隐藏态的实例监听到全局 searchText 变更时绝不清空活跃实例的 suggestions。
     var lastSuggestMode by remember("SearchPage_lastSuggestMode") { mutableStateOf(displayMode) }
+    var lastSuggestVisible by remember("SearchPage_lastSuggestVisible") { mutableStateOf(effectiveVisible) }
     LaunchedEffect(searchText.value, displayMode, effectiveVisible) {
         val enteredInputWithKeyword = lastSuggestMode != SearchDisplayMode.INPUT &&
             displayMode == SearchDisplayMode.INPUT
         lastSuggestMode = displayMode
+        if (!effectiveVisible) {
+            if (lastSuggestVisible) {
+                lastSuggestVisible = false
+                SearchObject.suggestions.value = emptyList()
+            }
+            return@LaunchedEffect
+        }
+        lastSuggestVisible = true
         val keyword = searchText.value.trim()
-        if (!effectiveVisible || displayMode != SearchDisplayMode.INPUT || keyword.isEmpty()) {
+        if (displayMode != SearchDisplayMode.INPUT || keyword.isEmpty()) {
             SearchObject.suggestions.value = emptyList()
             return@LaunchedEffect
         }
@@ -540,7 +555,10 @@ fun SearchPage(
             delay(250)
         }
         KugouRepository.getSearchSuggest(keyword).onSuccess {
-            if (searchText.value.trim() == keyword && SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+            if (currentEffectiveVisible &&
+                searchText.value.trim() == keyword &&
+                SearchObject.displayMode.value == SearchDisplayMode.INPUT
+            ) {
                 SearchObject.suggestions.value = it
             }
         }
@@ -587,9 +605,10 @@ fun SearchPage(
     // 切 Tab / 展开全屏播放页 / 打开二级页遮挡时，若停在 INPUT 态立即收敛，避免全局 IME 串页误触；
     // 留在搜索页且空闲片刻后错峰静默预热输入层与结果层（停绘、不拦触控），消除点击搜索框与提交搜索首帧的冷构建毛刺；
     // 离开时延后释放，避免卡片 350ms 展开/打断/并行切换首帧同步拆卸预热层抢帧。
+    var wasEffectiveVisible by remember("SearchPage_wasEffectiveVisible") { mutableStateOf(effectiveVisible) }
     LaunchedEffect(effectiveVisible) {
         if (!effectiveVisible) {
-            if (SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
+            if (wasEffectiveVisible && SearchObject.displayMode.value == SearchDisplayMode.INPUT) {
                 imeSessionArmedState.value = false
                 sessionRefs.imeSeenInInputSession = false
                 sessionRefs.imeFullyOpenedInSession = false
@@ -607,6 +626,7 @@ fun SearchPage(
                 }
                 SearchObject.setDisplayMode(fallback)
             }
+            wasEffectiveVisible = false
             // 等转场完全落定且稳定离开后再释放预热层，杜绝卡片动画第 0 帧拆卸/高频打断反复重建
             snapshotFlow { !yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning }
                 .first { it }
@@ -614,6 +634,8 @@ fun SearchPage(
             inputLayerPrewarmed = false
             resultsLayerPrewarmed = false
         } else {
+            wasEffectiveVisible = true
+            pageTransitionState?.awaitNearlySettled()
             snapshotFlow { !yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning }
                 .first { it }
             delay(350L)
@@ -709,6 +731,16 @@ fun SearchPage(
 
     // 三态切换主编排：收缩形变、三层透明度与非 INPUT 态的搜索框纵坐标（与 INPUT 态驱动彻底解耦）
     LaunchedEffect(displayMode) {
+        if (!currentEffectiveVisible) {
+            morph.snapTo(if (displayMode == SearchDisplayMode.BROWSE) 0f else 1f)
+            browseAlpha.snapTo(if (displayMode == SearchDisplayMode.BROWSE) 1f else 0f)
+            inputAlpha.snapTo(if (displayMode == SearchDisplayMode.INPUT) 1f else 0f)
+            resultsAlpha.snapTo(if (displayMode == SearchDisplayMode.RESULTS) 1f else 0f)
+            barY.snapTo(if (displayMode == SearchDisplayMode.BROWSE) browseFieldTopPx else resultsPinnedTopPx)
+            fieldInlineInBrowse = displayMode == SearchDisplayMode.BROWSE
+            resultsBarSettled = displayMode == SearchDisplayMode.RESULTS
+            return@LaunchedEffect
+        }
         if (displayMode != SearchDisplayMode.RESULTS) {
             resultsBarSettled = false
         }
@@ -1374,6 +1406,7 @@ fun SearchPage(
             fieldHeightPx = fieldHeightPx,
             rootCoordsProvider = { sessionRefs.rootCoords },
             onBrowseFieldTopChanged = { browseFieldTopPx = it },
+            onBack = onBack,
             onOpenSettings = openSettings,
             onOpenZone = openZoneHandler,
             onRetryZones = { loadIpZones(force = true) },
@@ -1485,6 +1518,7 @@ private fun SearchBrowseLayer(
     fieldHeightPx: Float,
     rootCoordsProvider: () -> LayoutCoordinates?,
     onBrowseFieldTopChanged: (Float) -> Unit,
+    onBack: (() -> Unit)?,
     onOpenSettings: () -> Unit,
     onOpenZone: (KugouIpZone) -> Unit,
     onRetryZones: () -> Unit,
@@ -1529,6 +1563,13 @@ private fun SearchBrowseLayer(
     ) {
         Title(
             title = stringResource(id = R.string.page_search_title),
+            onBack = onBack?.let { backAction ->
+                {
+                    if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
+                        backAction()
+                    }
+                }
+            },
             topRightIcon = null,
             onTopRightIcon = null,
             rightBarIcon = {

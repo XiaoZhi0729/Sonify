@@ -178,5 +178,141 @@ class BottomBarLayoutLogicTest {
 
         val favHidden = BottomBarLayoutLogic.toggle(d, BottomBarTabId.Favorites)
         assertNull(BottomBarLayoutLogic.sanitizeLaunchTabKey(favHidden, "favorites"))
+
+        // Library sub-targets resolve to Library and clear when Library tab is hidden
+        assertEquals("library_local", BottomBarLayoutLogic.sanitizeLaunchTabKey(d, "library_local"))
+        assertEquals("library_online", BottomBarLayoutLogic.sanitizeLaunchTabKey(d, "library_online"))
+        assertEquals(BottomBarTabId.Library, BottomBarLayoutLogic.resolveLaunchTab(d, "library_local"))
+        assertEquals(BottomBarTabId.Library, BottomBarLayoutLogic.resolveLaunchTab(d, "library_online"))
+
+        val libHidden = BottomBarLayoutLogic.toggle(d, BottomBarTabId.Library)
+        assertNull(BottomBarLayoutLogic.sanitizeLaunchTabKey(libHidden, "library_local"))
+        assertNull(BottomBarLayoutLogic.sanitizeLaunchTabKey(libHidden, "library_online"))
+        assertEquals(BottomBarTabId.Home, BottomBarLayoutLogic.resolveLaunchTab(libHidden, "library_local"))
+    }
+
+    @Test
+    fun resolveLaunchLibrarySourceHonorsExplicitSubTargetDisplayModeAndDefault() {
+        assertEquals(
+            LibrarySourceChoice.LOCAL,
+            BottomBarLayoutLogic.resolveLaunchLibrarySource(
+                launchTabKey = BottomBarLaunchTarget.LibraryLocal.key,
+                displayMode = LibraryDisplayMode.BOTH,
+                defaultSource = LibrarySourceChoice.ONLINE,
+            )
+        )
+        assertEquals(
+            LibrarySourceChoice.ONLINE,
+            BottomBarLayoutLogic.resolveLaunchLibrarySource(
+                launchTabKey = BottomBarLaunchTarget.LibraryOnline.key,
+                displayMode = LibraryDisplayMode.BOTH,
+                defaultSource = LibrarySourceChoice.LOCAL,
+            )
+        )
+        assertEquals(
+            LibrarySourceChoice.LOCAL,
+            BottomBarLayoutLogic.resolveLaunchLibrarySource(
+                launchTabKey = null,
+                displayMode = LibraryDisplayMode.BOTH,
+                defaultSource = LibrarySourceChoice.LOCAL,
+            )
+        )
+        assertEquals(
+            LibrarySourceChoice.LOCAL,
+            BottomBarLayoutLogic.resolveLaunchLibrarySource(
+                launchTabKey = BottomBarLaunchTarget.LibraryOnline.key,
+                displayMode = LibraryDisplayMode.LOCAL_ONLY,
+                defaultSource = LibrarySourceChoice.ONLINE,
+            )
+        )
+        assertEquals(
+            LibrarySourceChoice.ONLINE,
+            BottomBarLayoutLogic.resolveLaunchLibrarySource(
+                launchTabKey = BottomBarLaunchTarget.LibraryLocal.key,
+                displayMode = LibraryDisplayMode.ONLINE_ONLY,
+                defaultSource = LibrarySourceChoice.LOCAL,
+            )
+        )
+    }
+
+    @Test
+    fun isLaunchTargetSelectedHandlesSubTargetsLegacyKeyAndModeChanges() {
+        // BOTH + NewLibrary: separate online and local targets; legacy "library" maps to online
+        assertTrue(
+            BottomBarLayoutLogic.isLaunchTargetSelected(
+                launchTabKey = "library",
+                optionTarget = BottomBarLaunchTarget.LibraryOnline,
+                displayMode = LibraryDisplayMode.BOTH,
+                useNewLibrary = true,
+            )
+        )
+        assertFalse(
+            BottomBarLayoutLogic.isLaunchTargetSelected(
+                launchTabKey = "library",
+                optionTarget = BottomBarLaunchTarget.LibraryLocal,
+                displayMode = LibraryDisplayMode.BOTH,
+                useNewLibrary = true,
+            )
+        )
+        assertTrue(
+            BottomBarLayoutLogic.isLaunchTargetSelected(
+                launchTabKey = "library_local",
+                optionTarget = BottomBarLaunchTarget.LibraryLocal,
+                displayMode = LibraryDisplayMode.BOTH,
+                useNewLibrary = true,
+            )
+        )
+        assertFalse(
+            BottomBarLayoutLogic.isLaunchTargetSelected(
+                launchTabKey = "library_local",
+                optionTarget = BottomBarLaunchTarget.LibraryOnline,
+                displayMode = LibraryDisplayMode.BOTH,
+                useNewLibrary = true,
+            )
+        )
+
+        // LOCAL_ONLY: any library launch key highlights the single local library option
+        assertTrue(
+            BottomBarLayoutLogic.isLaunchTargetSelected(
+                launchTabKey = "library_online",
+                optionTarget = BottomBarLaunchTarget.LibraryLocal,
+                displayMode = LibraryDisplayMode.LOCAL_ONLY,
+                useNewLibrary = true,
+            )
+        )
+
+        // Classic Library: any library launch key highlights the single Library option
+        assertTrue(
+            BottomBarLayoutLogic.isLaunchTargetSelected(
+                launchTabKey = "library_local",
+                optionTarget = BottomBarLaunchTarget.Library,
+                displayMode = LibraryDisplayMode.BOTH,
+                useNewLibrary = false,
+            )
+        )
+    }
+
+    @Test
+    fun homeSearchShortcutAppearsOnlyWhenSearchTabIsHidden() {
+        val defaultTabs = BottomBarLayoutLogic.default()
+        assertTrue(BottomBarLayoutLogic.isTabVisible(defaultTabs, BottomBarTabId.Search))
+        assertFalse(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(defaultTabs))
+
+        // 隐藏搜索标签后，主页顶栏自动出现搜索入口
+        val searchHidden = BottomBarLayoutLogic.toggle(defaultTabs, BottomBarTabId.Search)
+        assertFalse(BottomBarLayoutLogic.isTabVisible(searchHidden, BottomBarTabId.Search))
+        assertTrue(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(searchHidden))
+
+        // 隐藏其他标签但保留搜索标签时，主页顶栏不重复显示搜索入口
+        val favoritesHidden = BottomBarLayoutLogic.toggle(defaultTabs, BottomBarTabId.Favorites)
+        assertTrue(BottomBarLayoutLogic.isTabVisible(favoritesHidden, BottomBarTabId.Search))
+        assertFalse(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(favoritesHidden))
+
+        // 重新开启搜索标签（切换或拖拽回可见组）后，主页顶栏搜索入口自动关闭
+        val restoredByToggle = BottomBarLayoutLogic.toggle(searchHidden, BottomBarTabId.Search)
+        assertFalse(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(restoredByToggle))
+
+        val restoredByDrag = BottomBarLayoutLogic.dragCommit(searchHidden, fromIndex = 3, toIndex = 1)
+        assertFalse(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(restoredByDrag))
     }
 }

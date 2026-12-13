@@ -34,9 +34,15 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
@@ -79,6 +85,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.data.libraries.BottomBarLayoutLogic
+import yos.music.player.data.libraries.BottomBarLayoutStore
 import yos.music.player.data.libraries.HomeLayoutStore
 import yos.music.player.data.libraries.HomeSectionId
 import yos.music.player.data.libraries.YosMediaItem
@@ -124,6 +132,7 @@ import yos.music.player.ui.widgets.basic.rememberSkeletonShimmer
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.mochi.MochiSprings
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiPagerFlingBehavior
 
@@ -149,12 +158,16 @@ internal val DiscoveryRailSnapDistance = PagerSnapDistance.atMost(Int.MAX_VALUE)
 fun Discovery(
     navController: NavController,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenSearch: (() -> Unit)? = null,
     onOpenOnlinePlaylist: ((PlaylistSelection) -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val openSettings = onOpenSettings ?: { navController.toUI(UI.Settings.Main) }
+    val openSearch = onOpenSearch ?: { NavGuard.run { navController.toUI(UI.Search) } }
     val openOnlinePlaylist = onOpenOnlinePlaylist ?: { selection: PlaylistSelection -> navController.navigate(selection.toRoute()) }
+    val bottomBarTabs by BottomBarLayoutStore.tabs
+    val showSearchShortcut = BottomBarLayoutLogic.shouldShowHomeSearchShortcut(bottomBarTabs)
     val rankList = DiscoveryObject.rankList
     val status = DiscoveryObject.status
     val newSongs = DiscoveryObject.newSongs
@@ -666,6 +679,33 @@ fun Discovery(
         revealIndex = 0,
         onBack = null,
         rightBarIcon = {
+            AnimatedVisibility(
+                visible = showSearchShortcut,
+                enter = fadeIn(tween(180)) +
+                    scaleIn(initialScale = 0.82f, animationSpec = MochiSprings.smooth(260)) +
+                    expandHorizontally(
+                        expandFrom = Alignment.End,
+                        clip = false,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ),
+                exit = fadeOut(tween(140)) +
+                    scaleOut(targetScale = 0.82f, animationSpec = tween(160)) +
+                    shrinkHorizontally(
+                        shrinkTowards = Alignment.End,
+                        clip = false,
+                        animationSpec = tween(180, easing = FastOutSlowInEasing)
+                    )
+            ) {
+                TitleBarIcon(
+                    painter = painterResource(id = R.drawable.ic_uitabbar_search),
+                    iconSize = 20.dp,
+                    contentDescription = stringResource(id = R.string.page_search_title),
+                    onBack = openSearch
+                )
+            }
             TitleBarIcon(
                 icon = Icons.Filled.MoreVert,
                 onBack = openSettings

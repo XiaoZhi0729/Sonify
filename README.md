@@ -57,7 +57,7 @@
 | [MD3 Music](https://github.com/zzyoxml/md3Music) | 基于 Material Design 3 的本地音乐播放器，本项目在线播放能力的上游 |
 | [Flamingo (FlamingoSank)](https://github.com/Yos-X/FlamingoSank) | 本项目的上游基底 |
 
-部分界面与效果是从下列项目**逐行移植**或改写的，在此向原作者致谢：
+部分界面、效果、算法与素材来自下列项目的**逐行移植**或改写，在此向原作者致谢：
 
 | 项目 | 说明 | 许可 |
 |---|---|---|
@@ -67,6 +67,10 @@
 | [NexioSchedule](https://github.com/HaoZai000/NexioSchedule) | 顶栏玻璃圆钮、液态玻璃下拉弹层、渐进模糊顶栏 | AGPL-3.0 |
 | [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) | 液态玻璃滑块、自适应亮度采样 | Apache-2.0 |
 | [ComposeOverscroll](https://github.com/Cormor/ComposeOverscroll) | 列表越界回弹（`overscroll_core` 模块） | GPL-3.0 |
+| [Cirro](https://github.com/Nevodev/Cirro) | 连续卡片缩放导航引擎、弹簧动效、封面取色算法、音频输出切换面板与黑胶唱片模式 | PolyForm Noncommercial 1.0.0 |
+| Kasumi | 歌词页底部播放控件自动隐藏、显隐动效、底部羽化遮罩与柔和歌词动画曲线 | — |
+| [LiveSort](https://github.com/LuN3cy/LiveSort) | 智能过渡（Crossfade）音频首尾特征分析（BPM 节拍、RMS 能量与静音尾段识别） | — |
+| [GZ Media Vinyl Visualizer Library](https://www.gzna.com/vinyl-visualizer/library/) | 黑胶唱片盘面纹理素材（详见 `app/src/main/assets/vinyl/README.md`） | 见来源页 |
 | [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | 玻璃对话框的配色取值。见 `app/src/main/assets/licenses/cresto-THIRD_PARTY_NOTICES.md` | MIT |
 
 同时感谢以下开源库：

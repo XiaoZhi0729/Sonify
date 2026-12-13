@@ -158,6 +158,13 @@
     <string name="permission_grant_desc">用於讀取裝置上的媒體檔案。</string>
     <string name="settings_library_use_new_library">使用新版資料庫</string>
     <string name="settings_library_show_local_library">顯示本地資料庫</string>
+    <string name="settings_library_display_mode_title">資料庫顯示內容</string>
+    <string name="settings_library_display_mode_desc">選擇資料庫頁面顯示的音樂來源</string>
+    <string name="settings_library_display_mode_both">全部</string>
+    <string name="settings_library_display_mode_online_only">僅線上</string>
+    <string name="settings_library_display_mode_local_only">僅本地</string>
+    <string name="settings_library_default_tab_title">資料庫預設分頁</string>
+    <string name="settings_library_default_tab_desc">開啟資料庫時預設先進入的分頁</string>
     <string name="library_switch_to_classic">切換為經典舊版</string>
     <string name="library_switch_to_new">切換為新版資料庫</string>
     <string name="library_tab_online">線上音樂</string>
@@ -239,6 +246,8 @@
     <string name="settings_play_crossfade_mode_desc">平滑過渡依下方時長等功率重疊；智慧過渡將分析歌曲首尾節奏、能量與靜音尾段，自動決定切入時機、響度平衡與下潛殘響融合。</string>
     <string name="settings_play_crossfade_duration_auto">由智慧過渡自動決定</string>
     <string name="settings_play_smart_fx_intensity">音色與空間殘響</string>
+    <string name="settings_play_auto_play_on_cold_start">啟動應用程式後自動播放音樂</string>
+    <string name="settings_play_auto_play_on_cold_start_desc">冷啟動進入應用程式後自動續播上次佇列。</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">連線藍牙後自動播放音樂</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">藍牙音訊裝置連線後自動續播上次佇列。</string>
     <string name="settings_play_search_click_action">點擊搜尋結果內單曲時</string>
@@ -883,6 +892,8 @@
     <string name="library_section_hero_widgets_title">每日推薦與漫遊電台</string>
     <string name="library_local_section_hero_widgets_title">推薦與漫遊卡片</string>
     <string name="library_local_section_quick_pills_title">快捷入口膠囊</string>
+    <string name="library_local_sync_online_title">與線上資料庫同步</string>
+    <string name="library_local_sync_online_desc">同步共同板塊的順序、顯示狀態與頂部卡片排序；快捷入口膠囊仍可獨立調整</string>
     <string name="library_hero_card_listen_together">一起聽</string>
     <string name="library_hero_cards_order_header">頂部卡片順序</string>
     <string name="library_edit_reset_title">恢復預設版面</string>
@@ -895,6 +906,11 @@
     <string name="bottom_bar_setting_launch_header">啟動預設頁</string>
     <string name="bottom_bar_setting_launch_first">底欄第一項</string>
     <string name="bottom_bar_setting_launch_first_desc">目前：%1$s</string>
+    <string name="bottom_bar_setting_launch_library_online">線上資料庫</string>
+    <string name="bottom_bar_setting_launch_library_local">本地資料庫</string>
+    <string name="bottom_bar_setting_launch_library_online_only_desc">目前僅顯示線上資料庫</string>
+    <string name="bottom_bar_setting_launch_library_local_only_desc">目前僅顯示本地資料庫</string>
+    <string name="bottom_bar_setting_launch_library_with_sub">%1$s（%2$s）</string>
     <string name="bottom_bar_setting_reset">恢復預設設定</string>
     <string name="bottom_bar_setting_reset_confirm_title">恢復預設設定</string>
     <string name="bottom_bar_setting_reset_confirm_message">是否恢復預設設定？</string>
@@ -1011,6 +1027,9 @@
     <string name="settings_playback_audio_section_quality">音質</string>
     <string name="settings_playback_audio_section_queue">佇列與紀錄</string>
     <string name="settings_playback_audio_section_transition">歌曲過渡</string>
+    <string name="settings_playback_audio_section_volume">音量</string>
+    <string name="settings_play_app_software_volume">應用程式獨立音量</string>
+    <string name="settings_play_app_software_volume_desc">開啟後，軟體內（播放頁、MV、音訊輸出面板）的音量滑桿僅調整軟體音量，不影響系統媒體音量。</string>
     <string name="settings_playback_audio_section_device">裝置與背景</string>
     <string name="settings_playback_audio_section_engine">音訊引擎</string>
     <string name="settings_playback_audio_engine_hint">音訊解碼器等底層引擎設定變更後，需徹底重啟應用程式才會生效。</string>
@@ -1096,4 +1115,5 @@
     <string name="app_icon_style_dots_light">點陣白</string>
     <string name="app_icon_style_dots_dark">點陣黑</string>
     <string name="app_icon_style_dots_red">點陣紅</string>
+    <string name="app_icon_style_prism">稜鏡</string>
 </resources>

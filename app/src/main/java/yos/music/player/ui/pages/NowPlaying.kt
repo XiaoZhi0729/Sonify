@@ -246,6 +246,8 @@ import yos.music.player.code.utils.lrc.YosUIConfig
 import yos.music.player.code.utils.lrc.LyricEntry
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.code.utils.others.YosDiagnostics
+import yos.music.player.code.utils.player.AppVolumeController
+import yos.music.player.code.utils.player.AppVolumePolicy
 import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
 import android.widget.Toast
@@ -466,17 +468,17 @@ private fun PlayingBarWarmupDriver(
     }
 }
 
-// 底部控件带占内容区高度的比例（控制层 fillMaxHeight(0.402f)）。
+// 底部控件带占内容区高度的比例（控制层 fillMaxHeight(0.420f)）。
 // 评论页据此让出空间：控件带顶部有 40dp 常驻 clickable 死区，输入框落进去会点不动。
-internal const val PlayerControlBandFraction = 0.402f
+internal const val PlayerControlBandFraction = 0.420f
 
 // 平板竖屏：屏幕更高而控件内容高度几乎不变，沿用手机比例会让传输行上下留白偏大。
-// 手机竖屏已随紧凑音量条一起收紧至 0.402 / 0.630 / 0.580，平板竖屏保持 0.397 / 0.635 / 0.585；
+// 手机竖屏从 0.437 随紧凑音量条收紧并回调至 0.420 / 0.612 / 0.562，平板竖屏保持 0.397 / 0.635 / 0.585；
 // 三者同进同退，标题行↔进度条、列表↔控件的相对间距保持一致。
 private const val PlayerControlBandFractionTabletPortrait = 0.397f
-private const val AlbumContentFraction = 0.630f
+private const val AlbumContentFraction = 0.612f
 private const val AlbumContentFractionTabletPortrait = 0.635f
-private const val PlayingListFraction = 0.580f
+private const val PlayingListFraction = 0.562f
 private const val PlayingListFractionTabletPortrait = 0.585f
 
 private const val ShareAlbumKey = "album"
@@ -1828,7 +1830,7 @@ internal fun NowPlaying(
                             }
                             Box(
                                 Modifier
-                                    .zIndex(if (isTopBarPage) 2f else 0f)
+                                    .zIndex(if (isTopBarPage) 2f else -1f)
                                     .fillMaxWidth()
                                     .statusBarsPadding()
                                     .padding(top = 22.dp)
@@ -1898,7 +1900,7 @@ internal fun NowPlaying(
                             // 并随 phonePortraitShift 与 volumeHiddenShift 同步位移。
                             BoxWithConstraints(
                                 Modifier
-                                    .zIndex(if (isBottomBarPage) 2f else 0f)
+                                    .zIndex(if (isBottomBarPage) 2f else -1f)
                                     .fillMaxSize()
                                     .statusBarsPadding()
                                     .navigationBarsPadding()
@@ -3796,41 +3798,52 @@ internal fun ActionButtonsRow(
         }
         val scope = rememberCoroutineScope()
 
+        // 纵向扩展命中槽位至 44dp（视觉图标仍保持 28dp，水平宽度与右缘 26dp 对齐不变），
+        // 且非活跃 PlayingBar 不挂 clickable 指针节点——Compose 中 clickable(enabled = false)
+        // 仍会参与 HitTest 截走下方大封面页按钮点击。
+        val hitHeight = 44.dp
+
         Box(
             modifier = Modifier
-                .clickable(
-                    enabled = interactive,
-                    onClick = {
-                        //println("收藏 开始")
-                        val musicPlaying = musicPlayingLambda()
-                        //println("收藏 $musicPlaying")
-                        if (musicPlaying != null) {
-                            Vibrator.click(context)
-                            //println("收藏 切换状态
-                            // 统一收藏门面：本地 → FavPlayListLibrary；在线 → 酷狗「我喜欢」（乐观更新，失败回滚）
-                            val nowFavorite = FavoriteRepository.isFavorite(musicPlaying)
-                            scope.launch {
-                                val result = if (nowFavorite) {
-                                    FavoriteRepository.removeFavorite(musicPlaying)
-                                } else {
-                                    FavoriteRepository.addFavorite(musicPlaying)
+                .then(
+                    if (interactive) {
+                        Modifier.clickable(
+                            onClick = {
+                                //println("收藏 开始")
+                                val musicPlaying = musicPlayingLambda()
+                                //println("收藏 $musicPlaying")
+                                if (musicPlaying != null) {
+                                    Vibrator.click(context)
+                                    //println("收藏 切换状态
+                                    // 统一收藏门面：本地 → FavPlayListLibrary；在线 → 酷狗「我喜欢」（乐观更新，失败回滚）
+                                    val nowFavorite = FavoriteRepository.isFavorite(musicPlaying)
+                                    scope.launch {
+                                        val result = if (nowFavorite) {
+                                            FavoriteRepository.removeFavorite(musicPlaying)
+                                        } else {
+                                            FavoriteRepository.addFavorite(musicPlaying)
+                                        }
+                                        result.onFailure { e ->
+                                            // 非阻塞提示（未登录/同步失败等），收藏状态已回滚，播放不受影响
+                                            Toast.makeText(
+                                                context,
+                                                e.message ?: "收藏操作失败",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                    //println("收藏 完毕")
                                 }
-                                result.onFailure { e ->
-                                    // 非阻塞提示（未登录/同步失败等），收藏状态已回滚，播放不受影响
-                                    Toast.makeText(
-                                        context,
-                                        e.message ?: "收藏操作失败",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                            //println("收藏 完毕")
-                        }
-                    },
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() }
+                            },
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() }
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
-                .size(dp),
+                .width(dp)
+                .height(hitHeight),
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
@@ -3888,15 +3901,22 @@ internal fun ActionButtonsRow(
                         Modifier
                     }
                 )
-                .size(dp)
-                .onGloballyPositioned { coords ->
-                    moreAnchorCoordsRef.coords = coords
-                    if (moreMenuOpen) {
-                        updateMoreAnchorBounds(coords)
-                    }
-                },
+                .width(dp)
+                .height(hitHeight),
             contentAlignment = Alignment.Center
         ) {
+            // 锚点测量仍严格挂在 28dp 图标本体上，确保更多菜单的右缘对齐与缩放原点不变。
+            Box(
+                modifier = Modifier
+                    .size(dp)
+                    .onGloballyPositioned { coords ->
+                        moreAnchorCoordsRef.coords = coords
+                        if (moreMenuOpen) {
+                            updateMoreAnchorBounds(coords)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
             // 图标原本是竖排三点，旋转写在 drawable 里（ic_nowplaying_more*）。
             // 真机逐点探测曾发现：图标中心 ~60x60px 不吃点击（只有外圈能触发），
             // 而结构完全相同的收藏★中心正常；换过三种写法（graphicsLayer 在容器上 /
@@ -3927,6 +3947,7 @@ internal fun ActionButtonsRow(
                             .size(dp)
                     )
                 }
+            }
             }
         }
     }
@@ -4664,15 +4685,21 @@ private fun PlayingBar(
                     // （读 State 只失效图层，不触发重组、不改布局占位）。
                     alpha = if (coverSuppressed()) 0f else 1f
                 }
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    enabled = coverInteractive,
-                    onClick = {
-                        if (!coverSuppressed()) {
-                            onAlbumClick()
-                        }
-                    })
+                .then(
+                    if (coverInteractive) {
+                        Modifier.clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClick = {
+                                if (!coverSuppressed()) {
+                                    onAlbumClick()
+                                }
+                            }
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 // 转场飞行画的是这一层：大封面按下的倾斜/涟漪/描边在这里接着画完。
                 // 圆角用本条自身的 5dp（映射后与飞行中的裁剪一致）；黑胶态使用正圆裁剪并关闭白边高光。
                 // 开启全屏渐进模糊封面后由底层 GLES 统一绘制 69dp 卡片，此处仅保留空占位，不叠加高光/涟漪。
@@ -6212,6 +6239,10 @@ private fun VolumeSlider(
     onSlider: () -> Unit,
     onControlGesture: (Boolean) -> Unit = {}
 ) {
+    val useAppVolume = SettingsLibrary.UseAppSoftwareVolume
+    val appVolumeSetting = SettingsLibrary.AppSoftwareVolume
+    val latestUseAppVolume = rememberUpdatedState(useAppVolume)
+
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -6253,7 +6284,14 @@ private fun VolumeSlider(
         label = "volumeAlpha"
     )
 
-    LaunchedEffect(audioManager) {
+    LaunchedEffect(audioManager, useAppVolume) {
+        if (useAppVolume) {
+            if (!sliding.value) {
+                sliderPosition.floatValue = AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
+            }
+            volumeInitialized.value = true
+            return@LaunchedEffect
+        }
         val (rawMax, currentVol) = withContext(Dispatchers.IO) {
             audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) to
                 audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -6269,8 +6307,15 @@ private fun VolumeSlider(
         volumeInitialized.value = true
     }
 
+    LaunchedEffect(useAppVolume, appVolumeSetting) {
+        if (useAppVolume && !sliding.value) {
+            sliderPosition.floatValue = AppVolumePolicy.sanitizeSliderVolume(appVolumeSetting)
+        }
+    }
+
     val volumeChangeReceiver = remember("VolumeSlider_volumeChangeReceiver") {
         VolumeChangeReceiver { newVolume ->
+            if (latestUseAppVolume.value) return@VolumeChangeReceiver
             // 系统广播给的是绝对索引，同样按「已知 max」归一化，避免脏值进 Slider
             val known = maxVolumeKnownState.value
             val maxVol = maxVolumeState.intValue
@@ -6295,7 +6340,9 @@ private fun VolumeSlider(
         { value: Float ->
             val safe = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
             sliderPosition.floatValue = safe
-            if (maxVolumeKnownState.value) {
+            if (latestUseAppVolume.value) {
+                AppVolumeController.setSliderVolume(safe)
+            } else if (maxVolumeKnownState.value) {
                 val maxVol = maxVolumeState.intValue
                 audioManager.setStreamVolume(
                     AudioManager.STREAM_MUSIC,
@@ -6306,7 +6353,10 @@ private fun VolumeSlider(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(useAppVolume) {
+        if (useAppVolume) {
+            return@DisposableEffect onDispose { }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(
                 volumeChangeReceiver,
@@ -6318,7 +6368,7 @@ private fun VolumeSlider(
         }
 
         onDispose {
-            context.unregisterReceiver(volumeChangeReceiver)
+            runCatching { context.unregisterReceiver(volumeChangeReceiver) }
         }
     }
     // 整条「左图标 + 轨道 + 右图标」的外缘要与进度条轨道线的可见端点重合。
@@ -6359,17 +6409,24 @@ private fun VolumeSlider(
 
             val currentMaxVolume = maxVolumeState.intValue
             val currentMaxKnown = maxVolumeKnownState.value
+            val sliderMax = if (useAppVolume) 1f else currentMaxVolume.toFloat()
+            val sliderEnabled = if (useAppVolume) true else currentMaxKnown
             Slider(
                 // 最后一道防线：任何路径漏进来的 NaN/Infinity 都在这里清成 0。
                 // ProgressBarRangeInfo 对 current 做 require(!isNaN)，一旦放进去就是进程级崩溃。
-                value = (animatedProgress.value * currentMaxVolume).let { if (it.isFinite()) it else 0f },
+                value = (animatedProgress.value * sliderMax).let { if (it.isFinite()) it else 0f },
                 onValueChange = { newValue ->
                     // 按下期间数值由本控件独占（相对拖动/点按自算），
                     // 忽略 M3 内建绝对拖拽的写入，否则会闪到手指坐标并污染基准。
                     if (!volumePressActive.value) {
                         sliding.value = true
-                        sliderPosition.floatValue = (newValue / currentMaxVolume).coerceIn(0f, 1f)
-                        if (currentMaxKnown) {
+                        val fraction = (newValue / sliderMax).let {
+                            if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
+                        }
+                        sliderPosition.floatValue = fraction
+                        if (useAppVolume) {
+                            AppVolumeController.setSliderVolume(fraction)
+                        } else if (currentMaxKnown) {
                             audioManager.setStreamVolume(
                                 AudioManager.STREAM_MUSIC,
                                 newValue.toInt().coerceIn(0, currentMaxVolume),
@@ -6379,10 +6436,10 @@ private fun VolumeSlider(
                         onSlider()
                     }
                 },
-                valueRange = 0f..currentMaxVolume.toFloat(),
+                valueRange = 0f..sliderMax,
                 // 拿不到 max（车机返回 0）时不让人拖：拖动只会算出假的绝对位置，
-                // 却完全无法改变真实音量，比禁用更误导。
-                enabled = currentMaxKnown,
+                // 却完全无法改变真实音量，比禁用更误导。软件音量模式不受系统 HAL 限制。
+                enabled = sliderEnabled,
                 colors = SliderDefaults.colors(
                     activeTrackColor = Color.White,
                     inactiveTrackColor = Color(0x0DFFFFFF)

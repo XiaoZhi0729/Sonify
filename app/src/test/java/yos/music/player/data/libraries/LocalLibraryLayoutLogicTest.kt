@@ -146,4 +146,97 @@ class LocalLibraryLayoutLogicTest {
         )
         assertEquals(defaults, LocalLibraryLayoutLogic.reorderHeroCards(defaults, 0, 99))
     }
+
+    @Test
+    fun syncSectionsFromOnlinePreservesQuickPillsVisibilityAndAnchor() {
+        val online = listOf(
+            LibrarySectionConfig(LibrarySectionId.Collections.key, true),
+            LibrarySectionConfig(LibrarySectionId.HeroWidgets.key, true),
+            LibrarySectionConfig(LibrarySectionId.RecentPlayed.key, false),
+            LibrarySectionConfig(LibrarySectionId.FollowedArtists.key, false),
+        )
+        // 默认本地布局中 QuickNavPills 紧跟在 HeroWidgets 后面且可见
+        val syncedVisible = LocalLibraryLayoutLogic.syncSectionsFromOnline(
+            onlineSections = online,
+            currentLocalSections = LocalLibraryLayoutLogic.default()
+        )
+        assertEquals(
+            listOf(
+                LocalLibrarySectionId.Collections.key,
+                LocalLibrarySectionId.HeroWidgets.key,
+                LocalLibrarySectionId.QuickNavPills.key,
+            ),
+            visibleIds(syncedVisible)
+        )
+        assertEquals(
+            listOf(
+                LocalLibrarySectionId.RecentPlayed.key,
+                LocalLibrarySectionId.LocalArtists.key,
+            ),
+            hiddenIds(syncedVisible)
+        )
+
+        // 若 QuickNavPills 在本地原本是隐藏的，同步后仍保持隐藏
+        val localWithHiddenPills = LocalLibraryLayoutLogic.toggle(
+            LocalLibraryLayoutLogic.default(),
+            LocalLibrarySectionId.QuickNavPills
+        )
+        val syncedHidden = LocalLibraryLayoutLogic.syncSectionsFromOnline(
+            onlineSections = online,
+            currentLocalSections = localWithHiddenPills
+        )
+        assertEquals(
+            listOf(
+                LocalLibrarySectionId.Collections.key,
+                LocalLibrarySectionId.HeroWidgets.key,
+            ),
+            visibleIds(syncedHidden)
+        )
+        assertTrue(LocalLibrarySectionId.QuickNavPills.key in hiddenIds(syncedHidden))
+    }
+
+    @Test
+    fun syncSectionsToOnlineIgnoresQuickPillsAndMapsSharedSections() {
+        val local = listOf(
+            LibrarySectionConfig(LocalLibrarySectionId.QuickNavPills.key, true),
+            LibrarySectionConfig(LocalLibrarySectionId.LocalArtists.key, true),
+            LibrarySectionConfig(LocalLibrarySectionId.Collections.key, true),
+            LibrarySectionConfig(LocalLibrarySectionId.HeroWidgets.key, false),
+            LibrarySectionConfig(LocalLibrarySectionId.RecentPlayed.key, false),
+        )
+        val online = LocalLibraryLayoutLogic.syncSectionsToOnline(local)
+        assertEquals(
+            listOf(
+                LibrarySectionId.FollowedArtists.key,
+                LibrarySectionId.Collections.key,
+            ),
+            visibleIds(online)
+        )
+        assertEquals(
+            listOf(
+                LibrarySectionId.HeroWidgets.key,
+                LibrarySectionId.RecentPlayed.key,
+            ),
+            hiddenIds(online)
+        )
+    }
+
+    @Test
+    fun syncHeroCardsRoundTripBetweenOnlineAndLocal() {
+        val onlineCards = listOf(
+            OnlineHeroCardId.ListenTogether,
+            OnlineHeroCardId.DailyRecommend,
+            OnlineHeroCardId.PersonalFm,
+        )
+        val localCards = LocalLibraryLayoutLogic.syncHeroCardsFromOnline(onlineCards)
+        assertEquals(
+            listOf(
+                LocalHeroCardId.RecentAdded,
+                LocalHeroCardId.LocalDaily,
+                LocalHeroCardId.LocalRoam,
+            ),
+            localCards
+        )
+        assertEquals(onlineCards, LocalLibraryLayoutLogic.syncHeroCardsToOnline(localCards))
+    }
 }

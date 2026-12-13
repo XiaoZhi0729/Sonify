@@ -127,6 +127,118 @@ object LocalLibraryLayoutLogic {
         mutable.add(to, moved)
         return mutable
     }
+
+    /** 在线资料库板块 -> 本地资料库对应板块。 */
+    fun onlineToLocalSection(id: LibrarySectionId): LocalLibrarySectionId = when (id) {
+        LibrarySectionId.HeroWidgets -> LocalLibrarySectionId.HeroWidgets
+        LibrarySectionId.RecentPlayed -> LocalLibrarySectionId.RecentPlayed
+        LibrarySectionId.FollowedArtists -> LocalLibrarySectionId.LocalArtists
+        LibrarySectionId.Collections -> LocalLibrarySectionId.Collections
+    }
+
+    /** 本地资料库板块 -> 在线资料库对应板块（快捷导航胶囊为本地独有，返回 null）。 */
+    fun localToOnlineSection(id: LocalLibrarySectionId): LibrarySectionId? = when (id) {
+        LocalLibrarySectionId.HeroWidgets -> LibrarySectionId.HeroWidgets
+        LocalLibrarySectionId.QuickNavPills -> null
+        LocalLibrarySectionId.RecentPlayed -> LibrarySectionId.RecentPlayed
+        LocalLibrarySectionId.LocalArtists -> LibrarySectionId.FollowedArtists
+        LocalLibrarySectionId.Collections -> LibrarySectionId.Collections
+    }
+
+    /** 在线资料库顶部卡片 -> 本地资料库对应顶部卡片。 */
+    fun onlineToLocalHeroCard(id: OnlineHeroCardId): LocalHeroCardId = when (id) {
+        OnlineHeroCardId.DailyRecommend -> LocalHeroCardId.LocalDaily
+        OnlineHeroCardId.PersonalFm -> LocalHeroCardId.LocalRoam
+        OnlineHeroCardId.ListenTogether -> LocalHeroCardId.RecentAdded
+    }
+
+    /** 本地资料库顶部卡片 -> 在线资料库对应顶部卡片。 */
+    fun localToOnlineHeroCard(id: LocalHeroCardId): OnlineHeroCardId = when (id) {
+        LocalHeroCardId.LocalDaily -> OnlineHeroCardId.DailyRecommend
+        LocalHeroCardId.LocalRoam -> OnlineHeroCardId.PersonalFm
+        LocalHeroCardId.RecentAdded -> OnlineHeroCardId.ListenTogether
+    }
+
+    /**
+     * 将在线资料库的板块顺序与显隐同步到本地资料库。
+     * 本地独有的 [LocalLibrarySectionId.QuickNavPills] 保留其原有显隐状态与相对位置。
+     */
+    fun syncSectionsFromOnline(
+        onlineSections: List<LibrarySectionConfig>,
+        currentLocalSections: List<LibrarySectionConfig>
+    ): List<LibrarySectionConfig> {
+        val normOnline = LibraryLayoutLogic.normalize(onlineSections)
+        val normLocal = normalize(currentLocalSections)
+
+        val mapped = normOnline.mapNotNull { cfg ->
+            LibrarySectionId.fromKey(cfg.id)?.let { onlineId ->
+                LibrarySectionConfig(
+                    id = onlineToLocalSection(onlineId).key,
+                    visible = cfg.visible
+                )
+            }
+        }
+        val mappedVisible = mapped.filter { it.visible }.toMutableList()
+        val mappedHidden = mapped.filterNot { it.visible }.toMutableList()
+
+        val pillsKey = LocalLibrarySectionId.QuickNavPills.key
+        val pillsCfg = normLocal.firstOrNull { it.id == pillsKey }
+            ?: LibrarySectionConfig(pillsKey, true)
+
+        if (pillsCfg.visible) {
+            val localVisible = normLocal.filter { it.visible }
+            val oldPillsIndex = localVisible.indexOfFirst { it.id == pillsKey }
+            val insertIndex = when {
+                oldPillsIndex <= 0 -> 0
+                else -> {
+                    // 优先紧跟在原可见列表中最近的一个仍可见的前驱板块后面
+                    val anchorId = localVisible.subList(0, oldPillsIndex)
+                        .asReversed()
+                        .firstOrNull { prev -> mappedVisible.any { it.id == prev.id } }
+                        ?.id
+                    if (anchorId != null) {
+                        mappedVisible.indexOfFirst { it.id == anchorId } + 1
+                    } else {
+                        oldPillsIndex.coerceIn(0, mappedVisible.size)
+                    }
+                }
+            }
+            mappedVisible.add(insertIndex.coerceIn(0, mappedVisible.size), pillsCfg)
+        } else {
+            mappedHidden.add(pillsCfg)
+        }
+
+        return normalize(mappedVisible + mappedHidden)
+    }
+
+    /**
+     * 将本地资料库的共同板块顺序与显隐同步到在线资料库（跳过本地独有的快捷导航胶囊）。
+     */
+    fun syncSectionsToOnline(
+        localSections: List<LibrarySectionConfig>
+    ): List<LibrarySectionConfig> {
+        val normLocal = normalize(localSections)
+        val mapped = normLocal.mapNotNull { cfg ->
+            LocalLibrarySectionId.fromKey(cfg.id)?.let { localId ->
+                localToOnlineSection(localId)?.let { onlineId ->
+                    LibrarySectionConfig(id = onlineId.key, visible = cfg.visible)
+                }
+            }
+        }
+        return LibraryLayoutLogic.normalize(mapped)
+    }
+
+    /** 将在线顶部卡片顺序同步到本地顶部卡片顺序。 */
+    fun syncHeroCardsFromOnline(onlineHeroCards: List<OnlineHeroCardId>): List<LocalHeroCardId> {
+        val normOnline = LibraryLayoutLogic.normalizeHeroCards(onlineHeroCards.map { it.key })
+        return normalizeHeroCards(normOnline.map { onlineToLocalHeroCard(it).key })
+    }
+
+    /** 将本地顶部卡片顺序同步到在线顶部卡片顺序。 */
+    fun syncHeroCardsToOnline(localHeroCards: List<LocalHeroCardId>): List<OnlineHeroCardId> {
+        val normLocal = normalizeHeroCards(localHeroCards.map { it.key })
+        return LibraryLayoutLogic.normalizeHeroCards(normLocal.map { localToOnlineHeroCard(it).key })
+    }
 }
 
 /**
@@ -140,6 +252,7 @@ object LocalLibraryLayoutStore {
     private const val MMKV_ID = "yos_local_library_layout"
     private const val KEY = "local_library_section_layout_v1"
     private const val HERO_CARDS_KEY = "local_library_hero_card_order_v1"
+    private const val SYNC_WITH_ONLINE_KEY = "local_library_sync_with_online_v1"
 
     private val gson = Gson()
 
@@ -151,16 +264,36 @@ object LocalLibraryLayoutStore {
     /** 当前本地顶部卡片顺序（Compose 状态：组合内读取即重组）。 */
     val heroCards = mutableStateOf(loadHeroCards())
 
+    /** 是否与在线资料库同步布局与顶部卡片顺序。 */
+    val syncWithOnline = mutableStateOf(loadSyncWithOnline())
+
     fun defaultLayout(): List<LibrarySectionConfig> = LocalLibraryLayoutLogic.default()
 
     fun isDefault(): Boolean =
         sections.value == LocalLibraryLayoutLogic.default() &&
             heroCards.value == LocalLibraryLayoutLogic.defaultHeroCards()
 
+    fun setSyncWithOnline(enabled: Boolean) {
+        if (syncWithOnline.value == enabled) return
+        syncWithOnline.value = enabled
+        persistSyncWithOnline(enabled)
+        if (enabled) {
+            applySyncedFromOnline(
+                onlineSections = LibraryLayoutStore.sections.value,
+                onlineHeroCards = LibraryLayoutStore.heroCards.value
+            )
+        }
+    }
+
     fun update(list: List<LibrarySectionConfig>) {
         val normalized = LocalLibraryLayoutLogic.normalize(list)
         sections.value = normalized
         persist(normalized)
+        if (syncWithOnline.value) {
+            LibraryLayoutStore.applySyncedFromLocal(
+                LocalLibraryLayoutLogic.syncSectionsToOnline(normalized)
+            )
+        }
     }
 
     fun toggle(id: LocalLibrarySectionId) = update(LocalLibraryLayoutLogic.toggle(sections.value, id))
@@ -172,6 +305,11 @@ object LocalLibraryLayoutStore {
         val normalized = LocalLibraryLayoutLogic.normalizeHeroCards(order.map { it.key })
         heroCards.value = normalized
         persistHeroCards(normalized)
+        if (syncWithOnline.value) {
+            LibraryLayoutStore.applySyncedHeroCardsFromLocal(
+                LocalLibraryLayoutLogic.syncHeroCardsToOnline(normalized)
+            )
+        }
     }
 
     fun reorderHeroCards(from: Int, to: Int) =
@@ -180,6 +318,35 @@ object LocalLibraryLayoutStore {
     fun reset() {
         update(LocalLibraryLayoutLogic.default())
         updateHeroCards(LocalLibraryLayoutLogic.defaultHeroCards())
+    }
+
+    /** 当在线资料库更新且同步开关打开时，由 [LibraryLayoutStore] 内部调用，仅写入本地不反向触发。 */
+    internal fun syncSectionsFromOnlineIfEnabled(onlineSections: List<LibrarySectionConfig>) {
+        if (!syncWithOnline.value) return
+        val synced = LocalLibraryLayoutLogic.syncSectionsFromOnline(onlineSections, sections.value)
+        sections.value = synced
+        persist(synced)
+    }
+
+    /** 当在线顶部卡片更新且同步开关打开时，由 [LibraryLayoutStore] 内部调用，仅写入本地不反向触发。 */
+    internal fun syncHeroCardsFromOnlineIfEnabled(onlineHeroCards: List<OnlineHeroCardId>) {
+        if (!syncWithOnline.value) return
+        val synced = LocalLibraryLayoutLogic.syncHeroCardsFromOnline(onlineHeroCards)
+        heroCards.value = synced
+        persistHeroCards(synced)
+    }
+
+    private fun applySyncedFromOnline(
+        onlineSections: List<LibrarySectionConfig>,
+        onlineHeroCards: List<OnlineHeroCardId>
+    ) {
+        val syncedSections = LocalLibraryLayoutLogic.syncSectionsFromOnline(onlineSections, sections.value)
+        sections.value = syncedSections
+        persist(syncedSections)
+
+        val syncedCards = LocalLibraryLayoutLogic.syncHeroCardsFromOnline(onlineHeroCards)
+        heroCards.value = syncedCards
+        persistHeroCards(syncedCards)
     }
 
     private fun load(): List<LibrarySectionConfig> = runCatching {
@@ -202,5 +369,14 @@ object LocalLibraryLayoutStore {
     private fun persistHeroCards(list: List<LocalHeroCardId>) {
         runCatching { mmkv().encode(HERO_CARDS_KEY, gson.toJson(list.map { it.key })) }
             .onFailure { YosDiagnostics.log("LOCAL_LIBRARY_HERO_CARDS_PERSIST_FAIL", "err" to it.message) }
+    }
+
+    private fun loadSyncWithOnline(): Boolean = runCatching {
+        mmkv().decodeBool(SYNC_WITH_ONLINE_KEY, false)
+    }.getOrDefault(false)
+
+    private fun persistSyncWithOnline(enabled: Boolean) {
+        runCatching { mmkv().encode(SYNC_WITH_ONLINE_KEY, enabled) }
+            .onFailure { YosDiagnostics.log("LOCAL_LIBRARY_SYNC_PERSIST_FAIL", "err" to it.message) }
     }
 }

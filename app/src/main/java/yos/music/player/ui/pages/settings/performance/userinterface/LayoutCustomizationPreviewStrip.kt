@@ -60,13 +60,17 @@ fun LayoutCustomizationPreviewStrip(
     val homeSections by HomeLayoutStore.sections
     val visibleHomeCount = homeSections.count { it.visible }
 
-    val showLocalLibrary = SettingsLibrary.ShowLocalLibrary
+    val displayMode = SettingsLibrary.libraryDisplayMode
+    val showOnlineLibrary = displayMode.showsOnline
+    val showLocalLibrary = displayMode.showsLocal
     val librarySections by LibraryLayoutStore.sections
     val localLibrarySections by LocalLibraryLayoutStore.sections
-    val visibleLibraryCount = librarySections.count { it.visible } +
-        if (showLocalLibrary) localLibrarySections.count { it.visible } else 0
-    val totalLibraryCount = librarySections.size +
-        if (showLocalLibrary) localLibrarySections.size else 0
+    val visibleLibraryCount =
+        (if (showOnlineLibrary) librarySections.count { it.visible } else 0) +
+            (if (showLocalLibrary) localLibrarySections.count { it.visible } else 0)
+    val totalLibraryCount =
+        (if (showOnlineLibrary) librarySections.size else 0) +
+            (if (showLocalLibrary) localLibrarySections.size else 0)
 
     Row(
         modifier = Modifier

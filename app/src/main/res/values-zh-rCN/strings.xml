@@ -237,6 +237,13 @@
     <string name="search_zone_empty">该专区暂无内容</string>
     <string name="settings_library_use_new_library">使用新版资料库</string>
     <string name="settings_library_show_local_library">显示本地资料库</string>
+    <string name="settings_library_display_mode_title">资料库显示内容</string>
+    <string name="settings_library_display_mode_desc">选择资料库页面显示的音乐来源</string>
+    <string name="settings_library_display_mode_both">全部</string>
+    <string name="settings_library_display_mode_online_only">仅在线</string>
+    <string name="settings_library_display_mode_local_only">仅本地</string>
+    <string name="settings_library_default_tab_title">资料库默认页</string>
+    <string name="settings_library_default_tab_desc">打开资料库时默认先进入的标签</string>
     <string name="library_switch_to_classic">切换为经典旧版</string>
     <string name="library_switch_to_new">切换为新版资料库</string>
     <string name="library_tab_online">在线音乐</string>
@@ -318,6 +325,8 @@
     <string name="settings_play_crossfade_mode_desc">平滑过渡按下方时长等功率重叠；智能过渡将分析歌曲首尾节奏、能量与静音尾段，自动决定切入时机、响度平衡与下潜混响融合。</string>
     <string name="settings_play_crossfade_duration_auto">由智能过渡自动决定</string>
     <string name="settings_play_smart_fx_intensity">音色与空间混响</string>
+    <string name="settings_play_auto_play_on_cold_start">启动应用后自动播放音乐</string>
+    <string name="settings_play_auto_play_on_cold_start_desc">冷启动进入应用后自动续播上次队列。</string>
     <string name="settings_play_auto_play_on_bluetooth_connect">连接蓝牙后自动播放音乐</string>
     <string name="settings_play_auto_play_on_bluetooth_connect_desc">蓝牙音频设备连接后自动续播上次队列。</string>
     <string name="settings_play_search_click_action">点击搜索结果内单曲时</string>
@@ -989,6 +998,8 @@
     <string name="library_section_hero_widgets_title">每日推荐与漫游电台</string>
     <string name="library_local_section_hero_widgets_title">推荐与漫游卡片</string>
     <string name="library_local_section_quick_pills_title">快捷入口胶囊</string>
+    <string name="library_local_sync_online_title">与在线资料库同步</string>
+    <string name="library_local_sync_online_desc">同步共同板块的顺序、显隐及顶部卡片排序；快捷入口胶囊仍可独立调整</string>
     <string name="library_hero_card_listen_together">一起听</string>
     <string name="library_hero_cards_order_header">顶部卡片顺序</string>
     <string name="library_edit_reset_title">恢复默认布局</string>
@@ -1001,6 +1012,11 @@
     <string name="bottom_bar_setting_launch_header">启动默认页</string>
     <string name="bottom_bar_setting_launch_first">底栏第一项</string>
     <string name="bottom_bar_setting_launch_first_desc">当前：%1$s</string>
+    <string name="bottom_bar_setting_launch_library_online">在线资料库</string>
+    <string name="bottom_bar_setting_launch_library_local">本地资料库</string>
+    <string name="bottom_bar_setting_launch_library_online_only_desc">当前仅显示在线资料库</string>
+    <string name="bottom_bar_setting_launch_library_local_only_desc">当前仅显示本地资料库</string>
+    <string name="bottom_bar_setting_launch_library_with_sub">%1$s（%2$s）</string>
     <string name="bottom_bar_setting_reset">恢复默认设置</string>
     <string name="bottom_bar_setting_reset_confirm_title">恢复默认设置</string>
     <string name="bottom_bar_setting_reset_confirm_message">是否恢复默认设置？</string>
@@ -1117,6 +1133,9 @@
     <string name="settings_playback_audio_section_quality">音质</string>
     <string name="settings_playback_audio_section_queue">队列与记录</string>
     <string name="settings_playback_audio_section_transition">歌曲过渡</string>
+    <string name="settings_playback_audio_section_volume">音量</string>
+    <string name="settings_play_app_software_volume">应用内独立音量</string>
+    <string name="settings_play_app_software_volume_desc">开启后，软件内（播放页、MV、音频输出面板）的音量滑杆仅调节软件音量，不影响系统媒体音量。</string>
     <string name="settings_playback_audio_section_device">设备与后台</string>
     <string name="settings_playback_audio_section_engine">音频引擎</string>
     <string name="settings_playback_audio_engine_hint">音频解码器等底层引擎设置更改后，需彻底重启应用生效。</string>
@@ -1202,4 +1221,5 @@
     <string name="app_icon_style_dots_light">点阵白</string>
     <string name="app_icon_style_dots_dark">点阵黑</string>
     <string name="app_icon_style_dots_red">点阵红</string>
+    <string name="app_icon_style_prism">棱镜</string>
 </resources>

@@ -57,6 +57,9 @@ import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.code.utils.others.YosDiagnostics
+import yos.music.player.code.utils.player.AppVolumeController
+import yos.music.player.data.libraries.LibraryDisplayMode
+import yos.music.player.data.libraries.LibrarySourceChoice
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.KugouAccountState
@@ -109,7 +112,7 @@ fun Settings(navController: NavController) =
                 item("settings_library") {
                     Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
-                        ListHeader(stringResource(id = R.string.settings_library_title))
+                        ListHeader(stringResource(id = R.string.page_library_title))
                         RoundColumn {
                             SwitchItem(
                                 title = stringResource(id = R.string.settings_library_use_new_library),
@@ -121,14 +124,54 @@ fun Settings(navController: NavController) =
                             )
 
                             Divider()
-                            SwitchItem(
-                                title = stringResource(id = R.string.settings_library_show_local_library),
-                                onClick = {
-                                    SettingsLibrary.ShowLocalLibrary =
-                                        !SettingsLibrary.ShowLocalLibrary
-                                },
-                                checkedLambda = { SettingsLibrary.ShowLocalLibrary }
+                            val displayModeOptions = listOf(
+                                LibraryDisplayMode.BOTH,
+                                LibraryDisplayMode.ONLINE_ONLY,
+                                LibraryDisplayMode.LOCAL_ONLY,
                             )
+                            SegmentedItem(
+                                title = stringResource(id = R.string.settings_library_display_mode_title),
+                                desc = stringResource(id = R.string.settings_library_display_mode_desc),
+                                items = listOf(
+                                    stringResource(id = R.string.settings_library_display_mode_both),
+                                    stringResource(id = R.string.settings_library_display_mode_online_only),
+                                    stringResource(id = R.string.settings_library_display_mode_local_only),
+                                ),
+                                selectedIndexProvider = {
+                                    displayModeOptions.indexOf(SettingsLibrary.libraryDisplayMode)
+                                        .coerceAtLeast(0)
+                                },
+                                onSelectIndex = { idx ->
+                                    displayModeOptions.getOrNull(idx)?.let { mode ->
+                                        SettingsLibrary.setLibraryDisplayMode(mode)
+                                    }
+                                }
+                            )
+
+                            if (SettingsLibrary.UseNewLibrary && SettingsLibrary.libraryDisplayMode == LibraryDisplayMode.BOTH) {
+                                Divider()
+                                val defaultTabOptions = listOf(
+                                    LibrarySourceChoice.ONLINE,
+                                    LibrarySourceChoice.LOCAL,
+                                )
+                                SegmentedItem(
+                                    title = stringResource(id = R.string.settings_library_default_tab_title),
+                                    desc = stringResource(id = R.string.settings_library_default_tab_desc),
+                                    items = listOf(
+                                        stringResource(id = R.string.library_tab_online),
+                                        stringResource(id = R.string.library_tab_local),
+                                    ),
+                                    selectedIndexProvider = {
+                                        defaultTabOptions.indexOf(SettingsLibrary.defaultLibrarySource)
+                                            .coerceAtLeast(0)
+                                    },
+                                    onSelectIndex = { idx ->
+                                        defaultTabOptions.getOrNull(idx)?.let { source ->
+                                            SettingsLibrary.setDefaultLibrarySource(source)
+                                        }
+                                    }
+                                )
+                            }
 
                             Divider()
                             SwitchItem(
@@ -317,6 +360,8 @@ fun Settings(navController: NavController) =
                     // 诊断模块读的是内存副本，不同步就会"重置了还在按旧值写/不写"
                     YosDiagnostics.setLoggingEnabled(SettingsLibrary.DiagLogEnabled)
                     YosDiagnostics.setColorOsLyricDiagEnabled(SettingsLibrary.ColorOsLyricDiagEnabled)
+                    // 同步复原正在播放的软件音量增益（避免重置后仍停留在旧增益）
+                    AppVolumeController.syncPlayersAfterReset()
                     Toast.makeText(
                         context,
                         R.string.settings_others_reset_done,

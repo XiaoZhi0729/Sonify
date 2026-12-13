@@ -1,10 +1,15 @@
 package yos.music.player.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.cirro.CirroNavHost
+import yos.music.player.ui.navigation.cirro.CirroRouteTransitionStyle
 import yos.music.player.ui.navigation.cirro.composable
 import yos.music.player.ui.pages.discovery.Discovery
 import yos.music.player.ui.pages.discovery.EverydayRecommendDetail
@@ -17,8 +22,12 @@ import yos.music.player.ui.pages.discovery.RankListDetail
 import yos.music.player.ui.pages.discovery.RecentPlayedDetail
 import yos.music.player.ui.pages.discovery.RecommendPlaylistsDetail
 import yos.music.player.ui.pages.discovery.VipRecommendDetail
+import yos.music.player.ui.pages.gallery.MusicGalleryPage
 import yos.music.player.ui.pages.library.albums.AlbumInfo
 import yos.music.player.ui.pages.library.playlists.OnlinePlaylistDetail
+import yos.music.player.ui.pages.recognition.SongRecognitionPage
+import yos.music.player.ui.pages.search.IpZoneDetailPage
+import yos.music.player.ui.pages.search.SearchPage
 
 @Composable
 fun HomeNavHost(
@@ -43,9 +52,59 @@ fun HomeNavHost(
                 Discovery(
                     navController = navController,
                     onOpenSettings = { navigator.openSettings(HouseId.Home) },
+                    onOpenSearch = { NavGuard.run { navController.navigate(UI.Search) } },
                     onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) }
                 )
             }
+        }
+        // 底栏隐藏「搜索」时由主页顶栏入口推入：保留完整 SearchPage 体验，并通过锚定右上角的
+        // OriginDepth 景深弹簧转场实现与主页的连贯过渡。
+        composable(
+            route = UI.Search,
+            transitionStyle = CirroRouteTransitionStyle.OriginDepth(),
+        ) { entry ->
+            val houseActive = LocalHouseActive.current
+            val isAtSearchEntryState = remember(navController, entry.id) {
+                mutableStateOf(navController.currentBackStackEntry?.id == entry.id)
+            }
+            LaunchedEffect(navController, entry.id) {
+                navController.currentBackStackEntryFlow.collect { backStackEntry ->
+                    isAtSearchEntryState.value = backStackEntry.id == entry.id
+                }
+            }
+            val isSearchEntryVisibleState = remember(houseActive, isAtSearchEntryState) {
+                derivedStateOf { houseActive.value && isAtSearchEntryState.value }
+            }
+            PageGradientRoot(
+                entryId = entry.id,
+                scrimTransition = cirroScrimTransition()
+            ) {
+                SearchPage(
+                    navController = navController,
+                    onOpenSettings = { navigator.openSettings(HouseId.Home) },
+                    onBack = { navController.popBackStackSafely() },
+                    visibleState = isSearchEntryVisibleState
+                )
+            }
+        }
+        composable(UI.SongRecognition) {
+            SongRecognitionPage(navController = navController)
+        }
+        composable(
+            route = UI.IpZoneDetailPattern,
+            arguments = ipZoneDetailArguments()
+        ) { entry ->
+            val args = entry.arguments
+            IpZoneDetailPage(
+                navController = navController,
+                zoneId = args?.getLong(UI.IpZoneIdArg) ?: 0L,
+                ipId = args?.getLong(UI.IpZoneIpIdArg) ?: 0L,
+                zoneName = args?.getString(UI.IpZoneNameArg).orEmpty(),
+                coverUrl = args?.getString(UI.IpZoneCoverArg).orEmpty()
+            )
+        }
+        composable(UI.MusicGallery) {
+            MusicGalleryPage(navController = navController)
         }
         composable(UI.RecentPlayedDetail) { RecentPlayedDetail(navController) }
         composable(UI.EverydayRecommendDetail) { EverydayRecommendDetail(navController) }

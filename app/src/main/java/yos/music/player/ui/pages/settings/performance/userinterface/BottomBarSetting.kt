@@ -91,10 +91,13 @@ import com.kyant.shapes.Capsule
 import yos.music.player.R
 import yos.music.player.supportsCompactBottomChrome
 import yos.music.player.code.utils.others.Vibrator
+import yos.music.player.data.libraries.BottomBarLaunchTarget
 import yos.music.player.data.libraries.BottomBarLayoutLogic
 import yos.music.player.data.libraries.BottomBarLayoutStore
 import yos.music.player.data.libraries.BottomBarTabConfig
 import yos.music.player.data.libraries.BottomBarTabId
+import yos.music.player.data.libraries.LibraryDisplayMode
+import yos.music.player.data.libraries.LibrarySourceChoice
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.discovery.HomeDragMath
@@ -218,9 +221,12 @@ internal fun BottomBarSettingContent() {
         LaunchTabSelectorCard(
             visibleTabIds = visibleTabIds,
             launchTabKey = launchTabKey,
-            onSelectLaunchTab = { id ->
+            displayMode = SettingsLibrary.libraryDisplayMode,
+            useNewLibrary = SettingsLibrary.UseNewLibrary,
+            defaultLibrarySource = SettingsLibrary.defaultLibrarySource,
+            onSelectLaunchTarget = { target ->
                 Vibrator.click(context)
-                BottomBarLayoutStore.setLaunchTab(id)
+                BottomBarLayoutStore.setLaunchTarget(target)
             }
         )
 
@@ -880,39 +886,139 @@ private fun BottomBarToggleButton(
     }
 }
 
+private data class LaunchTargetOption(
+    val target: BottomBarLaunchTarget,
+    val title: String,
+    val desc: String? = null,
+    val iconRes: Int,
+)
+
 @Composable
 private fun LaunchTabSelectorCard(
     visibleTabIds: List<BottomBarTabId>,
     launchTabKey: String?,
-    onSelectLaunchTab: (BottomBarTabId?) -> Unit
+    displayMode: LibraryDisplayMode,
+    useNewLibrary: Boolean,
+    defaultLibrarySource: LibrarySourceChoice,
+    onSelectLaunchTarget: (BottomBarLaunchTarget?) -> Unit
 ) {
     val firstVisibleTab = visibleTabIds.firstOrNull() ?: BottomBarTabId.Home
-    val firstVisibleTitle = tabTitle(firstVisibleTab)
+    val firstVisibleTitle = when {
+        firstVisibleTab != BottomBarTabId.Library -> tabTitle(firstVisibleTab)
+        !useNewLibrary -> tabTitle(BottomBarTabId.Library)
+        displayMode == LibraryDisplayMode.LOCAL_ONLY ->
+            stringResource(id = R.string.bottom_bar_setting_launch_library_local)
+        displayMode == LibraryDisplayMode.ONLINE_ONLY ->
+            stringResource(id = R.string.bottom_bar_setting_launch_library_online)
+        else -> {
+            val subLabel = stringResource(
+                id = if (defaultLibrarySource == LibrarySourceChoice.LOCAL) {
+                    R.string.library_tab_local
+                } else {
+                    R.string.library_tab_online
+                }
+            )
+            stringResource(
+                id = R.string.bottom_bar_setting_launch_library_with_sub,
+                tabTitle(BottomBarTabId.Library),
+                subLabel
+            )
+        }
+    }
+
+    val options = buildList {
+        visibleTabIds.forEach { tabId ->
+            if (tabId != BottomBarTabId.Library) {
+                add(
+                    LaunchTargetOption(
+                        target = BottomBarLaunchTarget.fromTabId(tabId),
+                        title = tabTitle(tabId),
+                        iconRes = tabIconRes(tabId),
+                    )
+                )
+            } else if (!useNewLibrary) {
+                add(
+                    LaunchTargetOption(
+                        target = BottomBarLaunchTarget.Library,
+                        title = tabTitle(BottomBarTabId.Library),
+                        iconRes = tabIconRes(BottomBarTabId.Library),
+                    )
+                )
+            } else {
+                when (displayMode) {
+                    LibraryDisplayMode.BOTH -> {
+                        add(
+                            LaunchTargetOption(
+                                target = BottomBarLaunchTarget.LibraryOnline,
+                                title = stringResource(id = R.string.bottom_bar_setting_launch_library_online),
+                                iconRes = R.drawable.ic_uitabbar_library,
+                            )
+                        )
+                        add(
+                            LaunchTargetOption(
+                                target = BottomBarLaunchTarget.LibraryLocal,
+                                title = stringResource(id = R.string.bottom_bar_setting_launch_library_local),
+                                iconRes = R.drawable.ic_library_link_icon_songs,
+                            )
+                        )
+                    }
+                    LibraryDisplayMode.ONLINE_ONLY -> {
+                        add(
+                            LaunchTargetOption(
+                                target = BottomBarLaunchTarget.LibraryOnline,
+                                title = stringResource(id = R.string.bottom_bar_setting_launch_library_online),
+                                desc = stringResource(id = R.string.bottom_bar_setting_launch_library_online_only_desc),
+                                iconRes = R.drawable.ic_uitabbar_library,
+                            )
+                        )
+                    }
+                    LibraryDisplayMode.LOCAL_ONLY -> {
+                        add(
+                            LaunchTargetOption(
+                                target = BottomBarLaunchTarget.LibraryLocal,
+                                title = stringResource(id = R.string.bottom_bar_setting_launch_library_local),
+                                desc = stringResource(id = R.string.bottom_bar_setting_launch_library_local_only_desc),
+                                iconRes = R.drawable.ic_library_link_icon_songs,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     RoundColumn {
         DefaultItem(
             title = stringResource(id = R.string.bottom_bar_setting_launch_first),
             desc = stringResource(id = R.string.bottom_bar_setting_launch_first_desc, firstVisibleTitle),
-            onClick = { onSelectLaunchTab(null) }
+            onClick = { onSelectLaunchTarget(null) }
         ) {
             LaunchTabCheckmark(selected = launchTabKey.isNullOrEmpty())
         }
 
-        visibleTabIds.forEach { tabId ->
+        options.forEach { option ->
             Divider()
             DefaultItem(
-                title = tabTitle(tabId),
+                title = option.title,
+                desc = option.desc,
                 leading = {
                     Icon(
-                        painter = painterResource(id = tabIconRes(tabId)),
+                        painter = painterResource(id = option.iconRes),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(20.dp)
                     )
                 },
-                onClick = { onSelectLaunchTab(tabId) }
+                onClick = { onSelectLaunchTarget(option.target) }
             ) {
-                LaunchTabCheckmark(selected = launchTabKey == tabId.key)
+                LaunchTabCheckmark(
+                    selected = BottomBarLayoutLogic.isLaunchTargetSelected(
+                        launchTabKey = launchTabKey,
+                        optionTarget = option.target,
+                        displayMode = displayMode,
+                        useNewLibrary = useNewLibrary,
+                    )
+                )
             }
         }
     }

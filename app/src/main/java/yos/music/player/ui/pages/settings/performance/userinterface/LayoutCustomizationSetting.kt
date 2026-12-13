@@ -45,6 +45,7 @@ import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.libraries.HomeLayoutLogic
 import yos.music.player.data.libraries.HomeLayoutStore
+import yos.music.player.data.libraries.LibraryDisplayMode
 import yos.music.player.data.libraries.LibraryLayoutLogic
 import yos.music.player.data.libraries.LibraryLayoutStore
 import yos.music.player.data.libraries.LibrarySectionId
@@ -65,6 +66,7 @@ import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.LabelItem
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SettingBackground
+import yos.music.player.ui.pages.settings.SwitchItem
 import yos.music.player.ui.theme.AppAccentColors
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.RoundColumn
@@ -146,10 +148,15 @@ fun LayoutCustomizationSetting(
     entryId: String = "default",
 ) {
     val context = LocalContext.current
-    val showLocalLibrary = SettingsLibrary.ShowLocalLibrary
+    val displayMode = SettingsLibrary.libraryDisplayMode
+    val showOnlineLibrary = displayMode.showsOnline
     var activeTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     var librarySource by rememberSaveable(initialLibrarySource) { mutableStateOf(initialLibrarySource) }
-    val effectiveLibrarySource = if (showLocalLibrary) librarySource else LibraryCustomSource.ONLINE
+    val effectiveLibrarySource = when (displayMode) {
+        LibraryDisplayMode.BOTH -> librarySource
+        LibraryDisplayMode.ONLINE_ONLY -> LibraryCustomSource.ONLINE
+        LibraryDisplayMode.LOCAL_ONLY -> LibraryCustomSource.LOCAL
+    }
 
     LaunchedEffect(entryId, activeTab) {
         LayoutCustomizationTabState.set(entryId, activeTab)
@@ -354,7 +361,7 @@ fun LayoutCustomizationSetting(
                     }
 
                     LayoutCustomTab.LIBRARY -> {
-                        if (showLocalLibrary) {
+                        if (displayMode.showsSwitcher) {
                             item("library_source_switcher") {
                                 LibrarySourcePillSwitcher(
                                     selected = effectiveLibrarySource,
@@ -436,6 +443,28 @@ fun LayoutCustomizationSetting(
                             }
 
                             LibraryCustomSource.LOCAL -> {
+                                if (showOnlineLibrary) {
+                                    item("local_library_sync_switch") {
+                                        Column {
+                                            RoundColumn {
+                                                SwitchItem(
+                                                    title = stringResource(id = R.string.library_local_sync_online_title),
+                                                    desc = stringResource(id = R.string.library_local_sync_online_desc),
+                                                    onClick = {
+                                                        LocalLibraryLayoutStore.setSyncWithOnline(
+                                                            !LocalLibraryLayoutStore.syncWithOnline.value
+                                                        )
+                                                    },
+                                                    checkedLambda = {
+                                                        LocalLibraryLayoutStore.syncWithOnline.value
+                                                    }
+                                                )
+                                            }
+                                            GroupSpacer()
+                                        }
+                                    }
+                                }
+
                                 sectionEditItems(
                                     layout = localLibraryLayout.map { SectionEditEntry(it.id, it.visible) },
                                     listState = listState,
