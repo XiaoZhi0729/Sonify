@@ -747,59 +747,68 @@ private fun BaseTitleList(
             } else {
                 Modifier
             }
-            LazyColumn(
-                state = state,
-                userScrollEnabled = userScrollEnabled,
-                modifier = Modifier
+            // 必须包在独立的父 Box 上而非直接挂在 LazyColumn 自身：
+            // Compose 的 LayoutNode.remeasure 仅在 LayoutNode 边界命中约束缓存；
+            // 包在父 Box 上后，子 LazyColumn 在整个 400ms 侧栏形变期收到的永远是完全一致的
+            // Constraints.fixed(fullPaneWidthPx, H)，直接走 0ms 约束快路径，彻底跳过全树重测。
+            Box(
+                Modifier
                     .fillMaxSize()
                     .then(morphWidthModifier)
-                    .titleCollapseTouchTracker(collapse)
-                    .conditionalLayerBackdrop(
-                        backdrop = titleBackdrop,
-                        captureEnabled = captureEnabled,
-                        maxCaptureHeight = maxCaptureHeight,
-                        reuseContent = true,
-                    )
-                    .trackBackdropPosition(titleBackdrop)
-                    .drawBehind {
-                        val active = pageGradient?.current()
-                        if (active != null) {
-                            drawRect(brush = active.brush)
-                        } else {
-                            drawRect(color = pageColorState.value)
-                        }
-                        if (captureEnabled) {
-                            hasRecordedBackdrop[0] = true
-                        }
-                    }
-                    .overScrollVertical(offsetObserver = refresh.offsetObserver)
-                    .observeBottomChromePageScroll(state),
-                flingBehavior = rememberOverscrollFlingBehavior { state },
-                contentPadding = PaddingValues(
-                    top = 54.dp + effectiveExtraTopPadding,
-                )
             ) {
-                item("title") {
-                    Column(
-                        (if (revealIndex != null)
-                            yos.music.player.ui.launch.launchRevealModifier(revealIndex)
-                        else Modifier).mochiRefreshHold(refresh)
-                    ) {
-                        Spacer(modifier = Modifier.statusBarsHeight())
-                        TitleItem(
-                            title,
-                            subTitle,
-                            rightIcon,
-                            onRightIcon,
-                            collapse.largeTitleAlpha,
-                            false,
-                            titleHorizontalPadding
+                LazyColumn(
+                    state = state,
+                    userScrollEnabled = userScrollEnabled,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .titleCollapseTouchTracker(collapse)
+                        .conditionalLayerBackdrop(
+                            backdrop = titleBackdrop,
+                            captureEnabled = captureEnabled,
+                            maxCaptureHeight = maxCaptureHeight,
+                            reuseContent = true,
                         )
+                        .trackBackdropPosition(titleBackdrop)
+                        .drawBehind {
+                            val active = pageGradient?.current()
+                            if (active != null) {
+                                drawRect(brush = active.brush)
+                            } else {
+                                drawRect(color = pageColorState.value)
+                            }
+                            if (captureEnabled) {
+                                hasRecordedBackdrop[0] = true
+                            }
+                        }
+                        .overScrollVertical(offsetObserver = refresh.offsetObserver)
+                        .observeBottomChromePageScroll(state),
+                    flingBehavior = rememberOverscrollFlingBehavior { state },
+                    contentPadding = PaddingValues(
+                        top = 54.dp + effectiveExtraTopPadding,
+                    )
+                ) {
+                    item("title") {
+                        Column(
+                            (if (revealIndex != null)
+                                yos.music.player.ui.launch.launchRevealModifier(revealIndex)
+                            else Modifier).mochiRefreshHold(refresh)
+                        ) {
+                            Spacer(modifier = Modifier.statusBarsHeight())
+                            TitleItem(
+                                title,
+                                subTitle,
+                                rightIcon,
+                                onRightIcon,
+                                collapse.largeTitleAlpha,
+                                false,
+                                titleHorizontalPadding
+                            )
+                        }
                     }
-                }
-                content()
-                item("navbar") {
-                    Spacer(modifier = Modifier.navigationBarsHeight(bottomPadding))
+                    content()
+                    item("navbar") {
+                        Spacer(modifier = Modifier.navigationBarsHeight(bottomPadding))
+                    }
                 }
             }
 
