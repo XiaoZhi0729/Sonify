@@ -81,7 +81,6 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import yos.music.player.ui.theme.HelloFontFamily
 import yos.music.player.ui.theme.HelloTextFeatures
 import yos.music.player.ui.widgets.basic.LiquidTopBarButton
-import yos.music.player.ui.widgets.liquid.rememberLegacyBackdrop
 import yos.music.player.ui.widgets.basic.navigationBarsPadding
 import yos.music.player.ui.widgets.basic.rawImeBottomPx
 import yos.music.player.ui.widgets.basic.statusBarsPadding
@@ -606,7 +605,6 @@ private fun TopBar(
         )
 
         val backBackdrop = rememberCanvasBackdrop(colors.bgTop)
-        val legacyBackBackdrop = rememberLegacyBackdrop(backBackdrop)
         Box(
             Modifier.height(Ob.TopBarHeight),
             contentAlignment = Alignment.CenterStart,
@@ -657,7 +655,7 @@ private fun TopBar(
                 ) {
                     LiquidTopBarButton(
                         onClick = { if (showBack) onBack() },
-                        backdrop = legacyBackBackdrop,
+                        backdrop = backBackdrop,
                         icon = painterResource(id = R.drawable.ic_back),
                         contentDescription = null,
                         iconSize = 18.dp,

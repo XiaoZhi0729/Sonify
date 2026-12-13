@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3 进行中（3.1 已完成，下一项为 3.2 `LiquidTopBarButton.kt` & `ArtistActionButtons.kt`）  
+> **当前阶段**：Phase 3 进行中（3.1~3.2 已完成，下一项为 3.3 `BackdropAdaptiveLuminance.kt` & `LiquidBackdropLuminance.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -65,9 +65,10 @@
 
 - [x] **3.1 顶栏渐进模糊迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/TitleBarProgressiveBlur.kt`（移除 `com.kyant.backdrop.internal.RuntimeShaderEffect`、API `< 31` 死分支与未用 `PROGRESSIVE_DENOISE_SHADER`，主实现切至 Glasmio `drawPlainBackdrop` + `runtimeShaderEffect` + `blur`；保留 `evaluateTitleBarTintAlpha` 与过渡期旧 `Backdrop` / `exportedBackdrop` 桥接重载，`:app:compileDebugKotlin` 及 `SearchStateAndSanitizeTest.evaluateTitleBarTintAlpha` 通过）
-- [ ] **3.2 顶栏液态圆钮迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（切至 `GlasmioIconButton` / `GlassSurface(NavigationGlassMaterial.RegularSmall)`，保留 `backdropAlpha` / `idleIconTint` / 拖动微倾交互）
-  - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistActionButtons.kt`（解耦对 `circleEdgeLight` 的依赖或迁至原生高亮）
+- [x] **3.2 顶栏液态圆钮迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（切至 Glasmio `navigationGlassBackground(NavigationGlassMaterial.RegularSmall)` + `glassDiffusion`，移除 `Ios27GlassMaterial`/`classyabaBlackRim`/`classyabaWhiteEdge`/`circleEdgeLight`/`capsuleEdgeLight`，保留 `backdropAlpha`/`shadowAlpha`/`idleIconTint`/按压放大与拖动微倾交互及过渡期旧 `Backdrop` 桥接重载）
+  - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistActionButtons.kt`（移除 `circleEdgeLight` 依赖，改用原生 `drawCircle` 细内缘高亮）
+  - `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（移除 `rememberLegacyBackdrop` 过渡桥接，直传 Glasmio `backBackdrop` 至 `LiquidTopBarButton`，`:app:compileDebugKotlin` 绿灯通过）
 - [ ] **3.3 自适应亮度体系迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/BackdropAdaptiveLuminance.kt`（移除 `com.kyant.backdrop.effects.colorControls`，接入 Glasmio `BackdropLuminance` / `sampleBackdropLuminance` / `core.LocalGlassContentColor`）
   - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidBackdropLuminance.kt`
