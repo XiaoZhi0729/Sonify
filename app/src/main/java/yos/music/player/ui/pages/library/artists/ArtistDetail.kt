@@ -101,6 +101,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -116,12 +117,15 @@ import yos.music.player.observeBottomChromePageScroll
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -158,6 +162,7 @@ import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.PageScrimTransition
 import yos.music.player.ui.pages.library.drawHeroSmoothAlphaMask
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
@@ -178,8 +183,8 @@ import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.FadeInContent
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.LiquidTopBarButton
+import yos.music.player.ui.widgets.basic.rememberGlasmioTitleBackdrop
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmerForPage
-import yos.music.player.ui.widgets.basic.rememberTitleBackdrop
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.navigation.popBackStackSafely
@@ -385,9 +390,8 @@ fun ArtistDetail(
         paletteKey?.let { ArtistBackdrop.bind(resolvedId.value, it) }
     }
     // 采样种子必须用**目标色**而不是逐帧动画值：底色 600ms 渐变期间每帧换种子会重建
-    // LayerBackdrop，把整页（列表 + 倒影层，平板约 5.6M px）的录制层反复重录。
-    // 与 OnlineAlbumDetail / OnlinePlaylistDetail 同一写法，见 rememberTitleBackdrop 的注释。
-    val pageBackdrop = rememberTitleBackdrop(artworkColors.accent)
+    // LayerBackdrop，把整页的录制层反复重录。
+    val pageBackdrop = rememberGlasmioTitleBackdrop(artworkColors.accent)
     // 顶栏返回钮的采样源 = 页面原始内容 + 顶栏材质表面（与 TitleBar 同一套做法）：
     // 顶栏材质把自己的绘制结果导出进 barSurfaceBackdrop，圆钮采样组合层，
     // 钮内画面才是它背后真正的顶栏表面而不是栏下原始内容。
@@ -693,7 +697,8 @@ fun ArtistDetail(
     )
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
-        LocalTitlePageBackdrop provides pageBackdrop,
+        LocalTitlePageGlasmioBackdrop provides pageBackdrop,
+        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides overlayHost,
         LocalBackdropSecondaryText provides secondaryTextSource,
     ) {
@@ -812,25 +817,6 @@ fun ArtistDetail(
         //
         // 开启后底色层（ArtistBackdropFill）必须同步关掉：blit 上屏的已经是「种子色 + 内容」，
         // 与实际背景逐像素相同，底下那层全屏 drawRect 变成纯重复填充（A3）。
-        var blitSettledFor by remember { mutableStateOf<Color?>(null) }
-        val blitSettled = blitSettledFor == artworkColors.accent
-        // 组合后、绘制前同步下发（不等协程调度），避免中间帧用的是过期开关。
-        SideEffect { pageBackdrop.setBlitRecordedContent(blitSettled) }
-        LaunchedEffect(artworkColors.accent) {
-            snapshotFlow { backdropAlphaState.value }.first { it >= 1f }
-            val target = artworkColors.accent
-            val tolerance = 0.5f / 255f
-            snapshotFlow { bgColorState.value }.first { color ->
-                kotlin.math.abs(color.red - target.red) <= tolerance &&
-                    kotlin.math.abs(color.green - target.green) <= tolerance &&
-                    kotlin.math.abs(color.blue - target.blue) <= tolerance &&
-                    kotlin.math.abs(color.alpha - target.alpha) <= tolerance
-            }
-            blitSettledFor = target
-        }
-        DisposableEffect(pageBackdrop) {
-            onDispose { pageBackdrop.setBlitRecordedContent(false) }
-        }
         // 注册给底栏遮罩的颜色 = 「当前实际显示的页面底色」：门未开时停在兜底色，
         // 门开后与照片/取色/倒影同一条 400ms 曲线滑到提取色，消除「底栏那段底部渐变
         // 抢先变成歌手色」的错位。derivedStateOf 让 NavPageVisual 在绘制期读到时
@@ -849,16 +835,9 @@ fun ArtistDetail(
             val registration = ArtistPageAppearance.register(entryId, scrimColorState, scrimTransition)
             onDispose { ArtistPageAppearance.unregister(entryId, registration) }
         }
-        // 全屏底色随背景揭示门渐入：门未开前整页不铺提取色/兜底色，透出 NavPageVisual 底衬
-        // （从普通页进入=主题色，与今天「空白底」同色；艺人页互转=上一个歌手的提取色）。
-        // 颜色与 alpha 在组合期捕获为普通值，绘制期只读捕获值（此页绘制期状态观察会断链，见上）。
-        // BoxWithConstraints 的子项按声明序叠放，本层作为第一个子项铺在内容之下。
-        // （不能写成容器自身的 .background(bg)：gate 依赖 bakedHero，而 bakedHero 依赖
-        //  maxWidth 派生的烘焙几何，只能在 BoxWithConstraints 作用域内求值。）
         // 全屏底色层：动画色在叶子组合里读（见 ArtistBackdropFill），避免渐变期整页重组。
-        // blit 开启后（[blitSettled]）上屏的录制层已是「种子色 + 内容」、与实际背景逐像素相同，
-        // 这层再画一遍是全屏纯色重复填充，故随落定一起退场。
-        ArtistBackdropFill(bgColorState, if (blitSettled) 0f else backdropAlpha)
+        // Glasmio 自定义 onDraw 的种子背景只进入离屏采样层、不上屏，因此底色层常驻显示真实页面底色。
+        ArtistBackdropFill(bgColorState, backdropAlpha)
         // Hero item 视口偏移由 [heroOffsetInViewport] 在**放置期**直接向 LazyListState 取：
         // 曾用 snapshotFlow 采集进普通状态再绘制期读——那条链路每帧要走「布局写 layoutInfo
         // → 帧末通知 → 协程调度 → 写 State → 下一帧失效」，最低晚一帧且延迟不定，表现为
@@ -993,50 +972,43 @@ fun ArtistDetail(
         }
 
         val heroOverscrollY = remember { mutableFloatStateOf(0f) }
-        val artistTopBarBandPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx() +
-            with(density) { 140.dp.toPx() }
-        val pageBackdropEnabled = remember(pageBackdrop, listState, overlayHost) {
-            {
+        val statusBarTopPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx()
+        val topBandCaptureHeight = remember(statusBarTopPx, density) {
+            with(density) { statusBarTopPx.toDp() + 140.dp }
+        }
+        val hasRecordedBackdrop = remember(pageBackdrop) { mutableStateOf(false) }
+        val pageBackdropCaptureEnabled by remember(listState, overlayHost, hasRecordedBackdrop) {
+            derivedStateOf {
                 val frozenForCallerTransition =
                     yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                        pageBackdrop.contentVersion > 0 &&
+                        hasRecordedBackdrop.value &&
                         !listState.isScrollInProgress &&
                         !overlayHost.needsFullBackdrop
                 !frozenForCallerTransition
             }
         }
-        val pageBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
-            artistTopBarBandPx,
-            overlayHost,
-        ) {
-            {
-                if (overlayHost.needsFullBackdrop) {
-                    null
-                } else {
-                    androidx.compose.ui.geometry.Rect(
-                        0f,
-                        0f,
-                        size.width,
-                        artistTopBarBandPx.coerceAtMost(size.height),
-                    )
-                }
-            }
-        }
-        val artistBackGlassFreezeSample = remember(pageBackdrop) {
-            {
-                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                    pageBackdrop.contentVersion > 0
+        val pageBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight) {
+            derivedStateOf {
+                if (overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
             }
         }
         Box(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .layerBackdrop(
+                .drawWithContent {
+                    drawContent()
+                    if (pageBackdropCaptureEnabled && !hasRecordedBackdrop.value) {
+                        hasRecordedBackdrop.value = true
+                    }
+                }
+                .conditionalLayerBackdrop(
                     backdrop = pageBackdrop,
-                    enabled = pageBackdropEnabled,
-                    clipRect = pageBackdropClipRect,
+                    captureEnabled = pageBackdropCaptureEnabled,
+                    maxCaptureHeight = pageBackdropMaxCaptureHeight,
+                    reuseContent = false,
                 )
+                .trackBackdropPosition(pageBackdrop)
         ) {
             // Hero 滚出视口（heroScrolledOut，组合期读取）时整层从组合中移除——即便
             // 采集/绘制链再出任何异常，也不可能残留「合成图钉在背景上」的僵尸层。
@@ -1535,108 +1507,109 @@ fun ArtistDetail(
             entryId = entryId,
             darkIcons = statusBarDarkIcons,
         )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .measureProbe("TopBar")
-                .drawProbe("TopBar")
-                .zIndex(1f)
-        ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = if (SettingsLibrary.BarBlurEffect) barVisible else barVisibleNoGlass,
-                modifier = Modifier.matchParentSize(),
-                enter = androidx.compose.animation.fadeIn(tween(120)),
-                exit = androidx.compose.animation.fadeOut(tween(120))
-            ) {
-                Spacer(
-                    Modifier
-                        .then(
-                            artistTopBarMaterial(
-                                backdrop = pageBackdrop,
-                                colorState = bgColorState,
-                                exportedBackdrop = barSurfaceBackdrop
-                            )
-                        )
-                        .fillMaxSize()
-                )
-            }
+        GlasmioBackdropProvider(pageBackdrop) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(54.dp)
+                    .measureProbe("TopBar")
+                    .drawProbe("TopBar")
+                    .zIndex(1f)
             ) {
-                // padding 在 height 之前（与 Title.kt 顶栏同构）：若写在 height 之后，
-                // 5dp 内边距会把 48dp 内容区压成 43dp，返回钮整体上浮 2.5dp。
-                Box(Modifier.fillMaxWidth().padding(top = 5.dp).height(48.dp)) {
-                    Box(Modifier.align(Alignment.CenterStart).padding(start = 16.5.dp)) {
-                        if (SettingsLibrary.BarBlurEffect) {
-                            LiquidTopBarButton(
-                                onClick = { navController.popBackStackSafely() },
-                                // 采样"页面内容 + 顶栏材质表面"的组合层，见 barGlassBackdrop 注释
-                                backdrop = barGlassBackdrop,
-                                icon = painterResource(id = R.drawable.ic_back),
-                                contentDescription = stringResource(R.string.artist_detail_back),
-                                iconSize = 18.dp,
-                                iconOffset = DpOffset((-2).dp, 0.dp),
-                                backdropAlpha = { 1f },
-                                shadowAlpha = { 1f },
-                                idleIconTint = null,
-                                draggable = true,
-                                freezeSample = artistBackGlassFreezeSample,
-                            )
-                        } else {
-                            Box(
-                                Modifier.size(42.dp).clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { navController.popBackStackSafely() }
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_back),
-                                    contentDescription = stringResource(R.string.artist_detail_back),
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (!barVisibleNoGlass && statusBarDarkIcons) {
-                                        Color(0xFF161616)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = if (SettingsLibrary.BarBlurEffect) barVisible else barVisibleNoGlass,
+                    modifier = Modifier.matchParentSize(),
+                    enter = androidx.compose.animation.fadeIn(tween(120)),
+                    exit = androidx.compose.animation.fadeOut(tween(120))
+                ) {
+                    Spacer(
+                        Modifier
+                            .then(
+                                artistTopBarMaterial(
+                                    backdrop = pageBackdrop,
+                                    colorState = bgColorState,
+                                    exportedBackdrop = barSurfaceBackdrop
                                 )
-                            }
-                        }
-                    }
-                    Text(
-                        text = detail.value?.name?.ifEmpty { artistName } ?: artistName,
-                        fontSize = 18.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 70.dp)
-                            .alpha(smallTitleAlpha)
+                            )
+                            .fillMaxSize()
                     )
                 }
-                if (!SettingsLibrary.BarBlurEffect) {
-                    // 对齐必须挂在 AnimatedVisibility 本身（外层 Box 的直接子项），
-                    // 写在内容 lambda 里的 Spacer 上会被其内部容器吞掉，分割线会停在顶栏顶端。
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = barVisibleNoGlass,
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    ) {
-                        Spacer(
-                            Modifier.fillMaxWidth()
-                                .alpha(0.12f).height(1.dp).background(Color.Black withNight Color.White)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(54.dp)
+                ) {
+                    // padding 在 height 之前（与 Title.kt 顶栏同构）：若写在 height 之后，
+                    // 5dp 内边距会把 48dp 内容区压成 43dp，返回钮整体上浮 2.5dp。
+                    Box(Modifier.fillMaxWidth().padding(top = 5.dp).height(48.dp)) {
+                        Box(Modifier.align(Alignment.CenterStart).padding(start = 16.5.dp)) {
+                            if (SettingsLibrary.BarBlurEffect) {
+                                LiquidTopBarButton(
+                                    onClick = { navController.popBackStackSafely() },
+                                    // 采样"页面内容 + 顶栏材质表面"的组合层，见 barGlassBackdrop 注释
+                                    backdrop = barGlassBackdrop,
+                                    icon = painterResource(id = R.drawable.ic_back),
+                                    contentDescription = stringResource(R.string.artist_detail_back),
+                                    iconSize = 18.dp,
+                                    iconOffset = DpOffset((-2).dp, 0.dp),
+                                    backdropAlpha = { 1f },
+                                    shadowAlpha = { 1f },
+                                    idleIconTint = null,
+                                    draggable = true,
+                                )
+                            } else {
+                                Box(
+                                    Modifier.size(42.dp).clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { navController.popBackStackSafely() }
+                                    ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_back),
+                                        contentDescription = stringResource(R.string.artist_detail_back),
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (!barVisibleNoGlass && statusBarDarkIcons) {
+                                            Color(0xFF161616)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = detail.value?.name?.ifEmpty { artistName } ?: artistName,
+                            fontSize = 18.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 70.dp)
+                                .alpha(smallTitleAlpha)
                         )
+                    }
+                    if (!SettingsLibrary.BarBlurEffect) {
+                        // 对齐必须挂在 AnimatedVisibility 本身（外层 Box 的直接子项），
+                        // 写在内容 lambda 里的 Spacer 上会被其内部容器吞掉，分割线会停在顶栏顶端。
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = barVisibleNoGlass,
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        ) {
+                            Spacer(
+                                Modifier.fillMaxWidth()
+                                    .alpha(0.12f).height(1.dp).background(Color.Black withNight Color.White)
+                            )
+                        }
                     }
                 }
             }
-        }
-        // 弹层必须在页面录制层外，避免玻璃采样包含自身。
-        Box(Modifier.fillMaxSize().zIndex(2f)) {
-            TitleOverlayHostSlot(overlayHost)
+            // 弹层必须在页面录制层外，避免玻璃采样包含自身。
+            Box(Modifier.fillMaxSize().zIndex(2f)) {
+                TitleOverlayHostSlot(overlayHost)
+            }
         }
     }
     }
@@ -1814,24 +1787,20 @@ private fun artistTopBarMaterial(
     exportedBackdrop: LayerBackdrop
 ): Modifier {
     val tint = colorState.value
-    val freezeSample = remember(backdrop) {
-        {
-            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                backdrop.contentVersion > 0
-        }
-    }
     return if (SettingsLibrary.BarBlurEffect) {
         yos.music.player.ui.widgets.basic.titleBarProgressiveBlur(
             backdrop = backdrop,
             tintColor = tint,
             exportedBackdrop = exportedBackdrop,
-            freezeSample = freezeSample,
         )
     } else {
         val rectShape = remember { { androidx.compose.ui.graphics.RectangleShape } }
         val frostedScale = frostedBlurScale
-        val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
-            { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+        val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
+            {
+                val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale
+                if (radiusPx > 0.01f) blur(radiusPx)
+            }
         }
         val frostedSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(tint) {
             { drawRect(tint.copy(alpha = 0.7f)) }
@@ -1841,7 +1810,6 @@ private fun artistTopBarMaterial(
             shape = rectShape,
             effects = frostedEffects,
             onDrawSurface = frostedSurface,
-            freezeSample = freezeSample,
         )
     }
 }

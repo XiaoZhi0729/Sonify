@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 5 进行中（5.1 发现页/私人 FM 已完成，下一步 5.2 资料库与详情页）  
+> **当前阶段**：Phase 5 进行中（5.1、5.2 已完成，下一步 5.3 搜索页与音乐画廊）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -158,9 +158,9 @@
   - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmSection.kt`（切至 Glasmio `rememberLayerBackdrop` + `onGloballyPositioned` 渐变对齐 + `ContinuousRoundedRectangle(FmGlassCorner)` + 磨砂 `frostedBlurScale`）
   - `app/src/main/java/yos/music/player/ui/pages/discovery/OnlineAlbumDetail.kt`（清除残留旧 Backdrop 导入）
   - `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`（同步切至 Glasmio `LayerBackdrop` / `ContinuousRoundedRectangle`，`:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`PersonalFmSectionTest` 全部通过）
-- [ ] **5.2 资料库与详情页**
+- [x] **5.2 资料库与详情页**
   - [x] `app/src/main/java/yos/music/player/ui/pages/library/FullScreenDetailHero.kt` & `AlbumInfo.kt` & `OnlinePlaylistDetail.kt` & `NormalMusic.kt`（切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `LocalTitlePageGlasmioBackdrop` + 录制外层 `GlasmioBackdropProvider`，清除详情页残留旧导入，`DetailHeroTransitionLogicTest` 通过）
-  - [ ] `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `conditionalLayerBackdrop` + `rememberCombinedBackdrop` + `drawPlainBackdrop`）
+  - [x] `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `rememberCombinedBackdrop` + 录制外层 `GlasmioBackdropProvider` + Glasmio `drawPlainBackdrop`，`:app:compileDebugKotlin` 零告警通过）
 - [ ] **5.3 搜索页与音乐画廊**
   - `app/src/main/java/yos/music/player/ui/pages/search/SearchPage.kt`
   - `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt`
