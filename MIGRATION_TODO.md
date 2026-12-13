@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 1 已全部完成，下一阶段为 Phase 2（从 2.1 `SonifyDialog.kt` 开始）  
+> **当前阶段**：Phase 2 执行中（2.1 已完成，当前进行 2.2 下拉菜单切至 Glasmio 并移除 `:liquid_menu_core`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -41,9 +41,10 @@
 
 ## Phase 2：对话框与下拉菜单体系（同步淘汰 `:liquid_menu_core`）
 
-- [ ] **2.1 对话框体系迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（`SonifyDialogHost` 切至 Glasmio `LayerBackdrop` + `LocalBlurBackdrop` / `rememberCrossWindowBackdrop`；`DialogPanel` 切至 `GlasmioAlertSurface` / `GlassSurface(NavigationGlassMaterial.RegularMedium)`，保持对外 22 处调用签名兼容）
-  - 评估清理 `app/src/main/java/yos/music/player/ui/widgets/basic/DialogMaterial.kt` 与 `GlassBoxShadow.kt`
+- [x] **2.1 对话框体系迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（`SonifyDialogHost` 切至 Glasmio `LayerBackdrop` + `glassBackdropSource` + `trackBackdropPosition` + `GlasmioBackdropProvider`；`DialogPanel` 液态分支切至原生 `navigationGlassBackground(NavigationGlassMaterial.RegularMedium)`，磨砂分支切至 Glasmio `drawBackdrop` + `navigationGlassBoxShadow`，入场缩放/淡入移至视口级防裁影，保持 22 处调用签名与全部 `SonifyDialogTest` 契约）
+  - 删除已无调用的 `app/src/main/java/yos/music/player/ui/widgets/basic/DialogMaterial.kt` 与 `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBoxShadow.kt`
+  - `:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`CrestoDialogStyleTest` 全部绿灯通过
 - [ ] **2.2 下拉菜单底层引擎切换至 Glasmio（移除 `:liquid_menu_core`）**
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（从 `yos.music.player.liquidmenu.*` 切至 `io.github.neoruaa.glasmio.glass.*` / `ui.*`）
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidMenuPipelinePrewarm.kt`（改为 Glasmio 预热或清理）

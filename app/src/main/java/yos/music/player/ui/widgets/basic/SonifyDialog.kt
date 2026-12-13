@@ -1,20 +1,21 @@
 /*
  * Adapted from Cresto's GlasenseDialog and glasense-ui, Apache-2.0.
- * Modified for Sonify: overlay host, content slots, async actions, Backdrop 1.0.5.
+ * Modified for Sonify: overlay host, content slots, async actions, Glasmio 0.1.6.
  * License and attribution: assets/licenses/cresto-NOTICE.txt.
  */
 package yos.music.player.ui.widgets.basic
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -34,18 +38,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,29 +52,39 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.highlight.Highlight
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
-import yos.music.player.data.libraries.SettingsLibrary
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.GlassBoxShadowAlpha
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.glassBackdropSource
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.navigationGlassBoxShadow
+import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.isFlamingoInDarkMode
-import yos.music.player.ui.widgets.liquid.GlassBoxShadowAlpha
 import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.applyGlassDragScale
-import yos.music.player.ui.widgets.liquid.activeBlurScale
-import yos.music.player.ui.widgets.liquid.glassBoxShadow
+import yos.music.player.ui.widgets.liquid.frostedBlurScale
 
 private class DialogOverlayHost {
     val entries = mutableStateMapOf<Any, @Composable () -> Unit>()
 }
 
 private val LocalDialogOverlayHost = staticCompositionLocalOf<DialogOverlayHost?> { null }
+private val LocalSonifyDialogBackdrop = staticCompositionLocalOf<GlasmioBackdrop?> { null }
 
 @Composable
 fun hasSonifyDialog(): Boolean = LocalDialogOverlayHost.current?.entries?.isNotEmpty() == true
@@ -99,18 +108,31 @@ fun SonifyDialogHost(content: @Composable () -> Unit) {
     }
     CompositionLocalProvider(LocalDialogOverlayHost provides host) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().then(
-                if (modalOpen) Modifier.layerBackdrop(backdrop).clearAndSetSemantics {} else Modifier
-            ).focusProperties {
-                onEnter = { if (modalOpen) cancelFocusChange() }
-            }.focusGroup()) { content() }
+            Box(
+                Modifier.fillMaxSize().then(
+                    if (modalOpen) {
+                        Modifier
+                            .glassBackdropSource(backdrop)
+                            .trackBackdropPosition(backdrop)
+                            .clearAndSetSemantics {}
+                    } else {
+                        Modifier
+                    }
+                ).focusProperties {
+                    onEnter = { if (modalOpen) cancelFocusChange() }
+                }.focusGroup()
+            ) { content() }
             if (modalOpen) {
-                Box(Modifier.fillMaxSize().focusRequester(modalFocus).focusProperties {
-                    onExit = { cancelFocusChange() }
-                }.focusGroup().focusable()) {
-                    CompositionLocalProvider(LocalTitlePageBackdrop provides backdrop) {
-                        val (id, overlay) = host.entries.toList().last()
-                        key(id) { overlay() }
+                Box(
+                    Modifier.fillMaxSize().focusRequester(modalFocus).focusProperties {
+                        onExit = { cancelFocusChange() }
+                    }.focusGroup().focusable()
+                ) {
+                    GlasmioBackdropProvider(backdrop) {
+                        CompositionLocalProvider(LocalSonifyDialogBackdrop provides backdrop) {
+                            val (id, overlay) = host.entries.toList().last()
+                            key(id) { overlay() }
+                        }
                     }
                 }
             }
@@ -145,9 +167,22 @@ fun SonifyDialog(
     val host = LocalDialogOverlayHost.current
     val callerContext = currentCompositionLocalContext
     val overlay: @Composable () -> Unit = {
-        val modalBackdrop = LocalTitlePageBackdrop.current
+        val modalBackdrop = LocalSonifyDialogBackdrop.current
         CompositionLocalProvider(callerContext) {
-            CompositionLocalProvider(LocalTitlePageBackdrop provides modalBackdrop) {
+            if (modalBackdrop != null) {
+                CompositionLocalProvider(
+                    LocalSonifyDialogBackdrop provides modalBackdrop,
+                    LocalGlassBackdrop provides modalBackdrop,
+                    LocalBlurBackdrop provides modalBackdrop,
+                ) {
+                    DialogPanel(
+                        title, onDismissRequest, content, message, icon, positiveContent, onPositive,
+                        negativeContent, onNegative, positiveEnabled, negativeEnabled, dismissEnabled,
+                        destructive, closeOnPositive, wide, cornerRadius, dismissOnBackPress,
+                        dismissOnClickOutside, tertiaryContent, onTertiary
+                    )
+                }
+            } else {
                 DialogPanel(
                     title, onDismissRequest, content, message, icon, positiveContent, onPositive,
                     negativeContent, onNegative, positiveEnabled, negativeEnabled, dismissEnabled,
@@ -192,9 +227,12 @@ private fun DialogPanel(
     tertiaryContent: String?,
     onTertiary: (() -> Unit)?
 ) {
-    val backdrop = LocalTitlePageBackdrop.current
+    val backdrop = LocalSonifyDialogBackdrop.current
     val dark = isFlamingoInDarkMode()
     val liquidGlass = SettingsLibrary.BarBlurEffect
+    val glassColors = LocalGlassColors.current
+    val glassAppearance = LocalGlassAppearance.current
+    val innerShadows = rememberNavigationInnerShadows(enabled = liquidGlass && backdrop != null)
     val isMonetTint = yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true
     val style = CrestoDialogStyle(
         liquid = liquidGlass,
@@ -206,7 +244,7 @@ private fun DialogPanel(
     )
     val surface = style.surfaceColor
     val foreground = style.contentColor
-    // MeiloX IosAlertSurface 同款连续圆角；调用方仍可用 cornerRadius 覆盖。
+    // Glasmio AlertSurface 同款连续圆角；调用方仍可用 cornerRadius 覆盖。
     val shape: Shape = cornerRadius?.let { RoundedRectangle(it) }
         ?: ContinuousRoundedRectangle(34.dp)
     val scale = remember { Animatable(1.15f) }
@@ -221,6 +259,9 @@ private fun DialogPanel(
     // 按压高光/形变：面板一份、三个按钮各一份。按在按钮上时只驱动该按钮，
     // 面板 pressProgress 保持 0 → 纹丝不动。按钮不存在时对应槽位不会被命中。
     val panelHighlight = remember { InteractiveHighlight(scope) }
+    val panelPressProgressState = remember(panelHighlight) {
+        derivedStateOf { panelHighlight.pressProgress }
+    }
     val buttonHighlights = remember {
         arrayOf(
             InteractiveHighlight(scope, radiusBaseDp = 48.dp),
@@ -230,19 +271,23 @@ private fun DialogPanel(
     }
     val gestureTargets = remember { DialogGestureTargets() }
 
-    // 入场 spring 与按压形变共用同一 layerBlock：applyGlassDragScale 是乘算叠加，
-    // 不能整体覆盖 scale.value，否则入场 1.15→1 会被顶掉。
-    val panelLayerBlock: GraphicsLayerScope.() -> Unit = {
-        scaleX = scale.value
-        scaleY = scale.value
-        this.alpha = alpha.value
+    val panelDragLayerBlock: GraphicsLayerScope.() -> Unit = {
         applyGlassDragScale(panelHighlight.pressProgress, panelHighlight.offset)
     }
 
     LaunchedEffect(closing) {
         if (closing) return@LaunchedEffect
         coroutineScope {
-            launch { scale.animateTo(1f, spring(dampingRatio = 1f, stiffness = ((2 * kotlin.math.PI / 0.35).let { it * it }).toFloat(), visibilityThreshold = 0.0001f)) }
+            launch {
+                scale.animateTo(
+                    1f,
+                    spring(
+                        dampingRatio = 1f,
+                        stiffness = ((2 * kotlin.math.PI / 0.35).let { it * it }).toFloat(),
+                        visibilityThreshold = 0.0001f,
+                    )
+                )
+            }
             launch { alpha.animateTo(1f, tween(300)) }
         }
     }
@@ -265,45 +310,61 @@ private fun DialogPanel(
                     if (dismissEnabled && dismissOnClickOutside) finish { latestDismiss() }
                 }
         )
+        // 入场缩放与淡入淡出挂在视口级容器上（与 GlasmioAlertDialog 同款做法），
+        // 避免面板尺寸离屏层裁掉 navigationGlassDropShadow 的外投影。
         BoxWithConstraints(
-            Modifier.fillMaxSize().imePadding().safeDrawingPadding(),
+            Modifier
+                .fillMaxSize()
+                .imePadding()
+                .safeDrawingPadding()
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    this.alpha = alpha.value
+                },
             contentAlignment = Alignment.Center
         ) {
             val width = (maxWidth - if (wide) 32.dp else 96.dp).coerceAtLeast(0.dp)
-            Column(
-                Modifier.widthIn(max = if (wide) 560.dp else Dp.Infinity).width(width)
-                    .heightIn(max = maxHeight * 0.92f)
-                    .onGloballyPositioned { gestureTargets.panelOrigin = it.positionInRoot() }
-                    // 按压形变与入场缩放统一挂在最外层 graphicsLayer（与 LiquidTopBarButton 同款做法），
-                    // 避免传给 drawBackdrop.layerBlock 后在宽弹窗上触发 InverseLayerScope 反向缩放导致采样向一侧偏移、另一侧露空。
-                    .graphicsLayer(panelLayerBlock)
-                    .crestoDialogShadow(shape, dark) { alpha.value }
-                    // 实体外描边：侧面暗影 + 清晰外轮廓，只留玻璃外侧。
-                    .glassBoxShadow({ shape }, GlassBoxShadowAlpha)
-                    .then(if (backdrop != null && Build.VERSION.SDK_INT >= 33) {
-                        Modifier.drawBackdrop(
+            val panelBackgroundModifier = when {
+                backdrop != null && liquidGlass -> {
+                    Modifier.navigationGlassBackground(
+                        backdrop = backdrop,
+                        shape = { shape },
+                        containerColor = glassColors.container,
+                        navigationMaterial = true,
+                        innerShadows = innerShadows,
+                        isDark = dark,
+                        blurRadius = NavigationGlassMaterial.RegularMedium.frostRadius,
+                        appearance = glassAppearance,
+                        material = NavigationGlassMaterial.RegularMedium,
+                        pressProgressState = panelPressProgressState,
+                        layerBlock = null,
+                    )
+                }
+                backdrop != null -> {
+                    Modifier
+                        .crestoDialogShadow(shape, dark) { alpha.value }
+                        .navigationGlassBoxShadow(
+                            shape = { shape },
+                            alpha = GlassBoxShadowAlpha,
+                            layerBlock = null,
+                        )
+                        .drawBackdrop(
                             backdrop = backdrop,
                             shape = { shape },
                             effects = {
-                                // padding 是离屏扩展量，必须跟着半径一起放大，
-                                // 否则半径变大后模糊溢出被裁掉（圆角处露硬边）。
-                                val scale = activeBlurScale(liquidGlass)
-                                val radius = (if (dark) 8.dp else 16.dp).toPx() * scale
+                                val frostedScale = frostedBlurScale.coerceIn(0f, 2f)
+                                val radius = (if (dark) 8.dp else 16.dp).toPx() * frostedScale
                                 padding = radius * 2
-                                if (radius > 0f) blur(radius, TileMode.Mirror)
+                                if (radius > 0.01f) blur(radius, TileMode.Mirror)
                             },
-                            // 均匀白环：Highlight.Plain 无 shader，配合外描边给玻璃一圈内高光。
-                            highlight = { if (liquidGlass) Highlight.Plain else null },
+                            highlight = { null },
                             shadow = { null },
                             innerShadow = { null },
                             layerBlock = null,
                             onDrawSurface = {
-                                // 多层 BlendMode 叠色，替代原先单层静态亮度映射：
-                                // 让玻璃后面的内容透出层次，而不是压成一层灰雾。
-                                // 当玻璃/磨砂模糊倍率调低时，模糊不足以遮挡底层文字，
-                                // 需同步抬高底色不透明度，防止弹窗内容与底层按钮/列表文字叠在一起穿帮。
-                                val scale = activeBlurScale(liquidGlass)
-                                val lowBlurCompensation = 1f - scale.coerceIn(0f, 1f)
+                                val frostedScale = frostedBlurScale.coerceIn(0f, 2f)
+                                val lowBlurCompensation = 1f - frostedScale.coerceIn(0f, 1f)
                                 val a = if (dark) 0.64f else 0.72f
                                 if (!dark) {
                                     val baseWhiteAlpha = 0.35f + 0.57f * lowBlurCompensation
@@ -333,10 +394,25 @@ private fun DialogPanel(
                                         blendMode = BlendMode.Lighten,
                                     )
                                 }
-                            }
+                            },
                         )
-                    } else Modifier.clip(shape).background(surface))
-                    .then(if (!liquidGlass) Modifier.crestoHighlight(shape) else Modifier)
+                        .crestoHighlight(shape)
+                }
+                else -> {
+                    Modifier
+                        .crestoDialogShadow(shape, dark) { alpha.value }
+                        .clip(shape)
+                        .background(surface)
+                        .then(if (!liquidGlass) Modifier.crestoHighlight(shape) else Modifier)
+                }
+            }
+
+            Column(
+                Modifier.widthIn(max = if (wide) 560.dp else Dp.Infinity).width(width)
+                    .heightIn(max = maxHeight * 0.92f)
+                    .onGloballyPositioned { gestureTargets.panelOrigin = it.positionInRoot() }
+                    .graphicsLayer(panelDragLayerBlock)
+                    .then(panelBackgroundModifier)
                     .then(panelHighlight.modifier)
                     // 单一手势源：按在按钮上只驱动该按钮，面板保持静止。
                     .dialogPressGesture(gestureTargets, panelHighlight, buttonHighlights)
@@ -354,12 +430,16 @@ private fun DialogPanel(
                         Spacer(Modifier.height(8.dp))
                         icon?.invoke()
                         if (icon != null) Spacer(Modifier.height(8.dp))
-                        Text(title, fontSize = 16.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            title, fontSize = 16.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                        )
                         message?.let {
                             Spacer(Modifier.height(8.dp))
-                            Text(it, fontSize = 16.sp, lineHeight = 20.sp, color = foreground.copy(0.5f),
-                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+                            Text(
+                                it, fontSize = 16.sp, lineHeight = 20.sp, color = foreground.copy(0.5f),
+                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                            )
                         }
                         content?.let {
                             Spacer(Modifier.height(16.dp))
