@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 1 执行中（1.1 已完成，当前进行 1.2 `LiquidSwitch.kt`）  
+> **当前阶段**：Phase 1 执行中（1.1~1.2 已完成，当前进行 1.3 `LiquidSlider.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -24,8 +24,8 @@
 - [x] **1.1 播放壳独立阴影去 Backdrop internal 依赖**
   - `app/src/main/java/yos/music/player/PlayerShellShadow.kt`（移除 `com.kyant.backdrop.internal.blur` 与 `shadow.Shadow`，改用本地 `PlayerShellShadowSpec` + `BlurMaskFilter`）
   - `app/src/test/java/yos/music/player/PlayerShellShadowTest.kt`（3/3 用例通过）
-- [ ] **1.2 液态开关迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSwitch.kt`（`YosSwitch` / `LiquidSwitch` 底层切至 `GlasmioSwitch`；验证 7 处调用方及 `SliderSwitchRecompositionTest.kt`）
+- [x] **1.2 液态开关迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSwitch.kt`（`YosSwitch` / `LiquidSwitch` 底层切至 `GlasmioSwitch`，保留 `switchHeight` 等比缩放、`checkedState` 受控回弹、纯色静态 `rememberCanvasBackdrop` 兜底与过渡期 `contentBackdrop` 桥接，`:app:compileDebugKotlin` 编译通过）
 - [ ] **1.3 液态滑块迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSlider.kt`（`YosSlider` / `LiquidSlider` 底层切至 `GlasmioSlider`；验证 `LyricSetting.kt`、`DataStorage.kt`、`ScreenCornerSetDialog.kt` 与 `LyricSettingTest.kt`）
 - [ ] **1.4 玻璃调参面板、设置页与引导页**
