@@ -139,10 +139,12 @@ import coil.size.Precision
 import com.cormor.overscroll.core.overScrollVertical
 import yos.music.player.observeBottomChromePageScroll
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
@@ -215,7 +217,7 @@ import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
 import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
-import yos.music.player.ui.widgets.basic.rememberTitleBackdrop
+import yos.music.player.ui.widgets.basic.rememberGlasmioTitleBackdrop
 import yos.music.player.ui.widgets.basic.titleBarProgressiveBlur
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -2012,18 +2014,19 @@ private fun SearchResultsLayer(
     var pinnedHeaderHeightPx by remember("SearchResultsLayer_pinnedHeaderH") {
         mutableIntStateOf((resultsPinnedTopPx + fieldHeightPx + with(density) { 54.dp.toPx() }).roundToInt())
     }
-    val resultsBackdrop = rememberTitleBackdrop(blit = true, gradient = pageGradient)
+    val resultsBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
     val resultsScrolled by remember(resultsListState) {
         derivedStateOf {
             resultsListState.firstVisibleItemIndex > 0 ||
                 resultsListState.firstVisibleItemScrollOffset > 0
         }
     }
-    val resultsBackdropEnabled = remember(resultsListState, resultsAlphaProvider, resultsBackdrop) {
-        {
+    val hasRecordedBackdrop = remember(resultsBackdrop) { mutableStateOf(false) }
+    val resultsBackdropCaptureEnabled by remember(resultsListState, resultsAlphaProvider, hasRecordedBackdrop) {
+        derivedStateOf {
             val frozenForCallerTransition =
                 yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                    resultsBackdrop.contentVersion > 0 &&
+                    hasRecordedBackdrop.value &&
                     !resultsListState.isScrollInProgress
             !frozenForCallerTransition &&
                 resultsAlphaProvider() > 0.005f && (
@@ -2032,16 +2035,8 @@ private fun SearchResultsLayer(
                     )
         }
     }
-    val backdropExtraPx = with(density) { 48.dp.toPx() }
-    val resultsBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Rect?>(backdropExtraPx) {
-        {
-            Rect(
-                0f,
-                0f,
-                size.width,
-                (pinnedHeaderHeightPx + backdropExtraPx).coerceAtMost(size.height)
-            )
-        }
+    val resultsBackdropMaxCaptureHeight = remember(pinnedHeaderHeightPx, density) {
+        with(density) { pinnedHeaderHeightPx.toDp() + 48.dp }
     }
 
     val loadingText = stringResource(id = R.string.online_playlists_loading)
@@ -2148,11 +2143,19 @@ private fun SearchResultsLayer(
             userScrollEnabled = isResultsActive,
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(
-                    resultsBackdrop,
-                    enabled = resultsBackdropEnabled,
-                    clipRect = resultsBackdropClipRect
+                .drawWithContent {
+                    drawContent()
+                    if (resultsBackdropCaptureEnabled && !hasRecordedBackdrop.value) {
+                        hasRecordedBackdrop.value = true
+                    }
+                }
+                .conditionalLayerBackdrop(
+                    backdrop = resultsBackdrop,
+                    captureEnabled = resultsBackdropCaptureEnabled,
+                    maxCaptureHeight = resultsBackdropMaxCaptureHeight,
+                    reuseContent = false,
                 )
+                .trackBackdropPosition(resultsBackdrop)
                 .overScrollVertical()
                 .observeBottomChromePageScroll(resultsListState),
             flingBehavior = rememberOverscrollFlingBehavior { resultsListState },
@@ -2523,12 +2526,6 @@ private fun ResultsHeaderBackdrop(
     fallbackPageColor: Color
 ) {
     val pageSurfaceColor = pageGradient?.averageColor(fallbackPageColor) ?: fallbackPageColor
-    val freezeSample = remember(resultsBackdrop) {
-        {
-            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                resultsBackdrop.contentVersion > 0
-        }
-    }
     Spacer(
         modifier = Modifier
             .then(
@@ -2539,13 +2536,15 @@ private fun ResultsHeaderBackdrop(
                         tintMaxAlpha = 0.92f,
                         tintFadeStartFraction = 0.35f,
                         tintCurveExponent = 1.15f,
-                        freezeSample = freezeSample,
                     )
                 } else {
                     val rectShape = remember { { RectangleShape } }
                     val frostedScale = frostedBlurScale
-                    val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
-                        { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+                    val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
+                        {
+                            val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale
+                            if (radiusPx > 0.01f) blur(radiusPx)
+                        }
                     }
                     val frostedSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
                         remember(pageSurfaceColor) {
@@ -2556,7 +2555,6 @@ private fun ResultsHeaderBackdrop(
                         shape = rectShape,
                         effects = frostedEffects,
                         onDrawSurface = frostedSurface,
-                        freezeSample = freezeSample,
                     )
                 }
             )
@@ -2614,7 +2612,13 @@ private val ZONE_FALLBACK_PALETTES = listOf(
 )
 
 internal val ZoneCardCornerRadius = 18.dp
-internal val ZoneCardShape = ContinuousRoundedRectangle(ZoneCardCornerRadius)
+private object ZoneCardShapes {
+    val shape: androidx.compose.ui.graphics.Shape by lazy(LazyThreadSafetyMode.NONE) {
+        ContinuousRoundedRectangle(ZoneCardCornerRadius)
+    }
+}
+internal val ZoneCardShape: androidx.compose.ui.graphics.Shape
+    get() = ZoneCardShapes.shape
 
 private fun zoneFallbackColor(zoneId: Long): Color {
     val index = ((zoneId % ZONE_FALLBACK_PALETTES.size) + ZONE_FALLBACK_PALETTES.size) % ZONE_FALLBACK_PALETTES.size

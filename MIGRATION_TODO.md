@@ -162,9 +162,9 @@
   - [x] `app/src/main/java/yos/music/player/ui/pages/library/FullScreenDetailHero.kt` & `AlbumInfo.kt` & `OnlinePlaylistDetail.kt` & `NormalMusic.kt`（切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `LocalTitlePageGlasmioBackdrop` + 录制外层 `GlasmioBackdropProvider`，清除详情页残留旧导入，`DetailHeroTransitionLogicTest` 通过）
   - [x] `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `rememberCombinedBackdrop` + 录制外层 `GlasmioBackdropProvider` + Glasmio `drawPlainBackdrop`，`:app:compileDebugKotlin` 零告警通过）
 - [ ] **5.3 搜索页与音乐画廊**
-  - `app/src/main/java/yos/music/player/ui/pages/search/SearchPage.kt`
-  - `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt`
-  - `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGallerySettingsSheet.kt`
+  - [x] `app/src/main/java/yos/music/player/ui/pages/search/SearchPage.kt`（`resultsBackdrop` 切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + Glasmio `titleBarProgressiveBlur` / `drawPlainBackdrop`；`ZoneCardShape` 改为 `ZoneCardShapes` 惰性持有，消除 JDK 17 单测 `<clinit>` 崩溃，`SearchStateAndSanitizeTest` 8/8 全部通过）
+  - [ ] `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt`
+  - [ ] `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGallerySettingsSheet.kt`
 - [ ] **5.4 MV 播放浮层**
   - `app/src/main/java/yos/music/player/ui/pages/mv/MvPlayerOverlay.kt`（`videoBackdrop` 切至 `layerBackdrop(reuseContent = true)` / `conditionalLayerBackdrop`，按钮切至 `GlassSurface(NavigationGlassMaterial.Clear)` 或 `GlasmioIconButton`）
 - [ ] **5.5 演示页与调试页**
