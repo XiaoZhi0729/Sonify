@@ -48,8 +48,10 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import kotlinx.coroutines.delay
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.YosMusicTheme
@@ -58,6 +60,7 @@ import yos.music.player.ui.widgets.basic.LiquidDropdownPlacement
 import yos.music.player.ui.widgets.basic.LiquidDropdownRow
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.dropdown.LiquidDropdownLayout
@@ -139,7 +142,7 @@ private fun SelectLabCase(expanded: Boolean, onDismiss: () -> Unit) {
                         show = expanded,
                         onDismissRequest = onDismiss,
                         onDismissFinished = trigger::onDismissFinished,
-                        backdrop = LocalTitlePageBackdrop.current,
+                        glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
                         collapseSize = trigger.size,
                         sourcePortal = trigger.portal,
                     ) {
@@ -167,7 +170,7 @@ private fun StackedLabCase(
     onDismissChild: () -> Unit,
     onOpenChild: () -> Unit,
 ) {
-    val backdrop = LocalTitlePageBackdrop.current
+    val backdrop = LocalTitlePageGlasmioBackdrop.current
     val recede by animateFloatAsState(
         targetValue = if (childExpanded) 1f else 0f,
         animationSpec = tween(220),
@@ -197,7 +200,7 @@ private fun StackedLabCase(
                 expanded = expanded,
                 anchorBounds = anchorBounds,
                 onDismissRequest = onDismissAll,
-                backdrop = backdrop,
+                glasmioBackdrop = backdrop,
                 recedeFraction = { recede },
                 zIndex = 1f,
             ) {
@@ -223,7 +226,7 @@ private fun StackedLabCase(
                 expanded = childExpanded,
                 anchorBounds = if (rowAnchorBounds != IntRect.Zero) rowAnchorBounds else anchorBounds,
                 onDismissRequest = onDismissChild,
-                backdrop = backdrop,
+                glasmioBackdrop = backdrop,
                 placement = LiquidDropdownPlacement.StackBelowAnchor,
                 zIndex = 2f,
             ) {
@@ -311,7 +314,8 @@ private fun DropdownLabScreen(case: String, isDark: Boolean) {
     val backdrop = rememberLayerBackdrop()
 
     CompositionLocalProvider(
-        LocalTitlePageBackdrop provides backdrop,
+        LocalTitlePageGlasmioBackdrop provides backdrop,
+        LocalTitlePageBackdrop provides null,
         LocalDropdownDarkThemeOverride provides isDark,
         LocalDropdownGlassEnabledOverride provides (case != "glass_off"),
     ) {
@@ -323,6 +327,7 @@ private fun DropdownLabScreen(case: String, isDark: Boolean) {
                     modifier = Modifier
                         .fillMaxSize()
                         .layerBackdrop(backdrop)
+                        .trackBackdropPosition(backdrop)
                         .background(bgBrush)
                         .padding(top = 110.dp, start = 20.dp, end = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -367,6 +372,7 @@ private fun DropdownLabScreen(case: String, isDark: Boolean) {
                     }
                 }
 
+                GlasmioBackdropProvider(backdrop) {
                 when (case) {
                     "select" -> SelectLabCase(expanded = expanded, onDismiss = { expanded = false })
                     "popup" -> Column(Modifier.padding(top = 120.dp, start = 40.dp)) {
@@ -374,7 +380,7 @@ private fun DropdownLabScreen(case: String, isDark: Boolean) {
                             LiquidDropdownLayout(
                                 expanded = expanded,
                                 onDismissRequest = { expanded = false },
-                                backdrop = backdrop,
+                                glasmioBackdrop = backdrop,
                                 collapseSize = IntSize(130, 130),
                             ) {
                                 LiquidDropdownColumn {
@@ -463,6 +469,7 @@ private fun DropdownLabScreen(case: String, isDark: Boolean) {
 
                 TitleOverlayHostSlot(host)
                 LiquidMenuPipelinePrewarm()
+                }
             }
         }
     }

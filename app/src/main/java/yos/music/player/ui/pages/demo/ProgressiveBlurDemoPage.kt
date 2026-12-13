@@ -112,8 +112,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.Player
 import androidx.navigation.NavController
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import yos.music.player.R
@@ -151,6 +153,7 @@ import yos.music.player.ui.widgets.YosLyricScrollState
 import yos.music.player.ui.widgets.YosLyricViewLib
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.kugouHash
@@ -347,7 +350,8 @@ fun ProgressiveBlurDemoPage(navController: NavController) {
     val songTitle = currentSong?.title?.takeIf { it.isNotBlank() } ?: defaultTitle
 
     CompositionLocalProvider(
-        LocalTitlePageBackdrop provides demoBackdrop,
+        LocalTitlePageGlasmioBackdrop provides demoBackdrop,
+        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides demoOverlayHost,
         LocalTrackArtworkTransition provides demoTrackTransition,
     ) {
@@ -477,10 +481,12 @@ fun ProgressiveBlurDemoPage(navController: NavController) {
                     modifier = Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { rootCoords = it }
-                        .layerBackdrop(
-                            demoBackdrop,
-                            enabled = { demoOverlayHost.slots.isNotEmpty() },
-                        ),
+                        .conditionalLayerBackdrop(
+                            backdrop = demoBackdrop,
+                            captureEnabled = demoOverlayHost.slots.isNotEmpty(),
+                            reuseContent = false,
+                        )
+                        .trackBackdropPosition(demoBackdrop),
                 ) {
                     // Layer 0: Production YosFloatingLight (Drift or PearMesh) only when bgMode != OFF
                     if (bgMode != DemoBackgroundMode.OFF) {
@@ -629,7 +635,9 @@ fun ProgressiveBlurDemoPage(navController: NavController) {
                 }
 
                 // Floating liquid glass overlay menus from ActionButtonsRow / Quality Pill / PlayingList Sort
-                TitleOverlayHostSlot(demoOverlayHost)
+                GlasmioBackdropProvider(demoBackdrop) {
+                    TitleOverlayHostSlot(demoOverlayHost)
+                }
 
                 // Top floating Demo Chrome (compact pill)
                 AnimatedVisibility(

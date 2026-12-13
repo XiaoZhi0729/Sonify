@@ -37,8 +37,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import yos.music.player.ui.theme.YosMusicTheme
 import yos.music.player.ui.widgets.basic.BottomNavigator
 import yos.music.player.ui.widgets.liquid.LiquidBottomTab
@@ -79,6 +81,7 @@ private fun DiagnosticScreen() {
                 Modifier
                     .fillMaxSize()
                     .layerBackdrop(backdrop)
+                    .trackBackdropPosition(backdrop)
             ) {
                 if (producerGrid) {
                     drawRect(Color.Red.copy(alpha = 0.8f))
@@ -138,28 +141,30 @@ private fun DiagnosticScreen() {
                 }
             }
 
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Backdrop diagnostic", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                    Text("${mode.label} · highlight=$highlight", color = Color.White)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { modeIndex = (modeIndex + 1) % DiagnosticMode.entries.size }) { Text("Next mode") }
-                        Button(onClick = { highlight = !highlight }) { Text("Highlight") }
-                        Button(onClick = { producerGrid = !producerGrid }) { Text("Producer") }
+            GlasmioBackdropProvider(backdrop) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("Backdrop diagnostic", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text("${mode.label} · highlight=$highlight", color = Color.White)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { modeIndex = (modeIndex + 1) % DiagnosticMode.entries.size }) { Text("Next mode") }
+                            Button(onClick = { highlight = !highlight }) { Text("Highlight") }
+                            Button(onClick = { producerGrid = !producerGrid }) { Text("Producer") }
+                        }
                     }
+                    BottomNavigator(
+                        initialIndex = selected,
+                        externalIndex = { selected },
+                        onIndexChange = {
+                            selected = it
+                            Log.d("GLASS-DIAG", "mode=${mode.name} selected=$it")
+                        },
+                        items = listOf("Home", "Library", "Search").map { yos.music.player.ui.widgets.basic.NavItem(it, android.R.drawable.ic_menu_view) },
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                        backdrop = backdrop
+                    )
+                    Spacer(Modifier.height(8.dp))
                 }
-                BottomNavigator(
-                    initialIndex = selected,
-                    externalIndex = { selected },
-                    onIndexChange = {
-                        selected = it
-                        Log.d("GLASS-DIAG", "mode=${mode.name} selected=$it")
-                    },
-                    items = listOf("Home", "Library", "Search").map { yos.music.player.ui.widgets.basic.NavItem(it, android.R.drawable.ic_menu_view) },
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                    backdrop = backdrop
-                )
-                Spacer(Modifier.height(8.dp))
             }
         }
     }

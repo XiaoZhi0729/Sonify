@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 5 进行中（5.1~5.4 已完成，下一步 5.5 演示页与调试页收口）  
+> **当前阶段**：Phase 5 已全部完成（全仓业务页与调试页均已切至 Glasmio 原生管线并通过 `:app:assembleDebug` + androidTest 编译 + 6 组核心单测）；下一步进入 Phase 6（移除过渡桥接与旧 `com.kyant.backdrop`、测试迁移与全量回归）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -151,7 +151,7 @@
 
 ---
 
-## Phase 5：各业务页面与调试页直调点收口
+## Phase 5：各业务页面与调试页直调点收口（已完成）
 
 - [x] **5.1 发现页 / 私人 FM**
   - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStage.kt` & `PersonalFmGeometry.kt`（切至 Glasmio `LayerBackdrop` / `layerBackdrop` / `navigationGlassBackground(RegularSmall)` / 磨砂 `drawBackdrop`，移除 `recordKey` / `mustRecord` / `cacheRenderedSurface` / `classyabaBlackRim` / `classyabaWhiteEdge`）
@@ -166,18 +166,19 @@
   - [x] `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt` & `MusicGallerySettingsSheet.kt`（画廊切至 Glasmio `conditionalLayerBackdrop(reuseContent = true)` + `trackBackdropPosition` + 深色 `GlasmioBackdropProvider` + 原生 `GlassSurface(NavigationGlassMaterial.Clear, nativeNavigationFlex = true)`，移除 `classyabaWhiteEdge` / 旧 `InteractiveHighlight` / 手工 `vibrancy+blur+lens`；设置页开关切至 Glasmio `rememberCanvasBackdrop(cardColor)`，`:app:compileDebugKotlin` 零告警通过）
 - [x] **5.4 MV 播放浮层**
   - `app/src/main/java/yos/music/player/ui/pages/mv/MvPlayerOverlay.kt`（`videoBackdrop` 切至 Glasmio `conditionalLayerBackdrop(reuseContent = true)` + `trackBackdropPosition` + 30fps `drawWithContent` 帧触发；按钮/重试胶囊切至原生 `GlassSurface(NavigationGlassMaterial.Clear, nativeNavigationFlex = true)`，音量/进度/预览/倍速胶囊切至 `navigationGlassBackground(NavigationGlassMaterial.Clear)` + `MvCapsulePressState` 驱动 Glasmio 原生 `InteractiveHighlight`，磨砂回退切至 Glasmio `drawBackdrop`，移除全部旧 Backdrop / `classyaba*` / `freezeSample`，`:app:compileDebugKotlin` 零告警通过）
-- [ ] **5.5 演示页与调试页**
-  - `app/src/main/java/yos/music/player/ui/pages/demo/ProgressiveBlurDemoPage.kt`
-  - `app/src/debug/java/yos/music/player/debug/DiagnosticActivity.kt`
-  - `app/src/debug/java/yos/music/player/debug/DropdownLabActivity.kt`
+- [x] **5.5 演示页与调试页**
+  - `app/src/main/java/yos/music/player/ui/pages/demo/ProgressiveBlurDemoPage.kt`（切至 Glasmio `rememberLayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `LocalTitlePageGlasmioBackdrop` + 录制外层 `GlasmioBackdropProvider`）
+  - `app/src/debug/java/yos/music/player/debug/DiagnosticActivity.kt`（切至 Glasmio `rememberLayerBackdrop` + `layerBackdrop` + `trackBackdropPosition` + `GlasmioBackdropProvider`）
+  - `app/src/debug/java/yos/music/player/debug/DropdownLabActivity.kt`（切至 Glasmio `rememberLayerBackdrop` + `LocalTitlePageGlasmioBackdrop` + `GlasmioBackdropProvider` + `glasmioBackdrop` 透传）
+  - 全仓业务页与调试页 `com.kyant.backdrop` 引用归零；完整 Phase 5 验收通过：`:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及 6 组核心单测（`PersonalFmSectionTest`、`DetailHeroTransitionLogicTest`、`SearchStateAndSanitizeTest`、`BottomChromeGeometryTest`、`LiquidBottomTabsIdleGateTest`、`PlayerShellShadowTest`）全部绿灯
 
 ---
 
 ## Phase 6：彻底移除旧库、测试迁移与全量回归
 
 - [ ] **6.1 清理已废弃的自研玻璃实现与临时桥接**
-  - 删除 `GlasmioBackdropBridge.kt`（临时桥接）
-  - 删除或清理已完全被 Glasmio 替代的旧文件：`Ios27GlassMaterial.kt`、`Ios27GlassEdge.kt`、`ClassyabaButtonBorder.kt`、`WrapHighlightStyle.kt`、`GlassDragScale.kt`、`InteractiveHighlight.kt`、`DampedDragAnimation.kt`、`DragGestureInspector.kt`
+  - 删除 `GlasmioBackdropBridge.kt`（临时桥接）及各已迁移组件上的过渡期 `LegacyBackdrop` 重载 / `LocalTitlePageBackdrop` / `rememberTitleBackdrop`
+  - 删除已完全被 Glasmio 替代的旧文件：`Ios27GlassMaterial.kt`、`Ios27GlassEdge.kt`、`ClassyabaButtonBorder.kt`、`WrapHighlightStyle.kt`、`GlassDragScale.kt`、`InteractiveHighlight.kt`、`DampedDragAnimation.kt`（**保留**纯 Compose 手势工具 `DragGestureInspector.kt`，其零 Backdrop 依赖且被画廊/资料库/人声分离/页面切换复用）
 - [ ] **6.2 整目录删除旧 `com.kyant.backdrop`**
   - 删除 `app/src/main/java/com/kyant/backdrop/`（41 文件）
   - 删除 `app/src/test/java/com/kyant/backdrop/`（2 文件：`LayerBackdropRecordDecisionTest.kt`, `InverseLayerScopeTest.kt`）
@@ -185,7 +186,7 @@
   - 全仓 grep 验证 `com.kyant.backdrop` 与 `yos.music.player.liquidmenu` 引用归零
 - [ ] **6.3 迁移测试与全量验收**
   - `app/src/test/java/yos/music/player/ui/pages/library/DetailHeroTransitionLogicTest.kt`（移除 `shouldReuseFrozenBackdropSample` 旧引用）
-  - `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`
+  - [x] `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`（已随 5.1 迁至 Glasmio）
   - `app/src/androidTest/java/yos/music/player/ui/widgets/liquid/GlassBlurSliderSwitchTest.kt`
   - `app/src/androidTest/java/yos/music/player/ui/widgets/basic/SonifyDialogTest.kt` & `LiquidDropdownLifecycleTest.kt`
   - 更新 `app/src/main/java/yos/music/player/ui/pages/settings/others/Acknowledgements.kt`（添加 Glasmio 开源致谢，清理已移除的 Haze/旧 Backdrop 说明）
