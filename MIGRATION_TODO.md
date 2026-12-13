@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3 已全部完成，下一阶段为 Phase 4（从 4.1 底部导航栏 `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` / `BottomNavgator.kt` 开始）  
+> **当前阶段**：Phase 3.5 进行中（按 D8 决议 1:1 复刻 Glasmio 原生按钮、一级/二级级联下拉动效与对话框材质；完成后进入 Phase 4）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -77,6 +77,23 @@
   - `app/src/main/java/yos/music/player/ui/widgets/basic/Title.kt`（新增 `rememberGlasmioTitleBackdrop` 与 `LocalTitlePageGlasmioBackdrop`，`BaseTitleGrid` / `BaseTitleList` 全量切至 Glasmio `LayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition`，并将 `GlasmioBackdropProvider` 严格限定在录制子树外的顶栏与弹层覆盖层防自引用；`TitleBar` / `TitleBarIcon` / `TitleBarGlassContext` / `LocalTitleBarMenuBackdrop` 切至 Glasmio 原生链路，保留过渡期 `rememberTitleBackdrop` 与 `TitleBar(LegacyLayerBackdrop)` 重载供 Phase 5 页面平滑衔接）
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/TitleBarGlassMenu.kt`、`SonifyLiquidMorphMenu.kt`、`LiquidGlassDropdownMenu.kt`（同步接入 Glasmio `TitleBarGlassContext` / `LocalTitleBarMenuBackdrop` / `LocalTitlePageGlasmioBackdrop` 回退链路）
   - Phase 3 完整验收通过：`LiquidBackdropLuminanceTest`、`AdaptiveBackdropLuminanceFormulaTest`、`DetailHeroTransitionLogicTest`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest`、`SearchStateAndSanitizeTest.evaluateTitleBarTintAlpha`、`:app:compileDebugAndroidTestKotlin`、`:app:assembleDebug` 全部绿灯
+
+---
+
+## Phase 3.5：1:1 复刻 Glasmio 原生样式与二级下拉动效（D8 精修）
+
+- [x] **3.5.1 顶栏圆钮 1:1 复刻 Glasmio（去掉旧手工投影/描边/裁剪/旧按压高光）**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（1:1 切换至 Glasmio 原生 `GlasmioIconButton(nativeNavigationFlex = true, size = 44.dp)`，彻底移除外层 `.clip(CircleShape)`、手写 `BlurMaskFilter` 投影、旧 `InteractiveHighlight`、`pressOverlay` 与 `accentTint` 覆盖；交叉淡化回退分支同步走 Glasmio 原生 `navigationGlassBackground(shadowAlpha = 1f, material = null)` + `applyGlassDragScale`）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidGlassDropdownMenu.kt` & `TitleBarGlassMenu.kt` & `Title.kt`（收起态顶栏圆钮对齐 44dp、移除外层裁切与 `drawBlurredPathShadow`/`CollapsedShadowColor*`/旧高光/旧 `PanelBlur` 覆写；`TitleBar` 开启液态玻璃时按 iOS 27 规范常驻原生 `GlasmioIconButton`，`:app:compileDebugKotlin` 绿灯通过）
+- [ ] **3.5.2 一级下拉菜单 1:1 对齐 Glasmio `IosMenus.kt`**
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（对齐 `34.dp` 连续圆角、`LocalGlassColors` / `LocalGlassAppearance` / `rememberGlassMaterialContext(inheritLuminance = false)`、移除 `accentTint` 覆盖与旧暗幕，提供 `TransformOrigin(0.5f, 0f)` 顶中缩放供二级级联复用）
+- [ ] **3.5.3 二级 Cascading Dropdown 1:1 复刻 Glasmio `IosCascadingMenu.kt` 动效**
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyCascadingSubmenu.kt`（1:1 复刻 UIKit 四组弹簧 `0.85/0.40s`、`1.0/0.40s`、`1.0/0.20s`、`1.0/0.50s`，父面板 `1 - 0.03 * geometry` 顶中缩放 + `1 - 0.5 * geometry` 内容渐淡，点击行原位淡出并长出 `ContinuousRoundedRectangle(32.dp)` 二级玻璃卡、`surfaceOutset 10dp→0dp`、`openingPivot`、头部 `FontWeight 400→600` + 箭头 `0°→90°` 旋转）
+  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（`NowPlayingMoreMenu` 倍速 / 歌单 / 定时关闭全部接入 1:1 级联展开，移除旧 Miuix `StackBelowAnchor` 与 `recede` 弹簧）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/AddToPlaylistMenu.kt`（歌曲行「加入歌单」切至 1:1 级联展开，替代旧横向滑页）
+- [ ] **3.5.4 对话框 `SonifyDialog.kt` 1:1 对齐 Glasmio `IosAlerts.kt` 并真机安装验收**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（液态分支对齐 `IosAlerts.kt`：`rememberSettledBackdrop`、`rememberGlassMaterialContext`、Glasmio 原生 `io.github.neoruaa.glasmio.glass.InteractiveHighlight`、`applyGlassDragScale`、`34.dp` 连续圆角、移除旧 `InteractiveHighlight` 与冗余调参）
+  - 完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及单测回归，并无线 ADB 安装到手机验证
 
 ---
 

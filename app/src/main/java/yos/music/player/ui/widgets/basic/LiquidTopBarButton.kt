@@ -1,63 +1,50 @@
 package yos.music.player.ui.widgets.basic
 
-import android.graphics.BlurMaskFilter
-import android.graphics.Path
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.CompositingStrategy
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
-import androidx.core.graphics.toColorInt
 import com.kyant.backdrop.Backdrop as LegacyBackdrop
-import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceBrightness
+import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.applyGlassDragScale
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
-import yos.music.player.ui.theme.isFlamingoInDarkMode
-import yos.music.player.ui.widgets.liquid.InteractiveHighlight
-import yos.music.player.ui.widgets.liquid.glassDiffusion
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
-import kotlin.math.ceil
 
 /**
- * 顶栏液态玻璃圆钮（Glasmio `NavigationGlassMaterial.RegularSmall` 材质）：
- * 42dp 圆，基于 Glasmio 原生液态玻璃与内影渲染，配合绘制期滚动联动 `backdropAlpha` / `shadowAlpha`、
- * `idleIconTint` 交叉淡化与按压放大 / 拖动微倾（≤5%）触觉反馈。
- * `draggable = true` 时按住可拖动：高光跟手、按钮朝手指方向微倾、松手回弹；
- * 此模式下点击改由 `InteractiveHighlight.onTap` 承接，`clickable` 仅保留语义角色。
+ * 顶栏液态玻璃圆钮（1:1 复刻 Glasmio `GlasmioIconButton` / iOS 27 导航圆钮）：
+ * - 直接采用 Glasmio 原生 44dp 规格、原生自动光学配方、原生 `navigationGlassBoxShadow` 外投影/边缘与
+ *   `nativeNavigationFlex` 按压弹性形变/高光，不再叠加旧 Backdrop 时期的手工描边、手工环影与外层裁切；
+ * - 保留 [backdropAlpha] 与 [idleIconTint] 兼容特殊全屏 Hero 过渡场景。
  */
 @Composable
 fun LiquidTopBarButton(
@@ -68,227 +55,140 @@ fun LiquidTopBarButton(
     modifier: Modifier = Modifier,
     iconSize: Dp = 24.dp,
     iconOffset: DpOffset = DpOffset.Zero,
-    buttonHeight: Dp = 42.dp,
+    buttonHeight: Dp = 44.dp,
     backdropAlpha: () -> Float = { 1f },
-    shadowAlpha: () -> Float = { 1f },
+    @Suppress("UNUSED_PARAMETER") shadowAlpha: () -> Float = { 1f },
     iconTint: Color = Color.Unspecified,
-    /**
-     * **无圆形玻璃底时**（顶栏未滚动，`backdropAlpha ≈ 0`）的图标色。
-     *
-     * 圆底由材质层按 `backdropAlpha` 淡出，而图标是它的兄弟节点、不跟着淡：
-     * 滚动前那颗钮只剩一个图标悬在页面裸背景上。背景不是主题白/黑的页面
-     * （专辑/歌单/艺人页是封面提取色）上，传入页面文字色可在绘制期平滑交叉淡化。
-     */
     idleIconTint: Color? = null,
     containerColor: Color = Color.Unspecified,
-    draggable: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") draggable: Boolean = false,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
-    val isLightTheme = !isFlamingoInDarkMode()
-    val isDark = !isLightTheme
-    val glassColors = LocalGlassColors.current
-    val currentDiffusion = normalizeGlassDiffusion(glassDiffusion)
-    val buttonAppearance = remember(currentDiffusion) {
-        GlassAppearance(
-            liquidGlassEnabled = true,
-            reduceTransparency = false,
-            adaptiveColorScheme = false,
-            glassDiffusion = currentDiffusion,
-        )
-    }
-    val innerShadows = rememberNavigationInnerShadows(enabled = true)
-    // 页面若有封面提取色则通过 Glasmio materialTint 柔和着色，与顶栏菜单收起态圆钮同源。
-    val accentTint = LocalTitleBarAccentTint.current
     val currentOnClick by rememberUpdatedState(onClick)
-    val resolvedContainerColor = if (containerColor != Color.Unspecified) containerColor else glassColors.container
-    val resolvedContentColor =
-        if (isLightTheme) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.85f)
-    val shadowColor = if (isLightTheme) "#06000000".toColorInt() else "#20000000".toColorInt()
-    val interactionSource = remember { MutableInteractionSource() }
-    val animationScope = rememberCoroutineScope()
-    val interactiveHighlight = remember(animationScope) {
-        InteractiveHighlight(
-            animationScope = animationScope,
-            // draggable 时手势层会吃掉指针事件、clickable 收不到点击，
-            // 未拖动即抬起由 onTap 承接点击（含触感），与 LiquidBottomTabs 同机制
-            onTap = {
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                currentOnClick()
-            }
-        )
-    }
-
-    val shadowLayer = rememberGraphicsLayer()
-    val shadowCache = remember {
-        object {
-            var recorded = false
-            var w = -1f
-            var h = -1f
-            var density = Float.NaN
-            var spreadBucket = -1
-            var color = 0
-            var light = false
-            var pad = 0f
+    val clickAction = remember(hapticFeedback) {
+        {
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+            currentOnClick()
         }
     }
 
-    Box(
-        modifier = modifier
-            // 按压缩放 + 拖动倾斜作用在整个按钮（投影/玻璃/图标同一图层）
-            .graphicsLayer {
-                val progress = interactiveHighlight.pressProgress
-                val scale = 1f + 6f.dp.toPx() / buttonHeight.toPx() * progress
-                scaleX = scale
-                scaleY = scale
-                val pressOffset = interactiveHighlight.offset
-                translationX = size.minDimension * 0.05f * pressOffset.x / size.maxDimension
-                translationY = size.minDimension * 0.05f * pressOffset.y / size.maxDimension
-            }
-            .size(buttonHeight)
-            .drawWithCache {
-                val path = Path()
-                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                var lastBlur = -1f
-                onDrawBehind {
-                    val spread = shadowAlpha()
-                    if (spread > 0.01f) {
-                        val spreadBucket = (spread.coerceIn(0f, 1f) * 255f).toInt()
-                        val canReuse = shadowCache.recorded &&
-                            shadowCache.w == size.width &&
-                            shadowCache.h == size.height &&
-                            shadowCache.density == density &&
-                            shadowCache.spreadBucket == spreadBucket &&
-                            shadowCache.color == shadowColor &&
-                            shadowCache.light == isLightTheme
-                        if (!canReuse) {
-                            val blurRadius = (10f * density * spread).coerceAtLeast(0.1f)
-                            val shadowSpread = (if (isLightTheme) 1f else 2f) * density * spread
-                            val shadowOffsetY = if (isLightTheme) 3.5f * density * spread else 0f
-                            val outerRadius = size.minDimension / 2f + shadowSpread
-                            val innerRadius = size.minDimension / 2f
-                            path.rewind()
-                            path.addCircle(center.x, center.y + shadowOffsetY, outerRadius, Path.Direction.CW)
-                            path.addCircle(center.x, center.y, innerRadius, Path.Direction.CCW)
-                            paint.color = android.graphics.Color.argb(
-                                (android.graphics.Color.alpha(shadowColor) * 3.2f).coerceAtMost(255f).toInt(),
-                                android.graphics.Color.red(shadowColor),
-                                android.graphics.Color.green(shadowColor),
-                                android.graphics.Color.blue(shadowColor)
-                            )
-                            if (blurRadius != lastBlur) {
-                                lastBlur = blurRadius
-                                paint.maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-                            }
-                            val pad = ceil(blurRadius * 2.5f + shadowSpread + shadowOffsetY + 2f * density)
-                            val layerW = ceil(size.width + pad * 2f).toInt().coerceAtLeast(1)
-                            val layerH = ceil(size.height + pad * 2f).toInt().coerceAtLeast(1)
-                            shadowLayer.compositingStrategy = CompositingStrategy.Offscreen
-                            shadowLayer.record(IntSize(layerW, layerH)) {
-                                drawIntoCanvas { canvas ->
-                                    canvas.save()
-                                    canvas.translate(pad, pad)
-                                    canvas.nativeCanvas.drawPath(path, paint)
-                                    canvas.restore()
-                                }
-                            }
-                            shadowCache.recorded = true
-                            shadowCache.w = size.width
-                            shadowCache.h = size.height
-                            shadowCache.density = density
-                            shadowCache.spreadBucket = spreadBucket
-                            shadowCache.color = shadowColor
-                            shadowCache.light = isLightTheme
-                            shadowCache.pad = pad
-                        }
-                        translate(-shadowCache.pad, -shadowCache.pad) {
-                            drawLayer(shadowLayer)
-                        }
-                    } else if (shadowCache.recorded) {
-                        shadowLayer.compositingStrategy = CompositingStrategy.Auto
-                        shadowCache.recorded = false
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
+    CompositionLocalProvider(
+        LocalGlassSurfaceBrightness provides 1f,
+        LocalGlassSurfaceStyle provides GlassSurfaceStyle.Navigation,
     ) {
-        val buttonShape = remember { { CircleShape } }
-        val pressOverlay: DrawScope.() -> Unit = remember(interactiveHighlight) {
-            {
-                val progress = interactiveHighlight.pressProgress
-                if (progress > 0.001f) {
-                    drawRect(Color.Black.copy(alpha = 0.03f * progress))
+        if (idleIconTint == null) {
+            // 1:1 Glasmio 原生导航圆钮（GlasmioIconButton + nativeNavigationFlex）
+            GlasmioIconButton(
+                onClick = clickAction,
+                modifier = modifier.graphicsLayer {
+                    alpha = backdropAlpha().coerceIn(0f, 1f)
+                },
+                backdrop = backdrop,
+                navigationSurfaceColor = containerColor.takeIf { it != Color.Unspecified },
+                nativeNavigationFlex = true,
+                size = buttonHeight,
+            ) {
+                val resolvedTint = if (iconTint != Color.Unspecified) {
+                    iconTint
+                } else {
+                    LocalGlassColors.current.content
                 }
+                Icon(
+                    painter = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .offset(iconOffset.x, iconOffset.y),
+                    tint = resolvedTint,
+                )
             }
-        }
-        Box(
-            modifier = Modifier
-                .size(buttonHeight)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = interactionSource,
-                    role = Role.Button,
-                    // draggable 模式下点击唯一走 InteractiveHighlight.onTap，避免双触发。
-                    onClick = {
-                        if (!draggable) {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                            currentOnClick()
-                        }
-                    }
-                )
-                .graphicsLayer {
-                    // 保持 layerBlock == null 让 Glasmio DrawBackdropNode 复用烘焙层，
-                    // 滚动联动淡入挂在外置 graphicsLayer 上。
-                    alpha = backdropAlpha()
-                }
-                .navigationGlassBackground(
-                    backdrop = backdrop,
-                    shape = buttonShape,
-                    containerColor = resolvedContainerColor,
-                    navigationMaterial = true,
-                    innerShadows = innerShadows,
-                    isDark = isDark,
-                    pressOverlay = pressOverlay,
-                    layerBlock = null,
-                    appearance = buttonAppearance,
-                    shadowAlpha = 0f,
-                    material = NavigationGlassMaterial.RegularSmall,
-                    materialTint = accentTint?.takeIf { it.alpha > 0.005f },
-                )
-                .then(interactiveHighlight.modifier)
-                .then(if (draggable) interactiveHighlight.gestureModifier else interactiveHighlight.pressOnlyModifier)
-                .zIndex(0f)
-        )
-        // 图标着色：需要自适应时按 backdropAlpha 在「无底的页面色」与「有底的主题色」
-        // 之间绘制期混色（见 idleIconTint 注释）。用 ColorFilter.tint 挂在绘制期求值，
-        // 不经过 Icon 的 tint 参数，避免逐帧重组。
-        val baseIconTint = if (iconTint != Color.Unspecified) iconTint else resolvedContentColor
-        val idleTint = idleIconTint
-        val iconModifier = Modifier
-            .size(iconSize)
-            .offset(iconOffset.x, iconOffset.y)
-            .zIndex(1f)
-            .then(
-                if (idleTint != null) {
-                    Modifier.graphicsLayer {
-                        // 圆底消失 = 图标直接压在页面背景上 → 用页面文字色
-                        val presence = backdropAlpha().coerceIn(0f, 1f)
-                        colorFilter = ColorFilter.tint(
-                            androidx.compose.ui.graphics.lerp(idleTint, baseIconTint, presence)
+        } else {
+            // 仅在调用方需要「无圆底时裸图标反色 → 有圆底时切回 Glasmio 主题色」交叉淡化时启用，
+            // 材质、投影、按压弹跳与高光均 100% 沿用 Glasmio 原生管线（严禁外层 clip 裁掉阴影）。
+            val appearance = LocalGlassAppearance.current
+            val materialContext = rememberGlassMaterialContext(
+                sampleBackdrop = true,
+                inheritLuminance = false,
+            )
+            val glassColors = materialContext.colors
+            val innerShadows = rememberNavigationInnerShadows(enabled = appearance.usesBackdrop)
+            val animationScope = rememberCoroutineScope()
+            val interactiveHighlight = remember(animationScope) {
+                InteractiveHighlight(animationScope = animationScope)
+            }
+            val pressProgressState = remember(interactiveHighlight) {
+                derivedStateOf { interactiveHighlight.pressProgress }
+            }
+            val buttonShape = remember { { CircleShape } }
+            val resolvedContainerColor = if (containerColor != Color.Unspecified) {
+                containerColor
+            } else {
+                glassColors.container
+            }
+            val baseIconTint = if (iconTint != Color.Unspecified) iconTint else glassColors.content
+
+            Box(
+                modifier = modifier
+                    .size(buttonHeight)
+                    .graphicsLayer {
+                        applyGlassDragScale(
+                            pressProgress = interactiveHighlight.pressProgress,
+                            offset = interactiveHighlight.offset,
+                            nativeButtonLift = true,
+                            allowPressOvershoot = true,
                         )
                     }
-                } else Modifier
-            )
-        Icon(
-            painter = icon,
-            contentDescription = contentDescription,
-            modifier = iconModifier,
-            tint = if (idleTint != null) Color.White else baseIconTint
-        )
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = clickAction,
+                    )
+                    .then(interactiveHighlight.gestureModifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            alpha = backdropAlpha().coerceIn(0f, 1f)
+                        }
+                        .navigationGlassBackground(
+                            backdrop = backdrop,
+                            shape = buttonShape,
+                            containerColor = resolvedContainerColor,
+                            navigationMaterial = true,
+                            innerShadows = innerShadows,
+                            isDark = materialContext.isDark,
+                            materialContext = materialContext,
+                            pressProgressState = pressProgressState,
+                            appearance = appearance,
+                            shadowAlpha = 1f,
+                            material = null,
+                        )
+                        .then(interactiveHighlight.modifier),
+                )
+                Icon(
+                    painter = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .offset(iconOffset.x, iconOffset.y)
+                        .graphicsLayer {
+                            val presence = backdropAlpha().coerceIn(0f, 1f)
+                            colorFilter = ColorFilter.tint(
+                                androidx.compose.ui.graphics.lerp(idleIconTint, baseIconTint, presence)
+                            )
+                        },
+                    tint = Color.White,
+                )
+            }
+        }
     }
 }
 
 /**
- * 过渡期旧 Backdrop 桥接重载：供尚未切换至 Glasmio `LayerBackdrop` 的页面（`Title` / `ArtistDetail`）
+ * 过渡期旧 Backdrop 桥接重载：供尚未切换至 Glasmio `LayerBackdrop` 的页面（`ArtistDetail`）
  * 无缝过渡；Phase 5/6 收口后移除。
  */
 @Composable
@@ -300,7 +200,7 @@ fun LiquidTopBarButton(
     modifier: Modifier = Modifier,
     iconSize: Dp = 24.dp,
     iconOffset: DpOffset = DpOffset.Zero,
-    buttonHeight: Dp = 42.dp,
+    buttonHeight: Dp = 44.dp,
     backdropAlpha: () -> Float = { 1f },
     shadowAlpha: () -> Float = { 1f },
     iconTint: Color = Color.Unspecified,

@@ -1,6 +1,5 @@
 package yos.music.player.ui.widgets.dropdown
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -22,7 +21,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -34,22 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asAndroidPath
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,11 +64,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop as LegacyBackdrop
-import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceBrightness
+import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.ToolbarMenuPortal
+import io.github.neoruaa.glasmio.glass.applyGlassDragScale
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
@@ -83,17 +79,15 @@ import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawBackdrop
 import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import kotlinx.coroutines.launch
 import yos.music.player.R
-import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
-import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBorderWidth
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarIconTint
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.liquid.glassDiffusion
 import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /** 外层为阴影预留的内缩；外部按"占位槽真实位置"摆放本控件时需要减掉它 */
@@ -103,19 +97,12 @@ private val DefaultOnDrawBackdrop: androidx.compose.ui.graphics.drawscope.DrawSc
     it()
 }
 
-/** 收起态圆形按钮直径，也是双水滴容器变换的起点尺寸 */
-private val ButtonDiameter = 42.dp
+/** 收起态圆形按钮直径（1:1 对齐 Glasmio `GlassDimensions.iconButtonSize = 44.dp`） */
+private val ButtonDiameter = 44.dp
 
-/** 面板自适应宽度区间（告别原先固定 200dp / MeloX 固定 232dp，短菜单紧凑、长中文不截断） */
+/** 面板自适应宽度区间 */
 private val TitleMenuMinWidth = 200.dp
 private val TitleMenuMaxWidth = 280.dp
-
-private const val PanelBlur = 4f
-private val CollapsedShadowColorLight = Color(0x06000000)
-private val CollapsedShadowColorDark = Color(0x20000000)
-private const val CollapsedShadowBlur = 10f
-private const val ShadowExtend = 2f
-private const val ShadowAlphaGain = 3.2f
 
 /**
  * 顶栏菜单定位提供者：右缘对齐顶栏圆钮右缘、顶缘对齐圆钮顶缘（下方空间不足时自动上翻）。
@@ -193,16 +180,12 @@ fun LiquidGlassDropdownMenu(
 
     val glassOn = isDropdownGlassEnabled()
     val frostedScale = frostedBlurScale
-    val currentDiffusion = normalizeGlassDiffusion(glassDiffusion)
-    val glassColors = LocalGlassColors.current
-    val buttonAppearance = remember(currentDiffusion) {
-        GlassAppearance(
-            liquidGlassEnabled = true,
-            reduceTransparency = false,
-            adaptiveColorScheme = false,
-            glassDiffusion = currentDiffusion,
-        )
-    }
+    val appearance = LocalGlassAppearance.current
+    val materialContext = rememberGlassMaterialContext(
+        sampleBackdrop = glassOn,
+        inheritLuminance = false,
+    )
+    val glassColors = materialContext.colors
     val innerShadows = rememberNavigationInnerShadows(enabled = glassOn)
     val pageGlasmioBackdrop = yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop.current
     val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
@@ -213,10 +196,8 @@ fun LiquidGlassDropdownMenu(
     }
     val frostedSurfaceColor = frostedTopBarSurfaceColor(isLightTheme)
     val frostedBorderColor = frostedTopBarBorderColor(isLightTheme)
-    val accentTint = LocalTitleBarAccentTint.current
     val triggerIconTint = when {
-        glassOn && isLightTheme -> Color.Black.copy(alpha = 0.85f)
-        glassOn -> Color.White.copy(alpha = 0.85f)
+        glassOn -> glassColors.content
         else -> contentColor ?: frostedTopBarIconTint(isLightTheme)
     }
 
@@ -227,7 +208,7 @@ fun LiquidGlassDropdownMenu(
         onExpand?.invoke()
     }
 
-    // 追踪 42dp 按钮在窗口中的精确矩形，供双水滴 Morph 起点使用
+    // 追踪 44dp 按钮在窗口中的精确矩形，供双水滴 Morph 起点使用
     var buttonBoundsInWindow by remember { mutableStateOf(IntRect.Zero) }
     // 是否正由 Morph 弹层接管绘制（待首帧完成测量且 Morph 引擎初始化后原子接管，完全收起回位后交还静息圆钮）
     var morphActive by remember { mutableStateOf(false) }
@@ -242,20 +223,21 @@ fun LiquidGlassDropdownMenu(
         )
     }
 
-    val buttonHighlight = remember(coroutineScope, isLightTheme) {
-        InteractiveHighlight(
-            animationScope = coroutineScope,
-            radiusScale = { 1f },
-            radiusBaseDp = 42.dp,
-            lightPeakAlpha = { 0.15f },
-            isDarkMode = !isLightTheme,
-        )
+    val buttonHighlight = remember(coroutineScope) {
+        InteractiveHighlight(animationScope = coroutineScope)
+    }
+    val pressProgressState = remember(buttonHighlight) {
+        derivedStateOf { buttonHighlight.pressProgress }
     }
     val buttonShape = remember { CircleShape }
     val buttonShapeProvider = remember(buttonShape) { { buttonShape } }
     val collapsedVisible = !morphActive
     val materialVisible = if (glassOn) materialAlpha else 1f
 
+    CompositionLocalProvider(
+        LocalGlassSurfaceBrightness provides 1f,
+        LocalGlassSurfaceStyle provides GlassSurfaceStyle.Navigation,
+    ) {
     Box(
         modifier = modifier.padding(LiquidGlassDropdownShadowPadding),
     ) {
@@ -267,6 +249,14 @@ fun LiquidGlassDropdownMenu(
                     translationX = o.x
                     translationY = o.y
                     alpha = if (collapsedVisible) 1f else 0f
+                    if (glassOn && collapsedVisible) {
+                        applyGlassDragScale(
+                            pressProgress = buttonHighlight.pressProgress,
+                            offset = buttonHighlight.offset,
+                            nativeButtonLift = true,
+                            allowPressOvershoot = true,
+                        )
+                    }
                 }
                 .size(ButtonDiameter)
                 .onGloballyPositioned { coords ->
@@ -281,45 +271,11 @@ fun LiquidGlassDropdownMenu(
                         buttonBoundsInWindow = bounds
                     }
                 }
-                .then(if (collapsedVisible) buttonHighlight.gestureModifier else Modifier)
-                .drawBehind {
-                    val spread = if (glassOn) materialVisible else 0f
-                    if (collapsedVisible && spread > 0.01f) {
-                        val shadowColor = if (isLightTheme) CollapsedShadowColorLight else CollapsedShadowColorDark
-                        val blurRadius = CollapsedShadowBlur * this.density * spread
-                        val collapsedSpread = (if (isLightTheme) 1f else ShadowExtend) * this.density * spread
-                        val shadowOffsetY = if (isLightTheme) 3.5f * this.density * spread else 0f
-                        val r = size.minDimension / 2f
-                        val ringPath = Path().apply {
-                            addRoundRect(
-                                RoundRect(
-                                    rect = Rect(
-                                        -collapsedSpread, -collapsedSpread + shadowOffsetY,
-                                        size.width + collapsedSpread, size.height + collapsedSpread + shadowOffsetY,
-                                    ),
-                                    cornerRadius = CornerRadius(r + collapsedSpread, r + collapsedSpread),
-                                ),
-                                Path.Direction.Clockwise,
-                            )
-                            addRoundRect(
-                                RoundRect(
-                                    rect = Rect(0f, 0f, size.width, size.height),
-                                    cornerRadius = CornerRadius(r, r),
-                                ),
-                                Path.Direction.CounterClockwise,
-                            )
-                        }
-                        drawBlurredPathShadow(
-                            path = ringPath,
-                            color = shadowColor.copy(alpha = (shadowColor.alpha * ShadowAlphaGain).coerceAtMost(1f)),
-                            blurRadius = blurRadius.coerceAtLeast(0.1f),
-                        )
-                    }
-                }
-                .clip(buttonShape),
+                .then(if (collapsedVisible && glassOn) buttonHighlight.gestureModifier else Modifier),
         ) {
             key(glassOn) {
                 if (glassOn) {
+                    // 1:1 Glasmio 原生导航圆钮材质与原生外投影（绝不在外层 clip 裁掉阴影与玻璃边缘）
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -330,13 +286,15 @@ fun LiquidGlassDropdownMenu(
                                 containerColor = glassColors.container,
                                 navigationMaterial = true,
                                 innerShadows = innerShadows,
-                                isDark = isDark,
-                                appearance = buttonAppearance,
-                                material = NavigationGlassMaterial.RegularSmall,
-                                materialTint = accentTint?.takeIf { it.alpha > 0.005f },
-                                shadowAlpha = 0f,
+                                isDark = materialContext.isDark,
+                                materialContext = materialContext,
+                                pressProgressState = pressProgressState,
+                                appearance = appearance,
+                                material = null,
+                                shadowAlpha = 1f,
                                 layerBlock = null,
-                            ),
+                            )
+                            .then(buttonHighlight.modifier),
                     )
                 } else {
                     val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
@@ -346,17 +304,13 @@ fun LiquidGlassDropdownMenu(
                         }
                     }
                     val frostedSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-                        remember(frostedSurfaceColor, accentTint) {
-                            {
-                                drawRect(frostedSurfaceColor)
-                                if (accentTint != null && accentTint.alpha > 0.005f) {
-                                    drawRect(accentTint)
-                                }
-                            }
+                        remember(frostedSurfaceColor) {
+                            { drawRect(frostedSurfaceColor) }
                         }
                     Box(
                         modifier = Modifier
                             .matchParentSize()
+                            .clip(buttonShape)
                             .drawBackdrop(
                                 backdrop = resolvedGlasmioBackdrop,
                                 shape = buttonShapeProvider,
@@ -370,12 +324,6 @@ fun LiquidGlassDropdownMenu(
                     )
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .then(buttonHighlight.modifier),
-            )
 
             if (triggerIcon != null) {
                 Box(
@@ -394,7 +342,7 @@ fun LiquidGlassDropdownMenu(
                         }
                         .graphicsLayer {
                             val idleTint = idleIconTint
-                            if (glassOn && idleTint != null) {
+                            if (glassOn && idleTint != null && materialVisible < 0.999f) {
                                 val presence = materialVisible.coerceIn(0f, 1f)
                                 colorFilter = ColorFilter.tint(
                                     androidx.compose.ui.graphics.lerp(idleTint, triggerIconTint, presence),
@@ -431,6 +379,7 @@ fun LiquidGlassDropdownMenu(
             }
         }
     }
+    }
 
     // 统一双水滴液态玻璃展开层（独立注册到同窗口 OverlayHost，zIndex=2f 压在顶栏圆钮之上，零跨窗闪帧）
     SonifyLiquidMorphMenu(
@@ -446,8 +395,8 @@ fun LiquidGlassDropdownMenu(
         positionProvider = titleBarDropdownPositionProvider(),
         alignment = PopupPositionProvider.Align.End,
         sourceHasGlassBackground = true,
-        sourceMaterial = NavigationGlassMaterial.RegularSmall,
-        sourceFrostRadius = PanelBlur.dp,
+        sourceMaterial = null,
+        sourceFrostRadius = null,
         sourcePortal = triggerPortal,
         minWidth = TitleMenuMinWidth,
         contentPadding = PaddingValues(0.dp),
@@ -543,19 +492,5 @@ fun LiquidGlassDropdownMenuItem(
                 },
             )
         }
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBlurredPathShadow(
-    path: Path,
-    color: Color,
-    blurRadius: Float,
-) {
-    val paint = android.graphics.Paint().apply {
-        this.color = color.toArgb()
-        maskFilter = android.graphics.BlurMaskFilter(blurRadius, android.graphics.BlurMaskFilter.Blur.NORMAL)
-    }
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawPath(path.asAndroidPath(), paint)
     }
 }

@@ -104,7 +104,7 @@ fun TitleBarGlassMenu(
 
     Box(
         modifier = modifier
-            .size(42.dp)
+            .size(44.dp)
             .onPlaced { coordinates ->
                 if (host != null) {
                     coordHolder.slotCoords = coordinates

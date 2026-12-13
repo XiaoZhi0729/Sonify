@@ -545,10 +545,11 @@ private fun BaseTitleGrid(
     val pageGradient = LocalPageGradient.current
     val titleBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
     val overlayHost = remember { TitleOverlayHost() }
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon) {
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
         derivedStateOf {
             collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
+                (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
         }
     }
@@ -707,10 +708,11 @@ private fun BaseTitleList(
     val pageGradient = LocalPageGradient.current
     val titleBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
     val overlayHost = remember { TitleOverlayHost() }
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon) {
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
         derivedStateOf {
             collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
+                (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
         }
     }
@@ -1192,8 +1194,7 @@ fun TitleBarIcon(
                 iconSize = iconSize,
                 backdropAlpha = glass.backdropAlpha,
                 shadowAlpha = glass.shadowAlpha,
-                // 同返回键：圆底未出现时图标压在页面背景上，用页面文字色自适应
-                idleIconTint = contentColor,
+                idleIconTint = null,
                 draggable = true,
             )
         }
@@ -1283,7 +1284,8 @@ fun TitleBar(
     backdropContentEpoch: (() -> Int)? = null,
 ) {
     val barVisible = barBackgroundVisible ?: showSmallTitle
-    val buttonGlassVisible = alwaysShowButtonGlass || barVisible.value
+    // iOS 27 / Glasmio 1:1 规范：开启液态玻璃时，顶栏圆钮常驻浮起为 GlasmioIconButton
+    val buttonGlassVisible = SettingsLibrary.BarBlurEffect || alwaysShowButtonGlass || barVisible.value
     val glassBackdropAlpha = remember { Animatable(if (buttonGlassVisible) 1f else 0f) }
     val glassShadowAlpha = remember { Animatable(if (buttonGlassVisible) 1f else 0f) }
     LaunchedEffect(buttonGlassVisible) {
@@ -1371,7 +1373,7 @@ fun TitleBar(
                                     iconOffset = DpOffset((-2).dp, 0.dp),
                                     backdropAlpha = { glassBackdropAlpha.value },
                                     shadowAlpha = { glassShadowAlpha.value },
-                                    idleIconTint = backIconTint,
+                                    idleIconTint = null,
                                     draggable = true,
                                 )
                             } else {
