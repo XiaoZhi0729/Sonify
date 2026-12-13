@@ -171,6 +171,12 @@
   - `app/src/debug/java/yos/music/player/debug/DiagnosticActivity.kt`（切至 Glasmio `rememberLayerBackdrop` + `layerBackdrop` + `trackBackdropPosition` + `GlasmioBackdropProvider`）
   - `app/src/debug/java/yos/music/player/debug/DropdownLabActivity.kt`（切至 Glasmio `rememberLayerBackdrop` + `LocalTitlePageGlasmioBackdrop` + `GlasmioBackdropProvider` + `glasmioBackdrop` 透传）
   - 全仓业务页与调试页 `com.kyant.backdrop` 引用归零；完整 Phase 5 验收通过：`:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及 6 组核心单测（`PersonalFmSectionTest`、`DetailHeroTransitionLogicTest`、`SearchStateAndSanitizeTest`、`BottomChromeGeometryTest`、`LiquidBottomTabsIdleGateTest`、`PlayerShellShadowTest`）全部绿灯
+- [x] **5.6 Phase 5 真机反馈五项问题精修（封面取色防渗色 + 搜索下拉采样 + 迷你播放器展开/收起显示 + 平板分栏圆角过渡 + 平板顶栏防遮挡）**
+  - `TrackBackdrop.kt` & `FavoritesNavHost.kt`：`PageGradientRoot` 新增 `applyTrackGradient` 门禁（仅实际绘制渐变背景的「喜爱」页传 `true`），主页 / 资料库 / 搜索保持自身 `pageBaseColor`，顶栏模糊与底部渐隐遮罩不再被封面色渗染
+  - `SearchPage.kt`：将 `resultsBackdrop` 与新建 `resultsOverlayHost` 提升至根层并向 `SearchResultsLayer` 注入 `LocalTitlePageGlasmioBackdrop` / `LocalTitleOverlayHost`，在录制层外 `zIndex(4f)` 挂载 `GlasmioBackdropProvider(resultsBackdrop) { TitleOverlayHostSlot(resultsOverlayHost) }`，弹层打开时自动开启全屏高度采样，彻底修复搜索结果歌曲 `⋮` 下拉变灰；同步在平板顶栏激活时对齐 Glasmio Demo `SearchTopPadding = 65.dp` 防顶栏遮挡搜索框
+  - `MainActivity.kt`：`PlayerShell` 移除旧版未裁切 `drawShellCheapRim` 廉价描边与 `65% scrimColorProvider()` 穿底/闪色，改为中性 `shellColorForDraw` 在 `progress 0..0.25` 平滑拉满至 100% 不透明并同步背景显现曲线（`smoothStep(0f, 0.55f, progress)`），收起落位圆角态 200ms 柔化交回 Glasmio 实时玻璃；`NavPageVisual` 在平板侧栏展开时按右侧窗格 `[inset..W]` 独立中心缩放并让贴近侧栏的内侧圆角随 `progress 0..0.35` 从 `0dp` 平滑长出（主页面与底部遮罩同步）
+  - `SonifyAdaptiveSidebar.kt`、`CirroNavHost.kt`、`ArtistDetail.kt`、`Title.kt`：分离 `hideSidebar` 与 `showTopBar`（搜索输入/底栏定制隐藏顶栏不误收已展开侧栏）；`CirroNavHost` 在平板分栏态下让展开卡片起始边终点圆角收至 `0dp`、底页退远内侧圆角按 `0..0.35` 进度平滑长出消除起止跳变；`ArtistDetail` 居中折叠小标题接入 `LocalSonifyTopTabBarActive` 防与 `GlasmioTabBar` 重叠，`Title.kt` 二级页在顶栏激活时补足 `14dp` 顶距对齐 Glasmio Demo `72dp` 留白
+  - 完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及 9 组核心单测全部绿灯通过
 
 ---
 

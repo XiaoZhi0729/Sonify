@@ -35,6 +35,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
@@ -49,10 +51,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
+import yos.music.player.ui.widgets.basic.LocalSonifySidebarInsetPx
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -294,7 +298,28 @@ fun CirroNavHost(
     val graphicsContext = LocalGraphicsContext.current
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    val pageCorners = rememberCirroDeviceCornerSpec()
+    val deviceCorners = rememberCirroDeviceCornerSpec()
+    val sidebarInsetProvider = LocalSonifySidebarInsetPx.current
+    val hasStartSidebar by remember(sidebarInsetProvider) {
+        derivedStateOf { sidebarInsetProvider() > 0 }
+    }
+    // 平板左侧栏展开时，右侧窗格贴近侧栏的起始边静止态为直角（0dp），仅靠屏幕外缘的一侧带物理屏幕圆角：
+    // - 展开卡片终点（pageCorners）使用 start=0dp，确保落位及返程起手零圆角跳变；
+    // - 底页后退缩至 0.92x 时使用 deviceCorners 在绘制期按进度平滑长出内侧圆角。
+    val pageCorners = remember(deviceCorners, hasStartSidebar) {
+        if (hasStartSidebar) deviceCorners.copy(topStart = 0.dp, bottomStart = 0.dp)
+        else deviceCorners
+    }
+    val maxDeviceCornerPx = remember(deviceCorners, density) {
+        with(density) {
+            maxOf(
+                deviceCorners.topStart,
+                deviceCorners.topEnd,
+                deviceCorners.bottomEnd,
+                deviceCorners.bottomStart,
+            ).toPx()
+        }
+    }
     val defaultPageBg = MaterialTheme.colorScheme.background
 
     var hostCoordinates by remember(navController) { mutableStateOf<LayoutCoordinates?>(null) }
@@ -1193,9 +1218,46 @@ fun CirroNavHost(
                                     CompositingStrategy.Auto
                                 }
                             }
-                            .cirroCornerMaskClipInLayer(
-                                corners = pageCorners,
-                                enabled = shouldClipCorners,
+                            .then(
+                                if (hasStartSidebar) {
+                                    Modifier.cirroCornerMaskClipInLayer(
+                                        bounds = { Rect(Offset.Zero, it) },
+                                        corners = { rectSize ->
+                                            val full = deviceCorners.resolve(rectSize, direction, density)
+                                            val rawP = when {
+                                                shouldClipUnderlayCornersState.value ->
+                                                    (underlayDriver?.underlayProgress?.value ?: 0f).coerceIn(0f, 1f)
+                                                isOriginDepthAnimatingState.value ->
+                                                    (1f - transition.progress.value).coerceIn(0f, 1f)
+                                                else -> 0f
+                                            }
+                                            val t = (rawP / 0.35f).coerceIn(0f, 1f)
+                                            val innerFraction = t * t * (3f - 2f * t)
+                                            if (direction == LayoutDirection.Ltr) {
+                                                CirroCornerRadii(
+                                                    topLeft = full.topLeft * innerFraction,
+                                                    topRight = full.topRight,
+                                                    bottomRight = full.bottomRight,
+                                                    bottomLeft = full.bottomLeft * innerFraction,
+                                                )
+                                            } else {
+                                                CirroCornerRadii(
+                                                    topLeft = full.topLeft,
+                                                    topRight = full.topRight * innerFraction,
+                                                    bottomRight = full.bottomRight * innerFraction,
+                                                    bottomLeft = full.bottomLeft,
+                                                )
+                                            }
+                                        },
+                                        maximumRadiusPx = maxDeviceCornerPx,
+                                        enabled = shouldClipCorners,
+                                    )
+                                } else {
+                                    Modifier.cirroCornerMaskClipInLayer(
+                                        corners = deviceCorners,
+                                        enabled = shouldClipCorners,
+                                    )
+                                }
                             )
                             .then(
                                 transition.caller?.let { snapshot ->

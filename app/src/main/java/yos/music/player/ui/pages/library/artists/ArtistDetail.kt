@@ -1579,6 +1579,7 @@ fun ArtistDetail(
                                 }
                             }
                         }
+                        val topTabBarActive = yos.music.player.ui.widgets.basic.LocalSonifyTopTabBarActive.current
                         Text(
                             text = detail.value?.name?.ifEmpty { artistName } ?: artistName,
                             fontSize = 18.5.sp,
@@ -1588,7 +1589,7 @@ fun ArtistDetail(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(horizontal = 70.dp)
-                                .alpha(smallTitleAlpha)
+                                .alpha(if (topTabBarActive) 0f else smallTitleAlpha)
                         )
                     }
                     if (!SettingsLibrary.BarBlurEffect) {

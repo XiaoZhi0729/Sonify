@@ -516,8 +516,13 @@ private fun BaseTitleGrid(
 ) {
     val state = gridState
     val refresh = rememberMochiRefreshState(refreshing, onRefresh)
+    // 平板顶部居中 GlasmioTabBar 激活时，为二级页大标题补足 14dp 顶距（总计 statusBars + 76dp），
+    // 对齐 Glasmio Demo 的 72dp 顶部留白，避免与顶部胶囊和下拉刷新指示器视觉紧贴或重叠。
+    val topTabBarActive = LocalSonifyTopTabBarActive.current
+    val effectiveExtraTopPadding =
+        if (topTabBarActive && extraTopPadding < 14.dp) 14.dp else extraTopPadding
     // Nexio 式二态折叠：大标题触及栏缘前不透明、没入后小标题才出现、松手吸附到两端
-    val collapse = rememberTitleCollapse(state, extraTopPadding)
+    val collapse = rememberTitleCollapse(state, effectiveExtraTopPadding)
 
     val effectiveRightBarIcon: @Composable (RowScope.() -> Unit)? =
         rightBarIcon ?: if (topRightIcon != null && onTopRightIcon != null) {
@@ -581,7 +586,7 @@ private fun BaseTitleGrid(
                 contentPadding = PaddingValues(
                     start = 20.dp,
                     end = 20.dp,
-                    top = 54.dp + extraTopPadding
+                    top = 54.dp + effectiveExtraTopPadding
                 )
             ) {
                 item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
@@ -609,7 +614,7 @@ private fun BaseTitleGrid(
                     refresh,
                     Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 54.dp + extraTopPadding),
+                        .padding(top = 54.dp + effectiveExtraTopPadding),
                     scrollAway = {
                         if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat()
                         else Float.MAX_VALUE
@@ -679,8 +684,13 @@ private fun BaseTitleList(
 ) {
     val state = listState
     val refresh = rememberMochiRefreshState(refreshing, onRefresh)
+    // 平板顶部居中 GlasmioTabBar 激活时，为二级页大标题补足 14dp 顶距（总计 statusBars + 76dp），
+    // 对齐 Glasmio Demo 的 72dp 顶部留白，避免与顶部胶囊和下拉刷新指示器视觉紧贴或重叠。
+    val topTabBarActive = LocalSonifyTopTabBarActive.current
+    val effectiveExtraTopPadding =
+        if (topTabBarActive && extraTopPadding < 14.dp) 14.dp else extraTopPadding
     // Nexio 式二态折叠：大标题触及栏缘前不透明、没入后小标题才出现、松手吸附到两端
-    val collapse = rememberTitleCollapse(state, extraTopPadding)
+    val collapse = rememberTitleCollapse(state, effectiveExtraTopPadding)
 
     val effectiveRightBarIcon: @Composable (RowScope.() -> Unit)? =
         rightBarIcon ?: if (topRightIcon != null && onTopRightIcon != null) {
@@ -738,7 +748,7 @@ private fun BaseTitleList(
                     .observeBottomChromePageScroll(state),
                 flingBehavior = rememberOverscrollFlingBehavior { state },
                 contentPadding = PaddingValues(
-                    top = 54.dp + extraTopPadding,
+                    top = 54.dp + effectiveExtraTopPadding,
                 )
             ) {
                 item("title") {
@@ -770,7 +780,7 @@ private fun BaseTitleList(
                     refresh,
                     Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 54.dp + extraTopPadding),
+                        .padding(top = 54.dp + effectiveExtraTopPadding),
                     scrollAway = {
                         if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat()
                         else Float.MAX_VALUE
