@@ -36,7 +36,8 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.Backdrop as LegacyBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -183,7 +184,8 @@ fun ListPopupLayout(
     onDismissFinished: (() -> Unit)? = null,
     maxHeight: Dp? = null,
     minWidth: Dp = ListPopupDefaults.MinWidth,
-    liquidGlassBackdrop: Backdrop? = null,
+    liquidGlassBackdrop: LegacyBackdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     onFractionProgress: ((Float) -> Unit)? = null,
     collapseSize: IntSize? = null,
     collapseExtra: DpSize = DpSize.Zero,
@@ -221,6 +223,7 @@ fun ListPopupLayout(
         onDismissRequest = { onDismissRequest?.invoke() },
         onDismissFinished = { onDismissFinished?.invoke() },
         backdrop = liquidGlassBackdrop,
+        glasmioBackdrop = glasmioBackdrop,
         anchorBoundsInWindow = parentBounds,
         positionProvider = popupPositionProvider,
         alignment = alignment,

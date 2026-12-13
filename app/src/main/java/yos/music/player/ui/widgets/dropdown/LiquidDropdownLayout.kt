@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.Backdrop as LegacyBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.ui.widgets.basic.LiquidDropdownColumn
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
@@ -283,7 +284,8 @@ fun LiquidDropdownLayout(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit = {},
-    backdrop: Backdrop? = null,
+    backdrop: LegacyBackdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     alignment: PopupPositionProvider.Align = PopupPositionProvider.Align.End,
     positionProvider: PopupPositionProvider = liquidDropdownPositionProvider(),
     maxHeight: Dp? = null,
@@ -317,6 +319,7 @@ fun LiquidDropdownLayout(
         maxHeight = maxHeight,
         minWidth = ListPopupDefaults.MinWidth,
         liquidGlassBackdrop = backdrop,
+        glasmioBackdrop = glasmioBackdrop,
         onFractionProgress = onFractionProgress,
         collapseSize = collapseSize,
         collapseExtra = collapseExtra,
@@ -364,7 +367,8 @@ fun LiquidOverlayDropdownPopup(
     show: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
-    backdrop: Backdrop? = null,
+    backdrop: LegacyBackdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     collapseSize: IntSize? = null,
     collapseExtra: DpSize = DpSize(14.dp, 10.dp),
     collapseContent: (@Composable () -> Unit)? = null,
@@ -392,6 +396,7 @@ fun LiquidOverlayDropdownPopup(
         onDismissRequest = onDismissRequest,
         onDismissFinished = onDismissFinished,
         backdrop = backdrop,
+        glasmioBackdrop = glasmioBackdrop,
         alignment = alignment,
         positionProvider = positionProvider,
         maxHeight = maxHeight,

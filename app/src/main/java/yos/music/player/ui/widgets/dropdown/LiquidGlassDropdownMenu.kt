@@ -70,27 +70,31 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import kotlinx.coroutines.launch
-import yos.music.player.R
-import yos.music.player.data.libraries.SettingsLibrary
+import com.kyant.backdrop.Backdrop as LegacyBackdrop
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.ToolbarMenuPortal
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
+import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import kotlinx.coroutines.launch
+import yos.music.player.R
 import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
 import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBorderWidth
-import yos.music.player.ui.widgets.liquid.classyabaBlackRim
-import yos.music.player.ui.widgets.liquid.classyabaWhiteEdge
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarIconTint
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.liquid.glassBlurScale
+import yos.music.player.ui.widgets.liquid.glassDiffusion
+import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /** 外层为阴影预留的内缩；外部按"占位槽真实位置"摆放本控件时需要减掉它 */
 val LiquidGlassDropdownShadowPadding = 24.dp
@@ -163,8 +167,9 @@ private fun titleBarDropdownPositionProvider(): PopupPositionProvider = remember
 @Composable
 fun LiquidGlassDropdownMenu(
     show: Boolean,
-    backdrop: Backdrop,
+    backdrop: LegacyBackdrop? = null,
     modifier: Modifier = Modifier,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     fraction: Animatable<Float, *> = remember { Animatable(0f) },
     onDismiss: (() -> Unit)? = null,
     onBackProgress: ((Float) -> Unit)? = null,
@@ -177,18 +182,33 @@ fun LiquidGlassDropdownMenu(
     materialAlpha: Float = 1f,
     contentColor: Color? = null,
     idleIconTint: Color? = null,
-    freezeSample: (() -> Boolean)? = null,
+    @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val isLightTheme = !isDropdownDarkTheme()
-    val chromeLens = LocalChromeLensEnabled.current
+    val isDark = !isLightTheme
     val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
 
     val glassOn = isDropdownGlassEnabled()
     val frostedScale = frostedBlurScale
-    val glassSurfaceColor = if (isLightTheme) Color(0xFFFFFFFF).copy(0.5f) else Color(0xFF1C1C1E).copy(0.5f)
+    val currentDiffusion = normalizeGlassDiffusion(glassDiffusion)
+    val glassColors = LocalGlassColors.current
+    val buttonAppearance = remember(currentDiffusion) {
+        GlassAppearance(
+            liquidGlassEnabled = true,
+            reduceTransparency = false,
+            adaptiveColorScheme = false,
+            glassDiffusion = currentDiffusion,
+        )
+    }
+    val innerShadows = rememberNavigationInnerShadows(enabled = glassOn)
+    val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
+        glasmioBackdrop != null -> glasmioBackdrop
+        backdrop != null -> rememberGlasmioBackdrop(backdrop)
+        else -> remember { emptyBackdrop() }
+    }
     val frostedSurfaceColor = frostedTopBarSurfaceColor(isLightTheme)
     val frostedBorderColor = frostedTopBarBorderColor(isLightTheme)
     val accentTint = LocalTitleBarAccentTint.current
@@ -231,11 +251,6 @@ fun LiquidGlassDropdownMenu(
     }
     val buttonShape = remember { CircleShape }
     val buttonShapeProvider = remember(buttonShape) { { buttonShape } }
-    val collapsedFreezeSample: (() -> Boolean)? = remember(freezeSample, morphActive) {
-        if (freezeSample != null) {
-            { !morphActive && freezeSample() }
-        } else null
-    }
     val collapsedVisible = !morphActive
     val materialVisible = if (glassOn) materialAlpha else 1f
 
@@ -303,43 +318,30 @@ fun LiquidGlassDropdownMenu(
         ) {
             key(glassOn) {
                 if (glassOn) {
-                    val glassEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(chromeLens) {
-                        {
-                            vibrancy()
-                            blur(PanelBlur.dp.toPx() * glassBlurScale)
-                            if (chromeLens && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                lens(8.dp.toPx(), 24.dp.toPx())
-                            }
-                        }
-                    }
-                    val glassSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-                        remember(glassSurfaceColor, accentTint) {
-                            {
-                                drawRect(glassSurfaceColor)
-                                if (accentTint != null && accentTint.alpha > 0.005f) {
-                                    drawRect(accentTint)
-                                }
-                            }
-                        }
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .graphicsLayer { alpha = materialVisible }
-                            .drawBackdrop(
-                                backdrop = backdrop,
+                            .navigationGlassBackground(
+                                backdrop = resolvedGlasmioBackdrop,
                                 shape = buttonShapeProvider,
-                                effects = glassEffects,
-                                highlight = classyabaBlackRim,
-                                shadow = null,
-                                onDrawBackdrop = DefaultOnDrawBackdrop,
-                                onDrawSurface = glassSurfaceDraw,
-                                freezeSample = collapsedFreezeSample,
-                            )
-                            .classyabaWhiteEdge(buttonShape),
+                                containerColor = glassColors.container,
+                                navigationMaterial = true,
+                                innerShadows = innerShadows,
+                                isDark = isDark,
+                                appearance = buttonAppearance,
+                                material = NavigationGlassMaterial.RegularSmall,
+                                materialTint = accentTint?.takeIf { it.alpha > 0.005f },
+                                shadowAlpha = 0f,
+                                layerBlock = null,
+                            ),
                     )
                 } else {
-                    val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
-                        { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+                    val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
+                        {
+                            val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale.coerceIn(0f, 2f)
+                            if (radiusPx > 0.01f) blur(radiusPx)
+                        }
                     }
                     val frostedSurfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
                         remember(frostedSurfaceColor, accentTint) {
@@ -354,14 +356,13 @@ fun LiquidGlassDropdownMenu(
                         modifier = Modifier
                             .matchParentSize()
                             .drawBackdrop(
-                                backdrop = backdrop,
+                                backdrop = resolvedGlasmioBackdrop,
                                 shape = buttonShapeProvider,
                                 effects = frostedEffects,
                                 highlight = null,
                                 shadow = null,
                                 onDrawBackdrop = DefaultOnDrawBackdrop,
                                 onDrawSurface = frostedSurfaceDraw,
-                                freezeSample = collapsedFreezeSample,
                             )
                             .border(TitleBarFrostedBorderWidth, frostedBorderColor, buttonShape),
                     )
@@ -437,7 +438,8 @@ fun LiquidGlassDropdownMenu(
             morphActive = false
             coroutineScope.launch { fraction.snapTo(0f) }
         },
-        backdrop = backdrop,
+        backdrop = null,
+        glasmioBackdrop = resolvedGlasmioBackdrop,
         anchorBoundsInWindow = buttonBoundsInWindow,
         positionProvider = titleBarDropdownPositionProvider(),
         alignment = PopupPositionProvider.Align.End,

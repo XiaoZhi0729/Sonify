@@ -652,10 +652,11 @@ internal fun SonifyLiquidMorphMenu(
                 viewportConstraintsHolder.maxW = availableW
                 viewportConstraintsHolder.maxH = availableH
 
-                val (surfacePlaceable, menuSize) = if (useNativeMorphSurface && activeLayout != null) {
-                    val targetW = (measuredContentSize?.width ?: activeLayout.menuSize.width)
+                val morphLayout = if (useNativeMorphSurface) activeLayout else null
+                val (surfacePlaceable, menuSize) = if (morphLayout != null) {
+                    val targetW = (measuredContentSize?.width ?: morphLayout.menuSize.width)
                         .coerceIn(resolvedMinW, availableW)
-                    val targetH = (measuredContentSize?.height ?: activeLayout.menuSize.height)
+                    val targetH = (measuredContentSize?.height ?: morphLayout.menuSize.height)
                         .coerceIn(1, availableH)
                     val fixedPlaceable = measurables.first().measure(Constraints.fixed(targetW, targetH))
                     fixedPlaceable to IntSize(targetW, targetH)

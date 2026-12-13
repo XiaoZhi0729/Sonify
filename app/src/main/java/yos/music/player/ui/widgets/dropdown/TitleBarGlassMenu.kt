@@ -28,8 +28,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.widgets.basic.LocalTitleBackdropContentEpoch
 import yos.music.player.ui.widgets.basic.LocalTitleBarGlass
@@ -65,7 +66,8 @@ fun TitleBarGlassMenu(
     modifier: Modifier = Modifier,
     fraction: Animatable<Float, *> = remember { Animatable(0f) },
     offsetPx: () -> Offset = { Offset.Zero },
-    backdrop: Backdrop? = null,
+    backdrop: LegacyBackdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     // 收起态那张面在「工具栏液态玻璃」关闭时的图标色（页面底色 ≠ App 主题色的页面，
     // 如在线专辑/歌单详情，传页面文字色）。玻璃开启时图标恒为黑/白 85%，
     // 材质与底栏胶囊同源（固定表面色 + 页面提取色 tint），本参数不参与。
@@ -193,6 +195,7 @@ fun TitleBarGlassMenu(
             LiquidGlassDropdownMenu(
                 show = expanded,
                 backdrop = resolvedBackdrop,
+                glasmioBackdrop = glasmioBackdrop,
                 fraction = fraction,
                 onDismiss = { onDismissState.value() },
                 onBackProgress = {},
