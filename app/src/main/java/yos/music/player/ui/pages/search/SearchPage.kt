@@ -63,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -139,6 +140,7 @@ import coil.size.Precision
 import com.cormor.overscroll.core.overScrollVertical
 import yos.music.player.observeBottomChromePageScroll
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
@@ -197,7 +199,11 @@ import yos.music.player.ui.widgets.basic.AppleSearchFieldIconButton
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer
+import yos.music.player.ui.widgets.basic.LocalSonifyTopTabBarActive
+import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
+import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.SearchCancelButton
 import yos.music.player.ui.widgets.basic.SearchFieldHeight
 import yos.music.player.ui.widgets.basic.SearchFieldRow
@@ -207,6 +213,8 @@ import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
+import yos.music.player.ui.widgets.basic.TitleOverlayHost
+import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
 import yos.music.player.ui.widgets.basic.preloadRawCover
@@ -347,9 +355,11 @@ fun SearchPage(
     val statusBarsTopDp = rawStatusBarsTopDp()
     val navBarsBottomPx = rawNavigationBarsBottomPx()
     val navBarsBottomDp = rawNavigationBarsBottomDp()
+    val topTabBarActive = LocalSonifyTopTabBarActive.current
+    val resultsPinnedOffsetDp = if (topTabBarActive) 65.dp else 10.dp
     val fieldHeightPx = with(density) { SearchFieldHeight.toPx() }
-    val resultsPinnedTopDp = statusBarsTopDp + 10.dp
-    val resultsPinnedTopPx = statusBarsTopPx + with(density) { 10.dp.toPx() }
+    val resultsPinnedTopDp = statusBarsTopDp + resultsPinnedOffsetDp
+    val resultsPinnedTopPx = statusBarsTopPx + with(density) { resultsPinnedOffsetDp.toPx() }
     val inputDockGapPx = with(density) { 10.dp.toPx() }
     val defaultBrowseTopPx = statusBarsTopPx + with(density) { (54.dp + 37.dp + 60.dp + 5.dp).toPx() }
     var containerHeightPx by remember("SearchPage_containerH") { mutableIntStateOf(0) }
@@ -1259,6 +1269,8 @@ fun SearchPage(
 
     val pageGradient = LocalPageGradient.current
     val fallbackPageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
+    val resultsBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
+    val resultsOverlayHost = remember { TitleOverlayHost() }
 
     // 单一可迁移搜索栏：在浏览列表内与浮层定位（贴键盘 / 吸顶）之间迁移时保持同一组合节点，
     // 确保焦点、光标与输入法会话零中断、零闪烁。
@@ -1451,6 +1463,8 @@ fun SearchPage(
                 navBarsBottomDp = navBarsBottomDp,
                 pageGradient = pageGradient,
                 fallbackPageColor = fallbackPageColor,
+                resultsBackdrop = resultsBackdrop,
+                resultsOverlayHost = resultsOverlayHost,
                 busyState = busy,
                 mvPressDeformSuppressed = mvPressDeformSuppressed,
                 sharedTransitionScope = sharedTransitionScope,
@@ -1506,6 +1520,19 @@ fun SearchPage(
                     }
             ) {
                 searchFieldSlot()
+            }
+        }
+
+        // ---------- Layer 4: 结果页弹层宿主（位于录制源 LazyColumn 外、悬浮搜索栏上，防自引用并保证玻璃实时采样） ----------
+        if (showResultsLayer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(4f)
+            ) {
+                GlasmioBackdropProvider(resultsBackdrop) {
+                    TitleOverlayHostSlot(resultsOverlayHost)
+                }
             }
         }
     }
@@ -1809,7 +1836,7 @@ private fun SearchInputLayer(
                 .overScrollVertical(),
             flingBehavior = rememberOverscrollFlingBehavior { inputListState },
             contentPadding = PaddingValues(
-                top = statusBarsTopDp + 8.dp,
+                top = statusBarsTopDp + if (LocalSonifyTopTabBarActive.current) 65.dp else 8.dp,
                 bottom = inputBottomClearanceDp
             )
         ) {
@@ -1993,6 +2020,8 @@ private fun SearchResultsLayer(
     navBarsBottomDp: Dp,
     pageGradient: PageGradient?,
     fallbackPageColor: Color,
+    resultsBackdrop: LayerBackdrop,
+    resultsOverlayHost: TitleOverlayHost,
     busyState: State<Boolean>,
     mvPressDeformSuppressed: () -> Boolean,
     sharedTransitionScope: androidx.compose.animation.SharedTransitionScope?,
@@ -2014,7 +2043,6 @@ private fun SearchResultsLayer(
     var pinnedHeaderHeightPx by remember("SearchResultsLayer_pinnedHeaderH") {
         mutableIntStateOf((resultsPinnedTopPx + fieldHeightPx + with(density) { 54.dp.toPx() }).roundToInt())
     }
-    val resultsBackdrop = rememberGlasmioTitleBackdrop(gradient = pageGradient)
     val resultsScrolled by remember(resultsListState) {
         derivedStateOf {
             resultsListState.firstVisibleItemIndex > 0 ||
@@ -2022,21 +2050,27 @@ private fun SearchResultsLayer(
         }
     }
     val hasRecordedBackdrop = remember(resultsBackdrop) { mutableStateOf(false) }
-    val resultsBackdropCaptureEnabled by remember(resultsListState, resultsAlphaProvider, hasRecordedBackdrop) {
+    val resultsBackdropCaptureEnabled by remember(resultsListState, resultsAlphaProvider, hasRecordedBackdrop, resultsOverlayHost) {
         derivedStateOf {
+            val hasOverlay = resultsOverlayHost.slots.isNotEmpty()
             val frozenForCallerTransition =
-                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                !hasOverlay &&
+                    yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
                     hasRecordedBackdrop.value &&
                     !resultsListState.isScrollInProgress
             !frozenForCallerTransition &&
                 resultsAlphaProvider() > 0.005f && (
-                    resultsListState.firstVisibleItemIndex > 0 ||
+                    hasOverlay ||
+                        resultsListState.firstVisibleItemIndex > 0 ||
                         resultsListState.firstVisibleItemScrollOffset > 0
                     )
         }
     }
-    val resultsBackdropMaxCaptureHeight = remember(pinnedHeaderHeightPx, density) {
-        with(density) { pinnedHeaderHeightPx.toDp() + 48.dp }
+    val resultsBackdropMaxCaptureHeight by remember(resultsOverlayHost, pinnedHeaderHeightPx, density) {
+        derivedStateOf {
+            if (resultsOverlayHost.needsFullBackdrop) Dp.Unspecified
+            else with(density) { pinnedHeaderHeightPx.toDp() + 48.dp }
+        }
     }
 
     val loadingText = stringResource(id = R.string.online_playlists_loading)
@@ -2093,6 +2127,11 @@ private fun SearchResultsLayer(
     val albumRows = remember(albumItems, gridColumns) { albumItems.chunked(gridColumns) }
     val playlistRows = remember(playlistItems, gridColumns) { playlistItems.chunked(gridColumns) }
 
+    CompositionLocalProvider(
+        LocalTitlePageGlasmioBackdrop provides resultsBackdrop,
+        LocalTitlePageBackdrop provides null,
+        LocalTitleOverlayHost provides resultsOverlayHost,
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2464,6 +2503,7 @@ private fun SearchResultsLayer(
                 }
             }
         }
+    }
     }
 }
 
