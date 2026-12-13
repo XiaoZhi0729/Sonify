@@ -58,9 +58,10 @@ internal class NavigationBackState {
 @Composable
 internal fun rememberNavigationBack(): NavigationBackState = remember { NavigationBackState() }
 
-/** 原版 `MiuixTheme.colorScheme.surfaceContainer`（浅 FAFAFA / 深 242424）。 */
+/** 原版 `MiuixTheme.colorScheme.surfaceContainer`（非莫奈 浅 FAFAFA / 深 242424；莫奈自动联动）。 */
 @Composable
-internal fun dropdownSurfaceContainer(): Color = Color(0xFFFAFAFA) withNight Color(0xFF242424)
+internal fun dropdownSurfaceContainer(): Color =
+    androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer
 
 /** 原版 `isAppDarkTheme()`。 */
 @Composable

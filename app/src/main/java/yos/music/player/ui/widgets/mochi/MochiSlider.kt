@@ -65,9 +65,15 @@ object MochiSliderDefaults {
     @Composable
     fun colors(
         activeTrack: Color = MaterialTheme.colorScheme.primary,
-        inactiveTrack: Color = MaterialTheme.colorScheme.onSurface.copy(
-            alpha = if (isFlamingoInDarkMode()) 0.24f else 0.12f,
-        ),
+        inactiveTrack: Color = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                alpha = if (isFlamingoInDarkMode()) 0.30f else 0.22f,
+            )
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(
+                alpha = if (isFlamingoInDarkMode()) 0.24f else 0.12f,
+            )
+        },
         thumb: Color = Color.White,
         thumbShadow: Color = Color.Black.copy(alpha = 0.22f),
         tick: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),

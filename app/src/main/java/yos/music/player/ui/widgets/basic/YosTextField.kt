@@ -37,11 +37,17 @@ fun SearchTextField(
 ) {
     //val keyboardController = LocalSoftwareKeyboardController.current
     val fontSize = 17.sp
+    val isDark = yos.music.player.ui.theme.isFlamingoInDarkMode()
+    val fieldBg = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.22f else 0.14f)
+    } else {
+        (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f)
+    }
     Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
         Row(
             modifier = modifier
                 .background(
-                    (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f),
+                    fieldBg,
                     RoundedCornerShape(10.dp)
                 )
                 .height(44.dp),
@@ -56,7 +62,7 @@ fun SearchTextField(
                     Text(
                         placeholder,
                         fontSize = fontSize,
-                        modifier = Modifier.alpha(0.6f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -66,7 +72,7 @@ fun SearchTextField(
                     onValueChange = onValueChange,
                     singleLine = true,
                     textStyle = TextStyle(
-                        color = Color.Black withNight Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = fontSize
                     ),
                     keyboardActions = KeyboardActions(onSearch = {

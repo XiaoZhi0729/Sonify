@@ -250,7 +250,7 @@ fun MochiSheet(
     state: MochiSheetState,
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit = {},
-    color: Color = if (isFlamingoInDarkMode()) Color(0xFF1C1C1E) else Color(0xFFF7F7FA),
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     grabber: Boolean = true,
     /** 叠层子面板（如二层选歌面板）的实时出现进度 0f..1f：驱动本面板同步微缩上退，退场时跟随放大归位。 */
     nestedPresence: () -> Float = { 0f },
@@ -724,7 +724,11 @@ internal fun MochiSheetCloseButton(
     modifier: Modifier = Modifier,
 ) {
     val isDark = isFlamingoInDarkMode()
-    val container = if (isDark) Color(0xFF2C2C2E) else Color.White
+    val container = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
     val tint = MaterialTheme.colorScheme.onSurface
     Box(
         modifier = modifier

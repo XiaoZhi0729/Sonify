@@ -1282,7 +1282,7 @@ private fun ListenRoomCard(
     val activeGradient = pageGradient?.current()
     val cardBg = activeGradient?.cardSurface ?: MaterialTheme.colorScheme.onSecondary
     val subtitleColor = activeGradient?.cardSecondaryText
-        ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.54f)
+        ?: MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurface
     val interactionSource = remember { MutableInteractionSource() }

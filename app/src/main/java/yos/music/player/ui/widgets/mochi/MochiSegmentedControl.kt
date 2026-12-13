@@ -80,13 +80,19 @@ data class MochiSegmentedBehavior(
 object MochiSegmentedDefaults {
     @Composable
     fun colors(
-        track: Color = MaterialTheme.colorScheme.onSurface.copy(
-            alpha = if (isFlamingoInDarkMode()) 0.24f else 0.12f,
-        ),
+        track: Color = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                alpha = if (isFlamingoInDarkMode()) 0.24f else 0.16f,
+            )
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(
+                alpha = if (isFlamingoInDarkMode()) 0.24f else 0.12f,
+            )
+        },
         thumb: Color = if (isFlamingoInDarkMode()) {
             MaterialTheme.colorScheme.surfaceVariant
         } else {
-            Color.White
+            MaterialTheme.colorScheme.surfaceContainerLowest
         },
         selectedContent: Color = MaterialTheme.colorScheme.onSurface,
         content: Color = MaterialTheme.colorScheme.onSurface,

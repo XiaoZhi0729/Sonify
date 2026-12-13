@@ -195,11 +195,14 @@ private fun DialogPanel(
     val backdrop = LocalTitlePageBackdrop.current
     val dark = isFlamingoInDarkMode()
     val liquidGlass = SettingsLibrary.BarBlurEffect
+    val isMonetTint = yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true
     val style = CrestoDialogStyle(
         liquid = liquidGlass,
         dark = dark,
         primaryColor = MaterialTheme.colorScheme.primary,
         onPrimaryColor = MaterialTheme.colorScheme.onPrimary,
+        surfaceColor = if (isMonetTint) MaterialTheme.colorScheme.surfaceContainerLow else if (dark) Color(0xFF1B1C1D) else Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     )
     val surface = style.surfaceColor
     val foreground = style.contentColor

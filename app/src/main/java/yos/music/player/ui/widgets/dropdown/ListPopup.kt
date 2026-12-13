@@ -901,7 +901,13 @@ fun ListPopupContent(
 ) {
     val cornerRadius = 25.dp
     val isDark = isDropdownDarkTheme()
-    val backgroundColor = if (isDark) Color(0xFF1C1C1E) else Color.White
+    val backgroundColor = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+        androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer
+    } else if (isDark) {
+        Color(0xFF1C1C1E)
+    } else {
+        Color.White
+    }
     val accentTint = LocalTitleBarAccentTint.current
 
     val localDensity = LocalDensity.current

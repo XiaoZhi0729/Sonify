@@ -5,26 +5,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import yos.music.player.ui.theme.headline
-import yos.music.player.ui.theme.headlineDark
-import yos.music.player.ui.theme.withNight
 
 /**
  * 设置项目的横向分割线
  */
 @Composable
 fun Divider(modifier: Modifier = Modifier) {
-    // 直接把 0.2f 透明度乘进底色，避免 Modifier.alpha 触发每条分割线独立的 alpha saveLayer（设置页单帧 30+ 次）。
-    val baseColor = headline withNight headlineDark
+    // 直接使用不透明 outlineVariant：避免 alpha saveLayer，且在开启莫奈染色时自动匹配胶囊柔和同色系线条。
     Spacer(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 18.5.dp)
             .height(0.5.dp)
-            .background(color = baseColor.copy(alpha = baseColor.alpha * 0.2f))
+            .background(color = MaterialTheme.colorScheme.outlineVariant)
     )
 }
 

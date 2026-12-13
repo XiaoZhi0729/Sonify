@@ -161,7 +161,11 @@ internal fun isSameLocalSong(song: YosMediaItem, playing: YosMediaItem?): Boolea
 @Composable
 private fun localCardSurfaceColor(): Color {
     val activeGradient = LocalPageGradient.current?.current()
-    val fallback = Color(0xFFF5F5F7) withNight Color(0xFF1C1C1E)
+    val fallback = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+        MaterialTheme.colorScheme.onSecondary
+    } else {
+        Color(0xFFF5F5F7) withNight Color(0xFF1C1C1E)
+    }
     return activeGradient?.cardSurface ?: fallback
 }
 

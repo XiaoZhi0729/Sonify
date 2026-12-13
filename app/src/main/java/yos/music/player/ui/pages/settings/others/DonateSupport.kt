@@ -407,7 +407,7 @@ fun DonateSupport(navController: NavController) {
                     text = stringResource(id = R.string.donate_footer_note),
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
-                    color = (headline withNight headlineDark).copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -526,14 +526,14 @@ private fun ListHeaderWithTrailing(title: String, trailing: String) {
             text = title,
             fontSize = 13.sp,
             lineHeight = 15.sp,
-            color = headline withNight headlineDark
+            color = MaterialTheme.colorScheme.outline
         )
         if (trailing.isNotEmpty()) {
             Text(
                 text = trailing,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
-                color = (headline withNight headlineDark).copy(alpha = 0.82f)
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.82f)
             )
         }
     }

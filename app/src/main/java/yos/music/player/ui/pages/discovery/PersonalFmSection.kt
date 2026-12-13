@@ -499,7 +499,7 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
     // （按本板块在窗口内的纵向坐标对齐整屏渐变），关闭或无渐变时回退到页面底色。
     // 全程在绘制期读取，不把渐变放进 remember 键，避免开关/切歌时重建 LayerBackdrop。
     val pageGradient = LocalPageGradient.current
-    val pageColor = LocalTitlePageColor.current ?: (if (isDark) Color.Black else Color.White)
+    val pageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
     val pageColorState = rememberUpdatedState(pageColor)
     val rootView = LocalView.current
     val backdropRef = remember { arrayOfNulls<LayerBackdrop>(1) }

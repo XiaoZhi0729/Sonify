@@ -175,7 +175,7 @@ fun AppleSearchField(
     trailingActionVisible: Boolean = true
 ) {
     val fontSize = 17.sp
-    val contentColor = Color.Black withNight Color.White
+    val contentColor = MaterialTheme.colorScheme.onSurface
     val keyboardController = LocalSoftwareKeyboardController.current
     // 占位与输入共用同一套行高与居中策略，避免继承 Typography.bodyLarge 的行高/字距差异，
     // 同时避免 padding(vertical = 12.dp) 把 44dp 容器裁成 20dp 导致文字被顶偏下。
@@ -192,7 +192,12 @@ fun AppleSearchField(
 
     // 宽度**不在这里算**：由外层 SearchFieldRow 统一分配（见该组件注释）。
     val searchCapsuleShape = remember { ContinuousCapsule() }
-    val containerSurface = (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f)
+    val isDark = yos.music.player.ui.theme.isFlamingoInDarkMode()
+    val containerSurface = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.22f else 0.14f)
+    } else {
+        (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f)
+    }
     val containerInteraction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
@@ -351,7 +356,7 @@ fun AppleSearchFieldIconButton(
     enabled: Boolean = true,
     iconSize: Dp = 18.dp
 ) {
-    val contentColor = Color.Black withNight Color.White
+    val contentColor = MaterialTheme.colorScheme.onSurface
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale = animateFloatAsState(
@@ -490,7 +495,12 @@ fun SearchCancelButton(
 ) {
     val isVisible by remember(fraction) { derivedStateOf { clamp01(fraction()) > 0.001f } }
     val isClickable by remember(fraction) { derivedStateOf { clamp01(fraction()) > 0.45f } }
-    val surfaceColor = (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f)
+    val isDark = yos.music.player.ui.theme.isFlamingoInDarkMode()
+    val surfaceColor = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.22f else 0.14f)
+    } else {
+        (Color.LightGray withNight Color.DarkGray).copy(alpha = 0.25f)
+    }
     val iconTint = MaterialTheme.colorScheme.primary
     val description = stringResource(
         id = if (hasText) R.string.search_clear_input else R.string.search_close

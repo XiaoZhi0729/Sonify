@@ -129,8 +129,8 @@ fun SelectItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.dropdownTriggerMeasure(trigger),
             ) {
-                val valueTextColor = LocalContentColor.current.let { it.copy(alpha = it.alpha * 0.4f) }
-                val arrowTint = MaterialTheme.colorScheme.onBackground.let { it.copy(alpha = it.alpha * 0.4f) }
+                val valueTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                val arrowTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     // 值文字 40% 透明是本行原有观感（直接乘进颜色，避免外层 Modifier.alpha 触发 saveLayer）
@@ -187,8 +187,8 @@ fun SelectItem(
 /** 收起态里的「当前值 + 箭头」副本（没有 0.4 alpha 的置灰：那是弹窗外那份的语义）。 */
 @Composable
 private fun DropdownValueCollapseContent(value: String) {
-    val valueTextColor = LocalContentColor.current.let { it.copy(alpha = it.alpha * 0.4f) }
-    val arrowTint = MaterialTheme.colorScheme.onBackground.let { it.copy(alpha = it.alpha * 0.4f) }
+    val valueTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+    val arrowTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -243,7 +243,7 @@ fun LabelItem(
                         fontSize = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (!superLink && showArrow) {
@@ -255,7 +255,7 @@ fun LabelItem(
                         painter = painterResource(id = R.drawable.ic_action_next),
                         contentDescription = title,
                         modifier = Modifier.height(11.dp),
-                        tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                     )
                 }
             }
@@ -302,7 +302,7 @@ fun SegmentedItem(
                 text = desc,
                 fontSize = 13.2.sp,
                 lineHeight = 16.2.sp,
-                color = LocalContentColor.current.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -422,7 +422,7 @@ fun DefaultItem(
                     text = desc,
                     fontSize = 13.2.sp,
                     lineHeight = 16.2.sp,
-                    color = contentColor.copy(alpha = 0.5f * 0.94f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

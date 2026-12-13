@@ -15,11 +15,11 @@ internal data class CrestoDialogStyle(
     val dark: Boolean,
     val primaryColor: Color = Color(0xFF2B7FFF),
     val onPrimaryColor: Color = Color.White,
+    val surfaceColor: Color = if (dark) Color(0xFF1B1C1D) else Color.White,
+    val contentColor: Color = if (dark) Color.White else Color.Black,
 ) {
     val cornerRadius = if (liquid) 36.dp else 24.dp
     val blurRadius = if (liquid) 16.dp else 32.dp
-    val contentColor = if (dark) Color.White else Color.Black
-    val surfaceColor = if (dark) Color(0xFF1B1C1D) else Color.White
     val destructiveColor = Color(0xFFFB2C36)
 
     fun buttonColors(primary: Boolean, destructive: Boolean, enabled: Boolean): Pair<Color, Color> =

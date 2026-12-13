@@ -550,7 +550,7 @@ private fun CacheMenuDivider() {
             .padding(start = 22.dp, end = 14.dp)
             .padding(vertical = 5.dp)
             .height(0.65.dp)
-            .background((Color.Black withNight Color.White).copy(alpha = 0.1f)),
+            .background(MaterialTheme.colorScheme.outlineVariant),
     )
 }
 
@@ -567,14 +567,14 @@ private fun CacheListHeaderWithTrailing(title: String, trailing: String) {
             text = title,
             fontSize = 13.sp,
             lineHeight = 15.sp,
-            color = headline withNight headlineDark,
+            color = MaterialTheme.colorScheme.outline,
         )
         if (trailing.isNotEmpty()) {
             Text(
                 text = trailing,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
-                color = (headline withNight headlineDark).copy(alpha = 0.82f),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.82f),
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
@@ -597,10 +597,10 @@ private fun CacheOverviewHeroCard(
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = AppAccentColors.onPrimaryFor(primary)
     val pageGradient = LocalPageGradient.current?.current()
-    val cardBg = pageGradient?.cardSurface ?: if (isDark) Color(0xFF161618) else Color.White
-    val ink1 = if (isDark) Color(0xFFF5F5F7) else Color(0xFF1D1D1F)
-    val ink2 = ink1.copy(alpha = 0.58f)
-    val ink3 = ink1.copy(alpha = 0.40f)
+    val cardBg = pageGradient?.cardSurface ?: MaterialTheme.colorScheme.onSecondary
+    val ink1 = MaterialTheme.colorScheme.onSurface
+    val ink2 = pageGradient?.cardSecondaryText ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val ink3 = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
     val hairline = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFF3C3C43).copy(alpha = 0.12f)
     val bentoBg = if (isDark) Color.White.copy(alpha = 0.065f) else Color(0xFF787880).copy(alpha = 0.075f)
     val glowSecondary = if (isAudio) Color(0xFF6491FF) else ReclaimHighlightColor
@@ -984,7 +984,7 @@ private fun CacheSongCard(
     val pageGradient = LocalPageGradient.current?.current()
     val baseCardBg = pageGradient?.cardSurface ?: MaterialTheme.colorScheme.onSecondary
     val ink1 = MaterialTheme.colorScheme.onBackground
-    val ink2 = pageGradient?.cardSecondaryText ?: ink1.copy(alpha = 0.54f)
+    val ink2 = pageGradient?.cardSecondaryText ?: MaterialTheme.colorScheme.onSurfaceVariant
 
     val rowBg by animateColorAsState(
         targetValue = if (selected) {

@@ -156,7 +156,7 @@ private fun AppIconSettingContent() {
                     fontSize = 13.sp,
                     lineHeight = 17.sp,
                     textAlign = TextAlign.Center,
-                    color = headline withNight headlineDark,
+                    color = MaterialTheme.colorScheme.outline,
                 )
             }
 
@@ -248,7 +248,7 @@ private fun AppIconTile(
     val labelColor = if (selected) {
         MaterialTheme.colorScheme.onSurface
     } else {
-        headline withNight headlineDark
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Column(

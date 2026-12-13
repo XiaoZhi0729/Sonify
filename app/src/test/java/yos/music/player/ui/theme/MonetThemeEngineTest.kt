@@ -86,12 +86,28 @@ class MonetThemeEngineTest {
             contrastRatio(light.onBackground, light.background) >= 12.0f,
         )
         assertTrue(
-            "Light mode cards (onSecondary) should be brighter than grouped page backdrop (secondary)",
-            light.onSecondary.luminance() > light.secondary.luminance(),
+            "Light mode primary text on capsule contrast must be high: ${contrastRatio(light.onSurface, light.onSecondary)}",
+            contrastRatio(light.onSurface, light.onSecondary) >= 11.0f,
         )
         assertTrue(
-            "Light mode background tint should stay restrained (low chroma)",
-            Hct.fromInt(light.background.toArgb()).chroma <= 10.0,
+            "Light mode secondary text on capsule must meet WCAG AA: ${contrastRatio(light.onSurfaceVariant, light.onSecondary)}",
+            contrastRatio(light.onSurfaceVariant, light.onSecondary) >= 4.5f,
+        )
+        assertTrue(
+            "Light mode backdrop header text must meet WCAG AA: ${contrastRatio(light.outline, light.secondary)}",
+            contrastRatio(light.outline, light.secondary) >= 4.5f,
+        )
+        assertTrue(
+            "Light mode MD3 canvas (secondary Tone 97) should be brighter than tinted pastel capsules (onSecondary Tone 90)",
+            light.secondary.luminance() > light.onSecondary.luminance(),
+        )
+        assertTrue(
+            "Light mode background tint should stay restrained (Chroma <= 11)",
+            Hct.fromInt(light.background.toArgb()).chroma <= 11.0,
+        )
+        assertTrue(
+            "Light mode capsule (onSecondary) should carry visible MD3 Monet chroma (>= 12)",
+            Hct.fromInt(light.onSecondary.toArgb()).chroma >= 12.0,
         )
 
         val dark = MonetThemeEngine.resolveMonetSurfaces(seed, darkTheme = true)
@@ -100,12 +116,28 @@ class MonetThemeEngineTest {
             contrastRatio(dark.onBackground, dark.background) >= 12.0f,
         )
         assertTrue(
-            "Dark mode cards (onSecondary) should be brighter than grouped page backdrop (secondary)",
+            "Dark mode primary text on capsule contrast must be high (WCAG AAA+): ${contrastRatio(dark.onSurface, dark.onSecondary)}",
+            contrastRatio(dark.onSurface, dark.onSecondary) >= 10.0f,
+        )
+        assertTrue(
+            "Dark mode secondary text on capsule must meet WCAG AA: ${contrastRatio(dark.onSurfaceVariant, dark.onSecondary)}",
+            contrastRatio(dark.onSurfaceVariant, dark.onSecondary) >= 4.5f,
+        )
+        assertTrue(
+            "Dark mode backdrop header text must meet WCAG AA: ${contrastRatio(dark.outline, dark.secondary)}",
+            contrastRatio(dark.outline, dark.secondary) >= 4.5f,
+        )
+        assertTrue(
+            "Dark mode elevated MD3 capsules (onSecondary Tone 22) should be brighter than canvas (secondary Tone 10)",
             dark.onSecondary.luminance() > dark.secondary.luminance(),
         )
         assertTrue(
-            "Dark mode background tint should stay restrained (low chroma)",
-            Hct.fromInt(dark.background.toArgb()).chroma <= 10.0,
+            "Dark mode background tint should stay restrained (Chroma <= 11)",
+            Hct.fromInt(dark.background.toArgb()).chroma <= 11.0,
+        )
+        assertTrue(
+            "Dark mode capsule (onSecondary) should carry visible MD3 Monet chroma (>= 12)",
+            Hct.fromInt(dark.onSecondary.toArgb()).chroma >= 12.0,
         )
     }
 
@@ -127,12 +159,22 @@ class MonetThemeEngineTest {
         val light = MonetThemeEngine.resolveMonetSurfaces(neutralSeed, darkTheme = false)
         val dark = MonetThemeEngine.resolveMonetSurfaces(neutralSeed, darkTheme = true)
 
-        assertAchromatic(light.background)
-        assertAchromatic(light.secondary)
-        assertAchromatic(light.onSecondary)
-        assertAchromatic(dark.background)
-        assertAchromatic(dark.secondary)
-        assertAchromatic(dark.onSecondary)
+        listOf(light, dark).forEach { palette ->
+            assertAchromatic(palette.background)
+            assertAchromatic(palette.secondary)
+            assertAchromatic(palette.onSecondary)
+            assertAchromatic(palette.onSurfaceVariant)
+            assertAchromatic(palette.surfaceVariant)
+            assertAchromatic(palette.surfaceContainerLowest)
+            assertAchromatic(palette.surfaceContainerLow)
+            assertAchromatic(palette.surfaceContainer)
+            assertAchromatic(palette.surfaceContainerHigh)
+            assertAchromatic(palette.surfaceContainerHighest)
+            assertAchromatic(palette.outline)
+            assertAchromatic(palette.outlineVariant)
+            assertAchromatic(palette.primaryContainer)
+            assertAchromatic(palette.secondaryContainer)
+        }
     }
 
     @Test

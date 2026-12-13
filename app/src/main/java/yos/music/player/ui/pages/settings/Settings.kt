@@ -353,7 +353,7 @@ private fun SettingsAccountCard(onClick: () -> Unit) {
     val subtitleColor: Color
     if (!isLoggedIn) {
         subtitleText = stringResource(id = R.string.kugou_account_banner_not_logged_in)
-        subtitleColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
     } else if (KugouAccountState.credentialsRejected) {
         subtitleText = stringResource(id = R.string.kugou_login_credentials_rejected) +
             " · " + stringResource(id = R.string.kugou_login_credentials_rejected_desc)
@@ -374,7 +374,7 @@ private fun SettingsAccountCard(onClick: () -> Unit) {
                 stringResource(id = R.string.kugou_vip_member_not_active)
         }
         subtitleText = "$signInText · $vipText"
-        subtitleColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     RoundColumn {
@@ -418,7 +418,7 @@ private fun SettingsAccountCard(onClick: () -> Unit) {
                 painter = painterResource(id = R.drawable.ic_action_next),
                 contentDescription = titleText,
                 modifier = Modifier.height(11.dp),
-                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
             )
         }
     }
@@ -440,7 +440,7 @@ private fun SettingsAccountAvatar(
     }
     var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
     val showAvatar = isLoggedIn && !avatarUrl.isNullOrBlank() && !avatarFailed
-    val loggedOutBg = Color(0xFF767680).copy(alpha = 0.16f) withNight Color(0xFF767680).copy(alpha = 0.26f)
+    val loggedOutBg = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
 
     Box(
         modifier = Modifier
@@ -492,7 +492,7 @@ private fun SettingsAccountAvatar(
             Icon(
                 imageVector = Icons.Outlined.Person,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(28.dp)
             )
         }

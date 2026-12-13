@@ -813,7 +813,11 @@ private fun DailyRecommendWidgetCard(
     onPlaySongAt: (Int) -> Unit,
     onOpenDetail: () -> Unit,
 ) {
-    val surfaceColor = Color(0xFFF5F5F7) withNight Color(0xFF1C1C1E)
+    val surfaceColor = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
+        MaterialTheme.colorScheme.onSecondary
+    } else {
+        Color(0xFFF5F5F7) withNight Color(0xFF1C1C1E)
+    }
     val hairline = libraryHairlineColor()
     val cardShape = remember { ContinuousRoundedRectangle(18.dp) }
     val context = LocalContext.current

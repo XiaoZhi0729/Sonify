@@ -403,7 +403,7 @@ val LocalTitleBarAccentTint = compositionLocalOf<Color?> { null }
  */
 @Composable
 private fun titleBarPageColor(): Color {
-    val fallback = LocalTitlePageColor.current ?: (Color.White withNight Color.Black)
+    val fallback = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
     val gradient = LocalPageGradient.current ?: return fallback
     return gradient.averageColor(fallback)
 }
@@ -434,7 +434,7 @@ fun rememberTitleBackdrop(
 ): LayerBackdrop {
     val pageColor = pageColorOverride
         ?: LocalTitlePageColor.current
-        ?: (Color.White withNight Color.Black)
+        ?: MaterialTheme.colorScheme.background
     val pageColorState = rememberUpdatedState(pageColor)
     val onDraw: ContentDrawScope.() -> Unit = remember(gradient) {
         {

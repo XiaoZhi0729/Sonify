@@ -832,7 +832,11 @@ fun NewLibrary(
                 item("segmented_control", contentType = "segmented_control") {
                     val pageGradient = LocalPageGradient.current
                     val isDark = isFlamingoInDarkMode()
-                    val defaultThumb = if (isDark) MaterialTheme.colorScheme.surfaceVariant else Color.White
+                    val defaultThumb = if (isDark) {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    }
                     val thumbColor = pageGradient?.averageColor(defaultThumb) ?: defaultThumb
                     MochiSegmentedControl(
                         selectedIndex = if (selectedTab == LibrarySourceTab.Online) 0 else 1,

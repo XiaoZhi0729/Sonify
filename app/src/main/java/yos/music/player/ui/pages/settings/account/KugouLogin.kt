@@ -616,7 +616,7 @@ private fun PhoneLoginSection() {
             fontSize = 13.2.sp,
             lineHeight = 16.2.sp,
             color = if (messageIsError) MaterialTheme.colorScheme.error
-            else headline withNight headlineDark,
+            else MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(horizontal = 34.5.dp, vertical = 5.dp)
         )
     }

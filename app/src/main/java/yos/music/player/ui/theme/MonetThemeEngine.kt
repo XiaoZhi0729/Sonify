@@ -53,11 +53,18 @@ enum class AccentColorSource(val id: String) {
 }
 
 /**
- * 柔和莫奈表面配色方案，严格映射到 Sonify 的 ColorScheme 槽位：
- * - [background] / [surface]: 主页面底色
- * - [secondary]: 设置页与分组页背景（原 settingBack）
- * - [onSecondary]: 分组卡片底色（原 settingContainerBack）
+ * MD3 莫奈表面配色方案（对齐搜索页音乐视频 `TrackBackdropGradient` 的 HCT 色阶体系），
+ * 映射到 Sonify 的 ColorScheme 语义槽位：
+ * - [background] / [surface] / [secondary]: 页面主画布（浅 Tone 97 / 深 Tone 10，Chroma 10）
+ * - [onSecondary] / [surfaceContainerHigh]: 设置胶囊与分组卡片底色（浅 Tone 90 / 深 Tone 22，Chroma 15）
+ * - [surfaceContainerLowest]: 胶囊内浮起滑块（如浅色分段控件选中胶囊）
+ * - [surfaceContainerLow]: 底部面板（MochiSheet）与非玻璃弹窗底色
+ * - [surfaceContainer]: 下拉菜单与气泡浮层底色
+ * - [surfaceContainerHighest] / [surfaceVariant]: 搜索栏、内凹轨道、深色分段滑块等嵌套控件
  * - [onBackground] / [onSurface]: 主文字色
+ * - [onSurfaceVariant]: 胶囊内次级说明文字与图标色（浅 Tone 40 / 深 Tone 75，Chroma 30）
+ * - [outline]: 页面裸底分组标题与脚注文字色（浅 Tone 45 / 深 Tone 66，Chroma 15）
+ * - [outlineVariant]: 胶囊内柔和同色系分割线
  */
 @Immutable
 data class MonetSurfacePalette(
@@ -67,18 +74,30 @@ data class MonetSurfacePalette(
     val onSecondary: Color,
     val onBackground: Color,
     val onSurface: Color,
+    val onSurfaceVariant: Color,
+    val surfaceVariant: Color,
+    val surfaceContainerLowest: Color,
+    val surfaceContainerLow: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val surfaceContainerHighest: Color,
+    val outline: Color,
+    val outlineVariant: Color,
     val primaryContainer: Color,
     val onPrimaryContainer: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
 )
 
 /**
- * 当前生效的莫奈主题状态，供设置页实时预览，无需重复解码封面。
+ * 当前生效的莫奈主题状态，供设置页实时预览与半透明控件感知染色开关，无需重复解码封面。
  */
 @Immutable
 data class MonetThemeStatus(
     val source: AccentColorSource,
     val livePrimary: Color,
     val isUsingFallback: Boolean,
+    val isSurfaceTintEnabled: Boolean = false,
 )
 
 /**
@@ -193,46 +212,82 @@ object MonetThemeEngine {
         }
 
     /**
-     * 根据任意种子色（预设色、自定义色、系统壁纸色、封面色）生成精简克制的柔和莫奈界面底色（带缓存）。
+     * 根据任意种子色（预设色、自定义色、系统壁纸色、封面色）生成与搜索页音乐视频
+     * `TrackBackdropGradient` 同源的 MD3 莫奈界面配色（带缓存）：
+     * - 浅色模式：亮底画布（Tone 97, C10）+ 柔和粉彩胶囊（Tone 90, C15）+ 同色相次级文字（Tone 40, C30）
+     * - 深色模式：深底画布（Tone 10, C10）+ 抬升着色胶囊（Tone 22, C15）+ 同色相次级文字（Tone 75, C30）
+     * - 灰度种子（chroma < 8）：保持严格消色（chroma = 0），仅保留明度分层。
      */
     fun resolveMonetSurfaces(seedColor: Color, darkTheme: Boolean): MonetSurfacePalette =
         surfacePaletteCache.getOrPut(cacheKey(seedColor.toArgb(), darkTheme)) {
             val seedHct = Hct.fromInt(seedColor.toArgb())
             val isNeutral = seedHct.chroma < NeutralChromaCutoff
             val hue = seedHct.hue
-            val neutralChroma = if (isNeutral) 0.0 else (seedHct.chroma * 0.16).coerceIn(4.0, 9.0)
-            val variantChroma = if (isNeutral) 0.0 else (seedHct.chroma * 0.22).coerceIn(6.0, 12.0)
-            val containerChroma = if (isNeutral) 4.0 else seedHct.chroma.coerceIn(20.0, 44.0)
+            val chromaScale = if (isNeutral) {
+                0.0
+            } else {
+                ((seedHct.chroma - NeutralChromaCutoff) / 16.0).coerceIn(0.0, 1.0)
+            }
 
-            val neutral = TonalPalette.fromHueAndChroma(hue, neutralChroma)
-            val variant = TonalPalette.fromHueAndChroma(hue, variantChroma)
-            val primaryTone = TonalPalette.fromHueAndChroma(hue, containerChroma)
+            val backdrop = TonalPalette.fromHueAndChroma(hue, 10.0 * chromaScale)
+            val cardSurface = TonalPalette.fromHueAndChroma(hue, 15.0 * chromaScale)
+            val cardSecondary = TonalPalette.fromHueAndChroma(hue, 30.0 * chromaScale)
+            val backdropSecondary = TonalPalette.fromHueAndChroma(hue, 15.0 * chromaScale)
+            val primaryTone = TonalPalette.fromHueAndChroma(
+                hue,
+                if (isNeutral) 0.0 else seedHct.chroma.coerceIn(24.0, 44.0) * chromaScale,
+            )
+            val secondaryTone = TonalPalette.fromHueAndChroma(hue, 20.0 * chromaScale)
 
             if (darkTheme) {
-                val bg = Color(neutral.tone(6))
-                val onBg = Color(neutral.tone(95))
+                val bg = Color(backdrop.tone(10))
+                val card = Color(cardSurface.tone(22))
+                val onBg = Color(backdrop.tone(95))
                 MonetSurfacePalette(
                     background = bg,
                     surface = bg,
-                    secondary = Color(neutral.tone(4)),
-                    onSecondary = Color(variant.tone(13)),
+                    secondary = bg,
+                    onSecondary = card,
                     onBackground = onBg,
                     onSurface = onBg,
-                    primaryContainer = Color(primaryTone.tone(25)),
+                    onSurfaceVariant = Color(cardSecondary.tone(75)),
+                    surfaceVariant = Color(cardSurface.tone(32)),
+                    surfaceContainerLowest = Color(backdrop.tone(12)),
+                    surfaceContainerLow = Color(backdrop.tone(14)),
+                    surfaceContainer = Color(cardSurface.tone(18)),
+                    surfaceContainerHigh = card,
+                    surfaceContainerHighest = Color(cardSurface.tone(28)),
+                    outline = Color(backdropSecondary.tone(66)),
+                    outlineVariant = Color(cardSurface.tone(32)),
+                    primaryContainer = Color(primaryTone.tone(28)),
                     onPrimaryContainer = Color(primaryTone.tone(90)),
+                    secondaryContainer = Color(secondaryTone.tone(26)),
+                    onSecondaryContainer = Color(secondaryTone.tone(90)),
                 )
             } else {
-                val bg = Color(neutral.tone(98))
-                val onBg = Color(neutral.tone(10))
+                val bg = Color(backdrop.tone(97))
+                val card = Color(cardSurface.tone(90))
+                val onBg = Color(backdrop.tone(10))
                 MonetSurfacePalette(
                     background = bg,
                     surface = bg,
-                    secondary = Color(variant.tone(94)),
-                    onSecondary = Color(neutral.tone(99)),
+                    secondary = bg,
+                    onSecondary = card,
                     onBackground = onBg,
                     onSurface = onBg,
-                    primaryContainer = Color(primaryTone.tone(90)),
+                    onSurfaceVariant = Color(cardSecondary.tone(40)),
+                    surfaceVariant = Color(cardSurface.tone(88)),
+                    surfaceContainerLowest = Color(backdrop.tone(99)),
+                    surfaceContainerLow = Color(backdrop.tone(96)),
+                    surfaceContainer = Color(cardSurface.tone(94)),
+                    surfaceContainerHigh = card,
+                    surfaceContainerHighest = Color(cardSurface.tone(84)),
+                    outline = Color(backdropSecondary.tone(45)),
+                    outlineVariant = Color(cardSurface.tone(80)),
+                    primaryContainer = Color(primaryTone.tone(88)),
                     onPrimaryContainer = Color(primaryTone.tone(15)),
+                    secondaryContainer = Color(secondaryTone.tone(86)),
+                    onSecondaryContainer = Color(secondaryTone.tone(18)),
                 )
             }
         }

@@ -37,8 +37,19 @@ private val DarkColorScheme = darkColorScheme(
     onBackground = background,
     surface = backgroundDark,
     onSurface = background,
+    onSurfaceVariant = headlineDark,
+    surfaceVariant = Color(0xFF3A3A3C),
+    surfaceContainerLowest = Color(0xFF141416),
+    surfaceContainerLow = Color(0xFF1C1C1E),
+    surfaceContainer = Color(0xFF242424),
+    surfaceContainerHigh = settingContainerBackDark,
+    surfaceContainerHighest = Color(0xFF2C2C2E),
     secondary = settingBackDark,
-    onSecondary = settingContainerBackDark
+    onSecondary = settingContainerBackDark,
+    secondaryContainer = Color(0xFF2C2C2E),
+    onSecondaryContainer = background,
+    outline = headlineDark,
+    outlineVariant = Color(0xFF2E2E32),
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -47,8 +58,19 @@ private val LightColorScheme = lightColorScheme(
     onBackground = backgroundDark,
     surface = background,
     onSurface = backgroundDark,
+    onSurfaceVariant = Color(0xFF7C7C82),
+    surfaceVariant = Color(0xFFE5E5EA),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF7F7FA),
+    surfaceContainer = Color(0xFFFAFAFA),
+    surfaceContainerHigh = settingContainerBack,
+    surfaceContainerHighest = Color(0xFFE6E5EA),
     secondary = settingBack,
-    onSecondary = settingContainerBack
+    onSecondary = settingContainerBack,
+    secondaryContainer = Color(0xFFEAEAF0),
+    onSecondaryContainer = backgroundDark,
+    outline = headline,
+    outlineVariant = Color(0xFFE6E6EA),
 )
 
 // 光标/选择手柄由 Compose 画在独立 Popup 窗口里，层级永远压过页面内容，
@@ -74,8 +96,19 @@ private data class ThemeColorBundle(
     val onPrimaryContainer: Color,
     val background: Color,
     val onBackground: Color,
+    val onSurfaceVariant: Color,
+    val surfaceVariant: Color,
+    val surfaceContainerLowest: Color,
+    val surfaceContainerLow: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val surfaceContainerHighest: Color,
     val secondary: Color,
     val onSecondary: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
+    val outline: Color,
+    val outlineVariant: Color,
 ) {
     fun applyTo(base: ColorScheme): ColorScheme = base.copy(
         primary = primary,
@@ -86,8 +119,19 @@ private data class ThemeColorBundle(
         surface = background,
         onBackground = onBackground,
         onSurface = onBackground,
+        onSurfaceVariant = onSurfaceVariant,
+        surfaceVariant = surfaceVariant,
+        surfaceContainerLowest = surfaceContainerLowest,
+        surfaceContainerLow = surfaceContainerLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceContainerHigh,
+        surfaceContainerHighest = surfaceContainerHighest,
         secondary = secondary,
         onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        outline = outline,
+        outlineVariant = outlineVariant,
     )
 
     companion object {
@@ -100,8 +144,19 @@ private data class ThemeColorBundle(
                 onPrimaryContainer = lerp(from.onPrimaryContainer, to.onPrimaryContainer, fraction),
                 background = lerp(from.background, to.background, fraction),
                 onBackground = lerp(from.onBackground, to.onBackground, fraction),
+                onSurfaceVariant = lerp(from.onSurfaceVariant, to.onSurfaceVariant, fraction),
+                surfaceVariant = lerp(from.surfaceVariant, to.surfaceVariant, fraction),
+                surfaceContainerLowest = lerp(from.surfaceContainerLowest, to.surfaceContainerLowest, fraction),
+                surfaceContainerLow = lerp(from.surfaceContainerLow, to.surfaceContainerLow, fraction),
+                surfaceContainer = lerp(from.surfaceContainer, to.surfaceContainer, fraction),
+                surfaceContainerHigh = lerp(from.surfaceContainerHigh, to.surfaceContainerHigh, fraction),
+                surfaceContainerHighest = lerp(from.surfaceContainerHighest, to.surfaceContainerHighest, fraction),
                 secondary = lerp(from.secondary, to.secondary, fraction),
                 onSecondary = lerp(from.onSecondary, to.onSecondary, fraction),
+                secondaryContainer = lerp(from.secondaryContainer, to.secondaryContainer, fraction),
+                onSecondaryContainer = lerp(from.onSecondaryContainer, to.onSecondaryContainer, fraction),
+                outline = lerp(from.outline, to.outline, fraction),
+                outlineVariant = lerp(from.outlineVariant, to.outlineVariant, fraction),
             )
         }
     }
@@ -192,8 +247,19 @@ fun YosMusicTheme(
             onPrimaryContainer = surfaces?.onPrimaryContainer ?: baseScheme.onPrimaryContainer,
             background = surfaces?.background ?: baseScheme.background,
             onBackground = surfaces?.onBackground ?: baseScheme.onBackground,
+            onSurfaceVariant = surfaces?.onSurfaceVariant ?: baseScheme.onSurfaceVariant,
+            surfaceVariant = surfaces?.surfaceVariant ?: baseScheme.surfaceVariant,
+            surfaceContainerLowest = surfaces?.surfaceContainerLowest ?: baseScheme.surfaceContainerLowest,
+            surfaceContainerLow = surfaces?.surfaceContainerLow ?: baseScheme.surfaceContainerLow,
+            surfaceContainer = surfaces?.surfaceContainer ?: baseScheme.surfaceContainer,
+            surfaceContainerHigh = surfaces?.surfaceContainerHigh ?: baseScheme.surfaceContainerHigh,
+            surfaceContainerHighest = surfaces?.surfaceContainerHighest ?: baseScheme.surfaceContainerHighest,
             secondary = surfaces?.secondary ?: baseScheme.secondary,
             onSecondary = surfaces?.onSecondary ?: baseScheme.onSecondary,
+            secondaryContainer = surfaces?.secondaryContainer ?: baseScheme.secondaryContainer,
+            onSecondaryContainer = surfaces?.onSecondaryContainer ?: baseScheme.onSecondaryContainer,
+            outline = surfaces?.outline ?: baseScheme.outline,
+            outlineVariant = surfaces?.outlineVariant ?: baseScheme.outlineVariant,
         )
     }
 
@@ -201,11 +267,12 @@ fun YosMusicTheme(
     val colorScheme = remember(baseScheme, activeBundle) {
         activeBundle.applyTo(baseScheme)
     }
-    val monetStatus = remember(effectiveSource, targetPrimary, isUsingFallback) {
+    val monetStatus = remember(effectiveSource, targetPrimary, isUsingFallback, monetSurfaceTint) {
         MonetThemeStatus(
             source = effectiveSource,
             livePrimary = targetPrimary,
             isUsingFallback = isUsingFallback,
+            isSurfaceTintEnabled = monetSurfaceTint,
         )
     }
 

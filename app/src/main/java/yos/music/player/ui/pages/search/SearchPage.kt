@@ -1224,8 +1224,7 @@ fun SearchPage(
     }
 
     val pageGradient = LocalPageGradient.current
-    val fallbackPageColor = LocalTitlePageColor.current ?: (Color.White withNight Color.Black)
-    val currentEffectiveVisible by rememberUpdatedState(effectiveVisible)
+    val fallbackPageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
 
     // 单一可迁移搜索栏：在浏览列表内与浮层定位（贴键盘 / 吸顶）之间迁移时保持同一组合节点，
     // 确保焦点、光标与输入法会话零中断、零闪烁。
@@ -3493,9 +3492,9 @@ private fun MvResultCard(
     val defaultCardBg = MaterialTheme.colorScheme.onSecondary
     val cardBg = activeGradient?.cardSurface ?: defaultCardBg
     // 开启封面取色背景时使用同色相 HCT 派生的次级文字色（呈柔和染色质感，而非中性灰）；
-    // 未开启时卡片为纯白/深灰，回退常规次级文字色。
+    // 未开启封面取色时走 onSurfaceVariant（开启界面莫奈染色时同样呈现同色相 MD3 次级文字）。
     val subtitleColor = activeGradient?.cardSecondaryText
-        ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+        ?: MaterialTheme.colorScheme.onSurfaceVariant
     val thumbPlaceholder = if (isDark) Color(0xFF262629) else Color(0xFF1C1C1E)
     val interactionSource = remember { MutableInteractionSource() }
 

@@ -580,7 +580,7 @@ private fun LiquidDropdownContent(
     content: @Composable () -> Unit,
 ) {
     val isDark = isFlamingoInDarkMode()
-    val containerColor = Color.White withNight Color(0xFF242424)
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer
     // surfaceAlpha 覆盖：调用方（如播放页音质下拉）可单独指定更通透的表面不透明度
     val glassSurfaceAlpha = surfaceAlpha ?: if (isDark) 0.8f else 0.72f
     val fallbackSurfaceAlpha = 0.97f
