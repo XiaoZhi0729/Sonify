@@ -139,10 +139,10 @@
 - [x] **4.5.2 手机横屏居中上下横排底栏与几何校准**
   - `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` / `BottomNavgator.kt` 新增 `horizontalTabLayout`（`LiquidHorizontalBottomTab`，图标在左、文字在右，46dp 紧凑胶囊），并同步移除底栏与紧凑圆钮的详情页取色染色
   - `BottomChromeGeometry.kt` 与 `BottomChromeGeometryTest.kt` 扩展并验证竖屏液态分离对齐偏移（`compactEdgeInset`）、横屏居中上下叠放与平板侧边栏右移几何（`contentStartInset` / `miniMaxWidth` / `isTabletNavigationMode`），单测与 `:app:compileDebugKotlin` 全部通过
-- [ ] **4.5.3 平板 1:1 Demo `GlasmioTabBar <-> GlasmioSidebar` 分栏宿主**
-  - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyAdaptiveSidebar.kt`（1:1 复刻 `_UITabMorphTransition`、`GlasmioSidebarMorphSurface`、`GlasmioSidebar`、`rememberSidebarBackgroundExtensionBackdrop`、`LocalSonifyTopTabBarActive`、`LocalSonifySidebarInsetPx`）
+- [x] **4.5.3 平板 1:1 Demo `GlasmioTabBar <-> GlasmioSidebar` 分栏宿主**
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyAdaptiveSidebar.kt`（1:1 复刻 `_UITabMorphTransition`、`GlasmioSidebarMorphSurface`、`GlasmioSidebar`、`rememberSidebarBackgroundExtensionBackdrop`、`LocalSonifyTopTabBarActive`、`LocalSonifySidebarInsetPx` 与 `sonifyAdaptiveSidebarContent`）
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyTabletSidebarContent.kt`（1:1 `GlasmioSidebarToolbar` / `GlasmioSidebarSearchField` / `GlasmioSidebarRow` / `GlasmioSidebarSectionHeader` 主导航与资料库/设置快捷入口）
-  - `Title.kt` 在 `LocalSonifyTopTabBarActive` 时隐藏顶栏居中重复小标题，避免与顶部 `GlasmioTabBar` 重叠
+  - `Title.kt` 在 `LocalSonifyTopTabBarActive` 时隐藏顶栏居中重复小标题，避免与顶部 `GlasmioTabBar` 重叠，`:app:compileDebugKotlin` 零新增警告通过
 - [ ] **4.5.4 `MainActivity.kt` 接入三端自适应导航 + 去除底栏/迷你条染色 + 全量验收**
   - `MainActivity.kt` 接入手机竖屏（`SonifyDemoBottomBar`）、手机横屏（居中上下横排底栏，取消旧左右分栏）与平板（`SonifyAdaptiveSidebarHost` + `GlasmioTabBar` + `GlasmioSidebar`，全屏播放页覆盖双栏）三态切换，并移除底栏与 `PlayerShell` 的详情页取色染色
   - `BottomBarSetting.kt` 增加「独立搜索按钮」选项并同步预览

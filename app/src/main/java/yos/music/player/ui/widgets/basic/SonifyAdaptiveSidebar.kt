@@ -1,0 +1,877 @@
+package yos.music.player.ui.widgets.basic
+
+import android.graphics.Shader
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import com.kyant.shapes.RoundedRectangle
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.GlassColors
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.createAnimatedBlurComposeRenderEffect
+import io.github.neoruaa.glasmio.glass.rememberRasterizedBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberSidebarBackgroundExtensionBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioSidebar
+import io.github.neoruaa.glasmio.ui.GlasmioSidebarMorphSurface
+import io.github.neoruaa.glasmio.ui.GlasmioTabBarPresentation
+import io.github.neoruaa.glasmio.ui.LocalGlasmioTabBarPresentation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * 平板端顶部 `GlasmioTabBar` 是否处于可见/过渡占据顶栏中部的状态。
+ * `Title.kt` 据此在顶栏居中胶囊激活时隐藏重复小标题，避免两者重叠。
+ */
+val LocalSonifyTopTabBarActive = compositionLocalOf { false }
+
+/**
+ * 平板端分栏展开时实时推送给主内容区的起始缩进（px）；
+ * 返回 Lambda 供 `.layout {}` 阶段读取，弹簧动画期间零重组。
+ */
+val LocalSonifySidebarInsetPx = staticCompositionLocalOf<() -> Int> { { 0 } }
+
+/**
+ * 将主内容区水平收缩并向右平移以让出平板侧边栏宽度（仅在布局阶段读取，120Hz 零重组）。
+ * 页面背景与 `navBackdrop` 保持铺满全窗，供 `rememberSidebarBackgroundExtensionBackdrop` 延展采样。
+ */
+@Composable
+fun Modifier.sonifyAdaptiveSidebarContent(): Modifier {
+    val insetProvider = LocalSonifySidebarInsetPx.current
+    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    return this.layout { measurable, constraints ->
+        val inset = insetProvider().coerceIn(0, (constraints.maxWidth - 1).coerceAtLeast(0))
+        val contentWidth = (constraints.maxWidth - inset).coerceAtLeast(1)
+        val childConstraints = constraints.copy(
+            minWidth = constraints.minWidth.coerceAtMost(contentWidth),
+            maxWidth = contentWidth,
+        )
+        val placeable = measurable.measure(childConstraints)
+        layout(constraints.maxWidth, placeable.height) {
+            placeable.place(if (isLtr) inset else 0, 0)
+        }
+    }
+}
+
+@Stable
+class SonifyAdaptiveSidebarState internal constructor(expanded: Boolean) {
+    var sidebarExpanded by mutableStateOf(expanded)
+    internal var insetReader by mutableStateOf<() -> Int>({ 0 })
+    val contentInsetPx: Int get() = insetReader()
+    val tabBarBounds = mutableStateOf<Rect?>(null)
+
+    fun toggleSidebar() {
+        sidebarExpanded = !sidebarExpanded
+    }
+}
+
+@Composable
+fun rememberSonifyAdaptiveSidebarState(
+    initiallyExpanded: Boolean = false,
+): SonifyAdaptiveSidebarState = rememberSaveable(
+    saver = Saver(
+        save = { it.sidebarExpanded },
+        restore = { SonifyAdaptiveSidebarState(it) },
+    ),
+) {
+    SonifyAdaptiveSidebarState(initiallyExpanded)
+}
+
+internal fun sonifyAdaptiveSidebarWidth(
+    widthDp: Float,
+    heightDp: Float,
+): Dp {
+    val isNarrowWindow = widthDp < heightDp
+    val maximum = if (isNarrowWindow) 320f else 400f
+    return (widthDp * 0.3125f).coerceIn(280f, maximum).dp
+}
+
+private data class SonifyHeaderSpring(val duration: Float, val bounce: Float) {
+    val omega = (2.0 * PI / duration).toFloat()
+    val damping = if (bounce >= 0f) 1f - bounce else 1f / (1f + bounce)
+}
+
+private class SonifyHeaderTrack(
+    initial: Float,
+    private val positionTolerance: Float = 0.001f,
+    private val velocityTolerance: Float = 0.015f,
+) {
+    var value by mutableFloatStateOf(initial)
+        private set
+    var velocity = 0f
+        private set
+    var target = initial
+    var spring = SonifyHeaderSpring(0.4f, 0.1f)
+    var delay = 0f
+    val settled
+        get() = abs(value - target) < positionTolerance &&
+            abs(velocity) < velocityTolerance &&
+            delay <= 0f
+
+    fun snap(value: Float, velocity: Float = 0f) {
+        this.value = value
+        this.velocity = velocity
+        target = value
+        delay = 0f
+    }
+
+    fun advance(seconds: Float, reduceMotion: Boolean = false) {
+        val dt = (seconds - delay.coerceAtLeast(0f)).coerceAtLeast(0f)
+        delay = (delay - seconds).coerceAtLeast(0f)
+        if (dt == 0f) return
+        val w = spring.omega
+        val z = if (reduceMotion) 1f else spring.damping
+        val x = value - target
+        val v = velocity
+        val decay = exp(-z * w * dt)
+        if (z < 1f) {
+            val wd = w * sqrt(1f - z * z)
+            val c = cos(wd * dt)
+            val s = sin(wd * dt)
+            value = target + decay * (x * c + (v + z * w * x) / wd * s)
+            velocity = decay * (v * c - (z * w * v + w * w * x) / wd * s)
+        } else {
+            val b = v + w * x
+            value = target + decay * (x + b * dt)
+            velocity = decay * (v - w * b * dt)
+        }
+        if (settled) {
+            value = target
+            velocity = 0f
+        }
+    }
+}
+
+/**
+ * 1:1 复刻 Glasmio `TabSidebarMotion`（UIKit `_UITabMorphTransition`）：
+ * 六组 UIKit 弹簧、水平/垂直位移均超过 100pt 时的两段中继胶囊、实时 rebase 与可中断速度保留。
+ */
+private class SonifyTabSidebarMotion(initialExpanded: Boolean) {
+    var running by mutableStateOf(false)
+        private set
+    var expanded by mutableStateOf(initialExpanded)
+        private set
+    var phase by mutableIntStateOf(-1)
+        private set
+
+    private var initialized = false
+    private var tabs = Rect.Zero
+    private var sidebar = Rect.Zero
+    private var pixelsPerPoint = 1f
+    private var scaleX = 1f
+    private var scaleY = 1f
+    private var sourceWide = false
+    private var twoStage = false
+    private var transitionSource = Rect.Zero
+
+    private val centerX = SonifyHeaderTrack(0f)
+    private val centerY = SonifyHeaderTrack(0f)
+    private val width = SonifyHeaderTrack(0f)
+    private val height = SonifyHeaderTrack(0f)
+    private val corner = SonifyHeaderTrack(0f)
+    private val material = SonifyHeaderTrack(if (initialExpanded) 1f else 0f)
+    private val inset = SonifyHeaderTrack(if (initialExpanded) 1f else 0f)
+    private val tabPreview = SonifyHeaderTrack(if (initialExpanded) 0f else 1f)
+    private val sidebarPreview = SonifyHeaderTrack(if (initialExpanded) 1f else 0f)
+    private val rope = SonifyHeaderTrack(0f)
+
+    private val geometryTracks = listOf(centerX, centerY, width, height)
+    private val presentationTracks =
+        geometryTracks + listOf(corner, material, inset, tabPreview, sidebarPreview)
+
+    val bounds: Rect
+        get() {
+            val w = max(width.value * scaleX, 0.001f)
+            val h = max(height.value * scaleY, 0.001f)
+            val x = centerX.value * scaleX
+            val y = centerY.value * scaleY
+            return Rect(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f)
+        }
+    val cornerRadius: Float
+        get() = (corner.value * scaleX).coerceIn(
+            0f,
+            min(max(width.value * scaleX, 0.001f), max(height.value * scaleY, 0.001f)) / 2f,
+        )
+    val materialProgress: Float get() = material.value.coerceIn(0f, 1f)
+    val contentInsetProgress: Float get() = inset.value.coerceIn(0f, 1f)
+    val tabsPreviewProgress: Float get() = tabPreview.value.coerceIn(0f, 1f)
+    val sidebarPreviewProgress: Float get() = sidebarPreview.value.coerceIn(0f, 1f)
+
+    fun updateGeometry(tabs: Rect, sidebar: Rect, density: Float) {
+        if (!valid(tabs) || !valid(sidebar)) return
+        val newDensity = density.takeIf { it.isFinite() && it > 0f } ?: 1f
+        if (initialized && this.tabs == tabs && this.sidebar == sidebar && pixelsPerPoint == newDensity) return
+        val oldScaleX = scaleX
+        val oldScaleY = scaleY
+        this.tabs = tabs
+        this.sidebar = sidebar
+        pixelsPerPoint = newDensity
+        scaleX = maxOf(
+            abs(tabs.left), abs(tabs.right), abs(sidebar.left), abs(sidebar.right),
+            tabs.width, sidebar.width, 1f,
+        )
+        scaleY = maxOf(
+            abs(tabs.top), abs(tabs.bottom), abs(sidebar.top), abs(sidebar.bottom),
+            tabs.height, sidebar.height, 1f,
+        )
+        if (initialized && running) {
+            rebase(centerX, oldScaleX / scaleX)
+            rebase(width, oldScaleX / scaleX)
+            rebase(corner, oldScaleX / scaleX)
+            rebase(centerY, oldScaleY / scaleY)
+            rebase(height, oldScaleY / scaleY)
+            val endpoint = if (phase == 0) {
+                intermediateBounds(transitionSource, targetBounds())
+            } else {
+                targetBounds()
+            }
+            targetGeometry(
+                endpoint,
+                if (phase == 0) InitialSpring else if (expanded) SidebarSpring else TabsSpring,
+            )
+            targetCorner(
+                if (phase == 0) {
+                    min(endpoint.height, endpoint.width) / 2f
+                } else if (expanded) {
+                    0f
+                } else {
+                    tabs.height / 2f
+                },
+                if (phase == 0) InitialSpring else CornerSpring,
+            )
+            return
+        }
+        initialized = true
+        snap(expanded)
+    }
+
+    fun retarget(expanded: Boolean) {
+        if (this.expanded == expanded) return
+        this.expanded = expanded
+        if (!initialized) return
+        val source = bounds
+        transitionSource = source
+        val target = targetBounds()
+        sourceWide = source.width / source.height > 2f
+        val threshold = 100f * pixelsPerPoint
+        twoStage = abs(source.center.x - target.center.x) > threshold &&
+            abs(source.center.y - target.center.y) > threshold
+        running = true
+        rope.snap(0f)
+        rope.spring = RopeSpring
+        rope.target = if (twoStage) 2f else 1f
+        if (twoStage) {
+            phase = 0
+            val middle = intermediateBounds(source, target)
+            targetGeometry(middle, InitialSpring)
+            targetCorner(min(middle.height, middle.width) / 2f, InitialSpring)
+            targetPreviews(0f, 0f, InitialSpring)
+            if (sourceWide) targetInset()
+        } else {
+            beginTarget(2)
+        }
+    }
+
+    fun advance(seconds: Float, reduceMotion: Boolean = false) {
+        if (!running) return
+        if (reduceMotion) {
+            snap(expanded)
+            return
+        }
+        val dt = seconds.coerceIn(0f, 1f)
+        if (!dt.isFinite() || dt == 0f) return
+        geometryTracks.forEach { it.advance(dt) }
+        corner.advance(dt)
+        inset.advance(dt)
+        tabPreview.advance(dt)
+        sidebarPreview.advance(dt)
+        material.advance(dt)
+        rope.advance(dt)
+        if (phase == 0 && rope.value >= 1f) beginTarget(1)
+        if (phase != 0 && presentationTracks.all { it.settled } && rope.settled) {
+            snap(expanded)
+        }
+    }
+
+    fun snapTo(expanded: Boolean) = snap(expanded)
+
+    private fun intermediateBounds(source: Rect, target: Rect): Rect = if (sourceWide) {
+        Rect(
+            target.center.x - target.width / 2f,
+            source.top,
+            target.center.x + target.width / 2f,
+            source.bottom,
+        )
+    } else {
+        Rect(
+            source.left,
+            target.center.y - target.height / 2f,
+            source.right,
+            target.center.y + target.height / 2f,
+        )
+    }
+
+    private fun rebase(track: SonifyHeaderTrack, factor: Float) {
+        val target = track.target * factor
+        val delay = track.delay
+        track.snap(track.value * factor, track.velocity * factor)
+        track.target = target
+        track.delay = delay
+    }
+
+    private fun beginTarget(targetPhase: Int) {
+        phase = targetPhase
+        val spring = if (expanded) SidebarSpring else TabsSpring
+        targetGeometry(targetBounds(), spring)
+        targetCorner(if (expanded) 0f else tabs.height / 2f, CornerSpring)
+        material.spring = spring
+        material.target = if (expanded) 1f else 0f
+        targetPreviews(if (expanded) 0f else 1f, if (expanded) 1f else 0f, spring)
+        if (!twoStage || !sourceWide) targetInset()
+    }
+
+    private fun targetInset() {
+        inset.spring = ContentSpring
+        inset.target = if (expanded) 1f else 0f
+    }
+
+    private fun targetGeometry(rect: Rect, spring: SonifyHeaderSpring) {
+        centerX.spring = spring; centerX.target = rect.center.x / scaleX
+        centerY.spring = spring; centerY.target = rect.center.y / scaleY
+        width.spring = spring; width.target = rect.width / scaleX
+        height.spring = spring; height.target = rect.height / scaleY
+    }
+
+    private fun targetCorner(radius: Float, spring: SonifyHeaderSpring) {
+        corner.spring = spring
+        corner.target = radius / scaleX
+    }
+
+    private fun targetPreviews(tabs: Float, sidebar: Float, spring: SonifyHeaderSpring) {
+        tabPreview.spring = spring; tabPreview.target = tabs
+        sidebarPreview.spring = spring; sidebarPreview.target = sidebar
+    }
+
+    private fun targetBounds() = if (expanded) sidebar else tabs
+
+    private fun snap(expanded: Boolean) {
+        this.expanded = expanded
+        val rect = targetBounds()
+        centerX.snap(rect.center.x / scaleX)
+        centerY.snap(rect.center.y / scaleY)
+        width.snap(rect.width / scaleX)
+        height.snap(rect.height / scaleY)
+        corner.snap(if (expanded) 0f else tabs.height / (2f * scaleX))
+        material.snap(if (expanded) 1f else 0f)
+        inset.snap(if (expanded) 1f else 0f)
+        tabPreview.snap(if (expanded) 0f else 1f)
+        sidebarPreview.snap(if (expanded) 1f else 0f)
+        rope.snap(2f)
+        running = false
+        phase = -1
+    }
+
+    private fun valid(rect: Rect) =
+        rect.left.isFinite() && rect.top.isFinite() &&
+            rect.right.isFinite() && rect.bottom.isFinite() &&
+            rect.width > 0f && rect.height > 0f
+
+    private companion object {
+        val RopeSpring = SonifyHeaderSpring(0.3f, 0f)
+        val InitialSpring = SonifyHeaderSpring(0.2f, 0f)
+        val SidebarSpring = SonifyHeaderSpring(0.4f, 0.1f)
+        val TabsSpring = SonifyHeaderSpring(0.45f, 0f)
+        val CornerSpring = SonifyHeaderSpring(0.2f, 0.2f)
+        val ContentSpring = SonifyHeaderSpring(0.4f, 0.1f)
+    }
+}
+
+private class SonifyAdaptiveSidebarCoordinator(initialExpanded: Boolean) {
+    val motion = SonifyTabSidebarMotion(initialExpanded)
+    var usesTabMorph by mutableStateOf(true)
+    var hostOrigin by mutableStateOf(Offset.Zero)
+    var measuredTabsBounds by mutableStateOf<Rect?>(null)
+    var tabsLayer by mutableStateOf<GraphicsLayer?>(null)
+    var tabsLayerSize by mutableStateOf(IntSize.Zero)
+    var tabsColors by mutableStateOf<GlassColors?>(null)
+    var tabsAppearance by mutableStateOf<GlassAppearance?>(null)
+
+    val tabPresentation = object : GlasmioTabBarPresentation {
+        override val backgroundVisible = { !usesTabMorph || (!motion.running && !motion.expanded) }
+        override val contentAlpha = { if (usesTabMorph && motion.expanded) 0f else 1f }
+        override val interactive: Boolean get() = !usesTabMorph || (!motion.running && !motion.expanded)
+        override val capturesPreview: Boolean get() = usesTabMorph && motion.running
+        override val drawsContentInPlace: Boolean get() = !capturesPreview
+
+        override fun onSurfaceBounds(windowBounds: Rect) {
+            if (windowBounds.width <= 0f || windowBounds.height <= 0f) return
+            measuredTabsBounds = windowBounds.translate(-hostOrigin)
+        }
+
+        override fun onPreviewLayer(layer: GraphicsLayer, size: IntSize) {
+            tabsLayer = layer
+            tabsLayerSize = size
+        }
+
+        override fun onMaterialEndpoint(colors: GlassColors, appearance: GlassAppearance) {
+            tabsColors = colors
+            tabsAppearance = appearance
+        }
+    }
+}
+
+private class SonifySidebarPlacement {
+    var width = 0
+    var overlays by mutableStateOf(false)
+}
+
+@Composable
+private fun SonifyTabSidebarContentPreview(
+    layer: () -> GraphicsLayer?,
+    endpointSize: () -> IntSize,
+    bounds: () -> Rect,
+    cornerRadius: () -> Float,
+    progress: () -> Float,
+) {
+    val density = LocalDensity.current
+    val rendered = rememberGraphicsLayer()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val source = layer()
+                val endpoint = endpointSize()
+                val padding = with(density) { 8.dp.roundToPx() }
+                if (source != null && endpoint.width > 0 && endpoint.height > 0) {
+                    rendered.clip = true
+                    rendered.record(
+                        size = IntSize(endpoint.width + padding * 2, endpoint.height + padding * 2),
+                    ) {
+                        translate(padding.toFloat(), padding.toFloat()) { drawLayer(source) }
+                    }
+                }
+                val clip = Path()
+                onDrawWithContent {
+                    if (source == null || endpoint.width <= 0 || endpoint.height <= 0) return@onDrawWithContent
+                    val p = progress().coerceIn(0f, 1f)
+                    if (p <= 0f) return@onDrawWithContent
+                    val frame = bounds()
+                    if (frame.width <= 0f || frame.height <= 0f) return@onDrawWithContent
+                    val blur = (1f - p) * with(density) { 4.dp.toPx() }
+                    rendered.alpha = p
+                    rendered.renderEffect = if (blur > 0.01f) {
+                        createAnimatedBlurComposeRenderEffect(blur, Shader.TileMode.DECAL)
+                    } else {
+                        null
+                    }
+                    val shape = RoundedRectangle(with(density) { cornerRadius().coerceAtLeast(0f).toDp() })
+                    val outline = shape.createOutline(Size(frame.width, frame.height), layoutDirection, density)
+                    clip.rewind()
+                    clip.apply {
+                        when (outline) {
+                            is Outline.Generic -> addPath(outline.path)
+                            is Outline.Rounded -> addRoundRect(outline.roundRect)
+                            is Outline.Rectangle -> addRect(outline.rect)
+                        }
+                        translate(Offset(frame.left, frame.top))
+                    }
+                    clipPath(clip) {
+                        translate(frame.left, frame.top) {
+                            val s = frame.width / endpoint.width
+                            scale(s, s, Offset.Zero) {
+                                translate(-padding.toFloat(), -padding.toFloat()) { drawLayer(rendered) }
+                            }
+                        }
+                    }
+                }
+            },
+    )
+}
+
+/**
+ * 平板端 1:1 Glasmio Demo 自适应导航宿主（`GlasmioTabBar <-> GlasmioSidebar`）：
+ * - 仅在 [enabled] = `true`（平板 `sw >= 600dp`）时启用；手机端直接透传 [content] 零开销；
+ * - 顶部居中悬浮 `GlasmioTabBar` 胶囊，点击侧栏切换钮按 `_UITabMorphTransition` 两段弹簧丝滑变形为
+ *   左侧 `GlasmioSidebar` 玻璃分栏（含 `crossBlurWhenMorphing` 与 `rememberSidebarBackgroundExtensionBackdrop`）；
+ * - 展开侧栏时主页面与底部迷你播放器平滑右移分栏（剩余宽度 < 320dp 时自动降级为浮层覆写并带暗幕）；
+ * - 全屏播放页位于本宿主之外，展开时自动覆盖双栏。
+ */
+@Composable
+fun SonifyAdaptiveSidebarHost(
+    state: SonifyAdaptiveSidebarState,
+    enabled: Boolean,
+    contentBackdrop: LayerBackdrop,
+    topBar: @Composable (availableWidth: Dp) -> Unit,
+    sidebar: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    showTopBar: Boolean = true,
+    sidebarWidth: Dp = Dp.Unspecified,
+    extendContentUnderSidebar: Boolean = true,
+    occluded: () -> Boolean = { false },
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (!enabled) {
+        LaunchedEffect(state) {
+            state.insetReader = { 0 }
+            state.tabBarBounds.value = null
+        }
+        CompositionLocalProvider(
+            LocalSonifyTopTabBarActive provides false,
+            LocalSonifySidebarInsetPx provides { 0 },
+        ) {
+            Box(modifier.fillMaxSize(), content = content)
+        }
+        return
+    }
+
+    val open = showTopBar && state.sidebarExpanded
+    val coordinator = remember(state) { SonifyAdaptiveSidebarCoordinator(open) }
+    val native = coordinator.motion
+    coordinator.usesTabMorph = showTopBar
+
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val direction = LocalLayoutDirection.current
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val availableWidthDp = if (viewport.width > 0) {
+        with(density) { viewport.width.toDp().value }
+    } else {
+        configuration.screenWidthDp.toFloat()
+    }
+    val availableHeightDp = if (viewport.height > 0) {
+        with(density) { viewport.height.toDp().value }
+    } else {
+        configuration.screenHeightDp.toFloat()
+    }
+    val resolvedSidebarWidth = if (sidebarWidth.isSpecified) {
+        sidebarWidth
+    } else {
+        sonifyAdaptiveSidebarWidth(availableWidthDp, availableHeightDp)
+    }
+    val panePixels = with(density) { resolvedSidebarWidth.roundToPx() }.coerceIn(0, viewport.width)
+    val sideFrame = if (direction == LayoutDirection.Ltr) {
+        Rect(0f, 0f, panePixels.toFloat(), viewport.height.toFloat())
+    } else {
+        Rect((viewport.width - panePixels).toFloat(), 0f, viewport.width.toFloat(), viewport.height.toFloat())
+    }
+    val tabsFrame = coordinator.measuredTabsBounds
+    LaunchedEffect(open, showTopBar, tabsFrame, sideFrame, density.density) {
+        if (!showTopBar) {
+            native.snapTo(false)
+        } else if (tabsFrame != null && sideFrame.width > 0f && sideFrame.height > 0f) {
+            native.updateGeometry(tabsFrame, sideFrame, density.density)
+            native.retarget(open)
+        }
+    }
+    LaunchedEffect(native.running) {
+        if (!native.running) return@LaunchedEffect
+        val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+        var previous = 0L
+        while (native.running) {
+            withFrameNanos { now ->
+                val dt = if (previous == 0L) 0f else (now - previous) / 1e9f / scale.coerceAtLeast(0.01f)
+                previous = now
+                native.advance(dt, scale == 0f)
+            }
+        }
+    }
+
+    val placement = remember { SonifySidebarPlacement() }
+    val insetProvider: () -> Int = remember(native, placement) {
+        {
+            val p = native.contentInsetProgress
+            if (placement.overlays) 0 else (placement.width * p).roundToInt()
+        }
+    }
+    DisposableEffect(state, insetProvider) {
+        state.insetReader = insetProvider
+        onDispose {
+            state.insetReader = { 0 }
+            state.tabBarBounds.value = null
+        }
+    }
+
+    val contentBoundsInWindow = {
+        val origin = coordinator.hostOrigin
+        val inset = insetProvider()
+        if (direction == LayoutDirection.Ltr) {
+            Rect(origin.x + inset, origin.y, origin.x + viewport.width, origin.y + viewport.height)
+        } else {
+            Rect(origin.x, origin.y, origin.x + viewport.width - inset, origin.y + viewport.height)
+        }
+    }
+
+    val extensionSource = if (extendContentUnderSidebar) {
+        rememberRasterizedBackdrop(contentBackdrop)
+    } else {
+        contentBackdrop
+    }
+    val sidebarBackdrop = if (extendContentUnderSidebar) {
+        rememberSidebarBackgroundExtensionBackdrop(
+            source = extensionSource,
+            contentBoundsInWindow = contentBoundsInWindow,
+            consumerBoundsInWindow = { sideFrame.translate(coordinator.hostOrigin) },
+            isLeftEdge = direction == LayoutDirection.Ltr,
+        )
+    } else {
+        contentBackdrop
+    }
+    val morphSidebarBackdrop = if (extendContentUnderSidebar) {
+        rememberSidebarBackgroundExtensionBackdrop(
+            source = extensionSource,
+            contentBoundsInWindow = contentBoundsInWindow,
+            consumerBoundsInWindow = { native.bounds.translate(coordinator.hostOrigin) },
+            isLeftEdge = direction == LayoutDirection.Ltr,
+        )
+    } else {
+        contentBackdrop
+    }
+
+    var sidebarLayer by remember { mutableStateOf<GraphicsLayer?>(null) }
+    var sidebarLayerSize by remember { mutableStateOf(IntSize.Zero) }
+    val focusManager = LocalFocusManager.current
+    var sidebarHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        if (!open && sidebarHasFocus) focusManager.clearFocus()
+    }
+
+    val topTabBarActive = showTopBar && !(native.expanded && !native.running)
+    val availableTopBarWidth = (availableWidthDp.dp - 156.dp).coerceIn(220.dp, 560.dp)
+
+    CompositionLocalProvider(
+        LocalSonifyTopTabBarActive provides topTabBarActive,
+        LocalSonifySidebarInsetPx provides insetProvider,
+    ) {
+        Layout(
+            modifier = modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .testTag("SonifyAdaptiveSidebarHost")
+                .onSizeChanged { viewport = it }
+                .onGloballyPositioned { coordinator.hostOrigin = it.positionInWindow() },
+            content = {
+                // Child 0: Main body (NavPageVisual, full-window backdrop with content shifted by insetProvider)
+                Box(Modifier.fillMaxSize(), content = content)
+
+                // Child 1: Top-centered GlasmioTabBar capsule (kept mounted as morph endpoint even while hidden)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(top = 5.dp)
+                        .height(48.dp)
+                        .graphicsLayer {
+                            if (occluded() || !showTopBar) alpha = 0f
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (showTopBar) {
+                        ProvideSonifyNavigationIcons {
+                            GlasmioBackdropProvider(contentBackdrop) {
+                                CompositionLocalProvider(
+                                    LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
+                                ) {
+                                    topBar(availableTopBarWidth)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Child 2: Scrim for overlay mode (when remaining width < 320dp)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.2f))
+                        .graphicsLayer { alpha = native.contentInsetProgress }
+                        .then(
+                            if (open) {
+                                Modifier.clickable(interactionSource = null, indication = null) {
+                                    state.sidebarExpanded = false
+                                }
+                            } else {
+                                Modifier.clearAndSetSemantics {}
+                            },
+                        ),
+                )
+
+                // Child 3: GlasmioSidebar column
+                val blocked = native.running || native.expanded != open
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .testTag("SonifyGlasmioSidebar")
+                        .pointerInput(blocked) {
+                            if (blocked) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
+                        .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
+                        .onFocusChanged { sidebarHasFocus = it.hasFocus }
+                        .focusGroup()
+                        .then(
+                            if (native.expanded && !blocked) Modifier else Modifier.clearAndSetSemantics {},
+                        ),
+                ) {
+                    ProvideSonifyNavigationIcons {
+                        GlasmioSidebar(
+                            backdrop = sidebarBackdrop,
+                            backgroundAlpha = { if (native.running) 0f else 1f },
+                            pressResetKey = native.running to native.expanded,
+                            onContentPreview = if (native.running) {
+                                { layer, size ->
+                                    sidebarLayer = layer
+                                    sidebarLayerSize = size
+                                }
+                            } else {
+                                null
+                            },
+                            drawContentInPlace = !native.running,
+                        ) {
+                            sidebar()
+                        }
+                    }
+                }
+
+                // Child 4: Morph backplate + cross-blurring content previews
+                Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                    if (showTopBar && native.running && !occluded()) {
+                        GlasmioSidebarMorphSurface(
+                            backdrop = contentBackdrop,
+                            bounds = { native.bounds },
+                            cornerRadius = { native.cornerRadius },
+                            sidebarMaterialProgress = { native.materialProgress },
+                            sidebarBackdrop = morphSidebarBackdrop,
+                            tabsColors = coordinator.tabsColors ?: LocalGlassColors.current,
+                            tabsAppearance = coordinator.tabsAppearance ?: LocalGlassAppearance.current,
+                        )
+                        SonifyTabSidebarContentPreview(
+                            layer = { coordinator.tabsLayer },
+                            endpointSize = { coordinator.tabsLayerSize },
+                            bounds = { native.bounds },
+                            cornerRadius = { native.cornerRadius },
+                            progress = { native.tabsPreviewProgress },
+                        )
+                        SonifyTabSidebarContentPreview(
+                            layer = { sidebarLayer },
+                            endpointSize = { sidebarLayerSize },
+                            bounds = { native.bounds },
+                            cornerRadius = { native.cornerRadius },
+                            progress = { native.sidebarPreviewProgress },
+                        )
+                    }
+                }
+
+                BackHandler(open && placement.overlays) {
+                    state.sidebarExpanded = false
+                }
+            },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val windowWidthDp = with(density) { width.toDp().value }
+            val windowHeightDp = with(density) { height.toDp().value }
+            val paneWidth = with(density) {
+                (if (sidebarWidth.isSpecified) {
+                    sidebarWidth
+                } else {
+                    sonifyAdaptiveSidebarWidth(windowWidthDp, windowHeightDp)
+                }).roundToPx()
+            }.coerceIn(0, width)
+            val overlay = width - paneWidth < 320.dp.roundToPx()
+            placement.width = paneWidth
+            placement.overlays = overlay
+            val p = native.contentInsetProgress
+
+            val body = measurables[0].measure(Constraints.fixed(width, height))
+            val topTabs = measurables[1].measure(Constraints.fixed(width, height))
+            val scrim = measurables[2].measure(Constraints.fixed(if (overlay && p > 0f) width else 0, height))
+            val primary = measurables[3].measure(Constraints.fixed(paneWidth, height))
+            val morph = measurables[4].measure(Constraints.fixed(width, height))
+            layout(width, height) {
+                body.placeRelative(0, 0)
+                topTabs.placeRelative(0, 0)
+                if (overlay && p > 0f) scrim.placeRelative(0, 0)
+                if (native.expanded || native.running) primary.placeRelative(0, 0)
+                morph.place(0, 0)
+            }
+        }
+    }
+}

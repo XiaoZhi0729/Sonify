@@ -1409,8 +1409,9 @@ fun TitleBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
+                        val topTabBarActive = LocalSonifyTopTabBarActive.current
                         AnimatedVisibility(
-                            visible = showSmallTitle.value,
+                            visible = showSmallTitle.value && !topTabBarActive,
                             enter = fadeIn(animationSpec = tween(120, easing = EaseOut)) +
                                     expandVertically(
                                         expandFrom = Alignment.Top,
