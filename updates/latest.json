@@ -1,53 +1,49 @@
 {
     "schemaVersion":  1,
     "applicationId":  "com.sonify.music",
-    "versionCode":  16,
-    "versionName":  "0.2.8",
-    "publishedAt":  "2026-12-06T11:21:22Z",
+    "versionCode":  18,
+    "versionName":  "0.2.9",
+    "publishedAt":  "2026-12-13T05:27:37Z",
     "minSdk":  23,
     "abis":  [
                  "arm64-v8a",
                  "armeabi-v7a"
              ],
-    "apkUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.8/Sonify-v0.2.8.apk",
+    "apkUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.9/Sonify-v0.2.9.apk",
     "mirrorApkUrls":  [
-                          "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.8/Sonify-v0.2.8.apk"
+                          "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.9/Sonify-v0.2.9.apk"
                       ],
-    "apkSize":  29224504,
-    "sha256":  "d7cc471382738e49d161d8c1fd0df44e5c7aa9e916aea43f53ed9d965ed4cc7e",
-    "releasePageUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.8",
+    "apkSize":  30052261,
+    "sha256":  "1c84b83a7641e183f9f6e8696228cad9f8be476301bacffea23d5529efe02466",
+    "releasePageUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.9",
     "releaseNotes":  {
                          "en":  [
-                                    "Now Playing & Lyrics: lyric share cards (1080p/2K, Ultra HDR/PNG), Vinyl Disc cover style, and Lyrics Motion styles (Gentle/Snappy) with live preview.",
-                                    "Music Video & Listen Together: full-screen Liquid Glass MV player with gestures and quality switch; new Listen Together rooms.",
-                                    "Local Library: revamped Local Roam, Local Daily Picks, Recently Added, and swipe-to-favorite on song rows.",
-                                    "Customization & Settings: 3-in-1 Customize Layout (bottom bar, home, library), auto-collapse bottom bar on scroll, Kugou account card, and cache detail manager.",
-                                    "Playback & Engine: ALAC FFmpeg decoding, GPU/NNAPI vocal separation acceleration, phonetic/romanized lyrics toggle, and active-track queue highlight.",
-                                    "Performance & Fixes: offscreen pyramid blur cache, Cirro/Mochi transition fixes, and portrait cover width fix."
+                                    "Personalization: 18 custom launcher icons (including new Prism style), Monet Surface Tint across pages, and Lyric Layout mode (Top Header / Bottom Info).",
+                                    "Playback & Audio: in-app software volume, cold-start auto-play, Cirro-style audio output panel with Listen Together controls, and 5-layer cascading player bar animations.",
+                                    "Library & Search: Library display modes (All / Online Only / Local Only), default tab setting, custom local library section sorting, Shazam-style audio recognition entry, and playlist pull-to-refresh.",
+                                    "Storage & Performance: non-linear cache limit sliders with Unlimited option, upgraded iOS 27 Liquid Glass & HazeBlur rendering, Baseline Profile, and lyrics-ui patched28.",
+                                    "Fixes: cold-start false network error auto-skip, buffering lyric jitter, widget sync & compact layouts, vocal separation toggle, and lyric share crash."
                                 ],
                          "zh-CN":  [
-                                       "播放页与歌词：新增歌词分享卡片（1080p/2K、Ultra HDR/PNG）、黑胶唱片封面样式、歌词动画风格切换（柔和/迅捷）与实时预览。",
-                                       "音乐视频与一起听：新增全屏液态玻璃 MV 播放器（手势调节、清晰度切换、横竖屏）与「一起听」房间功能。",
-                                       "本地曲库焕新：新增本地漫游、本地每日推荐、最近添加，以及歌曲行滑动快捷喜爱。",
-                                       "自定义与设置：三合一自定义布局（底栏/主页/资料库）、底栏滑动自动收缩、设置页酷狗账号卡片与音频/歌词缓存明细管理。",
-                                       "播放与引擎：支持 ALAC FFmpeg 解码、人声分离 GPU/NNAPI 硬件加速、音译歌词开关与播放列表当前曲目高亮滚动。",
-                                       "性能与修复：推荐卡片离屏金字塔模糊缓存、Cirro/Mochi 转场修复及窄屏精选歌单封面宽度修复。"
+                                       "个性化与外观：支持 18 款桌面图标（含全新「棱镜」样式）即时切换、全页「界面莫奈染色」及歌词页排版切换（经典顶部/底部信息）。",
+                                       "播放与音频：新增「应用内独立音量」、冷启动自动播放、Cirro 风格音频输出面板（接入一起听控房）与播放页五层波浪级联显隐动效。",
+                                       "资料库与发现：支持资料库显示内容（全部/仅在线/仅本地）与默认页设置、本地板块自定义排序显隐、搜索框听歌识曲入口及精选歌单下拉刷新。",
+                                       "性能与存储：音/图缓存上限改为页内非线性滑块并支持无限制；升级 iOS 27 液态玻璃与全页流畅度，补充 Baseline Profile 并升级歌词库至 patched28。",
+                                       "功能修复：修复冷启动误报网络异常自动跳歌、缓冲期歌词抽搐、小组件同步与紧凑布局适配、伴唱切歌关闭及分享歌词闪退等问题。"
                                    ],
                          "zh-TW":  [
-                                       "播放頁與歌詞：新增歌詞分享卡片（1080p/2K、Ultra HDR/PNG）、黑膠唱片封面樣式、歌詞動畫風格切換（柔和/迅捷）與即時預覽。",
-                                       "音樂影片與一起聽：新增全螢幕液態玻璃 MV 播放器（手勢調整、畫質切換、橫直螢幕）與「一起聽」房間功能。",
-                                       "本機曲庫煥新：新增本機漫遊、本機每日推薦、最近新增，以及歌曲列滑動快速喜愛。",
-                                       "自訂與設定：三合一自訂版面（底欄/首頁/資料庫）、底欄滑動自動收合、設定頁酷狗帳號卡片與音訊/歌詞快取明細管理。",
-                                       "播放與引擎：支援 ALAC FFmpeg 解碼、人聲分離 GPU/NNAPI 硬體加速、音譯歌詞開關與播放清單目前曲目高亮捲動。",
-                                       "效能與修復：推薦卡片離屏金字塔模糊快取、Cirro/Mochi 轉場修復及窄螢幕精選歌單封面寬度修復。"
+                                       "個人化與外觀：支援 18 款桌面圖示（含全新「稜鏡」樣式）即時切換、全頁「介面莫奈染色」及歌詞頁排版切換（經典頂部/底部資訊）。",
+                                       "播放與音訊：新增「應用程式內獨立音量」、冷啟動自動播放、Cirro 風格音訊輸出面板（接入一起聽控房）與播放頁五層波浪級聯顯隱動效。",
+                                       "資料庫與探索：支援資料庫顯示內容（全部/僅線上/僅本機）與預設頁設定、本機板塊自訂排序顯隱、搜尋框聽歌識曲入口及精選歌單下拉重新整理。",
+                                       "效能與儲存：音/圖快取上限改為頁內非線性滑桿並支援無限制；升級 iOS 27 液態玻璃與全頁流暢度，補充 Baseline Profile 並升級歌詞庫至 patched28。",
+                                       "功能修復：修復冷啟動誤報網路異常自動跳歌、緩衝期歌詞抽搐、桌面小工具同步與緊湊版面適配、伴唱切歌關閉及分享歌詞閃退等問題。"
                                    ],
                          "ja":  [
-                                    "再生画面・歌詞：歌詞シェアカード（1080p/2K・Ultra HDR/PNG）、レコード盤カバー、歌詞モーション（Gentle/Snappy）とライブプレビューを追加。",
-                                    "MV・一緒に聴く：全画面リキッドグラス MV プレーヤーと「一緒に聴く」ルーム機能を追加。",
-                                    "ローカルライブラリ：ローカルローム、ローカルデイリーピックアップ、最近の追加、曲行スワイプお気に入りを追加。",
-                                    "カスタマイズ・設定：3in1 レイアウト設定、スクロール時のボトムバー自動折りたたみ、アカウントカード、キャッシュ詳細管理を追加。",
-                                    "再生・エンジン：ALAC FFmpeg デコード、ボーカル分離 GPU/NNAPI 最適化、ルビ/音訳歌詞切替、再生キューの現在曲ハイライト。",
-                                    "性能・修正：オフスクリーンピラミッドぼかしキャッシュ、Cirro/Mochi トランジション修正、縦画面カバー幅修正。"
+                                    "カスタマイズ・外観：18 種類のランチャーアイコン（新「プリズム」含む）即時切替、全ページモネ着色、歌詞レイアウト切替（クラシック上部/下部情報）を追加。",
+                                    "再生・オーディオ：アプリ内ソフトウェア音量、コールドスタート自動再生、Cirro 風オーディオ出力パネル（一緒に聴く連携）、再生画面の5層カスケードアニメーションを追加。",
+                                    "ライブラリ・検索：ライブラリ表示モード（すべて/オンラインのみ/ローカルのみ）、デフォルトタブ設定、ローカルセクション並び替え、音声認識入口、プレイリストのプル更新を追加。",
+                                    "ストレージ・性能：無制限対応の非線形キャッシュ上限スライダー、iOS 27 リキッドグラス最適化、Baseline Profile、lyrics-ui patched28 への更新を実施。",
+                                    "不具合修正：コールドスタート時の誤ネットワークエラー自動スキップ、バッファリング中の歌詞揺れ、ウィジェット同期・コンパクトレイアウト、ボーカル分離切替、歌詞シェアのクラッシュを修正。"
                                 ]
                      }
 }
