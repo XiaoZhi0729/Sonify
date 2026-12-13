@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
@@ -97,7 +98,6 @@ import kotlin.math.sign
 
 private val BottomBarHeight = 58.dp
 private val BottomBarInnerPadding = 4.dp
-private val BottomBarIndicatorHeight = 50.dp
 
 /**
  * 判定底栏静止态门禁纯函数（保留供既有单测 [LiquidBottomTabsIdleGateTest] 验证）。
@@ -130,12 +130,12 @@ internal fun shouldActivateBottomTabGlassIndicator(
 }
 
 /**
- * Sonify 底部液态玻璃导航条（按 D7 & D8 迁移至 Glasmio 0.1.6 原生管线）：
+ * Sonify 底部液态玻璃导航条（按 D8 & D9 迁移至 Glasmio 0.1.6 原生管线）：
  * - 外壳 1:1 采用 Glasmio `navigationGlassBackground` + `layerBackdrop(ownBarBackdrop, reuseContent = true)`，
- *   去除旧 Backdrop 手工描边/外层裁切/双层自定义材质；
+ *   去除旧 Backdrop 手工描边/外层裁切/详情页染色；
  * - 选中指示器 1:1 采用 Glasmio `nativeControlLens(NativeControlLensStyle.TabBarIndicator)` + 独立
  *   `tabsBackdrop` 选中内容源（避免双重折射）+ `SonifyNavigationTabMotion` UIKit 四组弹簧与 `_UIFlexInteraction` 弹性形变；
- * - 保留 Sonify 定制布局高度（58dp）、迷你播放器过渡联动、动态 `containerTintProvider` 与磨砂胶囊回退。
+ * - 支持自定义 [barHeight]（竖屏/预览 58dp，手机横屏横排紧凑胶囊 46dp）与磨砂胶囊回退。
  */
 @Composable
 fun LiquidBottomTabs(
@@ -145,6 +145,7 @@ fun LiquidBottomTabs(
     backdrop: GlasmioBackdrop,
     tabsCount: Int,
     modifier: Modifier = Modifier,
+    barHeight: Dp = BottomBarHeight,
     enableInteractiveHighlight: Boolean = true,
     /** 无玻璃材质的磨砂胶囊回退（关闭「工具栏液态玻璃」时启用）。 */
     solidCapsule: Boolean = false,
@@ -154,8 +155,8 @@ fun LiquidBottomTabs(
     hiddenProducerEnabled: Boolean = true,
     /** Tab 透镜玻璃开关（消融位 navtab）。 */
     tabGlassEnabled: Boolean = true,
-    /** 容器玻璃面的动态提取色 tint（绘制期通过 Glasmio `overlayColorProvider` 无重组合成）。 */
-    containerTintProvider: (() -> Color)? = null,
+    /** 已按 D8/D9 废弃底栏容器染色，保留可选参数兼容过渡期调用点。 */
+    @Suppress("UNUSED_PARAMETER") containerTintProvider: (() -> Color)? = null,
     @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -168,6 +169,7 @@ fun LiquidBottomTabs(
     val containerColor = colors.container
     val solidCapsuleColor =
         if (isLight) Color.White.copy(0.85f) else Color(0xFF1C1C1E).copy(0.55f)
+    val indicatorHeight = (barHeight - BottomBarInnerPadding * 2).coerceAtLeast(1.dp)
 
     val useNativeTabLens =
         !solidCapsule && tabGlassEnabled && hiddenProducerEnabled && appearance.usesRefraction && isRuntimeShaderSupported()
@@ -183,7 +185,6 @@ fun LiquidBottomTabs(
             "navTab=${GlassProbe.current.navTabGlass} barBlur=${SettingsLibrary.BarBlurEffect}",
     )
 
-    val latestContainerTintProvider = rememberUpdatedState(containerTintProvider)
     val tabsBackdrop = rememberLayerBackdrop()
     val ownBarBackdrop = rememberLayerBackdrop()
     val sourceBackdrop = if (containerGlassEnabled) {
@@ -197,7 +198,7 @@ fun LiquidBottomTabs(
     ProvideGlassMaterialContext(materialContext) {
         BoxWithConstraints(
             modifier = modifier
-                .height(BottomBarHeight)
+                .height(barHeight)
                 .onGloballyPositioned { dragCoordinateSpace.value = it },
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -207,7 +208,7 @@ fun LiquidBottomTabs(
             val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
             val fullWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val paddingPx = with(density) { BottomBarInnerPadding.toPx() }
-            val indicatorHeightPx = with(density) { BottomBarIndicatorHeight.toPx() }
+            val indicatorHeightPx = with(density) { indicatorHeight.toPx() }
             val tabWidth = ((fullWidthPx - paddingPx * 2f) / safeTabsCount).coerceAtLeast(1f)
 
             GlassDiagnostics.state(
@@ -344,7 +345,7 @@ fun LiquidBottomTabs(
 
             // 1:1 Glasmio 外壳按压鼓起弹簧（puffPressSpring / puffReleaseSpring）
             val expandedWidthDp = fullWidthPx / density.density
-            val platterLengthDp = maxOf(expandedWidthDp, BottomBarHeight.value)
+            val platterLengthDp = maxOf(expandedWidthDp, barHeight.value)
             val flexSpringProgress = if (platterLengthDp < 120f) 0f else ((platterLengthDp - 44f) / 116f).coerceIn(0f, 1f)
             val puffPressSpring = remember(flexSpringProgress) {
                 val response = .262 + (.314 - .262) * flexSpringProgress
@@ -365,11 +366,11 @@ fun LiquidBottomTabs(
                 visibilityThreshold = .001f,
                 label = "SonifyNavigationPlatterPress",
             )
-            val panelPressScale = remember(platterPuff, expandedWidthDp) {
+            val panelPressScale = remember(platterPuff, expandedWidthDp, barHeight) {
                 derivedStateOf {
                     sonifyNavigationPlatterPressScale(
                         expandedWidthDp = expandedWidthDp,
-                        expandedHeightDp = BottomBarHeight.value,
+                        expandedHeightDp = barHeight.value,
                         pressProgress = platterPuff.value,
                     )
                 }
@@ -390,12 +391,7 @@ fun LiquidBottomTabs(
             val containerCapsuleShape = remember { { Capsule() } }
             val frostedScale = frostedBlurScale
             val containerFallbackDraw: DrawScope.() -> Unit = remember(containerColor) {
-                {
-                    drawRect(containerColor)
-                    latestContainerTintProvider.value?.invoke()?.let { tint ->
-                        if (tint.alpha > 0.005f) drawRect(tint)
-                    }
-                }
+                { drawRect(containerColor) }
             }
             val fallbackIndicatorBehind = remember(
                 selectionMotion,
@@ -426,16 +422,6 @@ fun LiquidBottomTabs(
                         size = pillSize,
                         cornerRadius = corner,
                     )
-                    latestContainerTintProvider.value?.invoke()?.let { tint ->
-                        if (tint.alpha > 0.005f) {
-                            drawRoundRect(
-                                color = tint,
-                                topLeft = pillTopLeft,
-                                size = pillSize,
-                                cornerRadius = corner,
-                            )
-                        }
-                    }
                 }
             }
 
@@ -457,7 +443,7 @@ fun LiquidBottomTabs(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(BottomBarHeight)
+                        .height(barHeight)
                         .graphicsLayer(panelTranslationLayer)
                         .then(
                             when {
@@ -467,12 +453,7 @@ fun LiquidBottomTabs(
                                     effects = { blur(12.dp.toPx() * frostedScale) },
                                     shadow = { if (GlassProbe.current.navContainerShadow) Shadow.Default else null },
                                     layerBlock = pressLayerBlock,
-                                    onDrawSurface = {
-                                        drawRect(solidCapsuleColor)
-                                        latestContainerTintProvider.value?.invoke()?.let { tint ->
-                                            if (tint.alpha > 0.005f) drawRect(tint)
-                                        }
-                                    },
+                                    onDrawSurface = { drawRect(solidCapsuleColor) },
                                 )
                                 !containerGlassEnabled -> Modifier
                                     .graphicsLayer(pressLayerBlock)
@@ -496,7 +477,6 @@ fun LiquidBottomTabs(
                                         appearance = appearance,
                                         shadowAlpha = if (GlassProbe.current.navContainerShadow) 1f else 0f,
                                         sampleBackdrop = GlassProbe.current.navContainerSample,
-                                        overlayColorProvider = containerTintProvider,
                                     )
                             },
                         )
@@ -513,7 +493,7 @@ fun LiquidBottomTabs(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(BottomBarHeight)
+                        .height(barHeight)
                         .graphicsLayer(panelTranslationLayer)
                         .graphicsLayer(pressLayerBlock)
                         .then(fallbackIndicatorBehind)
@@ -537,7 +517,7 @@ fun LiquidBottomTabs(
                             .alpha(0f)
                             .then(hiddenLayerBackdropModifier)
                             .fillMaxWidth()
-                            .height(BottomBarHeight)
+                            .height(barHeight)
                             .graphicsLayer(panelTranslationLayer)
                             .graphicsLayer(pressLayerBlock)
                             .padding(BottomBarInnerPadding)
@@ -575,7 +555,7 @@ fun LiquidBottomTabs(
                                 panelCenter + (tabCenter - panelCenter) * panelPressScale.value +
                                     panelOffset - size.width / 2f
                         }
-                        .height(BottomBarIndicatorHeight)
+                        .height(indicatorHeight)
                         .layout { measurable, constraints ->
                             val w = selectionMotion.widthPx.roundToInt().coerceAtLeast(1)
                             val child = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
@@ -608,7 +588,7 @@ fun LiquidBottomTabs(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(BottomBarHeight)
+                    .height(barHeight)
                     .graphicsLayer(panelTranslationLayer)
                     .then(
                         selectionMotion.gestureModifier(
@@ -658,6 +638,7 @@ fun LiquidBottomTabs(
     backdrop: LegacyBackdrop,
     tabsCount: Int,
     modifier: Modifier = Modifier,
+    barHeight: Dp = BottomBarHeight,
     enableInteractiveHighlight: Boolean = true,
     solidCapsule: Boolean = false,
     containerGlassEnabled: Boolean = true,
@@ -674,6 +655,7 @@ fun LiquidBottomTabs(
         backdrop = rememberGlasmioBackdrop(backdrop),
         tabsCount = tabsCount,
         modifier = modifier,
+        barHeight = barHeight,
         enableInteractiveHighlight = enableInteractiveHighlight,
         solidCapsule = solidCapsule,
         containerGlassEnabled = containerGlassEnabled,
@@ -696,7 +678,7 @@ fun LiquidCompactNavigationButton(
     enabled: Boolean = true,
     solidCapsule: Boolean = false,
     containerGlassEnabled: Boolean = true,
-    containerTintProvider: (() -> Color)? = null,
+    @Suppress("UNUSED_PARAMETER") containerTintProvider: (() -> Color)? = null,
     @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
     content: @Composable () -> Unit,
 ) {
@@ -718,7 +700,6 @@ fun LiquidCompactNavigationButton(
     val animationScope = rememberCoroutineScope()
     val latestOnClick = rememberUpdatedState(onClick)
     val latestEnabled = rememberUpdatedState(enabled)
-    val latestContainerTintProvider = rememberUpdatedState(containerTintProvider)
     val performClick = remember(hapticFeedback) {
         {
             if (latestEnabled.value) {
@@ -746,12 +727,7 @@ fun LiquidCompactNavigationButton(
     val containerCapsuleShape = remember { { Capsule() } }
     val frostedScale = frostedBlurScale
     val containerFallbackDraw: DrawScope.() -> Unit = remember(containerColor) {
-        {
-            drawRect(containerColor)
-            latestContainerTintProvider.value?.invoke()?.let { tint ->
-                if (tint.alpha > 0.005f) drawRect(tint)
-            }
-        }
+        { drawRect(containerColor) }
     }
 
     ProvideGlassMaterialContext(materialContext) {
@@ -766,12 +742,7 @@ fun LiquidCompactNavigationButton(
                                 effects = { blur(12.dp.toPx() * frostedScale) },
                                 shadow = { if (GlassProbe.current.navContainerShadow) Shadow.Default else null },
                                 layerBlock = buttonLayerBlock,
-                                onDrawSurface = {
-                                    drawRect(solidCapsuleColor)
-                                    latestContainerTintProvider.value?.invoke()?.let { tint ->
-                                        if (tint.alpha > 0.005f) drawRect(tint)
-                                    }
-                                },
+                                onDrawSurface = { drawRect(solidCapsuleColor) },
                             )
                             !containerGlassEnabled -> Modifier
                                 .graphicsLayer(buttonLayerBlock)
@@ -790,7 +761,6 @@ fun LiquidCompactNavigationButton(
                                 appearance = appearance,
                                 shadowAlpha = if (GlassProbe.current.navContainerShadow) 1f else 0f,
                                 sampleBackdrop = GlassProbe.current.navContainerSample,
-                                overlayColorProvider = containerTintProvider,
                             )
                         },
                     )

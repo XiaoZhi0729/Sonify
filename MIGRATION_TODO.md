@@ -136,9 +136,9 @@
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyGlasmioIconResolver.kt`（通过 `LocalGlasmioIconResolver` 将 `GlasmioNavigationBar` / `GlasmioTabBar` 图标映射到 Sonify `ic_uitabbar_*` 矢量图标，同时保留 Glasmio 原生 `sidebar.left` / 箭头图标）
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDemoBottomBar.kt`（1:1 复刻 Glasmio `BottomNavigationContact` + `GlasmioNavigationBar` + `FloatingNavigationControl` 液态拉丝分离动画，默认合并单胶囊、支持独立搜索圆钮模式）
   - `app/src/main/java/yos/music/player/data/libraries/SettingLibrary.kt` 增加 `BottomBarDetachSearch`（默认 `false`），`:app:compileDebugKotlin` 编译通过
-- [ ] **4.5.2 手机横屏居中上下横排底栏与几何校准**
-  - `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` / `BottomNavgator.kt` 新增 `horizontalTabLayout`（图标在左、文字在右，46dp 紧凑胶囊）
-  - `BottomChromeGeometry.kt` 与 `BottomChromeGeometryTest.kt` 扩展并验证竖屏液态分离对齐偏移、横屏居中上下叠放与平板侧边栏右移几何
+- [x] **4.5.2 手机横屏居中上下横排底栏与几何校准**
+  - `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` / `BottomNavgator.kt` 新增 `horizontalTabLayout`（`LiquidHorizontalBottomTab`，图标在左、文字在右，46dp 紧凑胶囊），并同步移除底栏与紧凑圆钮的详情页取色染色
+  - `BottomChromeGeometry.kt` 与 `BottomChromeGeometryTest.kt` 扩展并验证竖屏液态分离对齐偏移（`compactEdgeInset`）、横屏居中上下叠放与平板侧边栏右移几何（`contentStartInset` / `miniMaxWidth` / `isTabletNavigationMode`），单测与 `:app:compileDebugKotlin` 全部通过
 - [ ] **4.5.3 平板 1:1 Demo `GlasmioTabBar <-> GlasmioSidebar` 分栏宿主**
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyAdaptiveSidebar.kt`（1:1 复刻 `_UITabMorphTransition`、`GlasmioSidebarMorphSurface`、`GlasmioSidebar`、`rememberSidebarBackgroundExtensionBackdrop`、`LocalSonifyTopTabBarActive`、`LocalSonifySidebarInsetPx`）
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyTabletSidebarContent.kt`（1:1 `GlasmioSidebarToolbar` / `GlasmioSidebarSearchField` / `GlasmioSidebarRow` / `GlasmioSidebarSectionHeader` 主导航与资料库/设置快捷入口）
