@@ -171,7 +171,9 @@ import com.kyant.shapes.RoundedRectangle
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop as GlasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -1716,6 +1718,10 @@ class MainActivity : BaseActivity() {
                         // 配合 NavPageVisual 的 conditionalLayerBackdrop(..., reuseContent = true) 实现全屏单遍录制并直绘上屏，
                         // 避免每帧滚动把整棵 AppTabsShell 与嵌套顶栏 backdrop 重复绘制两遍。
                         val navBackdrop = rememberLayerBackdrop()
+                        // 1:1 对齐 Glasmio Sample：为顶栏/底栏/迷你条/侧栏变形等所有玻璃消费端提供共享 0.5x 扁平化栅格层
+                        // （底部 240dp 区域自动命中独立 bottom 切片），避免每个玻璃滤镜各自重放整棵 AppTabsShell 显示列表
+                        // 引发 HWUI prepareTree 6~10x 重复遍历与海量重复 SW Clip Mask 光栅化。
+                        val sharedNavBackdrop = rememberSharedGlassBackdrop(navBackdrop, navBackdrop)
                         GlassDiagnostics.state(
                             "nav_backdrop",
                             "instance=${System.identityHashCode(navBackdrop)} producerAlways=${glassProbe.producerAlwaysMounted}"
@@ -1871,11 +1877,14 @@ class MainActivity : BaseActivity() {
                                         nowPlayingCovers || mvLaunchState.isFullyCovered
                                     }
                                 }
+                                // 仅在 MV 剧场或搜索输入态隐藏底部/顶栏 chrome 时冻结 navBackdrop 录制；
+                                // 卡片转场期（CirroTransitionTracker）不再关掉 captureEnabled：否则 NavPageVisual 退回直接 drawContent，
+                                // 而旧 navBackdrop DisplayList 仍持有活 CirroNavHost 引用，反而引发全屏 2800x2000 额外绘制（2800=3）。
+                                // 保持 reuseContent=true 单遍录制 + sharedNavBackdrop 0.5x 共享栅格层即可同时兼顾实时折射与零重放。
                                 val mvBackdropRecordFrozen = remember("MainActivity_mvBackdropRecordFrozen") {
                                     {
                                         (mvLaunchState.isTransitioning ||
-                                            hideChromeForSearchInputState.value ||
-                                            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
+                                            hideChromeForSearchInputState.value) &&
                                             navBackdropRecorded.recorded
                                     }
                                 }
@@ -1898,6 +1907,7 @@ class MainActivity : BaseActivity() {
                                     state = sidebarState,
                                     enabled = isTabletMode,
                                     contentBackdrop = navBackdrop,
+                                    tabsBackdrop = sharedNavBackdrop,
                                     showTopBar = !hideAppChrome && !hideChromeForSearchInput && !hideBottomBarOnly,
                                     hideSidebar = hideAppChrome,
                                     occluded = playerFullyCoversScreen,
@@ -1950,7 +1960,7 @@ class MainActivity : BaseActivity() {
                                             } else {
                                                 "Show Sidebar"
                                             },
-                                            backdrop = navBackdrop,
+                                            backdrop = sharedNavBackdrop,
                                             modifier = Modifier
                                                 .widthIn(max = minOf(560.dp, availableWidth))
                                                 .onGloballyPositioned {
@@ -2049,7 +2059,12 @@ class MainActivity : BaseActivity() {
                                                 navigator = appNavigator,
                                                 modifier = Modifier.fillMaxSize(),
                                                 probe = glassProbe,
-                                                trackGradient = trackGradient
+                                                trackGradient = trackGradient,
+                                                sidebarMorphing = if (isTabletMode) {
+                                                    { sidebarState.isMorphing }
+                                                } else {
+                                                    { false }
+                                                },
                                             )
                                             SharedNavHost(
                                                 navController = rootNavController,
@@ -2157,7 +2172,7 @@ class MainActivity : BaseActivity() {
                                         chromePointerGate = Modifier.appChromePointerGate(
                                             hideAppChrome || hideBottomBarOnly || hideChromeForSearchInput
                                         ),
-                                        navBackdrop = navBackdrop,
+                                        navBackdrop = sharedNavBackdrop,
                                         visibleHouses = visibleHouses,
                                         bottomBarVisibility = bottomBarVisibilityState,
                                         searchChromeVisibility = searchChromeVisibilityState,
@@ -2542,7 +2557,7 @@ class MainActivity : BaseActivity() {
                                             }
                                             CompactBottomNavigation(
                                                 items = compactNavItems,
-                                                backdrop = navBackdrop,
+                                                backdrop = sharedNavBackdrop,
                                                 chromeProgress = bottomChromeProgress,
                                                 compactOriginIndex = {
                                                     visibleHouses.indexOf(bottomChrome.origin).coerceAtLeast(0)
@@ -2640,7 +2655,7 @@ class MainActivity : BaseActivity() {
                                                 when {
                                                     shellGlassLive && SettingsLibrary.BarBlurEffect && glassProbe.shellGlass -> {
                                                         Modifier.navigationGlassBackground(
-                                                            backdrop = navBackdrop,
+                                                            backdrop = sharedNavBackdrop,
                                                             shape = shellShapeProvider,
                                                             containerColor = shellMaterialContext.colors.container,
                                                             navigationMaterial = shellGlassAppearance.usesBackdrop,
@@ -2657,7 +2672,7 @@ class MainActivity : BaseActivity() {
                                                     }
                                                     shellGlassLive && !SettingsLibrary.BarBlurEffect -> {
                                                         Modifier.drawBackdrop(
-                                                            backdrop = navBackdrop,
+                                                            backdrop = sharedNavBackdrop,
                                                             shape = shellShapeProvider,
                                                             effects = {
                                                                 blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
@@ -3598,7 +3613,7 @@ class MainActivity : BaseActivity() {
         compactTargetBounds: () -> Rect?,
         chromeGate: Modifier = Modifier,
         chromePointerGate: Modifier = Modifier,
-        navBackdrop: GlasmioLayerBackdrop,
+        navBackdrop: GlasmioBackdrop,
         visibleHouses: List<HouseId>,
         bottomBarVisibility: State<Float>,
         searchChromeVisibility: State<Float>,

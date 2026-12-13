@@ -114,6 +114,10 @@ class NavigationCaller internal constructor(
             ?: rawBounds.size
         val bounds = normalizeCallerCaptureBounds(rawBounds, unscaledSize)
         val recording = graphicsContext.createGraphicsLayer()
+        // 卡片展开期间会把 sourceLayer 从小方卡等比放大至全屏（平板可达 2800x2800）。
+        // 显式使用 Offscreen 在原生卡片尺寸一次性光栅化到 GPU 纹理，避免 Auto 模式下每帧
+        // 放大重放 ShadowImage 路径与描边，消除转场期数十次巨型 CPU SW Mask 光栅化与上传。
+        recording.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
         recording.record(density, direction, layer.size) {
             drawLayer(layer)
         }
@@ -597,6 +601,7 @@ internal class NavigationCallerSnapshot(
             return
         }
         if (disposed || image.width <= 0 || image.height <= 0) return
+        layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
         layer.record(
             density,
             direction,

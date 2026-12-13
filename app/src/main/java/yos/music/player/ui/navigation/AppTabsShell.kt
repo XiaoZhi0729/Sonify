@@ -15,8 +15,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -47,6 +49,9 @@ fun AppTabsShell(
     // 封面取色渐变源：由外壳算好传入，四个 Tab 根页各自 opt-in（见 PageGradientRoot）。
     // 只在根页生效，二级页（艺人页/专辑页/歌单页）继续用各自的提取色。
     trackGradient: TrackBackdropGradient? = null,
+    // 平板侧栏展开/收起变形动画期间为 true：延迟隐藏 Tab（alpha == 0）的宽度重测，
+    // 避免其余 3 个不可见房子随 paneWidth 每帧触发 BoxWithConstraints / LazyVerticalGrid 子组合。
+    sidebarMorphing: () -> Boolean = { false },
 ) {
     val homeAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Home) 1f else 0f,
@@ -126,6 +131,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = homeBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(homeController)
@@ -139,6 +145,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = libraryBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(libraryController)
@@ -152,6 +159,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = searchBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(searchController)
@@ -165,6 +173,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = favoritesBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(favoritesController)
@@ -183,6 +192,7 @@ private fun HouseLayer(
     drawWhenHidden: Boolean,
     modulateAlpha: Boolean,
     backOwner: HouseBackDispatcherOwner,
+    sidebarMorphing: () -> Boolean,
     content: @Composable () -> Unit
 ) {
     // 驱动底栏遮罩与页内页面同帧同步：必须共享同一个 animateFloatAsState 状态，
@@ -195,10 +205,30 @@ private fun HouseLayer(
     val houseScrimTransition = remember(alphaState, houseTransitioning) {
         PageScrimTransition(progress = alphaState, transitioning = houseTransitioning)
     }
+    val activeState = rememberUpdatedState(active)
+    val frozenConstraints = remember { arrayOfNulls<Constraints>(1) }
+    val deferredHiddenMeasure = remember(alphaState, activeState, sidebarMorphing, frozenConstraints) {
+        Modifier.layout { measurable, constraints ->
+            val hiddenDuringMorph = !activeState.value &&
+                alphaState.value == 0f &&
+                sidebarMorphing()
+            val measureConstraints = if (hiddenDuringMorph) {
+                frozenConstraints[0] ?: constraints.also { frozenConstraints[0] = it }
+            } else {
+                frozenConstraints[0] = constraints
+                constraints
+            }
+            val placeable = measurable.measure(measureConstraints)
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeable.place(0, 0)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(deferredHiddenMeasure)
             .zIndex(if (active) 1f else 0f)
             .graphicsLayer {
                 this.alpha = alphaState.value

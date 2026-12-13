@@ -3,6 +3,7 @@ package yos.music.player.ui.widgets.basic
 import android.net.Uri
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
@@ -12,6 +13,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -150,6 +152,23 @@ internal suspend fun warmUpPlaybackCover(context: android.content.Context, data:
     )
 }
 
+/**
+ * 小半径封面（<=14dp，含列表缩略图/歌单专辑网格卡/迷你条封面）使用硬件解析 RRect，
+ * 在 400~520dpi 屏幕上与连续曲率圆角几何差异 <0.5px、肉眼无感，同时彻底消除 Skia OpenGL
+ * 下每张封面触发的 CPU Threaded SW Clip/Stroke Mask 光栅化与纹理上传开销。
+ */
+private fun resolveShadowImageShape(cornerRadius: Dp): Shape =
+    if (cornerRadius <= 14.dp) RoundedCornerShape(cornerRadius) else YosRoundedCornerShape(cornerRadius)
+
+/**
+ * 将按显示尺寸取图的像素边长向上量化至 128px 档位，避免平板侧栏分栏动画等连续缩放期间
+ * 每帧 1px 宽度变动反复重建 Coil ImageRequest、闪现 VectorDrawable 占位并重复上传纹理。
+ */
+internal fun bucketShadowImageDisplayPx(widthPx: Int): Int {
+    if (widthPx <= 0) return 0
+    return ((widthPx + 127) / 128) * 128
+}
+
 @Composable
 fun ShadowImage(
     dataLambda: () -> Any?,
@@ -197,14 +216,13 @@ fun ShadowImage(
     targetSizePx: Int = 0,
     onImageLoaded: (() -> Unit)? = null
 ) = YosWrapper {
-    val shape = remember(cornerRadius) { YosRoundedCornerShape(cornerRadius) }
+    val shape = remember(cornerRadius) { resolveShadowImageShape(cornerRadius) }
     val density = LocalDensity.current
     val url = dataLambda()
     // matchDisplaySize 走高清档 URL（源图侧要有 1080 可拿），再按自身像素宽解码；
     // hiresCover 是它的固定档位版本（源图只按 1080 请求、解码也按 1080 全解）。
     val loadUrl = if (hiresCover || matchDisplaySize) hiresCoverUrl(url) else url
-    // 测量到的实际显示边长（px）。0 = 尚未测量，此时先用 1080 占位请求，
-    // 测完立刻按真实尺寸重建请求（Compose 会在同一帧内完成，用户看不到中间态）。
+    // 测量到的实际显示边长（px，按 128px 向上量化且只升不降）。0 = 尚未测量，此时先用 1080 占位请求。
     var displayPx by remember(loadUrl) { mutableIntStateOf(0) }
     val resolvedSizePx = if (targetSizePx > 0) targetSizePx else displayPx
     val imgContext = LocalContext.current
@@ -261,11 +279,13 @@ fun ShadowImage(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            // 实测显示边长：决定"要多大一张图才算清楚"。只在需要时挂，
-            // 其余调用点保持原样（多一层布局回调没有收益）。
+            // 实测显示边长：按 128px 向上量化且只升不降，保证清晰度不降档同时杜绝缩放期重建请求。
             .then(
                 if (matchDisplaySize && targetSizePx <= 0) {
-                    Modifier.onSizeChanged { displayPx = it.width.coerceAtLeast(0) }
+                    Modifier.onSizeChanged { size ->
+                        val bucket = bucketShadowImageDisplayPx(size.width)
+                        if (bucket > displayPx) displayPx = bucket
+                    }
                 } else Modifier
             )
             .then(
@@ -333,7 +353,7 @@ fun ShadowImageWithCache(
      */
     targetSizePx: Int = 0
 ) = YosWrapper {
-    val shape = remember(cornerRadius) { YosRoundedCornerShape(cornerRadius) }
+    val shape = remember(cornerRadius) { resolveShadowImageShape(cornerRadius) }
     val url = dataLambda()
     val loadUrl = if (hiresCover || matchDisplaySize) hiresCoverUrl(url) else url
     var displayPx by remember(loadUrl) { mutableIntStateOf(0) }
@@ -378,7 +398,10 @@ fun ShadowImageWithCache(
             .aspectRatio(1f)
             .then(
                 if (matchDisplaySize && targetSizePx <= 0) {
-                    Modifier.onSizeChanged { displayPx = it.width.coerceAtLeast(0) }
+                    Modifier.onSizeChanged { size ->
+                        val bucket = bucketShadowImageDisplayPx(size.width)
+                        if (bucket > displayPx) displayPx = bucket
+                    }
                 } else Modifier
             )
             .then(

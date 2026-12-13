@@ -35,11 +35,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
@@ -67,7 +68,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
-import com.kyant.shapes.RoundedRectangle
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlassColors
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
@@ -75,7 +75,9 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.createAnimatedBlurComposeRenderEffect
 import io.github.neoruaa.glasmio.glass.rememberRasterizedBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberSidebarBackgroundExtensionBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioSidebar
 import io.github.neoruaa.glasmio.ui.GlasmioSidebarMorphSurface
@@ -130,7 +132,9 @@ fun Modifier.sonifyAdaptiveSidebarContent(): Modifier {
 class SonifyAdaptiveSidebarState internal constructor(expanded: Boolean) {
     var sidebarExpanded by mutableStateOf(expanded)
     internal var insetReader by mutableStateOf<() -> Int>({ 0 })
+    internal var morphingReader by mutableStateOf<() -> Boolean>({ false })
     val contentInsetPx: Int get() = insetReader()
+    val isMorphing: Boolean get() = morphingReader()
     val tabBarBounds = mutableStateOf<Rect?>(null)
 
     fun toggleSidebar() {
@@ -537,16 +541,14 @@ private fun SonifyTabSidebarContentPreview(
                     } else {
                         null
                     }
-                    val shape = RoundedRectangle(with(density) { cornerRadius().coerceAtLeast(0f).toDp() })
-                    val outline = shape.createOutline(Size(frame.width, frame.height), layoutDirection, density)
+                    val r = cornerRadius().coerceIn(0f, min(frame.width, frame.height) * 0.5f)
                     clip.rewind()
-                    clip.apply {
-                        when (outline) {
-                            is Outline.Generic -> addPath(outline.path)
-                            is Outline.Rounded -> addRoundRect(outline.roundRect)
-                            is Outline.Rectangle -> addRect(outline.rect)
-                        }
-                        translate(Offset(frame.left, frame.top))
+                    // 预览文本本身内缩且叠加 4dp 模糊淡出，外轮廓仍由 GlasmioSidebarMorphSurface 绘制；
+                    // 改用标准 RoundRect 使 Skia OpenGL 走硬件解析 RRect 裁切，消除每帧 2 张 875x1290 CPU SW Mask 上传。
+                    if (r > 0.5f) {
+                        clip.addRoundRect(RoundRect(frame, CornerRadius(r, r)))
+                    } else {
+                        clip.addRect(frame)
                     }
                     clipPath(clip) {
                         translate(frame.left, frame.top) {
@@ -577,6 +579,7 @@ fun SonifyAdaptiveSidebarHost(
     topBar: @Composable (availableWidth: Dp) -> Unit,
     sidebar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    tabsBackdrop: Backdrop = contentBackdrop,
     showTopBar: Boolean = true,
     hideSidebar: Boolean = !showTopBar,
     sidebarWidth: Dp = Dp.Unspecified,
@@ -587,6 +590,7 @@ fun SonifyAdaptiveSidebarHost(
     if (!enabled) {
         LaunchedEffect(state) {
             state.insetReader = { 0 }
+            state.morphingReader = { false }
             state.tabBarBounds.value = null
         }
         CompositionLocalProvider(
@@ -659,10 +663,13 @@ fun SonifyAdaptiveSidebarHost(
             if (placement.overlays) 0 else (placement.width * p).roundToInt()
         }
     }
-    DisposableEffect(state, insetProvider) {
+    val morphingProvider: () -> Boolean = remember(native) { { native.running } }
+    DisposableEffect(state, insetProvider, morphingProvider) {
         state.insetReader = insetProvider
+        state.morphingReader = morphingProvider
         onDispose {
             state.insetReader = { 0 }
+            state.morphingReader = { false }
             state.tabBarBounds.value = null
         }
     }
@@ -679,10 +686,11 @@ fun SonifyAdaptiveSidebarHost(
         }
     }
 
+    val sidebarExtensionActive = native.expanded || native.running
     val extensionSource = if (extendContentUnderSidebar) {
-        rememberRasterizedBackdrop(contentBackdrop)
+        rememberRasterizedBackdrop(contentBackdrop, enabled = sidebarExtensionActive)
     } else {
-        contentBackdrop
+        tabsBackdrop
     }
     val sidebarBackdrop = if (extendContentUnderSidebar) {
         rememberSidebarBackgroundExtensionBackdrop(
@@ -692,7 +700,7 @@ fun SonifyAdaptiveSidebarHost(
             isLeftEdge = direction == LayoutDirection.Ltr,
         )
     } else {
-        contentBackdrop
+        tabsBackdrop
     }
     val morphSidebarBackdrop = if (extendContentUnderSidebar) {
         rememberSidebarBackgroundExtensionBackdrop(
@@ -702,8 +710,11 @@ fun SonifyAdaptiveSidebarHost(
             isLeftEdge = direction == LayoutDirection.Ltr,
         )
     } else {
-        contentBackdrop
+        tabsBackdrop
     }
+    // 变形动画期（native.running）GlasmioSidebar 自身底板 alpha 恒为 0（视觉完全由 GlasmioSidebarMorphSurface 承担），
+    // 给它切静态纯色 backdrop 避免后台空跑第二套全高 875x2000 sidebarGlass 13-tap Mip + 延展高斯着色器。
+    val morphHiddenSidebarBackdrop = rememberCanvasBackdrop(LocalGlassColors.current.elevatedBackground)
 
     var sidebarLayer by remember { mutableStateOf<GraphicsLayer?>(null) }
     var sidebarLayerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -746,7 +757,7 @@ fun SonifyAdaptiveSidebarHost(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!hideSidebar && (showTopBar || native.running)) {
-                        GlasmioBackdropProvider(contentBackdrop) {
+                        GlasmioBackdropProvider(tabsBackdrop) {
                             CompositionLocalProvider(
                                 LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
                             ) {
@@ -797,7 +808,7 @@ fun SonifyAdaptiveSidebarHost(
                 ) {
                     ProvideSonifyNavigationIcons {
                         GlasmioSidebar(
-                            backdrop = sidebarBackdrop,
+                            backdrop = if (native.running) morphHiddenSidebarBackdrop else sidebarBackdrop,
                             backgroundAlpha = { if (native.running) 0f else 1f },
                             pressResetKey = native.running to native.expanded,
                             onContentPreview = if (native.running) {
@@ -819,7 +830,7 @@ fun SonifyAdaptiveSidebarHost(
                 Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
                     if (!hideSidebar && native.running && !occluded()) {
                         GlasmioSidebarMorphSurface(
-                            backdrop = contentBackdrop,
+                            backdrop = tabsBackdrop,
                             bounds = { native.bounds },
                             cornerRadius = { native.cornerRadius },
                             sidebarMaterialProgress = { native.materialProgress },
@@ -863,7 +874,9 @@ fun SonifyAdaptiveSidebarHost(
             val overlay = width - paneWidth < 320.dp.roundToPx()
             placement.width = paneWidth
             placement.overlays = overlay
-            val p = native.contentInsetProgress
+            // 仅窄窗浮层模式需要按进度控制暗幕尺寸；平板常规分栏（overlay == false）不订阅
+            // contentInsetProgress，避免宿主根 Layout 120Hz 每帧重测全部 5 棵子树。
+            val p = if (overlay) native.contentInsetProgress else 0f
 
             val body = measurables[0].measure(Constraints.fixed(width, height))
             val topTabs = measurables[1].measure(

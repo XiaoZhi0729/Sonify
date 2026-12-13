@@ -503,12 +503,14 @@ private fun BaseTitleGrid(
     // 顶部裁剪条带从同一份缓存显示列表切片，彻底省掉每帧滚动对 LazyVerticalGrid 的双遍绘制。
     val titleBackdrop = rememberGlasmioLayerBackdrop()
     val overlayHost = remember { TitleOverlayHost() }
+    val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
     val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
         derivedStateOf {
-            collapse.showBarBackground.value ||
+            val needed = collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
                 (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
+            needed && !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0])
         }
     }
     val statusBarTopPx = rawStatusBarsTopPx()
@@ -548,6 +550,9 @@ private fun BaseTitleGrid(
                             drawRect(brush = active.brush)
                         } else {
                             drawRect(color = pageColorState.value)
+                        }
+                        if (captureEnabled) {
+                            hasRecordedBackdrop[0] = true
                         }
                     }
                     .overScrollVertical(offsetObserver = refresh.offsetObserver)
@@ -682,12 +687,14 @@ private fun BaseTitleList(
     // 顶部裁剪条带从同一份缓存显示列表切片，彻底省掉每帧滚动对 LazyColumn 的双遍绘制。
     val titleBackdrop = rememberGlasmioLayerBackdrop()
     val overlayHost = remember { TitleOverlayHost() }
+    val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
     val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
         derivedStateOf {
-            collapse.showBarBackground.value ||
+            val needed = collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
                 (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
+            needed && !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0])
         }
     }
     val statusBarTopPx = rawStatusBarsTopPx()
@@ -726,6 +733,9 @@ private fun BaseTitleList(
                             drawRect(brush = active.brush)
                         } else {
                             drawRect(color = pageColorState.value)
+                        }
+                        if (captureEnabled) {
+                            hasRecordedBackdrop[0] = true
                         }
                     }
                     .overScrollVertical(offsetObserver = refresh.offsetObserver)

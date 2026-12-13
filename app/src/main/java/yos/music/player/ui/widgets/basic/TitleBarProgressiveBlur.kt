@@ -253,10 +253,16 @@ private fun titleBarProgressiveBlurImpl(
             shape = rectShapeProvider,
             effects = effects,
             exportedBackdrop = exportedBackdrop,
+            // 1:1 对齐 Glasmio ProgressiveBackdropBlur 的 0.5x 半分辨率离屏采样：
+            // 14dp 渐进散焦+渐变在 0.5x 下与原生像素观感完全一致，同时将 20-tap AGSL 像素吞吐降至 1/4。
+            samplingScale = ProgressiveBlurSamplingScale,
             onDrawSurface = onDrawSurface,
             onDrawFront = onDrawFront,
         )
 }
+
+private val ProgressiveBlurSamplingScale: (androidx.compose.ui.geometry.Size, androidx.compose.ui.unit.Density) -> Float =
+    { _, _ -> 0.5f }
 
 // 两端导数为 0 的 S 曲线，收尾比 smoothstep 更绵
 private const val SOFTER_STEP = """
