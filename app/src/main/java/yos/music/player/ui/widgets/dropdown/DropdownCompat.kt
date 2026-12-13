@@ -11,11 +11,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import kotlinx.coroutines.CancellationException
 import yos.music.player.ui.navigation.HouseBackDispatcherOwner
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
-import com.kyant.backdrop.edgelight.edgeLight
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.withNight
 import kotlin.math.PI
@@ -109,25 +107,6 @@ internal fun isDropdownDarkTheme(): Boolean =
 @Composable
 internal fun isDropdownGlassEnabled(): Boolean =
     LocalDropdownGlassEnabledOverride.current ?: yos.music.player.data.libraries.SettingsLibrary.BarBlurEffect
-
-/**
- * 官方 fork 的 `rememberDefaultEdgeLight` 直通（本项目只需固定浅/深两档）。
- *
- * 已不再自写描边：fork 自带完整的 `com.kyant.backdrop.edgelight` 实现
- * （`Modifier.edgeLight(shape, EdgeLight)`），其内部走 RuntimeShader，
- * 与官方 1.6.5 视觉一致；自写的 ADD 混合描边只是等效近似。
- */
-@Composable
-internal fun rememberDropdownEdgeLight(): com.kyant.backdrop.edgelight.EdgeLight =
-    com.kyant.backdrop.edgelight.rememberDefaultEdgeLight(
-        isLightTheme = !isDropdownDarkTheme(),
-    )
-
-/** 官方 `Modifier.edgeLight(shape, edgeLight)` 直通（扩展函数，需 import 调用）。 */
-internal fun Modifier.dropdownEdgeLight(
-    shape: Shape,
-    spec: com.kyant.backdrop.edgelight.EdgeLight,
-): Modifier = this.edgeLight(shape = shape, edgeLight = spec)
 
 /**
  * 原版 `top.yukonga.miuix.kmp.theme.LocalDismissState`：弹窗内容里读「关闭本弹窗」的通道。

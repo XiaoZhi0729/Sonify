@@ -53,13 +53,11 @@
   - 删除 `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyBackdropBridge.kt`（统一由 `GlasmioBackdropBridge.kt` 过渡桥接），从 `settings.gradle` / `app/build.gradle` 移除 `:liquid_menu_core` 并彻底删除 `liquid_menu_core/` 整目录
   - `:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest` 全部绿灯通过
 - [ ] **2.3 顶栏玻璃菜单与列表下拉组件统一收口**
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownCompat.kt`（移除 `com.kyant.backdrop.edgelight`）
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/TitleBarGlassMenu.kt`
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/ListPopupLayout.kt` & `LiquidDropdownLayout.kt`
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidGlassDropdownMenu.kt` & `ListPopup.kt`
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidDropdown.kt` & 清理 `LiquidDropdownLegacy.kt`
-  - 核查 `DropdownTrigger.kt` / `DropdownTriggerGesture.kt` / `DropdownPanelDragSelect.kt`
-  - 运行 `LiquidDropdownWidthTest.kt`、`SonifyLiquidMenuViewportTest.kt`
+  - [x] `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownCompat.kt`（移除 `com.kyant.backdrop.edgelight` 残留）
+  - [x] `app/src/main/java/yos/music/player/ui/widgets/dropdown/ListPopup.kt`（删除已废止的 `ListPopupContent` 等约 1000 行旧 `drawBackdrop`/`edgelight` 死代码，彻底脱离旧 Backdrop）
+  - [x] `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidDropdownLegacy.kt`（删除 `LiquidDropdownBody`/`LiquidDropdownContent`/`rectEdgeLight` 等旧渲染死代码，仅保留委托 `SonifyLiquidMorphMenu` 的入口与锚点联动/限高工具，并新增 `glasmioBackdrop` 透传）
+  - [ ] `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidGlassDropdownMenu.kt` & `TitleBarGlassMenu.kt` & `ListPopupLayout.kt` & `LiquidDropdownLayout.kt`（收起态顶栏圆钮切至 Glasmio `navigationGlassBackground` + Glasmio 磨砂 `drawBackdrop`，全套补齐 `glasmioBackdrop` 透传）
+  - [ ] 运行 `LiquidDropdownWidthTest`、`SonifyLiquidMenuViewportTest` 与 Phase 2 完整 `:app:assembleDebug` 验收
 
 ---
 
