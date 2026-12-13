@@ -146,6 +146,7 @@
 - [x] **4.5.4 `MainActivity.kt` 接入三端自适应导航 + 去除底栏/迷你条染色 + 全量验收**
   - `MainActivity.kt` 接入手机竖屏（`SonifyDemoBottomBar`）、手机横屏（居中上下横排底栏，取消旧左右分栏）与平板（`SonifyAdaptiveSidebarHost` + `GlasmioTabBar` + `GlasmioSidebar`，全屏播放页覆盖双栏）三态切换，并彻底移除底栏、紧凑圆钮与 `PlayerShell` 的详情页取色染色
   - `BottomBarSetting.kt` 与四语 `strings.xml` 增加「独立搜索按钮」选项并同步实时预览
+  - 真机验收修复：`SonifyAdaptiveSidebar.kt` 放开顶栏高度约束（`minHeight = 0` 使 `GlasmioTabBar` 贴顶与顶栏按钮水平对齐）且顶栏胶囊不覆写 `LocalGlasmioIconResolver` 保留 1:1 原生 17dp 搜索图标；`MainActivity.kt` 稳定 `bottomChromeProgress` / `bottomChromeProgressState` 引用修复切换「滑动时自动收缩」后底栏选中遮罩变主题色；`SonifyDemoBottomBar.kt` 按 `key(detachTrailingItem)` 隔离独立搜索切换状态
   - 运行完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 与 9 组核心单测全部绿灯通过
 
 ---

@@ -839,11 +839,13 @@ class MainActivity : BaseActivity() {
                         val scrollChromeEnabled =
                             SettingsLibrary.AutoCollapseBottomBar && isPhoneBottomChrome
                         val scrollChromeEnabledState = rememberUpdatedState(scrollChromeEnabled)
-                        val bottomChromeProgress = remember(bottomChrome, scrollChromeEnabled) {
-                            { if (scrollChromeEnabled) bottomChrome.progress else 0f }
+                        // 保持引用稳定：切开关时只改变读取到的布尔值，不重建 State<Float> 实例，
+                        // 避免触发隐藏态 GlasmioNavigationBar 的 indicatorBackdrop / tabsBackdrop 缓存失配。
+                        val bottomChromeProgress = remember(bottomChrome) {
+                            { if (scrollChromeEnabledState.value) bottomChrome.progress else 0f }
                         }
-                        val bottomChromeProgressState = remember(bottomChrome, scrollChromeEnabled) {
-                            derivedStateOf { if (scrollChromeEnabled) bottomChrome.progress else 0f }
+                        val bottomChromeProgressState = remember(bottomChrome) {
+                            derivedStateOf { if (scrollChromeEnabledState.value) bottomChrome.progress else 0f }
                         }
                         val miniSecondaryControlsEnabled = remember(bottomChromeProgress) {
                             derivedStateOf { bottomChromeProgress() < 0.5f }

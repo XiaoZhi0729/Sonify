@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -114,6 +115,7 @@ fun <T> SonifyDemoBottomBar(
         val resolvedCompactItem = compactItem
             ?: if (!detachTrailingItem && selectedKey == trailingItem.key) items.first() else null
 
+        key(detachTrailingItem) {
         BottomNavigationContact(
             backdrop = backdrop,
             modifier = modifier,
@@ -220,6 +222,7 @@ fun <T> SonifyDemoBottomBar(
                     }
                 }
             }
+        }
         }
     }
 }

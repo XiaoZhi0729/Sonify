@@ -727,6 +727,8 @@ fun SonifyAdaptiveSidebarHost(
                 Box(Modifier.fillMaxSize(), content = content)
 
                 // Child 1: Top-centered GlasmioTabBar capsule (kept mounted as morph endpoint even while hidden)
+                // GlasmioTabBar 仅渲染左侧 sidebar.left 与右侧 magnifyingglass 两个图标（其余 Tab 为纯文字），
+                // 不套 ProvideSonifyNavigationIcons，1:1 使用 Glasmio 原生 SFCompose 搜索图标与 17dp inkHeight。
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -739,13 +741,11 @@ fun SonifyAdaptiveSidebarHost(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (showTopBar) {
-                        ProvideSonifyNavigationIcons {
-                            GlasmioBackdropProvider(contentBackdrop) {
-                                CompositionLocalProvider(
-                                    LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
-                                ) {
-                                    topBar(availableTopBarWidth)
-                                }
+                        GlasmioBackdropProvider(contentBackdrop) {
+                            CompositionLocalProvider(
+                                LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
+                            ) {
+                                topBar(availableTopBarWidth)
                             }
                         }
                     }
@@ -861,7 +861,9 @@ fun SonifyAdaptiveSidebarHost(
             val p = native.contentInsetProgress
 
             val body = measurables[0].measure(Constraints.fixed(width, height))
-            val topTabs = measurables[1].measure(Constraints.fixed(width, height))
+            val topTabs = measurables[1].measure(
+                Constraints(minWidth = width, maxWidth = width, minHeight = 0, maxHeight = height),
+            )
             val scrim = measurables[2].measure(Constraints.fixed(if (overlay && p > 0f) width else 0, height))
             val primary = measurables[3].measure(Constraints.fixed(paneWidth, height))
             val morph = measurables[4].measure(Constraints.fixed(width, height))
