@@ -93,15 +93,12 @@ import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.YosWrapper
 import yos.music.player.ui.widgets.basic.rememberAlpha
 import yos.music.player.ui.widgets.basic.rememberBarBackgroundVisible
 import yos.music.player.ui.widgets.basic.rememberIndexScrollOffsetPx
 import yos.music.player.ui.widgets.basic.rememberShowSmallTitle
-import yos.music.player.ui.widgets.basic.rememberTitleBackdrop
 import yos.music.player.ui.widgets.basic.scrollToIndexedItem
-import com.kyant.backdrop.backdrops.layerBackdrop
 import yos.music.player.ui.widgets.dropdown.TitleBarGlassMenu
 import yos.music.player.ui.widgets.effects.ShadowType
 import yos.music.player.ui.widgets.mochi.IndexedListResult

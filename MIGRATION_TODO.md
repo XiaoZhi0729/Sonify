@@ -159,10 +159,8 @@
   - `app/src/main/java/yos/music/player/ui/pages/discovery/OnlineAlbumDetail.kt`（清除残留旧 Backdrop 导入）
   - `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`（同步切至 Glasmio `LayerBackdrop` / `ContinuousRoundedRectangle`，`:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`PersonalFmSectionTest` 全部通过）
 - [ ] **5.2 资料库与详情页**
-  - `app/src/main/java/yos/music/player/ui/pages/library/FullScreenDetailHero.kt`
-  - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `conditionalLayerBackdrop` + `rememberCombinedBackdrop` + `drawPlainBackdrop`）
-  - `app/src/main/java/yos/music/player/ui/pages/library/albums/AlbumInfo.kt`
-  - `app/src/main/java/yos/music/player/ui/pages/library/playlists/OnlinePlaylistDetail.kt`
+  - [x] `app/src/main/java/yos/music/player/ui/pages/library/FullScreenDetailHero.kt` & `AlbumInfo.kt` & `OnlinePlaylistDetail.kt` & `NormalMusic.kt`（切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `LocalTitlePageGlasmioBackdrop` + 录制外层 `GlasmioBackdropProvider`，清除详情页残留旧导入，`DetailHeroTransitionLogicTest` 通过）
+  - [ ] `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `conditionalLayerBackdrop` + `rememberCombinedBackdrop` + `drawPlainBackdrop`）
 - [ ] **5.3 搜索页与音乐画廊**
   - `app/src/main/java/yos/music/player/ui/pages/search/SearchPage.kt`
   - `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt`
