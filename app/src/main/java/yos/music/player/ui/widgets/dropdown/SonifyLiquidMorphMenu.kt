@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,8 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -52,11 +51,8 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop as LegacyBackdrop
-import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.neoruaa.glasmio.core.defaultGlassColors
-import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphMotion
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphSurface
@@ -72,14 +68,12 @@ import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
-import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBorderWidth
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.liquid.glassDiffusion
 import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 import kotlin.math.roundToInt
 
@@ -94,10 +88,22 @@ private val MenuViewportInset = 10.dp
 /** 官方 Glasmio [LiquidMenuMorphSurface] 内部固定 `Column.padding(10.dp)` 的内边距。 */
 private val GlasmioMorphBuiltInPadding = 10.dp
 
-/** 二级堆叠展开时父面板退让比例（与 Miuix / 既有 Sonify 保持一致）。 */
-private const val MenuRecedeScale = 0.95f
-private const val MenuRecedeDimLight = 0.08f
-private const val MenuRecedeDimDark = 0.14f
+/** 二级级联菜单展开时父面板退让比例（1:1 对齐 Glasmio `IosCascadingMenu.kt` 的 `1f - 0.03f * geometry`）。 */
+private const val MenuRecedeScale = 0.97f
+
+/**
+ * 提供给 [SonifyLiquidMorphMenu] `overlayContent` 插槽（例如 1:1 复刻 Glasmio `IosCascadingMenu` 的二级级联菜单）
+ * 的同层坐标与背景采样上下文。
+ */
+data class SonifyMenuOverlayScope(
+    val parentBoundsInWindow: Rect,
+    val anchorBoundsInWindow: Rect,
+    val hostOriginInWindow: Offset,
+    val windowToScreenOffset: Offset,
+    val safeViewportInWindow: IntRect,
+    val backdrop: GlasmioBackdrop,
+    val menuAlpha: () -> Float,
+)
 
 /**
  * 计算避让系统安全区与 Sonify 底部固定浮层（迷你播放条 + 底栏）后的菜单可用视口（像素）。
@@ -173,9 +179,11 @@ internal fun SonifyLiquidMorphMenu(
     zIndex: Float = 0f,
     forceWindowHost: Boolean = false,
     settledRefreshIntervalMs: Long = 0L,
+    backEnabled: Boolean = true,
     onMorphActiveChanged: ((Boolean) -> Unit)? = null,
     onMorphFraction: ((Float) -> Unit)? = null,
     onLayoutResolved: ((SonifyMenuResolvedLayout) -> Unit)? = null,
+    overlayContent: (@Composable BoxScope.(SonifyMenuOverlayScope) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
@@ -196,6 +204,7 @@ internal fun SonifyLiquidMorphMenu(
     var hostOriginInWindow by remember { mutableStateOf(Offset.Zero) }
     var hostOriginInScreen by remember { mutableStateOf(Offset.Zero) }
     var windowToScreenOffset by remember { mutableStateOf(Offset.Zero) }
+    var lastSafeViewport by remember { mutableStateOf(IntRect.Zero) }
     var initializedSession by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
@@ -302,20 +311,9 @@ internal fun SonifyLiquidMorphMenu(
     val isDark = isDropdownDarkTheme()
     val glassOn = isDropdownGlassEnabled()
     val frostedScale = frostedBlurScale
-    val currentDiffusion = normalizeGlassDiffusion(glassDiffusion)
-    val accentTint = LocalTitleBarAccentTint.current
-    val primaryAccent = androidx.compose.material3.MaterialTheme.colorScheme.primary
-    val glassColors = remember(isDark, primaryAccent) {
-        defaultGlassColors(isDark = isDark, accent = primaryAccent)
-    }
-    val glassAppearance = remember(glassOn, currentDiffusion) {
-        GlassAppearance(
-            liquidGlassEnabled = glassOn,
-            reduceTransparency = false,
-            adaptiveColorScheme = false,
-            glassDiffusion = currentDiffusion,
-        )
-    }
+    // 1:1 沿用 GlasmioTheme 的原生 GlassColors 与 GlassAppearance，不再手工覆写材质与 tint
+    val glassColors = LocalGlassColors.current
+    val glassAppearance = LocalGlassAppearance.current
     val pageGlasmioBackdrop = LocalTitlePageGlasmioBackdrop.current
     val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
         glasmioBackdrop != null -> glasmioBackdrop
@@ -338,7 +336,7 @@ internal fun SonifyLiquidMorphMenu(
         val predictiveBackEnabled = LocalPredictiveBackEnabled.current
 
         navBackState.handler(
-            enabled = show,
+            enabled = show && backEnabled,
             onBackCompleted = { currentOnDismiss() },
             onBackCancelled = {
                 coroutineScope.launch {
@@ -470,13 +468,11 @@ internal fun SonifyLiquidMorphMenu(
                 val backScale = 1f - 0.14f * back
                 recedeScale * backScale
             }
-            val recedeDim: () -> Float = {
-                val recede = recedeFraction?.invoke()?.coerceIn(0f, 1f) ?: 0f
-                recede * if (isDark) MenuRecedeDimDark else MenuRecedeDimLight
-            }
-            val effectiveTint = accentTint?.takeIf { it.alpha > 0.005f }?.let { tint ->
-                // 控制封面取色叠加力度，既与顶栏/底栏色温呼应，又不掩盖 iOS 27 玻璃的高通透感
-                tint.copy(alpha = (tint.alpha * 0.55f).coerceAtMost(0.18f))
+            // 1:1 对齐 Glasmio IosMenus.kt:402：二级级联退让时绕顶中 TransformOrigin(0.5f, 0f) 收缩
+            val resolvedMenuScaleOrigin = if (recedeFraction != null) {
+                TransformOrigin(0.5f, 0f)
+            } else {
+                currentTransformOrigin
             }
 
             // 单份可移动内容：从 1 帧不可见测量宿主无缝迁入 LiquidMenuMorphSurface，保留全部滚动/子状态
@@ -528,8 +524,8 @@ internal fun SonifyLiquidMorphMenu(
                                 LocalDropdownPanelDragSelect provides dragSelectState,
                             ) {
                                 if (useNativeMorphSurface) {
+                                    // 1:1 对齐 Glasmio IosMenus.kt:428（默认 sampleBackdrop = true, inheritLuminance = false）
                                     val materialContext = rememberGlassMaterialContext(
-                                        sampleBackdrop = false,
                                         inheritLuminance = false,
                                     )
                                     LiquidMenuMorphSurface(
@@ -549,7 +545,7 @@ internal fun SonifyLiquidMorphMenu(
                                         panelTransform = {
                                             panelFlex.applyTo(this, liquidMotion.frame.contentProgress)
                                         },
-                                        menuScaleOrigin = currentTransformOrigin,
+                                        menuScaleOrigin = resolvedMenuScaleOrigin,
                                     ) {
                                         // 抵消官方 LiquidMenuMorphSurface 内置的 10dp padding 并以视口约束
                                         // 持续实测内容真实宽高，确保既有菜单间距 1:1 且支持动态改高。
@@ -557,18 +553,6 @@ internal fun SonifyLiquidMorphMenu(
                                             content = {
                                                 Box(
                                                     modifier = Modifier
-                                                        .drawBehind {
-                                                            if (effectiveTint != null && effectiveTint.alpha > 0.005f) {
-                                                                drawRect(effectiveTint)
-                                                            }
-                                                        }
-                                                        .drawWithContent {
-                                                            drawContent()
-                                                            val dim = recedeDim().coerceIn(0f, 1f)
-                                                            if (dim > 0.001f) {
-                                                                drawRect(Color.Black.copy(alpha = dim))
-                                                            }
-                                                        }
                                                         .then(panelDragModifier)
                                                         .padding(contentPadding),
                                                     propagateMinConstraints = true,
@@ -617,12 +601,10 @@ internal fun SonifyLiquidMorphMenu(
                                 glassOn = glassOn,
                                 frostedScale = frostedScale,
                                 surfaceAlpha = surfaceAlpha,
-                                accentTint = effectiveTint,
                                 cornerRadius = cornerRadius,
                                 contentPadding = contentPadding,
                                 menuScale = combinedScale,
-                                transformOrigin = currentTransformOrigin,
-                                recedeDimAlpha = recedeDim,
+                                transformOrigin = resolvedMenuScaleOrigin,
                                 panelTransform = {
                                     panelFlex.applyTo(this, liquidMotion.frame.contentProgress)
                                 },
@@ -645,6 +627,9 @@ internal fun SonifyLiquidMorphMenu(
                     bottomOverlayPx = bottomInsetPx,
                     edgeInsetPx = edgeInsetPx,
                 )
+                if (lastSafeViewport != safeViewport) {
+                    lastSafeViewport = safeViewport
+                }
 
                 val availableW = safeViewport.width.coerceAtLeast(1)
                 val availableH = (maxHeightPx?.coerceAtMost(safeViewport.height) ?: safeViewport.height)
@@ -738,6 +723,33 @@ internal fun SonifyLiquidMorphMenu(
                     surfacePlaceable.place(placeX, placeY)
                 }
             }
+
+            if (overlayContent != null && activeLayout != null && lastSafeViewport != IntRect.Zero) {
+                val parentRect = Rect(
+                    left = activeLayout.menuOffsetInWindow.x.toFloat(),
+                    top = activeLayout.menuOffsetInWindow.y.toFloat(),
+                    right = (activeLayout.menuOffsetInWindow.x + activeLayout.menuSize.width).toFloat(),
+                    bottom = (activeLayout.menuOffsetInWindow.y + activeLayout.menuSize.height).toFloat(),
+                )
+                val anchorRect = Rect(
+                    left = currentAnchorBounds.left.toFloat(),
+                    top = currentAnchorBounds.top.toFloat(),
+                    right = currentAnchorBounds.right.toFloat(),
+                    bottom = currentAnchorBounds.bottom.toFloat(),
+                )
+                val overlayScope = SonifyMenuOverlayScope(
+                    parentBoundsInWindow = parentRect,
+                    anchorBoundsInWindow = anchorRect,
+                    hostOriginInWindow = hostOriginInWindow,
+                    windowToScreenOffset = windowToScreenOffset,
+                    safeViewportInWindow = lastSafeViewport,
+                    backdrop = settledBackdrop,
+                    menuAlpha = {
+                        if (!liquidMotion.initialized) 0f else liquidMotion.frame.contentProgress.coerceIn(0f, 1f)
+                    },
+                )
+                overlayContent(overlayScope)
+            }
         }
     }
 }
@@ -755,12 +767,10 @@ private fun FrostedOrFallbackMorphPanel(
     glassOn: Boolean,
     frostedScale: Float,
     surfaceAlpha: Float?,
-    accentTint: Color?,
     cornerRadius: Dp,
     contentPadding: PaddingValues,
     menuScale: () -> Float,
     transformOrigin: TransformOrigin,
-    recedeDimAlpha: () -> Float,
     panelTransform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit,
     contentModifier: Modifier,
     dismissRequest: () -> Unit,
@@ -786,13 +796,8 @@ private fun FrostedOrFallbackMorphPanel(
         }
     }
     val surfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-        remember(surfaceColor, accentTint) {
-            {
-                drawRect(surfaceColor)
-                if (accentTint != null && accentTint.alpha > 0.005f) {
-                    drawRect(accentTint)
-                }
-            }
+        remember(surfaceColor) {
+            { drawRect(surfaceColor) }
         }
 
     Box(
@@ -829,10 +834,6 @@ private fun FrostedOrFallbackMorphPanel(
                 }
             )
             .border(TitleBarFrostedBorderWidth, borderColor, shape)
-            .drawBehind {
-                val dim = recedeDimAlpha().coerceIn(0f, 1f)
-                if (dim > 0.001f) drawRect(Color.Black.copy(alpha = dim))
-            }
             .then(contentModifier)
             .padding(contentPadding),
         propagateMinConstraints = true,

@@ -2,6 +2,7 @@ package yos.music.player.ui.widgets.basic
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.PopupPositionProvider
 import yos.music.player.ui.widgets.dropdown.SonifyLiquidMorphMenu
+import yos.music.player.ui.widgets.dropdown.SonifyMenuOverlayScope
 import yos.music.player.ui.widgets.dropdown.SonifyMenuResolvedLayout
 import yos.music.player.ui.widgets.dropdown.centeredDropdownPositionProvider
 import yos.music.player.ui.widgets.dropdown.liquidDropdownPositionProvider
@@ -75,8 +77,10 @@ fun LiquidDropdownLayout(
     placement: LiquidDropdownPlacement = LiquidDropdownPlacement.OverlayAnchor,
     zIndex: Float = 0f,
     recedeFraction: (() -> Float)? = null,
+    backEnabled: Boolean = true,
     onFractionProgress: ((LiquidDropdownProgress) -> Unit)? = null,
     dragSelectState: DropdownPanelDragSelectState? = null,
+    overlayContent: (@Composable BoxScope.(SonifyMenuOverlayScope) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val positionProvider = when {
@@ -109,9 +113,11 @@ fun LiquidDropdownLayout(
         recedeFraction = recedeFraction,
         surfaceAlpha = surfaceAlpha,
         zIndex = zIndex,
+        backEnabled = backEnabled,
         // 播放页背景含实时流光动画，落定后以 30fps 节流采样底图，面板交互与滑选仍跑满高刷
         settledRefreshIntervalMs = 33L,
         onLayoutResolved = { resolved -> latestLayout = resolved },
+        overlayContent = overlayContent,
         onMorphFraction = onFractionProgress?.let { callback ->
             { progress ->
                 val layout = latestLayout
