@@ -2,7 +2,6 @@ package yos.music.player.ui.pages.discovery
 
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
@@ -19,6 +18,7 @@ import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.lazyItemKeys
 import yos.music.player.ui.pages.RecommendCardItem
 import yos.music.player.ui.pages.RecommendCardWidth
+import yos.music.player.ui.widgets.basic.AdaptiveWidthContainer
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 
@@ -35,9 +35,9 @@ fun VipRecommendRail(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val keys = remember(songs) { lazyItemKeys(songs) { it.hash } }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
         val endPadding = calculateStartAlignedRailEndPadding(
-            containerWidth = maxWidth,
+            containerWidth = containerWidth,
             cardWidth = RecommendCardWidth,
             startPadding = 20.dp
         )

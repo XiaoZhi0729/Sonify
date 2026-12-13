@@ -17,8 +17,12 @@ HSPLyos/music/player/ui/pages/library/**;->**(**)**
 HSPLyos/music/player/ui/pages/discovery/**;->**(**)**
 HSPLyos/music/player/ui/pages/search/**;->**(**)**
 
-# Liquid Glass, Backdrop, Effects, Vinyl, Lyrics, Basic widgets
-HSPLcom/kyant/backdrop/**;->**(**)**
+# Liquid Glass (Glasmio), Shapes, Effects, Vinyl, Lyrics, Basic widgets
+HSPLio/github/neoruaa/glasmio/**;->**(**)**
+HSPLcom/kyant/capsule/**;->**(**)**
+HSPLcom/kyant/shapes/**;->**(**)**
+HSPLyos/music/player/ui/widgets/dropdown/**;->**(**)**
+HSPLyos/music/player/ui/widgets/mochi/**;->**(**)**
 HSPLyos/music/player/ui/widgets/liquid/**;->**(**)**
 HSPLyos/music/player/ui/widgets/effects/**;->**(**)**
 HSPLyos/music/player/ui/widgets/vinyl/**;->**(**)**

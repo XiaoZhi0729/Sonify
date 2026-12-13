@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -41,17 +42,23 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -63,6 +70,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -86,6 +94,7 @@ import io.github.neoruaa.glasmio.ui.LocalGlasmioTabBarPresentation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -105,6 +114,120 @@ val LocalSonifyTopTabBarActive = compositionLocalOf { false }
  * 返回 Lambda 供 `.layout {}` 阶段读取，弹簧动画期间零重组。
  */
 val LocalSonifySidebarInsetPx = staticCompositionLocalOf<() -> Int> { { 0 } }
+
+/**
+ * 平板端分栏稳定目标主窗格宽度（Dp）。
+ * 仅在视口尺寸或侧栏展开目标切换时变化一次（120Hz 弹簧动画期间保持稳定），
+ * 避免主页横向轨道在形变期逐帧触发 `BoxWithConstraints` 子组合与卡片/文本重排。
+ */
+val LocalSonifyStablePaneWidthDp = compositionLocalOf { Dp.Unspecified }
+
+/**
+ * 顶部条带 0.5× 共享栅格 Backdrop：供平板顶部悬浮 `GlasmioTabBar` 采样，
+ * 仅栅格化顶部 [maxCaptureHeight]（约 180dp）区域，让 Skia `quickReject` 跳过下方 80% 列表树，
+ * 避免每帧滚动与详情转场触发全屏 `1400×1000` `SharedGlassBackdrop.full` 二次光栅化。
+ * 支持在侧栏形变快照烘焙完成后通过 [paused] 静默暂停源变更通知，避免隐藏态 TabBar 被反复加入 `dirtyLayers`。
+ */
+private class SonifyTopBandBackdrop(
+    private val source: LayerBackdrop,
+    private val rasterized: GraphicsLayer,
+    private val renderScale: Float = 0.5f,
+    private val maxCaptureHeight: Dp = 180.dp,
+    private val paused: () -> Boolean = { false },
+) : Backdrop {
+    private val sourceToConsumer = Matrix()
+    private var recordedSourceSize = IntSize.Zero
+    private var recordedBufferSize = IntSize.Zero
+    private val observers = LinkedHashSet<() -> Unit>()
+    private var observerSnapshot = emptyList<() -> Unit>()
+    private var sourceUnsubscribe: (() -> Unit)? = null
+    private var dirtyWhilePaused = false
+
+    override val isCoordinatesDependent: Boolean get() = true
+
+    override fun observeSourceChanges(observer: () -> Unit): () -> Unit {
+        if (observers.add(observer)) {
+            observerSnapshot = observers.toList()
+            if (sourceUnsubscribe == null) {
+                sourceUnsubscribe = source.observeSourceChanges(::onSourceChanged)
+            }
+        }
+        return {
+            if (observers.remove(observer)) {
+                observerSnapshot = observers.toList()
+                if (observers.isEmpty()) {
+                    sourceUnsubscribe?.invoke()
+                    sourceUnsubscribe = null
+                }
+            }
+        }
+    }
+
+    private fun onSourceChanged() {
+        if (paused()) {
+            dirtyWhilePaused = true
+            return
+        }
+        dirtyWhilePaused = false
+        observerSnapshot.forEach { it() }
+    }
+
+    fun flushIfDirty() {
+        if (!dirtyWhilePaused || paused()) return
+        dirtyWhilePaused = false
+        observerSnapshot.forEach { it() }
+    }
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) {
+        val consumer = coordinates?.takeIf { it.isAttached } ?: return
+        val sourceSize = source.snapshotTransformIn(consumer, sourceToConsumer.values) ?: return
+        if (sourceSize.width <= 0 || sourceSize.height <= 0) return
+        val maxHeightPx = with(density) { maxCaptureHeight.roundToPx() }.coerceAtLeast(1)
+        val captureHeightPx = min(sourceSize.height, maxHeightPx)
+        val bufferSize = IntSize(
+            ceil(sourceSize.width * renderScale).toInt().coerceAtLeast(1),
+            ceil(captureHeightPx * renderScale).toInt().coerceAtLeast(1),
+        )
+        if (rasterized.size != bufferSize || recordedBufferSize != bufferSize || recordedSourceSize != sourceSize) {
+            rasterized.clip = true
+            rasterized.compositingStrategy = CompositingStrategy.Offscreen
+            rasterized.record(bufferSize) {
+                withTransform({
+                    scale(renderScale, renderScale, Offset.Zero)
+                }) {
+                    drawLayer(source.graphicsLayer)
+                }
+            }
+            recordedBufferSize = bufferSize
+            recordedSourceSize = sourceSize
+        }
+        withTransform({
+            transform(sourceToConsumer)
+            scale(1f / renderScale, 1f / renderScale, Offset.Zero)
+        }) {
+            drawLayer(rasterized)
+        }
+    }
+}
+
+@Composable
+private fun rememberSonifyTopBandBackdrop(
+    source: LayerBackdrop,
+    paused: () -> Boolean,
+): SonifyTopBandBackdrop {
+    val rasterized = rememberGraphicsLayer()
+    return remember(source, rasterized, paused) {
+        SonifyTopBandBackdrop(
+            source = source,
+            rasterized = rasterized,
+            paused = paused,
+        )
+    }
+}
 
 /**
  * 将主内容区水平收缩并向右平移以让出平板侧边栏宽度（仅在布局阶段读取，120Hz 零重组）。
@@ -472,6 +595,7 @@ private class SonifyAdaptiveSidebarCoordinator(initialExpanded: Boolean) {
     var tabsLayerSize by mutableStateOf(IntSize.Zero)
     var tabsColors by mutableStateOf<GlassColors?>(null)
     var tabsAppearance by mutableStateOf<GlassAppearance?>(null)
+    var onTabsPreviewCaptured: (() -> Unit)? = null
 
     val tabPresentation = object : GlasmioTabBarPresentation {
         override val backgroundVisible = { !usesTabMorph || (!motion.running && !motion.expanded) }
@@ -488,6 +612,7 @@ private class SonifyAdaptiveSidebarCoordinator(initialExpanded: Boolean) {
         override fun onPreviewLayer(layer: GraphicsLayer, size: IntSize) {
             tabsLayer = layer
             tabsLayerSize = size
+            onTabsPreviewCaptured?.invoke()
         }
 
         override fun onMaterialEndpoint(colors: GlassColors, appearance: GlassAppearance) {
@@ -504,6 +629,9 @@ private class SonifySidebarPlacement {
 
 @Composable
 private fun SonifyTabSidebarContentPreview(
+    morphRunId: Int,
+    sourceRecordedRun: () -> Int,
+    onSnapshotBaked: (Int) -> Unit,
     layer: () -> GraphicsLayer?,
     endpointSize: () -> IntSize,
     bounds: () -> Rect,
@@ -511,25 +639,49 @@ private fun SonifyTabSidebarContentPreview(
     progress: () -> Float,
 ) {
     val density = LocalDensity.current
+    // 两级分层快照：
+    // 1. snapshotLayer（CompositingStrategy.Offscreen，无动态 renderEffect）在形变首帧将端点内容一次性烘焙成静态 GPU FBO；
+    // 2. rendered 包裹 snapshotLayer 并承接逐帧变化的 0..4dp 动态模糊与透明度，彻底避免每帧重放隐藏端点的 23 层玻璃 Mip 金字塔。
+    val snapshotLayer = rememberGraphicsLayer()
     val rendered = rememberGraphicsLayer()
+    val bakeState = remember {
+        object {
+            var bakedRun = -1
+            var bakedSource: GraphicsLayer? = null
+            var bakedSize = IntSize.Zero
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
             .drawWithCache {
-                val source = layer()
-                val endpoint = endpointSize()
                 val padding = with(density) { 8.dp.roundToPx() }
-                if (source != null && endpoint.width > 0 && endpoint.height > 0) {
-                    rendered.clip = true
-                    rendered.record(
-                        size = IntSize(endpoint.width + padding * 2, endpoint.height + padding * 2),
-                    ) {
-                        translate(padding.toFloat(), padding.toFloat()) { drawLayer(source) }
-                    }
-                }
                 val clip = Path()
                 onDrawWithContent {
+                    val source = layer()
+                    val endpoint = endpointSize()
                     if (source == null || endpoint.width <= 0 || endpoint.height <= 0) return@onDrawWithContent
+                    if (sourceRecordedRun() == morphRunId &&
+                        (bakeState.bakedRun != morphRunId ||
+                            bakeState.bakedSource !== source ||
+                            bakeState.bakedSize != endpoint)
+                    ) {
+                        val paddedSize = IntSize(endpoint.width + padding * 2, endpoint.height + padding * 2)
+                        snapshotLayer.clip = true
+                        snapshotLayer.compositingStrategy = CompositingStrategy.Offscreen
+                        snapshotLayer.record(size = paddedSize) {
+                            translate(padding.toFloat(), padding.toFloat()) { drawLayer(source) }
+                        }
+                        rendered.clip = true
+                        rendered.record(size = paddedSize) {
+                            drawLayer(snapshotLayer)
+                        }
+                        bakeState.bakedRun = morphRunId
+                        bakeState.bakedSource = source
+                        bakeState.bakedSize = endpoint
+                        onSnapshotBaked(morphRunId)
+                    }
+                    if (bakeState.bakedRun != morphRunId) return@onDrawWithContent
                     val p = progress().coerceIn(0f, 1f)
                     if (p <= 0f) return@onDrawWithContent
                     val frame = bounds()
@@ -596,6 +748,7 @@ fun SonifyAdaptiveSidebarHost(
         CompositionLocalProvider(
             LocalSonifyTopTabBarActive provides false,
             LocalSonifySidebarInsetPx provides { 0 },
+            LocalSonifyStablePaneWidthDp provides Dp.Unspecified,
         ) {
             Box(modifier.fillMaxSize(), content = content)
         }
@@ -716,6 +869,47 @@ fun SonifyAdaptiveSidebarHost(
     // 给它切静态纯色 backdrop 避免后台空跑第二套全高 875x2000 sidebarGlass 13-tap Mip + 延展高斯着色器。
     val morphHiddenSidebarBackdrop = rememberCanvasBackdrop(LocalGlassColors.current.elevatedBackground)
 
+    // 每轮形变（native.running: false → true）递增 runId：
+    // 首帧由 Child 1 (GlasmioTabBar) / Child 3 (GlasmioSidebar) 各绘制一次并由 Child 4 烘焙为静态 Offscreen FBO，
+    // 烘焙完成后剩余 40+ 帧直接抑制两处隐藏端点的 drawContent 与源变更通知，省掉每帧 23 层无效 drawLayers。
+    val morphTracker = remember {
+        object {
+            var wasRunning = false
+            var runId = 0
+            var tabsRecordedRun = 0
+            var sidebarRecordedRun = 0
+        }
+    }
+    val tabsBakedRun = remember { mutableIntStateOf(0) }
+    val sidebarBakedRun = remember { mutableIntStateOf(0) }
+    val isMorphRunning = native.running
+    if (isMorphRunning && !morphTracker.wasRunning) {
+        morphTracker.wasRunning = true
+        morphTracker.runId++
+        morphTracker.tabsRecordedRun = 0
+        morphTracker.sidebarRecordedRun = 0
+        tabsBakedRun.intValue = 0
+        sidebarBakedRun.intValue = 0
+    } else if (!isMorphRunning && morphTracker.wasRunning) {
+        morphTracker.wasRunning = false
+    }
+    val currentMorphRunId = morphTracker.runId
+    coordinator.onTabsPreviewCaptured = remember(morphTracker) {
+        { morphTracker.tabsRecordedRun = morphTracker.runId }
+    }
+    val topBandTabsPaused: () -> Boolean = remember(native, tabsBakedRun, morphTracker) {
+        { native.running && tabsBakedRun.intValue == morphTracker.runId }
+    }
+    val topBandTabsBackdrop = rememberSonifyTopBandBackdrop(
+        source = contentBackdrop,
+        paused = topBandTabsPaused,
+    )
+    LaunchedEffect(isMorphRunning, topBandTabsBackdrop) {
+        if (!isMorphRunning) {
+            topBandTabsBackdrop.flushIfDirty()
+        }
+    }
+
     var sidebarLayer by remember { mutableStateOf<GraphicsLayer?>(null) }
     var sidebarLayerSize by remember { mutableStateOf(IntSize.Zero) }
     val focusManager = LocalFocusManager.current
@@ -724,12 +918,20 @@ fun SonifyAdaptiveSidebarHost(
         if (!open && sidebarHasFocus) focusManager.clearFocus()
     }
 
+    val isOverlayTarget = viewport.width > 0 && (viewport.width - panePixels) < with(density) { 320.dp.roundToPx() }
+    val stablePaneWidthDp = if (viewport.width > 0) {
+        val targetInsetPx = if (open && !isOverlayTarget) panePixels else 0
+        with(density) { (viewport.width - targetInsetPx).coerceAtLeast(1).toDp() }
+    } else {
+        Dp.Unspecified
+    }
     val topTabBarActive = showTopBar && !(native.expanded && !native.running)
     val availableTopBarWidth = (availableWidthDp.dp - 156.dp).coerceIn(220.dp, 560.dp)
 
     CompositionLocalProvider(
         LocalSonifyTopTabBarActive provides topTabBarActive,
         LocalSonifySidebarInsetPx provides insetProvider,
+        LocalSonifyStablePaneWidthDp provides stablePaneWidthDp,
     ) {
         Layout(
             modifier = modifier
@@ -751,13 +953,18 @@ fun SonifyAdaptiveSidebarHost(
                         .statusBarsPadding()
                         .padding(top = 5.dp)
                         .height(48.dp)
+                        .drawWithContent {
+                            if (!(native.running && tabsBakedRun.intValue == morphTracker.runId)) {
+                                drawContent()
+                            }
+                        }
                         .graphicsLayer {
                             if (occluded() || !showTopBar) alpha = 0f
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!hideSidebar && (showTopBar || native.running)) {
-                        GlasmioBackdropProvider(tabsBackdrop) {
+                        GlasmioBackdropProvider(topBandTabsBackdrop) {
                             CompositionLocalProvider(
                                 LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
                             ) {
@@ -790,6 +997,11 @@ fun SonifyAdaptiveSidebarHost(
                     Modifier
                         .fillMaxSize()
                         .testTag("SonifyGlasmioSidebar")
+                        .drawWithContent {
+                            if (!(native.running && sidebarBakedRun.intValue == morphTracker.runId)) {
+                                drawContent()
+                            }
+                        }
                         .pointerInput(blocked) {
                             if (blocked) {
                                 awaitPointerEventScope {
@@ -815,6 +1027,7 @@ fun SonifyAdaptiveSidebarHost(
                                 { layer, size ->
                                     sidebarLayer = layer
                                     sidebarLayerSize = size
+                                    morphTracker.sidebarRecordedRun = morphTracker.runId
                                 }
                             } else {
                                 null
@@ -839,6 +1052,9 @@ fun SonifyAdaptiveSidebarHost(
                             tabsAppearance = coordinator.tabsAppearance ?: LocalGlassAppearance.current,
                         )
                         SonifyTabSidebarContentPreview(
+                            morphRunId = currentMorphRunId,
+                            sourceRecordedRun = { morphTracker.tabsRecordedRun },
+                            onSnapshotBaked = { runId -> tabsBakedRun.intValue = runId },
                             layer = { coordinator.tabsLayer },
                             endpointSize = { coordinator.tabsLayerSize },
                             bounds = { native.bounds },
@@ -846,6 +1062,9 @@ fun SonifyAdaptiveSidebarHost(
                             progress = { native.tabsPreviewProgress },
                         )
                         SonifyTabSidebarContentPreview(
+                            morphRunId = currentMorphRunId,
+                            sourceRecordedRun = { morphTracker.sidebarRecordedRun },
+                            onSnapshotBaked = { runId -> sidebarBakedRun.intValue = runId },
                             layer = { sidebarLayer },
                             endpointSize = { sidebarLayerSize },
                             bounds = { native.bounds },

@@ -1960,7 +1960,8 @@ class MainActivity : BaseActivity() {
                                             } else {
                                                 "Show Sidebar"
                                             },
-                                            backdrop = sharedNavBackdrop,
+                                            // 复用 SonifyAdaptiveSidebarHost 通过 GlasmioBackdropProvider 注入的顶部条带 0.5x 栅格 backdrop
+                                            // （仅栅格化顶部 180dp，避免静止/滚动期每帧触发全屏 1400x1000 SharedGlassBackdrop.full 重绘）。
                                             modifier = Modifier
                                                 .widthIn(max = minOf(560.dp, availableWidth))
                                                 .onGloballyPositioned {

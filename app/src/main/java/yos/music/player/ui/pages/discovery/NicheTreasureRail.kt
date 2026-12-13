@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,9 +46,10 @@ import me.tatarka.google.material.palettes.TonalPalette
 import yos.music.player.R
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.ui.lazyItemKeys
-import yos.music.player.ui.theme.YosRoundedCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.placeholderMusicArtworkRes
+import yos.music.player.ui.widgets.basic.AdaptiveWidthContainer
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 
@@ -76,10 +76,10 @@ fun NicheTreasureRail(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val keys = remember(songs) { lazyItemKeys(songs) { it.hash } }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cardWidth = calculateMusicStoryCardWidth(maxWidth)
+    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
+        val cardWidth = calculateMusicStoryCardWidth(containerWidth)
         val endPadding = calculateStartAlignedRailEndPadding(
-            containerWidth = maxWidth,
+            containerWidth = containerWidth,
             cardWidth = cardWidth,
             startPadding = 20.dp
         )
@@ -131,7 +131,8 @@ private fun MusicStoryCard(
         animationSpec = tween(260),
         label = "musicStoryAccent"
     )
-    val coverShape = remember { YosRoundedCornerShape(MusicStoryCoverCornerRadius) }
+    // 12dp 小圆角走硬件解析 RRect（与 ShadowImage <= 14dp 规则一致），消除滚动期 SW Clip Mask 上传
+    val coverShape = remember { RoundedCornerShape(MusicStoryCoverCornerRadius) }
 
     val storyQuote = remember(song) {
         song.recommendInfo?.takeIf { it.isNotBlank() }

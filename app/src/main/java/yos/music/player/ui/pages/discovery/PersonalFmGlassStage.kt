@@ -7,11 +7,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toIntSize
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
@@ -20,7 +31,10 @@ import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import kotlin.math.ceil
+import kotlin.math.min
 
 /**
  * 板块私有玻璃舞台（Glasmio 0.1.6 原生管线）。
@@ -62,6 +76,9 @@ internal fun PersonalFmGlassStage(
     modifier: Modifier = Modifier,
     backdropModifier: Modifier = Modifier,
     glassModifier: Modifier = Modifier,
+    staticBackdropOnDraw: (ContentDrawScope.() -> Unit)? = null,
+    staticCaptureActive: () -> Boolean = { false },
+    staticCaptureKey: () -> Any? = { null },
     backdropContent: @Composable BoxScope.() -> Unit,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -77,14 +94,82 @@ internal fun PersonalFmGlassStage(
     }
     val innerShadows = rememberNavigationInnerShadows(enabled = glassOn)
 
+    // 静态相对偏移采样路径：
+    // 玻璃与采样源在 PersonalFmGlassStage 内部的相对偏移 (FmRailStart, FmGlassInsetY) 恒定不变。
+    // 使用 Glasmio 原生 rememberCanvasBackdrop（内置 PositionIndependentSource 签名）包裹私有 sampleLayer，
+    // 主页 LazyColumn 纵向滚动与平板侧栏形变期间仅走一次 GPU 纹理复用，彻底消除原本每帧
+    // LayerBackdropNode.onGloballyPositioned → notifySourceRecorded() 触发的 7 层玻璃 Mip 重建（+10.7ms/帧）。
+    val sampleLayer = rememberGraphicsLayer()
+    val sampleRevision = remember { mutableIntStateOf(0) }
+    val captureTracker = remember {
+        object {
+            var hasCaptured = false
+            var lastSize = IntSize.Zero
+            var lastKey: Any? = null
+        }
+    }
+    val staticOnDrawState = rememberUpdatedState(staticBackdropOnDraw)
+    val staticActiveState = rememberUpdatedState(staticCaptureActive)
+    val staticKeyState = rememberUpdatedState(staticCaptureKey)
+    val staticBackdrop = rememberCanvasBackdrop {
+        val rev = sampleRevision.intValue
+        if (rev > 0 && sampleLayer.size.width > 0 && sampleLayer.size.height > 0) {
+            val dx = if (layoutDirection == LayoutDirection.Ltr) {
+                -FmRailStart.toPx()
+            } else {
+                -(sampleLayer.size.width.toFloat() - FmRailStart.toPx() - size.width)
+            }
+            val dy = -FmGlassInsetY.toPx()
+            translate(dx, dy) { drawLayer(sampleLayer) }
+        }
+    }
+    val effectiveBackdrop = if (staticBackdropOnDraw != null) staticBackdrop else backdrop
+
     Box(modifier) {
         // ---- 1. 采样源 ----
-        // 底色层由调用方注入到 `rememberLayerBackdrop(onDraw = ...)` 里（只进录制层、不上屏）。
+        // 底色层由调用方注入到 `staticBackdropOnDraw`（或回退到 `backdrop.onDraw`）里（只进录制层、不上屏）。
         Box(
             Modifier
                 .fillMaxSize()
                 .then(backdropModifier)
-                .layerBackdrop(backdrop),
+                .then(
+                    if (staticBackdropOnDraw != null) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            val drawBlock = staticOnDrawState.value ?: return@drawWithContent
+                            val fullSize = size.toIntSize()
+                            if (fullSize.width <= 0 || fullSize.height <= 0) return@drawWithContent
+                            // LTR 仅录制左侧玻璃区 + 64dp 折射安全裕量，跳过右侧非玻璃区多张圆封面
+                            val captureWidth = if (layoutDirection == LayoutDirection.Ltr) {
+                                min(
+                                    fullSize.width,
+                                    ceil((FmRailStart + FmGlassWidth + 64.dp).toPx()).toInt().coerceAtLeast(1)
+                                )
+                            } else {
+                                fullSize.width
+                            }
+                            val captureSize = IntSize(captureWidth, fullSize.height)
+                            val keyNow = staticKeyState.value()
+                            val live = staticActiveState.value()
+                            val needsRecord = !captureTracker.hasCaptured ||
+                                captureTracker.lastSize != captureSize ||
+                                captureTracker.lastKey != keyNow ||
+                                live
+                            if (needsRecord) {
+                                sampleLayer.clip = true
+                                sampleLayer.record(size = captureSize) {
+                                    drawBlock(this@drawWithContent)
+                                }
+                                captureTracker.hasCaptured = true
+                                captureTracker.lastSize = captureSize
+                                captureTracker.lastKey = keyNow
+                                sampleRevision.intValue = sampleRevision.intValue + 1
+                            }
+                        }
+                    } else {
+                        Modifier.layerBackdrop(backdrop)
+                    }
+                ),
             content = backdropContent
         )
 
@@ -100,7 +185,7 @@ internal fun PersonalFmGlassStage(
                     .then(
                         if (glassOn) {
                             Modifier.navigationGlassBackground(
-                                backdrop = backdrop,
+                                backdrop = effectiveBackdrop,
                                 shape = shapeProvider,
                                 containerColor = glassColors.container,
                                 navigationMaterial = true,
@@ -112,7 +197,7 @@ internal fun PersonalFmGlassStage(
                             )
                         } else {
                             Modifier.drawBackdrop(
-                                backdrop = backdrop,
+                                backdrop = effectiveBackdrop,
                                 shape = shapeProvider,
                                 effects = frostedEffects,
                                 highlight = { null },

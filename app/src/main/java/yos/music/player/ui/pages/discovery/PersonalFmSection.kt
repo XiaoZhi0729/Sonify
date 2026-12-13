@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -499,6 +500,12 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
     val pageGradient = LocalPageGradient.current
     val pageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
     val pageColorState = rememberUpdatedState(pageColor)
+    val isDarkState = rememberUpdatedState(isDark)
+    val focusedSongState = rememberUpdatedState(focusedSong)
+    val smearBrushState = rememberUpdatedState(smearBrush)
+    val spinningKeyState = rememberUpdatedState(spinningKey)
+    val coverLoadVersion = remember { mutableIntStateOf(0) }
+    val gradientYVersion = remember { mutableFloatStateOf(Float.NaN) }
     val rootView = LocalView.current
     val stageCoordinatesRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
@@ -526,6 +533,39 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
         }
     }
     val stageBackdrop = rememberLayerBackdrop(onDraw = stageOnDraw)
+    val staticCaptureActive = remember<() -> Boolean>(pagerState, pageGradient) {
+        {
+            val scrolling = pagerState.isScrollInProgress
+            if (scrolling) {
+                // 订阅 pager 连续偏移，确保横滑每一帧实时重录采样层
+                pagerState.currentPageOffsetFraction
+            }
+            val spinning = spinningKeyState.value
+            if (spinning != null) {
+                // 订阅唱盘旋转相位，确保播放旋转期玻璃内封面实时同步
+                rotationPhases[spinning]
+            }
+            val activeGrad = pageGradient?.current()
+            if (activeGrad != null) {
+                gradientYVersion.floatValue
+            }
+            scrolling || spinning != null || activeGrad != null
+        }
+    }
+    val staticCaptureKey = remember<() -> Any?>(pagerState, pageGradient) {
+        {
+            listOf(
+                pagerState.currentPage,
+                currentSongs.size,
+                focusedSongState.value?.hash,
+                smearBrushState.value,
+                isDarkState.value,
+                pageColorState.value,
+                pageGradient?.current(),
+                coverLoadVersion.intValue,
+            )
+        }
+    }
     val frostedScale = frostedBlurScale.coerceIn(0f, 2f)
     /**
      * 磨砂效果链：关闭「液态玻璃效果」时退化为 Glasmio 模糊 + 磨砂表面色，不丢失背景透出。
@@ -623,7 +663,15 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
             frostedEffects = frostedEffects,
             frostedSurface = frostedSurface,
             modifier = Modifier.fillMaxSize(),
-            backdropModifier = Modifier.onGloballyPositioned { stageCoordinatesRef[0] = it },
+            backdropModifier = Modifier.onGloballyPositioned { coords ->
+                stageCoordinatesRef[0] = coords
+                if (pageGradient?.current() != null && coords.isAttached) {
+                    gradientYVersion.floatValue = coords.positionInWindow().y
+                }
+            },
+            staticBackdropOnDraw = stageOnDraw,
+            staticCaptureActive = staticCaptureActive,
+            staticCaptureKey = staticCaptureKey,
             // ★尺寸与内缩一律不在这里给：PersonalFmGlassStage 内部按
             //   FmGlassWidth / FmGlassHeight 唯一定义。这里再传 height 或
             //   padding(vertical) 就会扣两遍（历史 bug：玻璃短 16dp 且上偏 8dp）。
@@ -706,6 +754,7 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                             )
                         },
                         clickable = fmIsCoverClickable(page, pagerState.currentPage),
+                        onCoverLoaded = { coverLoadVersion.intValue++ },
                         onClick = { onCoverClick(page) }
                     )
                 }
@@ -738,6 +787,7 @@ private fun CircleCover(
     rotation: () -> Float,
     fadeAlpha: () -> Float,
     clickable: Boolean,
+    onCoverLoaded: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -773,6 +823,7 @@ private fun CircleCover(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onSuccess = { onCoverLoaded() },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {

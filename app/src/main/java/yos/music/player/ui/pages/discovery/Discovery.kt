@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -129,6 +128,7 @@ import yos.music.player.ui.widgets.basic.SkeletonShimmer
 import yos.music.player.ui.widgets.basic.prefetchCover
 import yos.music.player.ui.widgets.basic.preloadRawCover
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmer
+import yos.music.player.ui.widgets.basic.AdaptiveWidthContainer
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
@@ -481,9 +481,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.RecommendPlaylistsDetail) }
                     )
 
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -572,9 +572,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.NewAlbumsDetail) }
                     )
 
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -630,9 +630,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.RankListDetail) }
                     )
 
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -913,9 +913,9 @@ private fun DiscoveryPagedSongColumns(
     val startInset = 20.dp
     val endInset = 39.dp
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
         val layout = calculateDiscoverySongColumnsLayout(
-            containerWidth = maxWidth,
+            containerWidth = containerWidth,
             startInset = startInset,
             endInset = endInset
         )
