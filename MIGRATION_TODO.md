@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3 进行中（3.1~3.2 已完成，下一项为 3.3 `BackdropAdaptiveLuminance.kt` & `LiquidBackdropLuminance.kt`）  
+> **当前阶段**：Phase 3 进行中（3.1~3.3 已完成，下一项为 3.4 `Title.kt` 全站页面骨架迁移）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -69,10 +69,10 @@
   - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（切至 Glasmio `navigationGlassBackground(NavigationGlassMaterial.RegularSmall)` + `glassDiffusion`，移除 `Ios27GlassMaterial`/`classyabaBlackRim`/`classyabaWhiteEdge`/`circleEdgeLight`/`capsuleEdgeLight`，保留 `backdropAlpha`/`shadowAlpha`/`idleIconTint`/按压放大与拖动微倾交互及过渡期旧 `Backdrop` 桥接重载）
   - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistActionButtons.kt`（移除 `circleEdgeLight` 依赖，改用原生 `drawCircle` 细内缘高亮）
   - `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（移除 `rememberLegacyBackdrop` 过渡桥接，直传 Glasmio `backBackdrop` 至 `LiquidTopBarButton`，`:app:compileDebugKotlin` 绿灯通过）
-- [ ] **3.3 自适应亮度体系迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/BackdropAdaptiveLuminance.kt`（移除 `com.kyant.backdrop.effects.colorControls`，接入 Glasmio `BackdropLuminance` / `sampleBackdropLuminance` / `core.LocalGlassContentColor`）
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidBackdropLuminance.kt`
-  - 验证 `LiquidBackdropLuminanceTest.kt` 与 `AdaptiveBackdropLuminanceFormulaTest.kt`
+- [x] **3.3 自适应亮度体系迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/BackdropAdaptiveLuminance.kt`（移除 `com.kyant.backdrop.effects.colorControls` 与手工离屏 250ms 轮询，改用 Glasmio 原生 `BackdropLuminance` / `rememberBackdropLuminance` / `sampleBackdropLuminance`；`LocalGlassContentColor` 经无 `<clinit>` getter 统一转发至 `io.github.neoruaa.glasmio.core.LocalGlassContentColor`；清理 `MainActivity.kt` 3 条未用旧导入）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidBackdropLuminance.kt`（无旧 Backdrop 依赖，保持纯 Rec.709 计算）
+  - `:app:compileDebugKotlin`、`LiquidBackdropLuminanceTest` 与 `AdaptiveBackdropLuminanceFormulaTest` 全部绿灯通过
 - [ ] **3.4 全站页面骨架 `Title.kt` 迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/Title.kt`（`rememberTitleBackdrop`、`LocalTitlePageBackdrop`、`LocalTitleBarMenuBackdrop`、`BaseTitleGrid`/`BaseTitleList`、`TitleBar`、`TitleBarIcon` 全量切换至 Glasmio `LayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `GlasmioBackdropProvider`）
 

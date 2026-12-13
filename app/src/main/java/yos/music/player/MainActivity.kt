@@ -90,9 +90,6 @@ import yos.music.player.ui.widgets.basic.LocalGlassContentColor
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
-import yos.music.player.ui.widgets.basic.adaptiveBlurPx
-import yos.music.player.ui.widgets.basic.adaptiveGlassColorControls
-import yos.music.player.ui.widgets.basic.rememberAdaptiveBackdropLuminance
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
