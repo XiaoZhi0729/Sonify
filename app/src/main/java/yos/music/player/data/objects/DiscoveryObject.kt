@@ -272,6 +272,22 @@ object DiscoveryObject {
         )
     }
 
+    /** 精选歌单详情页首屏拉取或下拉刷新成功时回填首页第 1 页状态。 */
+    fun syncRecommendPlaylistsFromDetail(playlists: List<KugouRecommendPlaylist>) {
+        if (playlists.isEmpty()) return
+        val authVersion = KugouApiService.authVersion()
+        recommendPlaylists.value = playlists
+        recommendPlaylistsStatus.value = "ok"
+        refreshPolicy.markOutcome(
+            section = DiscoverySection.Playlists,
+            hasData = true,
+            succeeded = true,
+            authVersion = authVersion,
+            nowMs = System.currentTimeMillis(),
+            dayKey = currentDayKey()
+        )
+    }
+
     /** 七个在线板块并行拉取；已在跑的板块复用现有请求。 */
     fun refreshAll() {
         entries.forEach { triggerEntry(it) }
