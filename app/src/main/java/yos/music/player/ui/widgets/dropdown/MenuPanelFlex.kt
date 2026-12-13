@@ -1,8 +1,9 @@
 /*
  * Adapted from Glasmio MenuPanelMotion.kt (https://github.com/NEORUAA/Glasmio), Apache-2.0 License.
  */
-package yos.music.player.liquidmenu
+package yos.music.player.ui.widgets.dropdown
 
+import android.annotation.SuppressLint
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,6 +21,8 @@ import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalDensity
+import io.github.neoruaa.glasmio.glass.LiquidMenuSpring
+import io.github.neoruaa.glasmio.glass.LiquidMenuSpringSpec
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -27,12 +30,12 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.tanh
 
-data class MenuPanelTransform(
+internal data class MenuPanelTransform(
     val scale: Offset = Offset(1f, 1f),
     val translation: Offset = Offset.Zero,
 )
 
-data class MenuPanelInput(val origin: Offset, val position: Offset, val bounds: Rect) {
+internal data class MenuPanelInput(val origin: Offset, val position: Offset, val bounds: Rect) {
     val translation: Offset get() = position - origin
     val internalTranslation: Offset get() = clamp(position) - clamp(origin)
 
@@ -42,7 +45,7 @@ data class MenuPanelInput(val origin: Offset, val position: Offset, val bounds: 
     )
 }
 
-fun menuPanelTarget(
+internal fun menuPanelTarget(
     translation: Offset,
     internalTranslation: Offset,
     size: Size,
@@ -79,7 +82,7 @@ fun menuPanelTarget(
     )
 }
 
-class MenuPanelFlex(private val density: Float, opensAbove: Boolean) {
+internal class MenuPanelFlex(private val density: Float, opensAbove: Boolean) {
     val pivot = TransformOrigin(0.5f, if (opensAbove) 1f else 0f)
     var bounds by mutableStateOf(Rect.Zero)
     var isSettled by mutableStateOf(true)
@@ -119,21 +122,6 @@ class MenuPanelFlex(private val density: Float, opensAbove: Boolean) {
         isSettled = next == null && channels.all { it.isSettled }
     }
 
-    fun stepForTest(seconds: Float): Boolean {
-        if (seconds <= 0f) return isSettled
-        verticalTracking.advance(seconds)
-        retarget()
-        channels.forEach { it.advance(seconds) }
-        publish()
-        val settled = channels.all { it.isSettled } && verticalTracking.isSettled
-        if (settled) {
-            channels.forEach { it.finish() }
-            publish()
-            isSettled = input == null
-        }
-        return settled
-    }
-
     suspend fun animate() {
         val durationScale = coroutineContext[MotionDurationScale]
         animationTime = 0L
@@ -159,6 +147,7 @@ class MenuPanelFlex(private val density: Float, opensAbove: Boolean) {
         isSettled = input == null
     }
 
+    @SuppressLint("RestrictedApi")
     private fun retarget() {
         val drag = input
         val target = if (drag == null) MenuPanelTransform() else {
@@ -190,7 +179,7 @@ class MenuPanelFlex(private val density: Float, opensAbove: Boolean) {
 }
 
 @Composable
-fun rememberMenuPanelFlex(
+internal fun rememberMenuPanelFlex(
     opensAbove: Boolean,
     dragOrigin: () -> Offset?,
     dragPosition: () -> Offset?,

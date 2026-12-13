@@ -78,8 +78,8 @@ import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
-import yos.music.player.liquidmenu.NavigationGlassMaterial
-import yos.music.player.liquidmenu.ToolbarMenuPortal
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.ToolbarMenuPortal
 import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
 import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp

@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 2 执行中（2.1 已完成，当前进行 2.2 下拉菜单切至 Glasmio 并移除 `:liquid_menu_core`）  
+> **当前阶段**：Phase 2 执行中（2.1~2.2 已完成，当前进行 2.3 顶栏玻璃菜单与列表下拉组件统一收口）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -45,11 +45,13 @@
   - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（`SonifyDialogHost` 切至 Glasmio `LayerBackdrop` + `glassBackdropSource` + `trackBackdropPosition` + `GlasmioBackdropProvider`；`DialogPanel` 液态分支切至原生 `navigationGlassBackground(NavigationGlassMaterial.RegularMedium)`，磨砂分支切至 Glasmio `drawBackdrop` + `navigationGlassBoxShadow`，入场缩放/淡入移至视口级防裁影，保持 22 处调用签名与全部 `SonifyDialogTest` 契约）
   - 删除已无调用的 `app/src/main/java/yos/music/player/ui/widgets/basic/DialogMaterial.kt` 与 `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBoxShadow.kt`
   - `:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`CrestoDialogStyleTest` 全部绿灯通过
-- [ ] **2.2 下拉菜单底层引擎切换至 Glasmio（移除 `:liquid_menu_core`）**
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（从 `yos.music.player.liquidmenu.*` 切至 `io.github.neoruaa.glasmio.glass.*` / `ui.*`）
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidMenuPipelinePrewarm.kt`（改为 Glasmio 预热或清理）
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyBackdropBridge.kt`（移除或合并至临时总桥接）
-  - `settings.gradle`、`app/build.gradle` 移除 `:liquid_menu_core` 并删除 `liquid_menu_core/` 整目录
+- [x] **2.2 下拉菜单底层引擎切换至 Glasmio（移除 `:liquid_menu_core`）**
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（全量切换至官方 Glasmio `LiquidMenuMorphSurface` / `LiquidMenuMorphMotion` / `rememberSettledBackdrop` / `GlassAppearance(glassDiffusion)` / Glasmio 磨砂 `drawBackdrop`，以 `movableContentOf` + 1 帧测量宿主 + 固定尺寸/内边距补偿保持精确内容宽高与动态改高能力）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/MenuPanelFlex.kt`（保留速度弹性形变辅助，底层切至官方 Glasmio `LiquidMenuSpring`）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidMenuPipelinePrewarm.kt`（切至官方 Glasmio `LiquidMenuNativeField` / `LiquidMenuShaderPrograms` 预热）
+  - `DropdownTrigger.kt`、`LiquidDropdownLayout.kt`、`ListPopupLayout.kt`、`LiquidGlassDropdownMenu.kt` 切至 Glasmio `ToolbarMenuPortal` / `NavigationGlassMaterial`
+  - 删除 `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyBackdropBridge.kt`（统一由 `GlasmioBackdropBridge.kt` 过渡桥接），从 `settings.gradle` / `app/build.gradle` 移除 `:liquid_menu_core` 并彻底删除 `liquid_menu_core/` 整目录
+  - `:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest` 全部绿灯通过
 - [ ] **2.3 顶栏玻璃菜单与列表下拉组件统一收口**
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownCompat.kt`（移除 `com.kyant.backdrop.edgelight`）
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/TitleBarGlassMenu.kt`

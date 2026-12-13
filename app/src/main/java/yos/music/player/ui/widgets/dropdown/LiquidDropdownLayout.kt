@@ -296,7 +296,7 @@ fun LiquidDropdownLayout(
     recedeFraction: (() -> Float)? = null,
     surfaceAlpha: Float? = null,
     onFractionProgress: ((Float) -> Unit)? = null,
-    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
+    sourcePortal: io.github.neoruaa.glasmio.glass.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     ListPopupLayout(
@@ -378,7 +378,7 @@ fun LiquidOverlayDropdownPopup(
     recedeFraction: (() -> Float)? = null,
     dragSelectEnabled: Boolean = true,
     dragSelectState: DropdownPanelDragSelectState? = null,
-    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
+    sourcePortal: io.github.neoruaa.glasmio.glass.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     // 跟手滑选状态必须由调用方持有：弹窗在独立窗口/宿主任意一侧，菜单项要靠它跨层回传选中。
