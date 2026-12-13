@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
 import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBorderWidth
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -315,12 +316,14 @@ internal fun SonifyLiquidMorphMenu(
             glassDiffusion = currentDiffusion,
         )
     }
+    val pageGlasmioBackdrop = LocalTitlePageGlasmioBackdrop.current
     val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
         glasmioBackdrop != null -> glasmioBackdrop
         backdrop != null -> rememberGlasmioBackdrop(backdrop)
+        pageGlasmioBackdrop != null -> pageGlasmioBackdrop
         else -> remember { emptyBackdrop() }
     }
-    val hasLiveBackdrop = glasmioBackdrop != null || backdrop != null
+    val hasLiveBackdrop = glasmioBackdrop != null || backdrop != null || pageGlasmioBackdrop != null
     val safeDrawingInsets = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
     val hapticFeedback = LocalHapticFeedback.current

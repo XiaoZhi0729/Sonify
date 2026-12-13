@@ -29,16 +29,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.kyant.backdrop.Backdrop as LegacyBackdrop
-import com.kyant.backdrop.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
-import yos.music.player.data.libraries.SettingsLibrary
-import yos.music.player.ui.widgets.basic.LocalTitleBackdropContentEpoch
 import yos.music.player.ui.widgets.basic.LocalTitleBarGlass
 import yos.music.player.ui.widgets.basic.LocalTitleBarMenuBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
+import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /**
  * 顶栏「更多」的**本体化玻璃菜单**（照抄 NexioSchedule 1.6.5 CourseScheduleApp.kt:711-914
@@ -134,41 +131,23 @@ fun TitleBarGlassMenu(
     val glassOn = isDropdownGlassEnabled()
     val barGlass = LocalTitleBarGlass.current
     val materialAlpha = if (!glassOn) 1f else if (barGlass != null) barGlass.backdropAlpha() else 1f
-    val pageBackdrop = LocalTitlePageBackdrop.current ?: remember { emptyBackdrop() }
-    val pageTransition = yos.music.player.ui.navigation.cirro.LocalPageTransitionState.current
-    val backdropContentEpoch = LocalTitleBackdropContentEpoch.current
-    val fallbackFreezeSample: () -> Boolean = remember(pageTransition, pageBackdrop, backdropContentEpoch) {
-        {
-            backdropContentEpoch?.invoke()
-            (pageTransition?.isTransitioning?.value == true ||
-                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
-                pageBackdrop.contentVersion > 0
-        }
-    }
-    val baseFreezeSample = barGlass?.freezeSample ?: fallbackFreezeSample
-    // 槽位相对坐标尚未同步完成（relTopPx/relRightDeltaPx 为 NaN）前绝不冻结采样，
-    // 避免首次挂载落在回退 17dp 坐标处时把错误位置采进玻璃缓存并锁死整个转场。
-    val resolvedFreezeSample: () -> Boolean = remember(baseFreezeSample, host, relTopPx, relRightDeltaPx, slotTopPx) {
-        {
-            isTitleBarMenuCoordsReady(
-                useRelativeCoords = host != null,
-                relTopPx = relTopPx.floatValue,
-                relRightDeltaPx = relRightDeltaPx.floatValue,
-                slotTopPx = slotTopPx.floatValue,
-            ) && baseFreezeSample()
-        }
-    }
+    val legacyPageBackdrop = LocalTitlePageBackdrop.current
+    val pageGlasmioBackdrop: GlasmioBackdrop? = LocalTitlePageGlasmioBackdrop.current
+        ?: legacyPageBackdrop?.let { rememberGlasmioBackdrop(it) }
+    val explicitBackdrop: GlasmioBackdrop? = glasmioBackdrop
+        ?: backdrop?.let { rememberGlasmioBackdrop(it) }
     // 采样源优先级（从高到低）：
     // - 液态玻璃开启：调用方显式传的 backdrop > 顶栏玻璃上下文 > 顶栏菜单采样源 > 页面内容层；
     // - 液态玻璃关闭：直接采样页面原始内容层（避免在已模糊的 barSurfaceBackdrop 上二次叠糊，
     //   使按钮与面板保持与顶栏完全一致的 14dp × frostedBlurScale 单次模糊，跨过顶栏底边也无接缝）。
-    val resolvedBackdrop = if (glassOn) {
-        backdrop ?: barGlass?.backdrop
-            ?: LocalTitleBarMenuBackdrop.current ?: pageBackdrop
+    val resolvedGlasmioBackdrop: GlasmioBackdrop? = if (glassOn) {
+        explicitBackdrop
+            ?: barGlass?.backdrop
+            ?: LocalTitleBarMenuBackdrop.current
+            ?: pageGlasmioBackdrop
     } else {
-        backdrop ?: pageBackdrop
+        explicitBackdrop ?: pageGlasmioBackdrop
     }
-    val hapticFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
     val shadowPaddingPx = with(density) { LiquidGlassDropdownShadowPadding.toPx() }
     val fallbackAnchorTopPx = with(density) { 17.dp.toPx() }
@@ -194,8 +173,8 @@ fun TitleBarGlassMenu(
         ) {
             LiquidGlassDropdownMenu(
                 show = expanded,
-                backdrop = resolvedBackdrop,
-                glasmioBackdrop = glasmioBackdrop,
+                backdrop = null,
+                glasmioBackdrop = resolvedGlasmioBackdrop,
                 fraction = fraction,
                 onDismiss = { onDismissState.value() },
                 onBackProgress = {},
@@ -209,7 +188,6 @@ fun TitleBarGlassMenu(
                 materialAlpha = materialAlpha,
                 contentColor = contentColor,
                 idleIconTint = idleIconTint,
-                freezeSample = resolvedFreezeSample,
                 content = content,
             )
         }

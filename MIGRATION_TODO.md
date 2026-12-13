@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3 进行中（3.1~3.3 已完成，下一项为 3.4 `Title.kt` 全站页面骨架迁移）  
+> **当前阶段**：Phase 3 已全部完成，下一阶段为 Phase 4（从 4.1 底部导航栏 `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` / `BottomNavgator.kt` 开始）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -61,7 +61,7 @@
 
 ---
 
-## Phase 3：顶栏按钮、渐进模糊、自适应亮度与页面骨架 `Title.kt`
+## Phase 3：顶栏按钮、渐进模糊、自适应亮度与页面骨架 `Title.kt`（已完成）
 
 - [x] **3.1 顶栏渐进模糊迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/TitleBarProgressiveBlur.kt`（移除 `com.kyant.backdrop.internal.RuntimeShaderEffect`、API `< 31` 死分支与未用 `PROGRESSIVE_DENOISE_SHADER`，主实现切至 Glasmio `drawPlainBackdrop` + `runtimeShaderEffect` + `blur`；保留 `evaluateTitleBarTintAlpha` 与过渡期旧 `Backdrop` / `exportedBackdrop` 桥接重载，`:app:compileDebugKotlin` 及 `SearchStateAndSanitizeTest.evaluateTitleBarTintAlpha` 通过）
@@ -73,8 +73,10 @@
   - `app/src/main/java/yos/music/player/ui/widgets/basic/BackdropAdaptiveLuminance.kt`（移除 `com.kyant.backdrop.effects.colorControls` 与手工离屏 250ms 轮询，改用 Glasmio 原生 `BackdropLuminance` / `rememberBackdropLuminance` / `sampleBackdropLuminance`；`LocalGlassContentColor` 经无 `<clinit>` getter 统一转发至 `io.github.neoruaa.glasmio.core.LocalGlassContentColor`；清理 `MainActivity.kt` 3 条未用旧导入）
   - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidBackdropLuminance.kt`（无旧 Backdrop 依赖，保持纯 Rec.709 计算）
   - `:app:compileDebugKotlin`、`LiquidBackdropLuminanceTest` 与 `AdaptiveBackdropLuminanceFormulaTest` 全部绿灯通过
-- [ ] **3.4 全站页面骨架 `Title.kt` 迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/Title.kt`（`rememberTitleBackdrop`、`LocalTitlePageBackdrop`、`LocalTitleBarMenuBackdrop`、`BaseTitleGrid`/`BaseTitleList`、`TitleBar`、`TitleBarIcon` 全量切换至 Glasmio `LayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + `GlasmioBackdropProvider`）
+- [x] **3.4 全站页面骨架 `Title.kt` 迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/Title.kt`（新增 `rememberGlasmioTitleBackdrop` 与 `LocalTitlePageGlasmioBackdrop`，`BaseTitleGrid` / `BaseTitleList` 全量切至 Glasmio `LayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition`，并将 `GlasmioBackdropProvider` 严格限定在录制子树外的顶栏与弹层覆盖层防自引用；`TitleBar` / `TitleBarIcon` / `TitleBarGlassContext` / `LocalTitleBarMenuBackdrop` 切至 Glasmio 原生链路，保留过渡期 `rememberTitleBackdrop` 与 `TitleBar(LegacyLayerBackdrop)` 重载供 Phase 5 页面平滑衔接）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/TitleBarGlassMenu.kt`、`SonifyLiquidMorphMenu.kt`、`LiquidGlassDropdownMenu.kt`（同步接入 Glasmio `TitleBarGlassContext` / `LocalTitleBarMenuBackdrop` / `LocalTitlePageGlasmioBackdrop` 回退链路）
+  - Phase 3 完整验收通过：`LiquidBackdropLuminanceTest`、`AdaptiveBackdropLuminanceFormulaTest`、`DetailHeroTransitionLogicTest`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest`、`SearchStateAndSanitizeTest.evaluateTitleBarTintAlpha`、`:app:compileDebugAndroidTestKotlin`、`:app:assembleDebug` 全部绿灯
 
 ---
 

@@ -204,9 +204,11 @@ fun LiquidGlassDropdownMenu(
         )
     }
     val innerShadows = rememberNavigationInnerShadows(enabled = glassOn)
+    val pageGlasmioBackdrop = yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop.current
     val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
         glasmioBackdrop != null -> glasmioBackdrop
         backdrop != null -> rememberGlasmioBackdrop(backdrop)
+        pageGlasmioBackdrop != null -> pageGlasmioBackdrop
         else -> remember { emptyBackdrop() }
     }
     val frostedSurfaceColor = frostedTopBarSurfaceColor(isLightTheme)
