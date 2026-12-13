@@ -303,13 +303,13 @@ fun YosMusicTheme(
         )
     }
     val liquidGlassEnabled = SettingsLibrary.BarBlurEffect
-    val glassDiffusion = normalizeGlassDiffusion(SettingsLibrary.GlassBlurScale / 2f)
-    val glassAppearance = remember(liquidGlassEnabled, glassDiffusion) {
+    val resolvedGlassDiffusion = normalizeGlassDiffusion(yos.music.player.ui.widgets.liquid.glassDiffusion)
+    val glassAppearance = remember(liquidGlassEnabled, resolvedGlassDiffusion) {
         GlassAppearance(
             liquidGlassEnabled = liquidGlassEnabled,
             reduceTransparency = false,
             adaptiveColorScheme = false,
-            glassDiffusion = glassDiffusion,
+            glassDiffusion = resolvedGlassDiffusion,
         )
     }
     val glasmioShapes = remember { GlasmioShapes() }

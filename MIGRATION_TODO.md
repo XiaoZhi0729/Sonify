@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 1 执行中（1.1~1.3 与 1.4a 已完成，当前进行 1.4b `GlassEffectSetting.kt` / `OnboardingGlassStage.kt` / `OnboardingFrame.kt`）  
+> **当前阶段**：Phase 1 已全部完成，下一阶段为 Phase 2（从 2.1 `SonifyDialog.kt` 开始）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -19,7 +19,7 @@
 
 ---
 
-## Phase 1：基础工具、独立原子控件与玻璃设置面板
+## Phase 1：基础工具、独立原子控件与玻璃设置面板（已完成）
 
 - [x] **1.1 播放壳独立阴影去 Backdrop internal 依赖**
   - `app/src/main/java/yos/music/player/PlayerShellShadow.kt`（移除 `com.kyant.backdrop.internal.blur` 与 `shadow.Shadow`，改用本地 `PlayerShellShadowSpec` + `BlurMaskFilter`）
@@ -30,11 +30,12 @@
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSlider.kt`（`YosSlider` / `LiquidSlider` 底层切至 `GlasmioSlider`，通过极简叶子 `GlasmioSliderValueLeaf` / `MochiSliderValueLeaf` 隔离 `value()` 读取作用域，保留 `testTag("liquid_slider")`、静态纯色 `rememberCanvasBackdrop` 兜底与过渡期旧 `Backdrop` 桥接重载）
   - 同步校准 `app/src/main/java/yos/music/player/ui/pages/settings/performance/LyricSetting.kt` 的 `sliderAnchorCenterX` 至 `GlasmioSlider` 37dp 拇指几何（同步惠及 `DataStorage.kt` 刻度点）并更新 `LyricSettingTest.kt`
   - `SliderSwitchRecompositionTest`、`LyricSettingTest`、`LiquidBottomTabsIdleGateTest` 全部绿灯通过
-- [ ] **1.4 玻璃调参面板、设置页与引导页**
+- [x] **1.4 玻璃调参面板、设置页与引导页**
   - [x] `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBlurStrength.kt`（按 D5 对齐 `GlassAppearance.glassDiffusion` `0f..1f` 扩散度与 `0.5f` 默认值，无损映射既有持久化键并保留磨砂倍率独立）
   - [x] `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassTuningPanel.kt`（预览卡切至 `GlasmioBackdropHost(sampledContentClipped = true)` + 原生 `GlassSurface(NavigationGlassMaterial.RegularSmall)` + `LocalGlassAppearance` 实时扩散度预览，磨砂预览切至 Glasmio `drawBackdrop`，滑块切至 Glasmio `LiquidSlider` 与扩散度文案）
-  - [ ] `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/GlassEffectSetting.kt` & `OnboardingGlassStage.kt`
-  - [ ] `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（`rememberCanvasBackdrop` 迁移）
+  - [x] `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/GlassEffectSetting.kt` & `OnboardingGlassStage.kt`（统一接入 `glassDiffusion` / `activeGlassTuningValue` / `defaultGlassControlValue` 与四语扩散度文案，移除 `minSdk < 31` 死分支；`Theme.kt` 同步改读 `glassDiffusion` 单一数据源）
+  - [x] `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（`rememberCanvasBackdrop` 切至 Glasmio 纯色静态缓存重载，过渡期通过 `rememberLegacyBackdrop` 桥接至 `LiquidTopBarButton`）
+  - 完整 Phase 1 验收通过：`PlayerShellShadowTest`、`SliderSwitchRecompositionTest`、`LyricSettingTest`、`LiquidBottomTabsIdleGateTest`、`compileDebugAndroidTestKotlin`、`:app:assembleDebug` 全部绿灯
 
 ---
 

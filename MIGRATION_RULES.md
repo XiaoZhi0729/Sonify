@@ -74,7 +74,7 @@
   - `liquidGlassEnabled = SettingsLibrary.BarBlurEffect`
   - `reduceTransparency = false`
   - `adaptiveColorScheme = false`（全局默认关，需要局部背景明暗自适应的容器可局部覆盖 `LocalGlassAppearance`）
-  - `glassDiffusion = normalizeGlassDiffusion(SettingsLibrary.GlassBlurScale / 2f)`（过渡期与旧 `GlassBlurScale` 0..2f 平滑映射，默认值 `1.0f -> 0.5f = DefaultGlassDiffusion`；Phase 1.4 统一清理滑块文案与存储口径）
+  - `glassDiffusion = normalizeGlassDiffusion(yos.music.player.ui.widgets.liquid.glassDiffusion)`（复用既有 `SettingsLibrary.GlassBlurScale` `0..2f` 键无损映射至 `0..1f`，默认值 `1.0f -> 0.5f = DefaultGlassDiffusion`；混色模糊仍使用独立的 `FrostedBlurScale` `0..2f`）
 
 ### 3. 控件渲染与材质红线
 - **优先使用高层原生组件与 `GlassSurface`**，不要再手写 `blur + lens + vibrancy + ios27GlassEdge` 拼装：
