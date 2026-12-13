@@ -678,6 +678,7 @@ fun Discovery(
         // 启动浮现第 0 块：大标题最先上浮。
         revealIndex = 0,
         onBack = null,
+        stableWidthDuringSidebarMorph = true,
         rightBarIcon = {
             AnimatedVisibility(
                 visible = showSearchShortcut,

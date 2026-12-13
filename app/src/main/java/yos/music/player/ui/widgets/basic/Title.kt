@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,6 +84,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -236,6 +238,9 @@ fun Title(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
+    // 平板侧栏形变期保持内部 LazyColumn 测量宽度恒定为完整视口宽度并按实时窗格宽度裁切（顶栏按钮仍实时贴齐右缘），
+    // 消除主页多轨道 LazyColumn 在 120Hz 侧栏动画期间每帧 30~53ms 全树重测与私人电台玻璃重建。
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: LazyListScope.() -> Unit
 ) =
     BaseTitle(
@@ -259,6 +264,7 @@ fun Title(
         indexBarLabels = indexBarLabels,
         onIndexSelect = onIndexSelect,
         userScrollEnabled = userScrollEnabled,
+        stableWidthDuringSidebarMorph = stableWidthDuringSidebarMorph,
         content = content
     )
 
@@ -331,6 +337,7 @@ private fun BaseTitle(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: Any
 ) {
     if (grid) {
@@ -374,6 +381,7 @@ private fun BaseTitle(
             indexBarLabels = indexBarLabels,
             onIndexSelect = onIndexSelect,
             userScrollEnabled = userScrollEnabled,
+            stableWidthDuringSidebarMorph = stableWidthDuringSidebarMorph,
             content = content as LazyListScope.() -> Unit
         )
     }
@@ -658,6 +666,7 @@ private fun BaseTitleList(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: LazyListScope.() -> Unit
 ) {
     val state = listState
@@ -665,6 +674,8 @@ private fun BaseTitleList(
     // 平板顶部居中 GlasmioTabBar 激活时，为二级页大标题补足 14dp 顶距（总计 statusBars + 76dp），
     // 对齐 Glasmio Demo 的 72dp 顶部留白，避免与顶部胶囊和下拉刷新指示器视觉紧贴或重叠。
     val topTabBarActive = LocalSonifyTopTabBarActive.current
+    val sidebarMorphing = LocalSonifySidebarMorphing.current
+    val fullPaneWidthPx = LocalSonifyFullPaneWidthPx.current
     val effectiveExtraTopPadding =
         if (topTabBarActive && extraTopPadding < 14.dp) 14.dp else extraTopPadding
     // Nexio 式二态折叠：大标题触及栏缘前不透明、没入后小标题才出现、松手吸附到两端
@@ -714,11 +725,34 @@ private fun BaseTitleList(
         LocalTitleOverlayHost provides overlayHost,
     ) {
         Box(Modifier.fillMaxSize()) {
+            val morphWidthModifier = if (stableWidthDuringSidebarMorph && fullPaneWidthPx > 0) {
+                Modifier
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val measureWidth = if (sidebarMorphing()) {
+                            maxOf(constraints.maxWidth, fullPaneWidthPx)
+                        } else {
+                            constraints.maxWidth
+                        }
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = measureWidth,
+                                maxWidth = measureWidth,
+                            )
+                        )
+                        layout(constraints.maxWidth, placeable.height) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
+            } else {
+                Modifier
+            }
             LazyColumn(
                 state = state,
                 userScrollEnabled = userScrollEnabled,
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(morphWidthModifier)
                     .titleCollapseTouchTracker(collapse)
                     .conditionalLayerBackdrop(
                         backdrop = titleBackdrop,

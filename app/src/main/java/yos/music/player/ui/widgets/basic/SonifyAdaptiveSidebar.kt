@@ -122,6 +122,12 @@ val LocalSonifySidebarInsetPx = staticCompositionLocalOf<() -> Int> { { 0 } }
  */
 val LocalSonifyStablePaneWidthDp = compositionLocalOf { Dp.Unspecified }
 
+/** 平板端侧栏形变动画是否进行中（Lambda 在 `.layout {}` 阶段读取，120Hz 零重组）。 */
+val LocalSonifySidebarMorphing = staticCompositionLocalOf<() -> Boolean> { { false } }
+
+/** 平板端宿主完整窗格宽度（px）；手机端或未测量时为 0。 */
+val LocalSonifyFullPaneWidthPx = compositionLocalOf { 0 }
+
 /**
  * 顶部条带 0.5× 共享栅格 Backdrop：供平板顶部悬浮 `GlasmioTabBar` 采样，
  * 仅栅格化顶部 [maxCaptureHeight]（约 180dp）区域，让 Skia `quickReject` 跳过下方 80% 列表树，
@@ -749,6 +755,8 @@ fun SonifyAdaptiveSidebarHost(
             LocalSonifyTopTabBarActive provides false,
             LocalSonifySidebarInsetPx provides { 0 },
             LocalSonifyStablePaneWidthDp provides Dp.Unspecified,
+            LocalSonifySidebarMorphing provides { false },
+            LocalSonifyFullPaneWidthPx provides 0,
         ) {
             Box(modifier.fillMaxSize(), content = content)
         }
@@ -932,6 +940,8 @@ fun SonifyAdaptiveSidebarHost(
         LocalSonifyTopTabBarActive provides topTabBarActive,
         LocalSonifySidebarInsetPx provides insetProvider,
         LocalSonifyStablePaneWidthDp provides stablePaneWidthDp,
+        LocalSonifySidebarMorphing provides morphingProvider,
+        LocalSonifyFullPaneWidthPx provides viewport.width,
     ) {
         Layout(
             modifier = modifier

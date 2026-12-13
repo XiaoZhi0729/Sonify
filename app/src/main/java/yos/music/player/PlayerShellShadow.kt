@@ -381,6 +381,8 @@ private class PlayerShellShadowNode(
     private var shadowLayer: GraphicsLayer? = null
     private val paint = Paint()
     private var prevOutline: Outline? = null
+    private var prevShape: Shape? = null
+    private var prevSize: Size = Size.Unspecified
     private var prevDensity = Float.NaN
     private var prevLayoutDirection: LayoutDirection? = null
     private var hasRecorded = false
@@ -483,14 +485,19 @@ private class PlayerShellShadowNode(
         val shadow = MiniPlayerShellShadow
         val density: Density = this
         val radius = shadow.radius.toPx()
-        val outline = shapeProvider().createOutline(size, layoutDirection, density)
+        val shape = shapeProvider()
+        val outline = shape.createOutline(size, layoutDirection, density)
 
         layer.alpha = alpha
         layer.blendMode = shadow.blendMode
 
+        val shapeUnchanged = if (outline is Outline.Generic) {
+            prevShape == shape && prevSize == size
+        } else {
+            prevOutline == outline
+        }
         val canReuse = hasRecorded &&
-            outline !is Outline.Generic &&
-            prevOutline == outline &&
+            shapeUnchanged &&
             prevDensity == density.density &&
             prevLayoutDirection == layoutDirection
 
@@ -515,6 +522,8 @@ private class PlayerShellShadowNode(
             }
 
             prevOutline = outline
+            prevShape = shape
+            prevSize = size
             prevDensity = density.density
             prevLayoutDirection = layoutDirection
             hasRecorded = true

@@ -2098,13 +2098,22 @@ class MainActivity : BaseActivity() {
                                 val shellShapeCache = remember(density) {
                                     object {
                                         var lastRadius = Float.NaN
+                                        var lastCollapsedPill = false
                                         var shape: Shape = RectangleShape
                                         fun get(): Shape {
-                                            val r = bottomSheetConfigState.value.shellRadius
-                                            if (r != lastRadius) {
+                                            val cfg = bottomSheetConfigState.value
+                                            val r = cfg.shellRadius
+                                            // 收起态迷你播放器为完整半圆胶囊（r ≈ height/2），标准 RoundedCornerShape 与超椭圆胶囊几何完全一致，
+                                            // 同时返回硬件解析 Outline.Rounded，彻底消除全屏滚动/侧栏形变/歌单转场期间每帧
+                                            // 1700x155 CPU SW Mask 上传与 1940x405 PlayerShellShadow 60px CPU 模糊重绘。
+                                            val isCollapsedPill = cfg.progress <= 0.01f
+                                            if (r != lastRadius || isCollapsedPill != lastCollapsedPill) {
                                                 lastRadius = r
+                                                lastCollapsedPill = isCollapsedPill
                                                 shape = if (r <= 0f) {
                                                     RectangleShape
+                                                } else if (isCollapsedPill) {
+                                                    RoundedCornerShape(with(density) { r.toDp() })
                                                 } else {
                                                     RoundedRectangle(with(density) { r.toDp() })
                                                 }
