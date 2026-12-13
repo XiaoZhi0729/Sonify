@@ -203,8 +203,8 @@ fun Modifier.dropdownTriggerGesture(
                             // root 坐标命中：换算（减面板原点）收在状态里，调用点不必各自记得
                             val hit = state.dragSelect.hitTest2DInRoot(root.x, root.y)
                             if (hit != null && hit !== lastHit) {
-                                // 仅"换了一项"才震，与面板内滑选同一手感
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                // 1:1 对齐 Glasmio `MenuDragTargets.kt:263` 的 SegmentFrequentTick 触觉反馈
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                             }
                             lastHit = hit
                         }

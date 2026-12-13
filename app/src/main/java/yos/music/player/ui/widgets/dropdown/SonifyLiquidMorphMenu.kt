@@ -103,6 +103,7 @@ data class SonifyMenuOverlayScope(
     val safeViewportInWindow: IntRect,
     val backdrop: GlasmioBackdrop,
     val menuAlpha: () -> Float,
+    val parentContentCoordinates: () -> LayoutCoordinates?,
 )
 
 /**
@@ -396,8 +397,10 @@ internal fun SonifyLiquidMorphMenu(
         val minWidthPx = with(density) { minWidth.roundToPx() }
         val maxHeightPx = maxHeight?.let { with(density) { it.roundToPx() } }
 
-        // 面板内坐标节点：用于把本地触摸坐标换算为屏幕坐标喂给 MenuPanelFlex
+        // 面板内坐标节点：用于把本地触摸坐标换算为屏幕坐标喂给 MenuPanelFlex，以及给二级级联提供无缩放基准坐标
         val panelCoordsHolder = remember { object { var coords: LayoutCoordinates? = null } }
+        val contentCoordsHolder = remember { object { var coords: LayoutCoordinates? = null } }
+        val parentContentCoordsProvider = remember(contentCoordsHolder) { { contentCoordsHolder.coords } }
         val dismissRequest: () -> Unit = remember { { currentOnDismiss() } }
         val viewportConstraintsHolder = remember {
             object {
@@ -553,7 +556,9 @@ internal fun SonifyLiquidMorphMenu(
                                             content = {
                                                 Box(
                                                     modifier = Modifier
+                                                        .onGloballyPositioned { contentCoordsHolder.coords = it }
                                                         .then(panelDragModifier)
+                                                        .dropdownPanelSlidingHighlight(dragSelectState)
                                                         .padding(contentPadding),
                                                     propagateMinConstraints = true,
                                                 ) {
@@ -608,7 +613,10 @@ internal fun SonifyLiquidMorphMenu(
                                 panelTransform = {
                                     panelFlex.applyTo(this, liquidMotion.frame.contentProgress)
                                 },
-                                contentModifier = panelDragModifier,
+                                contentModifier = Modifier
+                                    .onGloballyPositioned { contentCoordsHolder.coords = it }
+                                    .then(panelDragModifier)
+                                    .dropdownPanelSlidingHighlight(dragSelectState),
                                 dismissRequest = dismissRequest,
                                 dragSelectState = dragSelectState,
                                 content = retainedMenuContent,
@@ -747,6 +755,7 @@ internal fun SonifyLiquidMorphMenu(
                     menuAlpha = {
                         if (!liquidMotion.initialized) 0f else liquidMotion.frame.contentProgress.coerceIn(0f, 1f)
                     },
+                    parentContentCoordinates = parentContentCoordsProvider,
                 )
                 overlayContent(overlayScope)
             }

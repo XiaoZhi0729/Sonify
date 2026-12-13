@@ -103,9 +103,9 @@
 - [x] **3.6.1 彻底清除全站顶栏按钮染色并 1:1 对齐收起态菜单圆钮与 `GlasmioIconButton`**
   - 删除 `LocalTitleBarAccentTint` 定义与全部下发/绘制：`Title.kt`、`FullScreenDetailHero.kt`、`ArtistDetail.kt`、`PageData.kt`、`OnlineAlbumDetail.kt`、`OnlinePlaylistDetail.kt`
   - `ArtistDetail.kt` 顶栏返回钮接入 1:1 `GlasmioIconButton`（移除 `idleIconTint` 与滚动淡入遮罩）；`LiquidGlassDropdownMenu.kt` 收起态 44dp 圆钮直传 `layerBlock` 进 `navigationGlassBackground`（与 `GlasmioIconButton` 采样/阴影/按压完全一致，`:app:compileDebugKotlin` 零新增告警通过）
-- [ ] **3.6.2 1:1 移植 Glasmio 原版 `MenuDragTargets.kt` 滑动高亮矩形与 `MenuPanelMotion.kt` 面板动效**
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownPanelDragSelect.kt`（实现单矩形平滑滑动高亮 `SonifyMenuDragHighlight`：`ContinuousRoundedRectangle`、`SelectionBoundsSpring 0.12s`、`SelectionRadiusSpring 0.12s`、`SelectionFadeSpring 0.30s`、`White@12% / #767680@12%`、`SegmentFrequentTick` 触觉、500ms 悬停自动展开二级、`DragSelectReadyFraction = 0.5f` 与 `10.dp` 滚动仲裁迟滞）
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（挂载面板级 `dropdownPanelSlidingHighlight` 与精确内容容器坐标 `parentContentCoordinates`，驱动完整 `MenuPanelFlex`）
+- [x] **3.6.2 1:1 移植 Glasmio 原版 `MenuDragTargets.kt` 滑动高亮矩形与 `MenuPanelMotion.kt` 面板动效**
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownPanelDragSelect.kt` & `DropdownTriggerGesture.kt`（实现单矩形平滑滑动高亮 `SonifyMenuDragHighlight`：`ContinuousRoundedRectangle`、`SelectionBoundsSpring 0.12s`、`SelectionRadiusSpring 0.12s`、`SelectionFadeSpring 0.30s`、`White@12% / #767680@12%`、`SegmentFrequentTick` 触觉、500ms 悬停自动展开二级、`DragSelectReadyFraction = 0.5f` 与 `10.dp` 滚动仲裁迟滞）
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（挂载面板级 `dropdownPanelSlidingHighlight` 与精确内容容器坐标 `parentContentCoordinates`，驱动完整 `MenuPanelFlex`；`:app:compileDebugKotlin`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest` 全部绿灯通过）
 - [ ] **3.6.3 修复二级级联卡片限高、长列表/底栏展开动效并接入二级滑动高亮与面板弹性**
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyCascadingSubmenu.kt`（增加 `maxHeight = 360.dp` / `58%` 视口高度封顶；改用 `parentContentCoordinates.localBoundingBoxOf` 免疫 `graphicsLayer` 缩放漂移；修正底栏/贴底菜单 `openingPivot` 双重上冲回弹；修正首末行 `8.dp` 内缩防 2dp 跳动；接入同款 `dropdownPanelSlidingHighlight` + `MenuPanelFlex`）
   - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt` & `app/src/main/java/yos/music/player/ui/widgets/basic/AddToPlaylistMenu.kt`（传入合适 `maxHeight` 上限并启用入口行 500ms 拖选悬停自动展开）
