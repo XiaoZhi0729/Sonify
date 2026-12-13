@@ -293,6 +293,7 @@ fun SongAddToPlaylistButton(
                 onDismissRequest = { expanded = false },
                 onDismissFinished = { retainedForExit = false },
                 backdrop = LocalTitlePageBackdrop.current,
+                glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
                 recedeFraction = { cascading.geometry },
                 backEnabled = !cascading.isSubmenuExpanded,
                 onFractionProgress = follow::onProgress,

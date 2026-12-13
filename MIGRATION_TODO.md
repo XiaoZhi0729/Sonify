@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 4 推进中（4.1 底部导航栏与 4.2 底栏设置预览页均已完成，接下来迁移 4.3 `MainActivity.kt` 主壳层与 `NowPlaying.kt`）  
+> **当前阶段**：Phase 4 已完成（底部导航栏、底栏设置预览页、主壳层 `MainActivity.kt` 迷你播放器与 `NowPlaying.kt` 全量切至 Glasmio 0.1.6，完整 `:app:assembleDebug` 与 8 组单测全绿，待进入 Phase 5）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -113,7 +113,7 @@
 
 ---
 
-## Phase 4：底部导航栏与主壳层 `MainActivity`
+## Phase 4：底部导航栏与主壳层 `MainActivity`（已完成）
 
 - [x] **4.1 底部导航栏迁移（按 D7 & D8 决议：保留定制布局/迷你播放器联动/动态取色，内核 1:1 切至 Glasmio `navigationGlassBackground` + `nativeControlLens(TabBarIndicator)` + `SonifyNavigationTabMotion`）**
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/liquid/SonifyNavigationTabMotion.kt`（1:1 复刻 Glasmio `NavigationTabMotion` 四组 UIKit 弹簧、`_UIFlexInteraction` 弹性形变、`sonifyTabLensGeometry` 与 `sonifyNavigationPlatterPressScale`）
@@ -122,17 +122,18 @@
   - `:app:compileDebugKotlin` 与 `LiquidBottomTabsIdleGateTest` 全部绿灯通过
 - [x] **4.2 底栏设置预览页迁移**
   - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/BottomBarSetting.kt`（移除全部 `com.kyant.backdrop.*` 与旧 `PreviewBottomBar` 模拟代码，预览卡切至 `GlasmioBackdropHost(sampledContentClipped = true)` + 真实可交互的 Glasmio `LiquidBottomTabs` / `LiquidBottomTab`，`:app:compileDebugKotlin` 零警告通过）
-- [ ] **4.3 主壳层 `MainActivity.kt` 迁移**
-  - `app/src/main/java/yos/music/player/MainActivity.kt`（`navBackdrop` / `playerBackdrop` 切至 Glasmio `LayerBackdrop` / `GlasmioBackdropHost`；移除 `recordSharedHaze`；`PlayerShell` 液态/磨砂双分支切至 Glasmio `GlassSurface` / `drawBackdrop`；适配 `core.LocalGlassContentColor`）
-  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（同步 `LocalGlassContentColor` 与 `LocalTitlePageBackdrop` 引用）
-  - `app/src/main/java/yos/music/player/code/utils/others/GlassProbe.kt` & `GlassDiagnostics.kt`（同步探针口径）
+- [x] **4.3 主壳层 `MainActivity.kt` 迁移**
+  - `app/src/main/java/yos/music/player/MainActivity.kt`（`navBackdrop` 与 `playerBackdrop` 切至 Glasmio `LayerBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition`；移除 `recordSharedHaze` 与全部 `com.kyant.backdrop.*`/`Ios27GlassMaterial`/`ios27GlassEdge`；`PlayerShell` 液态分支切至原生 `navigationGlassBackground`（`shadowAlpha = 0f` 由 `PlayerShellShadow` 独立绘制，`glassFractionProvider`/`overlayColorProvider` 无重组驱动过渡与动态取色），磨砂分支切至 Glasmio `drawBackdrop`；`playerOverlayHost` 外层挂 `GlasmioBackdropProvider(playerBackdrop)` 彻底隔离录制层；`LocalGlassContentColor` 切至 `io.github.neoruaa.glasmio.core.LocalGlassContentColor`）
+  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`、`MusicQualityIndicator.kt`、`AddToPlaylistMenu.kt`（同步切至 `core.LocalGlassContentColor` 与 `LocalTitlePageGlasmioBackdrop`）
+  - `app/src/main/java/yos/music/player/code/utils/others/GlassProbe.kt` & `GlassDiagnostics.kt`（已核对零 `com.kyant.backdrop` 依赖且兼容全量消融位）
+  - 完整 Phase 4 验收通过：`:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及 8 组单测（`LiquidBottomTabsIdleGateTest`、`PlayerShellShadowTest`、`LiquidBackdropLuminanceTest`、`AdaptiveBackdropLuminanceFormulaTest`、`CrestoDialogStyleTest`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest`、`SliderSwitchRecompositionTest`）全部绿灯
 
 ---
 
 ## Phase 5：各业务页面与调试页直调点收口
 
 - [ ] **5.1 发现页 / 私人 FM**
-  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStage.kt`（移除 `recordKey`/`mustRecord`/`cacheRenderedSurface`，切至 Glasmio `GlasmioBackdropHost` / `GlassSurface`）
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStage.kt` & `PersonalFmGeometry.kt`（移除 `recordKey`/`mustRecord`/`cacheRenderedSurface`，切至 Glasmio `GlasmioBackdropHost` / `GlassSurface`）
   - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmSection.kt`
   - `app/src/main/java/yos/music/player/ui/pages/discovery/OnlineAlbumDetail.kt`
 - [ ] **5.2 资料库与详情页**

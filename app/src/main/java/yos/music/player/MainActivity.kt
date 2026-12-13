@@ -3,6 +3,7 @@
 package yos.music.player
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -11,8 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
-import yos.music.player.ui.widgets.liquid.Ios27GlassMaterial
-import yos.music.player.ui.widgets.liquid.ios27LiquidGlassEffects
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -86,9 +85,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
-import yos.music.player.ui.widgets.basic.LocalGlassContentColor
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassContentColor
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -167,16 +168,17 @@ import yos.music.player.ui.widgets.basic.kugouHash
 import yos.music.player.data.repositories.KugouRepository
 import androidx.navigation.compose.NavHost
 import com.google.accompanist.systemuicontroller.rememberSystemUiController
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.RoundedRectangle
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.recordSharedHaze
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import yos.music.player.ui.widgets.liquid.ios27GlassEdge
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop as GlasmioLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.Dp
@@ -1680,17 +1682,10 @@ class MainActivity : BaseActivity() {
                                 ) ?: defaultPageBackground.value
                             }
                         }
-                        val navBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop {
-                            // ★这里曾经有一个 GlassDiagnostics.tick(...)：
-                            // onDraw 是**每帧**执行的（navBackdrop 没有 recordKey），而 tick
-                            // 内部是 @Synchronized + SystemClock.uptimeMillis() + 字符串插值，
-                            // 三项都**不受日志节流约束**——节流只在真正打印那一下生效。
-                            // 也就是说它每帧都在热路径上白付一次取时间、一次抢锁、一次建串，
-                            // 这正是 cold-start-scroll-perf-audit-20261101 里清掉
-                            // 播放页逐帧诊断的同一类问题，不该在这里复活。
-                            // 需要确认 producer 是否还在跑，用下方 GlassDiagnostics.state
-                            // （只在值变化时打印）就够，不要往 onDraw 里塞任何逐帧代码。
-                            //
+                        val navBackdropRecorded = remember {
+                            object { var recorded = false }
+                        }
+                        val navBackdrop = rememberLayerBackdrop {
                             // Observe scrimColorProvider in draw phase so stationary page backdrop animations
                             // (which draw inside a child graphicsLayer) also invalidate and re-record navBackdrop
                             // on the exact same frame as the bottom scrim.
@@ -1698,6 +1693,7 @@ class MainActivity : BaseActivity() {
                             // Producer 的全屏底层保持黑色；页面视觉层仍单独使用主题背景。
                             drawRect(Color.Black)
                             drawContent()
+                            navBackdropRecorded.recorded = true
                         }
                         GlassDiagnostics.state(
                             "nav_backdrop",
@@ -1856,7 +1852,7 @@ class MainActivity : BaseActivity() {
                                         (mvLaunchState.isTransitioning ||
                                             hideChromeForSearchInputState.value ||
                                             yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning) &&
-                                            navBackdrop.contentVersion > 0
+                                            navBackdropRecorded.recorded
                                     }
                                 }
                                 val bottomChromeScrollHost = remember(bottomChrome) {
@@ -2164,8 +2160,6 @@ class MainActivity : BaseActivity() {
                                     // 周围环境观感一致（取值见下方 drawBehind）。
                                     val shellAnimating = shellDragDisplaced.value ||
                                         playerMotionJob.value != null
-                                    // 玻璃边缘带按深浅色分两套配方（数值与 ClassYaba LiquidButton 一致）。
-                                    val shellIsNight = isFlamingoInDarkMode()
                                     // 盖层 alpha：进入动画期**直切打满**（绘制期读 1，与表面/背景停画门禁同帧生效）；
                                     // 退回静止时保留 0.2s 淡出（Animatable 从 1 渐到 0，露出原材质）。
                                     val shellFillAnim = remember("MainActivity_shellFillAnim") {
@@ -2308,11 +2302,10 @@ class MainActivity : BaseActivity() {
                                         }
                                     }
 
-                                    // 播放页玻璃弹层基础设施：仿 Title 脚手架的 backdrop+overlay host。
-                                    // backdrop 采样全屏播放内容（layerBackdrop 挂在下方内容层），
-                                    // 音质下拉的 vibrancy/blur 采样它，材质与设置页逐值一致；
-                                    // 宿主槽在壳 Box 之后（clip 外），弹层不被壳圆角裁剪、坐标同系。
-                                    val playerBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop {
+                                    // 播放页玻璃弹层基础设施：与 Title 脚手架对齐的 Glasmio LayerBackdrop + overlay host。
+                                    // backdrop 采样全屏播放内容（conditionalLayerBackdrop 挂在下方内容层），
+                                    // 宿主槽在壳 Box 之后（clip 外）通过 GlasmioBackdropProvider 下发，坐标同系且绝不自引用。
+                                    val playerBackdrop = rememberLayerBackdrop {
                                         drawRect(color)
                                         drawContent()
                                     }
@@ -2353,31 +2346,38 @@ class MainActivity : BaseActivity() {
                                             }
                                         }
                                     )
-                                    val shellBackdropDrawEnabled by rememberUpdatedState(glassProbe.shellBackdropDraw)
                                     val shellColorForDraw by rememberUpdatedState(color)
                                     val shellSurfaceAlphaForDraw by rememberUpdatedState(hazeSurfaceAlpha)
-                                    val liquidShellOnDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit =
-                                        remember {
-                                            { drawBackdrop ->
-                                                val progress = bottomSheetConfigState.value.progress
-                                                if (!shellAnimatingForDraw &&
-                                                    shellBackdropDrawEnabled &&
-                                                    progress < 0.55f
-                                                ) {
-                                                    drawBackdrop()
-                                                }
+                                    val shellMaterialContext = rememberGlassMaterialContext()
+                                    val shellGlassAppearance = LocalGlassAppearance.current
+                                    val shellInnerShadows = rememberNavigationInnerShadows(
+                                        enabled = shellGlassAppearance.usesBackdrop &&
+                                            SettingsLibrary.BarBlurEffect &&
+                                            glassProbe.shellGlass,
+                                        renderScale = 0.5f,
+                                    )
+                                    val shellGlassLive = !shellAnimating && shellHasRadius.value
+                                    val shellGlassFractionProvider: () -> Float = remember {
+                                        { (1f - bottomSheetConfigState.value.opticFade).coerceIn(0f, 1f) }
+                                    }
+                                    val shellOverlayColorProvider: () -> Color = remember(tintColorProvider) {
+                                        {
+                                            val progress = bottomSheetConfigState.value.progress
+                                            val underlay = smoothStep(0.35f, 0.55f, progress)
+                                            val accent = if (progress < 0.995f) tintColorProvider() else Color.Transparent
+                                            val accentAlpha = accent.alpha * (1f - progress)
+                                            when {
+                                                underlay > 0.005f && underlay >= accentAlpha ->
+                                                    shellColorForDraw.copy(alpha = underlay)
+                                                accentAlpha > 0.005f ->
+                                                    accent.copy(alpha = accentAlpha)
+                                                else -> Color.Transparent
                                             }
                                         }
-                                    val plainShellOnDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit =
-                                        remember {
-                                            { drawBackdrop ->
-                                                if (!shellAnimatingForDraw && bottomSheetConfigState.value.progress < 0.55f) {
-                                                    drawBackdrop()
-                                                }
-                                            }
-                                        }
+                                    }
                                     CompositionLocalProvider(
-                                        LocalTitlePageBackdrop provides playerBackdrop,
+                                        LocalTitlePageGlasmioBackdrop provides playerBackdrop,
+                                        LocalTitlePageBackdrop provides null,
                                         LocalTitleOverlayHost provides playerOverlayHost,
                                         LocalTrackArtworkTransition provides trackArtworkTransition,
                                     ) {
@@ -2495,139 +2495,58 @@ class MainActivity : BaseActivity() {
                                             // 并随退场位移移出画面，避免在底部死区误拦截搜索框触控。
                                             .appChromePointerGate(hideAppChrome || searchHidingMiniPlayer)
                                             .then(
-                                                // 落位静止（radius==0，RectangleShape）时不能挂
-                                                // backdrop：其形状蒙版只在节点尺寸变化时重录，动画
-                                                // 停住后仅改 shape 不生效，弧角会永久残留（真机实证）。
-                                                // p=1 时 backdrop 本来只画不透明底色 drawRect(color,1)，
-                                                // background(color, RectangleShape) 与它逐像素等价，切换
-                                                // 无感；动画重启时回到本分支，节点重建、蒙版按当前
-                                                // 圆角重录。玻璃效果本身不动。
-                                                if (SettingsLibrary.BarBlurEffect &&
-                                                    glassProbe.shellGlass &&
-                                                    shellHasRadius.value
-                                                ) {
-                                                    Modifier.drawBackdrop(
-                                                        backdrop = navBackdrop,
-                                                        shape = shellShapeProvider,
-                                                        effects = {
-                                                            val animating = shellAnimatingForDraw
-                                                            val cfg = bottomSheetConfigState.value
-                                                            if (!animating) {
-                                                                val isDark = shellColorForDraw.red < 0.5f
-                                                                val opticWeight = (1f - cfg.opticFade).coerceIn(0f, 1f)
-                                                                // 43dp 迷你条对齐同高度的收缩态圆钮（8dp/24dp），
-                                                                // 62dp 宽屏迷你条对齐完整底栏（16dp/32dp），避免 43dp
-                                                                // 窄条被过强折射卷入底部深色内容而显得发浑偏暗。
-                                                                val tallFraction = (
-                                                                    (cfg.miniRect.height - 43.dp.toPx()) /
-                                                                        (62.dp.toPx() - 43.dp.toPx())
-                                                                    ).coerceIn(0f, 1f)
-                                                                val baseRefractionHeight = lerp(8.dp.toPx(), 16.dp.toPx(), tallFraction)
-                                                                val baseRefractionAmount = lerp(24.dp.toPx(), 32.dp.toPx(), tallFraction)
-                                                                ios27LiquidGlassEffects(
-                                                                    isDark = isDark,
-                                                                    blurScale = yos.music.player.ui.widgets.liquid.glassBlurScale,
-                                                                    opticWeight = opticWeight,
-                                                                    refractionHeightPx = minOf(baseRefractionHeight, cfg.shellRadius),
-                                                                    refractionAmountPx = baseRefractionAmount,
-                                                                    enableBlur = glassProbe.shellBlur,
-                                                                    enableLens = glassProbe.shellLens,
-                                                                )
-                                                            }
-                                                        },
-                                                        // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层；
-                                                        // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 null 避免遮挡底栏。
-                                                        highlight = { null },
-                                                        shadow = null,
-                                                        onDrawBackdrop = liquidShellOnDrawBackdrop,
-                                                        onDrawSurface = {
-                                                            // 动画期不画材质表面：由统一的纯色过渡层接管（颜色
-                                                            // 与 alpha 均跟随底栏遮罩），
-                                                            // 避免与过渡遮罩重复叠加。
-                                                            if (!shellAnimatingForDraw) {
-                                                                val progress = bottomSheetConfigState.value.progress
-                                                                val underlay = smoothStep(0.35f, 0.55f, progress)
-                                                                val isDark = shellColorForDraw.red < 0.5f
-                                                                val baseTint = Ios27GlassMaterial.defaultTint(isDark)
-                                                                val tintAlpha = baseTint.alpha * (1f - progress)
-                                                                if (underlay >= tintAlpha) {
-                                                                    drawRect(shellColorForDraw.copy(alpha = underlay))
-                                                                } else {
-                                                                    drawRect(baseTint.copy(alpha = tintAlpha))
-                                                                }
-                                                            }
-                                                        },
-                                                        freezeSample = searchChromeGlassFrozen
-                                                    )
-                                                } else if (!SettingsLibrary.BarBlurEffect && shellHasRadius.value) {
-                                                    // 关闭工具栏液态玻璃时，与底栏使用同一个 Kyant
-                                                    // drawBackdrop backend，避免 Haze 与底栏的 surface
-                                                    // 合成顺序不同而产生颜色偏差。
-                                                    // 与上方玻璃分支同一条 0 半径守卫：落位静止
-                                                    // （radius==0）改走下方 background 兜底，否则
-                                                    // backdrop 的圆角蒙版在尺寸冻结后不重录，动画末帧
-                                                    // 的弧角会永久残留（默认即此分支，就是"展开后
-                                                    // 四角仍是圆角"的根因）。
-                                                    // 动画期门禁与上方液态玻璃分支完全对齐：
-                                                    //  - backdrop 内容（blur 12dp 全屏合成）运动期停画，
-                                                    //    颜色由下方统一的纯色过渡层接管；
-                                                    //  - 投影环每帧 record 一个比壳大 radius*4 的离屏层，
-                                                    //    沿用玻璃分支同一条 0.5 门禁与 alpha 渐隐。
-                                                    // 缺了这两条门禁时，动画期节点尺寸逐帧变化会让
-                                                    // blur 蒙版与投影离屏层反复重录——这就是
-                                                    // "关闭液态玻璃时展开卡顿"的主因。
-                                                    Modifier.drawBackdrop(
-                                                        backdrop = navBackdrop,
-                                                        shape = shellShapeProvider,
-                                                        // 磨砂分支使用独立的 frostedBlurScale（与液态玻璃的 glassBlurScale 互不干扰），
-                                                        // 在 effects 内读由库 observeReads 观察。
-                                                        effects = {
-                                                            if (!shellAnimatingForDraw) {
+                                                // 落位静止（radius==0，RectangleShape）或动画期不挂
+                                                // Glasmio 玻璃节点：运动期由下方 showAnimFill + drawShellCheapRim
+                                                // 接管以保持 120Hz 零离屏模糊开销；静止圆角态 1:1 使用 Glasmio
+                                                // navigationGlassBackground，与底栏/紧凑圆钮共享同源 iOS 27 光学与内缘。
+                                                when {
+                                                    shellGlassLive && SettingsLibrary.BarBlurEffect && glassProbe.shellGlass -> {
+                                                        Modifier.navigationGlassBackground(
+                                                            backdrop = navBackdrop,
+                                                            shape = shellShapeProvider,
+                                                            containerColor = shellMaterialContext.colors.container,
+                                                            navigationMaterial = shellGlassAppearance.usesBackdrop,
+                                                            innerShadows = shellInnerShadows,
+                                                            isDark = shellMaterialContext.isDark,
+                                                            materialContext = shellMaterialContext,
+                                                            appearance = shellGlassAppearance,
+                                                            // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 0 避免遮挡底栏。
+                                                            shadowAlpha = 0f,
+                                                            sampleBackdrop = glassProbe.shellBackdropDraw,
+                                                            glassFractionProvider = shellGlassFractionProvider,
+                                                            overlayColorProvider = shellOverlayColorProvider,
+                                                        )
+                                                    }
+                                                    shellGlassLive && !SettingsLibrary.BarBlurEffect -> {
+                                                        Modifier.drawBackdrop(
+                                                            backdrop = navBackdrop,
+                                                            shape = shellShapeProvider,
+                                                            effects = {
                                                                 blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
-                                                            }
-                                                        },
-                                                        // 描边已统一收口到下方 ios27GlassEdge，此处置 { null } 避免额外开离屏层；
-                                                        // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 null 避免遮挡底栏。
-                                                        highlight = { null },
-                                                        shadow = null,
-                                                        innerShadow = { null },
-                                                        onDrawBackdrop = plainShellOnDrawBackdrop,
-                                                        onDrawSurface = {
-                                                            if (!shellAnimatingForDraw) {
+                                                            },
+                                                            highlight = null,
+                                                            shadow = null,
+                                                            innerShadow = null,
+                                                            onDrawSurface = {
                                                                 drawRect(shellColorForDraw.copy(alpha = shellSurfaceAlphaForDraw))
-                                                            }
-                                                        },
-                                                        freezeSample = searchChromeGlassFrozen
-                                                    )
-                                                } else {
-                                                    Modifier.background(color, RectangleShape)
+                                                                val progress = bottomSheetConfigState.value.progress
+                                                                if (progress < 0.995f) {
+                                                                    val shellAccent = tintColorProvider()
+                                                                    if (shellAccent.alpha > 0.005f) {
+                                                                        drawRect(
+                                                                            shellAccent.copy(
+                                                                                alpha = shellAccent.alpha * (1f - progress)
+                                                                            )
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                        )
+                                                    }
+                                                    !shellHasRadius.value -> Modifier.background(color, RectangleShape)
+                                                    else -> Modifier
                                                 }
                                             )
-                                            // 提取色 tint 独立挂在轻量子 RenderNode（CompositingStrategy.Auto，无离屏 FBO）：
-                                            // 详情页卡片转场时 tintColorProvider 逐帧变化只重绘这层纯色轮廓，
-                                            // 不再触发上方 drawBackdrop（vibrancy+blur+lens+Shadow）整层失效重跑。
-                                            .graphicsLayer {}
-                                            .drawBehind {
-                                                if (!shellAnimatingForDraw) {
-                                                    val progress = bottomSheetConfigState.value.progress
-                                                    if (progress < 0.995f) {
-                                                        val shellAccent = tintColorProvider()
-                                                        if (shellAccent.alpha > 0.005f) {
-                                                            drawOutline(
-                                                                outline = shellShapeProvider().createOutline(
-                                                                    size,
-                                                                    layoutDirection,
-                                                                    this
-                                                                ),
-                                                                color = shellAccent.copy(alpha = shellAccent.alpha * (1f - progress))
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            // 二次隔离：把后方的 ios27GlassEdge（1192×142 离屏 bevelLayer）与
-                                            // 上方每帧渐变的 tint 层拆进不同 RenderNode，避免转场染色牵连 bevelLayer 重刷。
-                                            .graphicsLayer {}
                                             // 动画期纯色覆盖层（0.2s 过渡淡入淡出）：动画开始淡入，
                                             // 结束淡出露出原材质；两方向均 0.2s，不瞬间切换。
                                             // 颜色与不透明度都跟随底栏渐隐遮罩（scrimColorProvider +
@@ -2690,22 +2609,7 @@ class MainActivity : BaseActivity() {
                                                     }
                                                 } else Modifier
                                             )
-                                            // iOS 27 立体双层描边覆盖层（浅色与深色统一）。门禁与投影一致。
-                                            .then(
-                                                if (shellHasRadius.value) {
-                                                    Modifier.ios27GlassEdge(
-                                                        shape = shellShapeProvider,
-                                                        enabled = {
-                                                            glassProbe.shellHighlight &&
-                                                                !shellDecorOffForDraw &&
-                                                                bottomSheetConfigState.value.progress < 0.5f
-                                                        },
-                                                        drawSurfaceShading = true,
-                                                    )
-                                                } else Modifier
-                                            )
-                                            // 外形裁剪放在 drawBackdrop + ios27GlassEdge 之后（与底栏 .clip(Capsule()) 一致）：
-                                            // drawBackdrop 自身已按轮廓裁剪玻璃面并让 Shadow.Default 画在轮廓外，
+                                            // 外形裁剪放在 drawBackdrop 之后（与底栏 .clip(Capsule()) 一致）：
                                             // 此处负责裁剪壳内子内容与全屏态（RectangleShape）的 Ken Burns 缩放光效。
                                             .graphicsLayer {
                                                 shape = shellShapeProvider()
@@ -2802,11 +2706,17 @@ class MainActivity : BaseActivity() {
                                                     // 白付一份全屏 display list 重建，所以只在真有弹层
                                                     // 在册时才挂。slots 在本作用域读：它只在弹层开/关时变，
                                                     // 不会引入逐帧订阅。prodalways 复现改前行为供同包 A/B。
-                                                    if (glassProbe.shellProducer &&
-                                                        (glassProbe.producerAlwaysMounted ||
-                                                                playerOverlayHost.slots.isNotEmpty())
-                                                    ) Modifier.layerBackdrop(playerBackdrop)
-                                                    else Modifier
+                                                    if (glassProbe.shellProducer) {
+                                                        @SuppressLint("RestrictedApi")
+                                                        val capture = Modifier
+                                                            .conditionalLayerBackdrop(
+                                                                backdrop = playerBackdrop,
+                                                                captureEnabled = glassProbe.producerAlwaysMounted ||
+                                                                    playerOverlayHost.slots.isNotEmpty(),
+                                                            )
+                                                            .trackBackdropPosition(playerBackdrop)
+                                                        capture
+                                                    } else Modifier
                                                 )
                                         ) {
                                             // Background remains mounted while the shell morphs, so album changes never expose a transparent frame.
@@ -3189,8 +3099,10 @@ class MainActivity : BaseActivity() {
                                             .zIndex(if (hidePlayerChromeFully) -1f else 0f)
                                             .appChromeGate(hidePlayerChromeFully)
                                     ) {
-                                        playerOverlayHost.slots.forEach { (slotKey, slot) ->
-                                            key(slotKey) { slot.content.value?.invoke() }
+                                        GlasmioBackdropProvider(playerBackdrop) {
+                                            playerOverlayHost.slots.forEach { (slotKey, slot) ->
+                                                key(slotKey) { slot.content.value?.invoke() }
+                                            }
                                         }
                                     }
                                     }
@@ -3311,10 +3223,11 @@ class MainActivity : BaseActivity() {
         MediaController.playExternalAudio(this, request)
     }
 
+    @SuppressLint("RestrictedApi")
     @Composable
     private fun NavPageVisual(
         modifier: Modifier = Modifier,
-        navBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
+        navBackdrop: GlasmioLayerBackdrop,
         pageScale: State<Float>,
         pageCorner: State<androidx.compose.ui.unit.Dp>,
         pageBackground: () -> Color,
@@ -3332,30 +3245,17 @@ class MainActivity : BaseActivity() {
         // This host remains in full-screen coordinates; scaling belongs to its child.
         // 生产者的 LayoutCoordinates 决定玻璃消费端（底栏/迷你条）的采样映射，
         // 因此它必须留在全屏坐标系里；缩放只作用于其子节点。
-        val navBackdropEnabled = remember(
+        val navBackdropCaptureEnabled by remember(
             bottomScrimHeight,
             backdropSuppressed,
             backdropRecordFrozen,
             searchChromeVisibility
         ) {
-            {
+            derivedStateOf {
                 !backdropSuppressed() &&
                     !backdropRecordFrozen() &&
                     bottomScrimHeight > 0.dp &&
                     searchChromeVisibility.value > 0.01f
-            }
-        }
-        val navBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> androidx.compose.ui.geometry.Rect?>(
-            bottomScrimHeight
-        ) {
-            {
-                if (bottomScrimHeight <= 0.dp) {
-                    null
-                } else {
-                    val bandHeightPx = (bottomScrimHeight + 48.dp).toPx()
-                    val top = (size.height - bandHeightPx).coerceAtLeast(0f)
-                    androidx.compose.ui.geometry.Rect(0f, top, size.width, size.height)
-                }
             }
         }
         val cornerShapeCache = remember {
@@ -3371,25 +3271,6 @@ class MainActivity : BaseActivity() {
                 }
             }
         }
-        val navHazeEnabled = remember(
-            bottomScrimHeight,
-            backdropSuppressed,
-            searchChromeVisibility,
-        ) {
-            {
-                SettingsLibrary.BarBlurEffect &&
-                    !backdropSuppressed() &&
-                    bottomScrimHeight > 0.dp &&
-                    searchChromeVisibility.value > 0.01f
-            }
-        }
-        val navHazeSigmaPx = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Float> {
-            {
-                val scale = yos.music.player.ui.widgets.liquid.glassBlurScale.coerceIn(0f, 2f)
-                if (scale <= 0.001f) 0f
-                else (yos.music.player.ui.widgets.liquid.Ios27GlassMaterial.HAZE_SIGMA_DP * scale).dp.toPx()
-            }
-        }
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -3402,17 +3283,11 @@ class MainActivity : BaseActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .recordSharedHaze(
-                        source = navBackdrop,
-                        sigmaPx = navHazeSigmaPx,
-                        downsampleScale = yos.music.player.ui.widgets.liquid.Ios27GlassMaterial.HAZE_DOWNSAMPLE_SCALE,
-                        enabled = navHazeEnabled,
-                    )
-                    .layerBackdrop(
+                    .conditionalLayerBackdrop(
                         backdrop = navBackdrop,
-                        enabled = navBackdropEnabled,
-                        clipRect = navBackdropClipRect
+                        captureEnabled = navBackdropCaptureEnabled,
                     )
+                    .trackBackdropPosition(navBackdrop)
             ) {
                 Box(
                     modifier = Modifier
@@ -3568,7 +3443,7 @@ class MainActivity : BaseActivity() {
         compactTargetBounds: () -> Rect?,
         chromeGate: Modifier = Modifier,
         chromePointerGate: Modifier = Modifier,
-        navBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
+        navBackdrop: GlasmioLayerBackdrop,
         visibleHouses: List<HouseId>,
         bottomBarVisibility: State<Float>,
         searchChromeVisibility: State<Float>,

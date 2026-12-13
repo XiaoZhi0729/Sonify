@@ -299,7 +299,7 @@ import yos.music.player.ui.widgets.basic.LiquidDropdownRow
 import yos.music.player.ui.widgets.basic.liquidDropdownAnchorFollow
 import yos.music.player.ui.widgets.basic.liquidDropdownHeightCap
 import yos.music.player.ui.widgets.basic.rememberLiquidDropdownFollowState
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.OptionDialog
 import yos.music.player.ui.widgets.basic.PlaybackBlockChip
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
@@ -317,7 +317,7 @@ import yos.music.player.ui.widgets.effects.coverArtworkGesture
 import yos.music.player.ui.widgets.vinyl.VinylCenterDynamicCover
 import yos.music.player.ui.widgets.vinyl.VinylDiscArtwork
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
-import yos.music.player.ui.widgets.basic.LocalGlassContentColor
+import io.github.neoruaa.glasmio.core.LocalGlassContentColor
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.DropdownTriggerState
 import yos.music.player.ui.widgets.dropdown.LiquidDropdownLayout
@@ -2765,7 +2765,7 @@ internal fun PlayingList(
                                     show = showSortMenu,
                                     onDismissRequest = { showSortMenu = false },
                                     onDismissFinished = sortTrigger::onDismissFinished,
-                                    backdrop = LocalTitlePageBackdrop.current,
+                                    glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
                                     collapseSize = sortTrigger.size,
                                     dragSelectState = sortDragSelect,
                                     sourcePortal = sortTrigger.portal,
@@ -4054,7 +4054,7 @@ private fun NowPlayingMoreMenu(
         expanded = visible,
         anchorBounds = anchorBounds,
         onDismissRequest = onDismiss,
-        backdrop = LocalTitlePageBackdrop.current,
+        glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
         recedeFraction = { cascading.geometry },
         backEnabled = !cascading.isSubmenuExpanded,
         // 逐帧进度回传给按钮本体：图标随面板的揭示方向下沉/收缩/淡出（与音质胶囊同一套联动）
@@ -4377,9 +4377,9 @@ private fun SleepTimerFinishRow() {
                 switchHeight = 24.dp,
                 checkedState = { SettingsLibrary.EnableFinishCurrentSongBeforePause },
                 // 玻璃采样源对齐面板本体：与 LiquidDropdown 弹层同一块播放页主背景层
-                // （LocalTitlePageBackdrop），拇指玻璃采页面内容而非固定深色画板；
+                // （LocalTitlePageGlasmioBackdrop），拇指玻璃采页面内容而非固定深色画板；
                 // 弹层槽在记录层之外，不构成循环引用。
-                contentBackdrop = LocalTitlePageBackdrop.current
+                glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current
             )
         },
         // 状态只由 Toggle 控件改变；父行保留点击语义但不再重复翻转，避免一次点击被处理两次。
