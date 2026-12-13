@@ -222,10 +222,13 @@ import yos.music.player.data.objects.SearchDisplayMode
 import yos.music.player.data.objects.SearchObject
 import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.ui.UI
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.boundsInWindow
+import io.github.neoruaa.glasmio.ui.GlasmioTabBar
+import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import yos.music.player.ui.navigation.AppNavigator
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.NavGuard
-import yos.music.player.ui.navigation.accentTintOf
 import yos.music.player.ui.navigation.AppTabsShell
 import yos.music.player.ui.navigation.HouseId
 import yos.music.player.ui.navigation.resolveLaunchHouse
@@ -269,7 +272,13 @@ import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.NavItem
 import yos.music.player.ui.widgets.basic.SearchMorphSpec
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
+import yos.music.player.ui.widgets.basic.SonifyAdaptiveSidebarHost
+import yos.music.player.ui.widgets.basic.SonifyDemoBottomBar
+import yos.music.player.ui.widgets.basic.SonifyTabletSidebarContent
 import yos.music.player.ui.widgets.basic.coverCacheKey
+import yos.music.player.ui.widgets.basic.houseGlasmioTabItem
+import yos.music.player.ui.widgets.basic.rememberSonifyAdaptiveSidebarState
+import yos.music.player.ui.widgets.basic.sonifyAdaptiveSidebarContent
 import yos.music.player.ui.widgets.effects.CoverArtworkCameraDistance
 import yos.music.player.ui.widgets.effects.CoverArtworkPressScaleDrop
 import yos.music.player.ui.widgets.effects.CoverArtworkState
@@ -731,15 +740,34 @@ class MainActivity : BaseActivity() {
                     val miniBarConfiguration = LocalConfiguration.current
                     val isPhoneBottomChrome =
                         supportsCompactBottomChrome(miniBarConfiguration.smallestScreenWidthDp)
-                    val isWideMiniBar = miniBarConfiguration.screenWidthDp.dp >= 600.dp
+                    val isTabletMode = isTabletNavigationMode(miniBarConfiguration.smallestScreenWidthDp)
+                    val isLandscapeWindow =
+                        miniBarConfiguration.screenWidthDp > miniBarConfiguration.screenHeightDp
+                    val isPhonePortrait = isPhoneBottomChrome && !isLandscapeWindow
+                    val isPhoneLandscape = isPhoneBottomChrome && isLandscapeWindow
+                    // 按 D9：仅平板使用 62dp 宽屏迷你条；手机竖屏与横屏统一使用 43dp 紧凑迷你条，
+                    // 避免横屏 393dp 高度下迷你条 + 底栏双层过高，且与收缩圆钮等高对齐。
+                    val isWideMiniBar = isTabletMode
                     val miniPlayerHeight = if (isWideMiniBar) 62.dp else 43.dp
                     val miniPlayerHeightPx = with(density) { miniPlayerHeight.toPx() }
                     val compactMiniHeight = bottomChromeCompactHeight(
                         expanded = miniPlayerHeight,
                         phone = isPhoneBottomChrome,
-                        landscape = miniBarConfiguration.screenWidthDp > miniBarConfiguration.screenHeightDp,
+                        landscape = isLandscapeWindow,
                     )
                     val compactMiniHeightPx = with(density) { compactMiniHeight.toPx() }
+                    val compactEdgeInsetPx = if (isPhonePortrait) {
+                        with(density) {
+                            ((NavigationBarSurfaceHeight - compactMiniHeight).coerceAtLeast(0.dp) / 2f).toPx()
+                        }
+                    } else {
+                        0f
+                    }
+                    val tabletMiniMaxWidthPx = if (isTabletMode) {
+                        with(density) { 680.dp.toPx() }
+                    } else {
+                        Float.POSITIVE_INFINITY
+                    }
                     // 封面 morph 的几何来源：迷你封面节点与全屏 Album 封面节点的
                     // 窗口矩形，以及 morph 层自身的窗口原点。存的是不可变值而非
                     // LayoutCoordinates——后者每次回调都是同一实例，写进 MutableState
@@ -762,11 +790,8 @@ class MainActivity : BaseActivity() {
                     val coverArtworkState = rememberCoverArtworkState(
                         feedback = { Vibrator.click(context) }
                     )
-                    // 触发条件：仅平板横屏。冷启时宽高为 0 → false，不闪 split。
-                    val isSplitMode =
-                        parentWidth.intValue > 0 &&
-                                parentHeight.intValue > 0 &&
-                                parentWidth.intValue > parentHeight.intValue
+                    // 按 D9 取消旧版左右分栏（手机横屏改为居中上下叠放，平板改为顶部 TabBar + 左侧 Sidebar）
+                    val isSplitMode = false
 
                         val scope = rememberCoroutineScope()
                         val playerMotionJob = remember("MainActivity_playerMotionJob") {
@@ -810,11 +835,15 @@ class MainActivity : BaseActivity() {
                             mutableStateOf(BottomBarLayoutStore.resolveLaunchHouse())
                         }
                         val bottomChrome = rememberBottomChromeState(remember { selectedHouse.value })
+                        val sidebarState = rememberSonifyAdaptiveSidebarState()
                         val scrollChromeEnabled =
                             SettingsLibrary.AutoCollapseBottomBar && isPhoneBottomChrome
                         val scrollChromeEnabledState = rememberUpdatedState(scrollChromeEnabled)
                         val bottomChromeProgress = remember(bottomChrome, scrollChromeEnabled) {
                             { if (scrollChromeEnabled) bottomChrome.progress else 0f }
+                        }
+                        val bottomChromeProgressState = remember(bottomChrome, scrollChromeEnabled) {
+                            derivedStateOf { if (scrollChromeEnabled) bottomChrome.progress else 0f }
                         }
                         val miniSecondaryControlsEnabled = remember(bottomChromeProgress) {
                             derivedStateOf { bottomChromeProgress() < 0.5f }
@@ -985,23 +1014,14 @@ class MainActivity : BaseActivity() {
                         val defaultScrimColor = rememberUpdatedState(Color.White withNight Color.Black)
                         // tint 通道与遮罩同源同进度（见 ArtistPageAppearance.blendedTintColor）：
                         // 注册色即各页已提取的调色板 State，绘制期整形为玻璃着色。
-                        // isDark 经 rememberUpdatedState 进闭包，绘制期读取不触发重组。
-                        val isNightForTint = rememberUpdatedState(isFlamingoInDarkMode())
                         // 封面取色渐变：外壳算一次，三个 Tab 根页共用同一份
                         // （各自再算会得到独立推进的交叉淡化，颜色对不上）。
                         // 底栏遮罩色不在这里读它——渐变页会把自己的底部色注册进
                         // ArtistPageAppearance，由页面自己的进出场进度驱动换色，
                         // 从而与页面淡入淡出同帧同曲线。
+                        // 按 D8/D9：底栏与迷你播放器彻底移除详情页取色染色，保持中性 iOS 27 原生玻璃。
                         val trackGradient = yos.music.player.ui.navigation.TrackBackdrop
                             .rememberBlendedGradient()
-                        val tintColorProvider: () -> Color = remember(activeEntry) {
-                            {
-                                ArtistPageAppearance.blendedTintColor(
-                                    default = Color.Transparent,
-                                    activeId = activeEntry.value?.id
-                                ) { source -> accentTintOf(source, isNightForTint.value) }
-                            }
-                        }
                         val scrimColorProvider: () -> Color = remember(
                             activeEntry, rootEntry, defaultScrimColor
                         ) {
@@ -1086,15 +1106,19 @@ class MainActivity : BaseActivity() {
                             navBarBottomInsetPx,
                             miniPlayerHeightPx,
                             compactMiniHeightPx,
+                            compactEdgeInsetPx,
+                            tabletMiniMaxWidthPx,
+                            isTabletMode,
                             isSplitMode,
                             bottomBarVisibilityState,
+                            sidebarState,
                         ) {
                             derivedStateOf {
                                 bottomChromeMiniRect(
                                     width = parentWidth.intValue.toFloat(),
                                     height = parentHeight.intValue.toFloat(),
-                                    expandedNavigationWidth = bottomBarWidthPx.intValue.toFloat(),
-                                    expandedNavigationHeight = height.intValue.toFloat(),
+                                    expandedNavigationWidth = if (isTabletMode) 0f else bottomBarWidthPx.intValue.toFloat(),
+                                    expandedNavigationHeight = if (isTabletMode) 0f else height.intValue.toFloat(),
                                     navigationInset = navBarBottomInsetPx.toFloat(),
                                     miniHeight = miniPlayerHeightPx,
                                     split = isSplitMode,
@@ -1103,7 +1127,10 @@ class MainActivity : BaseActivity() {
                                     progress = bottomChromeProgress(),
                                     compactHeight = compactMiniHeightPx,
                                     splitBarFraction = 0.30f,
-                                    bottomBarVisibility = bottomBarVisibilityState.value,
+                                    bottomBarVisibility = if (isTabletMode) 0f else bottomBarVisibilityState.value,
+                                    compactEdgeInset = compactEdgeInsetPx,
+                                    contentStartInset = if (isTabletMode) sidebarState.contentInsetPx.toFloat() else 0f,
+                                    miniMaxWidth = tabletMiniMaxWidthPx,
                                 )
                             }
                         }
@@ -1829,13 +1856,16 @@ class MainActivity : BaseActivity() {
                                 // 否则 120Hz 每帧修改 bottomScrimHeight 会连带触发 MainActivity / NavPageVisual /
                                 // LocalBottomOverlayHeight 整树重组。遮罩的渐隐由 NavPageVisual 在 drawBehind 绘制期直读。
                                 val bottomScrimHeight = with(density) {
-                                    if (hideAppChrome || height.intValue <= 0) 0.dp
-                                    else (
+                                    when {
+                                        hideAppChrome -> 0.dp
+                                        isTabletMode -> (miniPlayerHeightPx + navBarBottomInsetPx).toDp()
+                                        height.intValue <= 0 -> 0.dp
+                                        else -> (
                                             miniPlayerHeightPx +
-                                                    (if (isSplitMode) 0f
-                                                    else (5.dp.toPx() + height.intValue) * bottomBarVisibilityState.value) +
-                                                    navBarBottomInsetPx
+                                                (5.dp.toPx() + height.intValue) * bottomBarVisibilityState.value +
+                                                navBarBottomInsetPx
                                             ).toDp()
+                                    }
                                 }
                                 val bottomOverlayHeight = if (hideChromeForSearchInput) 0.dp else bottomScrimHeight
                                 val playerFullyCoversScreen = remember("MainActivity_playerFullyCoversScreen") {
@@ -1870,6 +1900,119 @@ class MainActivity : BaseActivity() {
                                 CompositionLocalProvider(
                                     yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer provides playerFullyCoversScreen
                                 ) {
+                                SonifyAdaptiveSidebarHost(
+                                    state = sidebarState,
+                                    enabled = isTabletMode,
+                                    contentBackdrop = navBackdrop,
+                                    showTopBar = !hideAppChrome && !hideChromeForSearchInput,
+                                    occluded = playerFullyCoversScreen,
+                                    topBar = { availableWidth ->
+                                        val topBarItems = remember(
+                                            visibleHouses,
+                                            defaultHome,
+                                            defaultFavorites,
+                                            defaultLibrary,
+                                            defaultSearch,
+                                        ) {
+                                            val nonSearch = visibleHouses.filter { it != HouseId.Search }
+                                            val resolved = nonSearch.ifEmpty { listOf(HouseId.Home) }
+                                            resolved.map { house ->
+                                                houseGlasmioTabItem(
+                                                    house = house,
+                                                    defaultHome = defaultHome,
+                                                    defaultFavorites = defaultFavorites,
+                                                    defaultLibrary = defaultLibrary,
+                                                    defaultSearch = defaultSearch,
+                                                )
+                                            }
+                                        }
+                                        GlasmioTabBar(
+                                            items = topBarItems,
+                                            selectedKey = selectedHouse.value,
+                                            onSelected = { house ->
+                                                nowLabel.value = when (house) {
+                                                    HouseId.Home -> defaultHome
+                                                    HouseId.Favorites -> defaultFavorites
+                                                    HouseId.Library -> defaultLibrary
+                                                    HouseId.Search -> defaultSearch
+                                                }
+                                                appNavigator.switchHouse(house)
+                                            },
+                                            onReselect = { house -> onHouseReselected(house) },
+                                            onSearchClick = {
+                                                nowLabel.value = defaultSearch
+                                                if (selectedHouse.value == HouseId.Search) {
+                                                    onHouseReselected(HouseId.Search)
+                                                } else {
+                                                    appNavigator.switchHouse(HouseId.Search)
+                                                }
+                                            },
+                                            searchKey = HouseId.Search,
+                                            searchLabel = defaultSearch,
+                                            onSidebarToggle = sidebarState::toggleSidebar,
+                                            sidebarToggleLabel = if (sidebarState.sidebarExpanded) {
+                                                "Hide Sidebar"
+                                            } else {
+                                                "Show Sidebar"
+                                            },
+                                            backdrop = navBackdrop,
+                                            modifier = Modifier
+                                                .widthIn(max = minOf(560.dp, availableWidth))
+                                                .onGloballyPositioned {
+                                                    sidebarState.tabBarBounds.value = it.boundsInWindow()
+                                                },
+                                        )
+                                    },
+                                    sidebar = {
+                                        val sidebarTabs = remember(
+                                            visibleHouses,
+                                            defaultHome,
+                                            defaultFavorites,
+                                            defaultLibrary,
+                                            defaultSearch,
+                                        ) {
+                                            visibleHouses.map { house ->
+                                                houseGlasmioTabItem(
+                                                    house = house,
+                                                    defaultHome = defaultHome,
+                                                    defaultFavorites = defaultFavorites,
+                                                    defaultLibrary = defaultLibrary,
+                                                    defaultSearch = defaultSearch,
+                                                )
+                                            }
+                                        }
+                                        SonifyTabletSidebarContent(
+                                            state = sidebarState,
+                                            tabs = sidebarTabs,
+                                            selectedHouse = selectedHouse.value,
+                                            activeRoute = activeEntry.value?.destination?.route,
+                                            onSelectHouse = { house ->
+                                                nowLabel.value = when (house) {
+                                                    HouseId.Home -> defaultHome
+                                                    HouseId.Favorites -> defaultFavorites
+                                                    HouseId.Library -> defaultLibrary
+                                                    HouseId.Search -> defaultSearch
+                                                }
+                                                appNavigator.switchHouse(house)
+                                            },
+                                            onReselectHouse = { house -> onHouseReselected(house) },
+                                            onOpenLibraryRoute = { route ->
+                                                rootNavController.popBackStack("shared_empty", false)
+                                                selectedHouse.value = HouseId.Library
+                                                if (libraryNavController.currentDestination?.route != route) {
+                                                    libraryNavController.navigate(route) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                            },
+                                            onOpenSettings = { appNavigator.openSettings(selectedHouse.value) },
+                                            onOpenSearch = {
+                                                nowLabel.value = defaultSearch
+                                                appNavigator.switchHouse(HouseId.Search)
+                                            },
+                                        )
+                                    },
+                                ) {
                                 NavPageVisual(
                                     navBackdrop = navBackdrop,
                                     pageScale = pageScale,
@@ -1894,22 +2037,32 @@ class MainActivity : BaseActivity() {
                                         LocalBottomChromeScrollHost provides bottomChromeScrollHost,
                                         yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
                                     ) {
-                                        AppTabsShell(
-                                            selectedHouse = selectedHouse.value,
-                                            homeController = homeNavController,
-                                            libraryController = libraryNavController,
-                                            searchController = searchNavController,
-                                            favoritesController = favoritesNavController,
-                                            navigator = appNavigator,
-                                            modifier = Modifier.fillMaxSize(),
-                                            probe = glassProbe,
-                                            trackGradient = trackGradient
-                                        )
-                                        SharedNavHost(
-                                            navController = rootNavController,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (isTabletMode) Modifier.sonifyAdaptiveSidebarContent()
+                                                    else Modifier
+                                                )
+                                        ) {
+                                            AppTabsShell(
+                                                selectedHouse = selectedHouse.value,
+                                                homeController = homeNavController,
+                                                libraryController = libraryNavController,
+                                                searchController = searchNavController,
+                                                favoritesController = favoritesNavController,
+                                                navigator = appNavigator,
+                                                modifier = Modifier.fillMaxSize(),
+                                                probe = glassProbe,
+                                                trackGradient = trackGradient
+                                            )
+                                            SharedNavHost(
+                                                navController = rootNavController,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
+                                }
                                 }
                                 }
 
@@ -1979,66 +2132,59 @@ class MainActivity : BaseActivity() {
                                     yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
                                 ) {
                                 val hideBottomBarFully = hideAppChrome || hideBottomBarFullyByAnim
-                                NavBottomVisual(
-                                    bottomChrome = bottomChrome,
-                                    chromeProgress = bottomChromeProgress,
-                                    expandedNavigationBounds = expandedNavigationBounds,
-                                    compactTargetBounds = {
-                                        bottomChromeMiniRect(
-                                            width = parentWidth.intValue.toFloat(),
-                                            height = parentHeight.intValue.toFloat(),
-                                            expandedNavigationWidth = bottomBarWidthPx.intValue.toFloat(),
-                                            expandedNavigationHeight = height.intValue.toFloat(),
-                                            navigationInset = navBarBottomInsetPx.toFloat(),
-                                            miniHeight = miniPlayerHeightPx,
-                                            split = isSplitMode,
-                                            gap = with(density) { 5.dp.toPx() },
-                                            compactGap = with(density) { 8.dp.toPx() },
-                                            progress = 1f,
-                                            compactHeight = compactMiniHeightPx,
-                                            splitBarFraction = 0.30f,
-                                            bottomBarVisibility = 1f,
-                                        ).translate(chromeWindowOrigin.value)
-                                    },
-                                    // 全屏沉浸页（画廊）层叠修正：画廊路由在 Library house
-                                    // （AppTabsShell 内），与底栏的命中测试竞争发生在本根节点与
-                                    // NavPageVisual 这对兄弟之间。隐藏期把底栏整棵子树沉到
-                                    // NavPageVisual 之下——画廊全屏内容在上，底栏（含
-                                    // appChromePointerGate）退出命中路径，不再吞掉底部药丸的
-                                    // 指针事件；非隐藏时 zIndex=0，组合顺序原样，层叠不变。
-                                    // 自定义底栏页 / 搜索输入态：退场动画期间保持 zIndex=0f 使退场可见，
-                                    // 彻底淡出（<= 0.01f）后再沉到下方并停止绘制。
-                                    // 方向性位移淡出层按实际几何（竖屏向下 / 横屏向右）紧贴在 BottomNavigator 节点上，
-                                    // 避免把整屏 NavBottomVisual Box 包进离屏 graphicsLayer。
-                                    chromeGate = Modifier
-                                        .zIndex(if (hideBottomBarFully) -1f else 0f)
-                                        .appChromeGate(hideBottomBarFully),
-                                    chromePointerGate = Modifier.appChromePointerGate(
-                                        hideAppChrome || hideBottomBarOnly || hideChromeForSearchInput
-                                    ),
-                                    navBackdrop = navBackdrop,
-                                    visibleHouses = visibleHouses,
-                                    bottomBarVisibility = bottomBarVisibilityState,
-                                    searchChromeVisibility = searchChromeVisibilityState,
-                                    hideBottomBarOnly = hideBottomBarOnly || hideChromeForSearchInput,
-                                    navBarBottomInsetPx = navBarBottomInsetPx.toFloat(),
-                                    selectedHouse = { selectedHouse.value },
-                                    onHouseSelected = { house -> appNavigator.switchHouse(house) },
-                                    onHouseReselected = onHouseReselected,
-                                    nowLabel = nowLabel,
-                                    defaultHome = defaultHome,
-                                    defaultLibrary = defaultLibrary,
-                                    defaultSearch = defaultSearch,
-                                    defaultFavorites = defaultFavorites,
-                                    bottomBarWidthPx = bottomBarWidthPx,
-                                    containerTintProvider = tintColorProvider,
-                                    height = height,
-                                    isSplitMode = isSplitMode,
-                                    parentWidth = parentWidth,
-                                    glassProbe = glassProbe,
-                                    occluded = playerFullyCoversScreen,
-                                    freezeSample = searchChromeGlassFrozen,
-                                )
+                                if (!isTabletMode) {
+                                    NavBottomVisual(
+                                        bottomChrome = bottomChrome,
+                                        chromeProgress = bottomChromeProgress,
+                                        chromeProgressState = bottomChromeProgressState,
+                                        expandedNavigationBounds = expandedNavigationBounds,
+                                        compactTargetBounds = {
+                                            bottomChromeMiniRect(
+                                                width = parentWidth.intValue.toFloat(),
+                                                height = parentHeight.intValue.toFloat(),
+                                                expandedNavigationWidth = bottomBarWidthPx.intValue.toFloat(),
+                                                expandedNavigationHeight = height.intValue.toFloat(),
+                                                navigationInset = navBarBottomInsetPx.toFloat(),
+                                                miniHeight = miniPlayerHeightPx,
+                                                split = false,
+                                                gap = with(density) { 5.dp.toPx() },
+                                                compactGap = with(density) { 8.dp.toPx() },
+                                                progress = 1f,
+                                                compactHeight = compactMiniHeightPx,
+                                                splitBarFraction = 0.30f,
+                                                bottomBarVisibility = 1f,
+                                                compactEdgeInset = compactEdgeInsetPx,
+                                            ).translate(chromeWindowOrigin.value)
+                                        },
+                                        chromeGate = Modifier
+                                            .zIndex(if (hideBottomBarFully) -1f else 0f)
+                                            .appChromeGate(hideBottomBarFully),
+                                        chromePointerGate = Modifier.appChromePointerGate(
+                                            hideAppChrome || hideBottomBarOnly || hideChromeForSearchInput
+                                        ),
+                                        navBackdrop = navBackdrop,
+                                        visibleHouses = visibleHouses,
+                                        bottomBarVisibility = bottomBarVisibilityState,
+                                        searchChromeVisibility = searchChromeVisibilityState,
+                                        hideBottomBarOnly = hideBottomBarOnly || hideChromeForSearchInput,
+                                        navBarBottomInsetPx = navBarBottomInsetPx.toFloat(),
+                                        selectedHouse = { selectedHouse.value },
+                                        onHouseSelected = { house -> appNavigator.switchHouse(house) },
+                                        onHouseReselected = onHouseReselected,
+                                        nowLabel = nowLabel,
+                                        defaultHome = defaultHome,
+                                        defaultLibrary = defaultLibrary,
+                                        defaultSearch = defaultSearch,
+                                        defaultFavorites = defaultFavorites,
+                                        bottomBarWidthPx = bottomBarWidthPx,
+                                        height = height,
+                                        isPhonePortrait = isPhonePortrait,
+                                        compactButtonSize = compactMiniHeight,
+                                        glassProbe = glassProbe,
+                                        occluded = playerFullyCoversScreen,
+                                        freezeSample = searchChromeGlassFrozen,
+                                    )
+                                }
                                 }
 
                         // 播放条&播放界面
@@ -2063,7 +2209,8 @@ class MainActivity : BaseActivity() {
                                         navBarBottomInsetPx,
                                         miniPlayerHeightPx,
                                         compactMiniHeightPx,
-                                        isSplitMode,
+                                        isTabletMode,
+                                        isPhonePortrait,
                                         bottomBarVisibilitySettled
                                     ) {
                                         if (!bottomBarVisibilitySettled) return@LaunchedEffect
@@ -2360,18 +2507,14 @@ class MainActivity : BaseActivity() {
                                     val shellGlassFractionProvider: () -> Float = remember {
                                         { (1f - bottomSheetConfigState.value.opticFade).coerceIn(0f, 1f) }
                                     }
-                                    val shellOverlayColorProvider: () -> Color = remember(tintColorProvider) {
+                                    val shellOverlayColorProvider: () -> Color = remember {
                                         {
                                             val progress = bottomSheetConfigState.value.progress
                                             val underlay = smoothStep(0.35f, 0.55f, progress)
-                                            val accent = if (progress < 0.995f) tintColorProvider() else Color.Transparent
-                                            val accentAlpha = accent.alpha * (1f - progress)
-                                            when {
-                                                underlay > 0.005f && underlay >= accentAlpha ->
-                                                    shellColorForDraw.copy(alpha = underlay)
-                                                accentAlpha > 0.005f ->
-                                                    accent.copy(alpha = accentAlpha)
-                                                else -> Color.Transparent
+                                            if (underlay > 0.005f) {
+                                                shellColorForDraw.copy(alpha = underlay)
+                                            } else {
+                                                Color.Transparent
                                             }
                                         }
                                     }
@@ -2381,7 +2524,9 @@ class MainActivity : BaseActivity() {
                                         LocalTitleOverlayHost provides playerOverlayHost,
                                         LocalTrackArtworkTransition provides trackArtworkTransition,
                                     ) {
-                                    if (scrollChromeEnabled) {
+                                    // 手机竖屏已由 SonifyDemoBottomBar（BottomNavigationContact）原生承担液态分离圆钮，
+                                    // 仅手机横屏保留独立 CompactBottomNavigation 浮层。
+                                    if (scrollChromeEnabled && isPhoneLandscape) {
                                         val compactAlignModifier = Modifier.align(Alignment.BottomCenter)
                                         YosWrapper {
                                             val compactNavItems = remember(
@@ -2430,7 +2575,6 @@ class MainActivity : BaseActivity() {
                                                 compactButtonSize = compactMiniHeight,
                                                 enabled = compactNavigationInteractive.value,
                                                 containerGlassEnabled = glassProbe.navContainerGlass,
-                                                containerTintProvider = tintColorProvider,
                                                 freezeSample = searchChromeGlassFrozen,
                                                 modifier = compactAlignModifier
                                                     .zIndex(if (hidePlayerChromeFully) -1f else 0f)
@@ -2529,17 +2673,6 @@ class MainActivity : BaseActivity() {
                                                             innerShadow = null,
                                                             onDrawSurface = {
                                                                 drawRect(shellColorForDraw.copy(alpha = shellSurfaceAlphaForDraw))
-                                                                val progress = bottomSheetConfigState.value.progress
-                                                                if (progress < 0.995f) {
-                                                                    val shellAccent = tintColorProvider()
-                                                                    if (shellAccent.alpha > 0.005f) {
-                                                                        drawRect(
-                                                                            shellAccent.copy(
-                                                                                alpha = shellAccent.alpha * (1f - progress)
-                                                                            )
-                                                                        )
-                                                                    }
-                                                                }
                                                             },
                                                         )
                                                     }
@@ -3439,6 +3572,7 @@ class MainActivity : BaseActivity() {
     private fun NavBottomVisual(
         bottomChrome: BottomChromeState,
         chromeProgress: () -> Float,
+        chromeProgressState: State<Float>,
         expandedNavigationBounds: androidx.compose.runtime.MutableState<Rect?>,
         compactTargetBounds: () -> Rect?,
         chromeGate: Modifier = Modifier,
@@ -3459,152 +3593,212 @@ class MainActivity : BaseActivity() {
         defaultFavorites: String,
         bottomBarWidthPx: androidx.compose.runtime.MutableIntState,
         height: androidx.compose.runtime.MutableIntState,
-        isSplitMode: Boolean,
-        parentWidth: androidx.compose.runtime.MutableIntState,
+        isPhonePortrait: Boolean,
+        compactButtonSize: Dp,
         glassProbe: yos.music.player.code.utils.others.GlassProbe,
-        containerTintProvider: () -> Color,
         occluded: () -> Boolean = { false },
         freezeSample: (() -> Boolean)? = null,
     ) {
-YosWrapper {
-    val density = LocalDensity.current
-    // 首帧测量时 parentWidth.intValue 仍为 0；split 分支的几何会让 Modifier.width(0.dp)
-    // 进入 LiquidBottomTabs 的 BoxWithConstraints，触发 coerceIn(0f, -px) 崩溃。
-    // 首帧走非 split 几何，等 onSizeChanged 写入后再切回 split。
-    val effectiveSplitMode = isSplitMode && parentWidth.intValue > 0
-    val splitRegionSideInsetPx = (parentWidth.intValue * (1f - 0.93f)) / 2f
-    val splitRegionSideInset = with(density) {
-        splitRegionSideInsetPx.toDp()
-    }
-    val splitBarWidthDp = with(density) {
-        // 防御：保底 1.dp，避免 constraints.maxWidth=0 让 LiquidBottomTabs 内部 coerceIn 抛错。
-        maxOf(1.dp, (parentWidth.intValue * 0.93f * 0.30f).toDp())
-    }
-    val hideBottomBarOnlyState = rememberUpdatedState(hideBottomBarOnly)
-    val applyExitLayer by remember(bottomBarVisibility, searchChromeVisibility) {
-        derivedStateOf {
-            hideBottomBarOnlyState.value ||
-                (bottomBarVisibility.value * searchChromeVisibility.value) < 0.999f
-        }
-    }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawWithContent {
-                if (!occluded()) {
-                    drawContent()
+        YosWrapper {
+            val hideBottomBarOnlyState = rememberUpdatedState(hideBottomBarOnly)
+            val applyExitLayer by remember(bottomBarVisibility, searchChromeVisibility) {
+                derivedStateOf {
+                    hideBottomBarOnlyState.value ||
+                        (bottomBarVisibility.value * searchChromeVisibility.value) < 0.999f
                 }
             }
-            .then(chromeGate)
-            .navigationBarsPadding()
-            .then(
-                if (effectiveSplitMode) {
-                    Modifier.padding(
-                        start = splitRegionSideInset,
-                        end = splitRegionSideInset
+            val exitLayerModifier = if (applyExitLayer) {
+                Modifier.graphicsLayer {
+                    val vis = bottomBarVisibility.value * searchChromeVisibility.value
+                    alpha = vis
+                    translationX = 0f
+                    translationY = (1f - vis) * (height.intValue + navBarBottomInsetPx + 12.dp.toPx())
+                }
+            } else {
+                Modifier
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (!occluded()) {
+                            drawContent()
+                        }
+                    }
+                    .then(chromeGate)
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                if (isPhonePortrait) {
+                    val detachTrailing = SettingsLibrary.BottomBarDetachSearch
+                    val trailingHouse = remember(visibleHouses, detachTrailing) {
+                        if (visibleHouses.size >= 2) {
+                            if (detachTrailing) compactRightHouse(visibleHouses) else visibleHouses.lastOrNull()
+                        } else {
+                            null
+                        }
+                    }
+                    val mainHouses = remember(visibleHouses, trailingHouse) {
+                        if (trailingHouse == null) visibleHouses else visibleHouses.filter { it != trailingHouse }
+                    }
+                    val demoMainItems = remember(
+                        mainHouses,
+                        defaultHome,
+                        defaultFavorites,
+                        defaultLibrary,
+                        defaultSearch,
+                    ) {
+                        mainHouses.map { house ->
+                            houseGlasmioTabItem(
+                                house = house,
+                                defaultHome = defaultHome,
+                                defaultFavorites = defaultFavorites,
+                                defaultLibrary = defaultLibrary,
+                                defaultSearch = defaultSearch,
+                            )
+                        }
+                    }
+                    val demoTrailingItem = remember(
+                        trailingHouse,
+                        defaultHome,
+                        defaultFavorites,
+                        defaultLibrary,
+                        defaultSearch,
+                    ) {
+                        trailingHouse?.let { house ->
+                            houseGlasmioTabItem(
+                                house = house,
+                                defaultHome = defaultHome,
+                                defaultFavorites = defaultFavorites,
+                                defaultLibrary = defaultLibrary,
+                                defaultSearch = defaultSearch,
+                            )
+                        }
+                    }
+                    val originHouse = bottomChrome.origin
+                    val demoCompactItem = remember(
+                        originHouse,
+                        mainHouses,
+                        defaultHome,
+                        defaultFavorites,
+                        defaultLibrary,
+                        defaultSearch,
+                    ) {
+                        if (originHouse in mainHouses) {
+                            houseGlasmioTabItem(
+                                house = originHouse,
+                                defaultHome = defaultHome,
+                                defaultFavorites = defaultFavorites,
+                                defaultLibrary = defaultLibrary,
+                                defaultSearch = defaultSearch,
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                    val currentHouse = selectedHouse()
+                    SonifyDemoBottomBar(
+                        items = demoMainItems,
+                        trailingItem = demoTrailingItem,
+                        selectedKey = currentHouse,
+                        onSelected = { house ->
+                            bottomChrome.setCollapsed(false)
+                            bottomChrome.recordHouse(house, visibleHouses)
+                            nowLabel.value = when (house) {
+                                HouseId.Home -> defaultHome
+                                HouseId.Favorites -> defaultFavorites
+                                HouseId.Library -> defaultLibrary
+                                HouseId.Search -> defaultSearch
+                            }
+                            if (house == selectedHouse()) {
+                                onHouseReselected(house)
+                            } else {
+                                onHouseSelected(house)
+                            }
+                        },
+                        onReselect = { house ->
+                            bottomChrome.setCollapsed(false)
+                            onHouseReselected(house)
+                        },
+                        onExpand = { bottomChrome.setCollapsed(false) },
+                        compactProgress = chromeProgressState,
+                        compactItem = demoCompactItem,
+                        detachTrailingItem = detachTrailing,
+                        compactSize = compactButtonSize,
+                        backdrop = navBackdrop,
+                        modifier = exitLayerModifier
+                            .fillMaxWidth(0.93f)
+                            .onSizeChanged {
+                                bottomBarWidthPx.intValue = it.width
+                                height.intValue = it.height
+                            }
+                            .then(chromePointerGate)
+                            .then(yos.music.player.ui.launch.launchRevealModifier(7)),
                     )
                 } else {
-                    Modifier
-                }
-            ),
-            contentAlignment = if (effectiveSplitMode) Alignment.BottomEnd else Alignment.BottomCenter
-        ) {
-            val navItems = remember(
-                visibleHouses,
-                defaultHome,
-                defaultLibrary,
-                defaultSearch,
-                defaultFavorites
-            ) {
-                visibleHouses.map { house ->
-                    houseNavItem(
-                        house = house,
-                        defaultHome = defaultHome,
-                        defaultFavorites = defaultFavorites,
-                        defaultLibrary = defaultLibrary,
-                        defaultSearch = defaultSearch,
+                    val navItems = remember(
+                        visibleHouses,
+                        defaultHome,
+                        defaultLibrary,
+                        defaultSearch,
+                        defaultFavorites,
+                    ) {
+                        visibleHouses.map { house ->
+                            houseNavItem(
+                                house = house,
+                                defaultHome = defaultHome,
+                                defaultFavorites = defaultFavorites,
+                                defaultLibrary = defaultLibrary,
+                                defaultSearch = defaultSearch,
+                            )
+                        }
+                    }
+                    val externalIndex: () -> Int = {
+                        visibleHouses.indexOf(selectedHouse())
+                    }
+                    BottomNavigator(
+                        chromeProgress = chromeProgress,
+                        compactTargetBounds = compactTargetBounds,
+                        onExpandedNavigationBounds = { expandedNavigationBounds.value = it },
+                        initialIndex = remember { externalIndex().coerceAtLeast(0) },
+                        externalIndex = externalIndex,
+                        onIndexChange = { index ->
+                            bottomChrome.setCollapsed(false)
+                            val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
+                            nowLabel.value = navItems.getOrNull(index)?.label ?: nowLabel.value
+                            if (house == selectedHouse()) {
+                                onHouseReselected(house)
+                            } else {
+                                onHouseSelected(house)
+                            }
+                        },
+                        onTabReselected = { index ->
+                            bottomChrome.setCollapsed(false)
+                            val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
+                            if (house == selectedHouse()) {
+                                onHouseReselected(house)
+                            }
+                        },
+                        items = navItems,
+                        containerGlassEnabled = glassProbe.navContainerGlass,
+                        hiddenProducerEnabled = glassProbe.navHiddenProducer,
+                        tabGlassEnabled = glassProbe.navTabGlass,
+                        freezeSample = freezeSample,
+                        horizontalTabLayout = true,
+                        modifier = exitLayerModifier
+                            .widthIn(max = 520.dp)
+                            .fillMaxWidth(0.93f)
+                            .onSizeChanged {
+                                bottomBarWidthPx.intValue = it.width
+                                height.intValue = it.height
+                            }
+                            .then(chromePointerGate)
+                            .then(yos.music.player.ui.launch.launchRevealModifier(7)),
+                        backdrop = navBackdrop,
                     )
                 }
             }
-            val externalIndex: () -> Int = {
-                visibleHouses.indexOf(selectedHouse())
-            }
-            // 注：关闭"工具栏液态玻璃"时，BottomNavigator 内部会退回磨砂胶囊底栏。
-            BottomNavigator(
-                chromeProgress = chromeProgress,
-                compactTargetBounds = compactTargetBounds,
-                onExpandedNavigationBounds = { expandedNavigationBounds.value = it },
-                initialIndex = remember { externalIndex().coerceAtLeast(0) },
-                externalIndex = externalIndex,
-                onIndexChange = { index ->
-                    bottomChrome.setCollapsed(false)
-                    val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
-                    nowLabel.value = navItems.getOrNull(index)?.label ?: nowLabel.value
-                    if (house == selectedHouse()) {
-                        onHouseReselected(house)
-                    } else {
-                        onHouseSelected(house)
-                    }
-                },
-                onTabReselected = { index ->
-                    bottomChrome.setCollapsed(false)
-                    val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
-                    if (house == selectedHouse()) {
-                        onHouseReselected(house)
-                    }
-                },
-                items = navItems,
-                containerGlassEnabled = glassProbe.navContainerGlass,
-                hiddenProducerEnabled = glassProbe.navHiddenProducer,
-                tabGlassEnabled = glassProbe.navTabGlass,
-                containerTintProvider = containerTintProvider,
-                freezeSample = freezeSample,
-                modifier = (
-                        if (applyExitLayer) {
-                            Modifier.graphicsLayer {
-                                val vis = bottomBarVisibility.value * searchChromeVisibility.value
-                                alpha = vis
-                                if (effectiveSplitMode) {
-                                    val exitDistanceX =
-                                        bottomBarWidthPx.intValue.toFloat().coerceAtLeast(1f) +
-                                            splitRegionSideInsetPx +
-                                            24.dp.toPx()
-                                    translationX = (1f - vis) * exitDistanceX
-                                    translationY = 0f
-                                } else {
-                                    translationX = 0f
-                                    translationY = (1f - vis) *
-                                        (height.intValue + navBarBottomInsetPx + 12.dp.toPx())
-                                }
-                            }
-                        } else Modifier
-                        ).then(
-                        if (effectiveSplitMode) {
-                            Modifier
-                                .width(splitBarWidthDp)
-                                .onSizeChanged {
-                                    bottomBarWidthPx.intValue = it.width
-                                    height.intValue = it.height
-                                }
-                        } else {
-                            Modifier
-                                .fillMaxWidth(0.93f)
-                                .onSizeChanged {
-                                    bottomBarWidthPx.intValue = it.width
-                                    height.intValue = it.height
-                                }
-                        }
-                        )
-                    // 命中测试门禁挂在**紧贴底栏内容**的这个节点上（不是外层 fillMaxSize）：
-                    // 画廊页里底栏不可见但仍会响应点击，点了会直接跳 Tab。
-                    .then(chromePointerGate)
-                    // 开屏浮现（第 7 块，最后一块）：绘制期读时间轴，
-                    // 不进组合、不触发重组。
-                    .then(yos.music.player.ui.launch.launchRevealModifier(7)),
-                backdrop = navBackdrop
-            )
         }
-    }
     }
 
     @Composable

@@ -923,6 +923,8 @@
     <string name="bottom_bar_setting_behavior_header">互動</string>
     <string name="bottom_bar_setting_auto_collapse_title">滑動時自動收合</string>
     <string name="bottom_bar_setting_auto_collapse_desc">向下瀏覽頁面時自動收合底欄並精簡顯示播放控制項</string>
+    <string name="bottom_bar_setting_detach_search_title">獨立搜尋按鈕</string>
+    <string name="bottom_bar_setting_detach_search_desc">靜止時將搜尋標籤拆分為右側獨立玻璃圓鈕（iOS 27 樣式）</string>
 
     <!-- 自訂主題色 -->
     <string name="settings_performance_ui_accent_color_title">主題色</string>

@@ -72,6 +72,7 @@ import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import yos.music.player.R
+import yos.music.player.compactRightHouse
 import yos.music.player.supportsCompactBottomChrome
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.data.libraries.BottomBarLaunchTarget
@@ -83,6 +84,7 @@ import yos.music.player.data.libraries.LibraryDisplayMode
 import yos.music.player.data.libraries.LibrarySourceChoice
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.navigation.popBackStackSafely
+import yos.music.player.ui.navigation.toHouseId
 import yos.music.player.ui.pages.discovery.HomeDragMath
 import yos.music.player.ui.pages.settings.DefaultItem
 import yos.music.player.ui.pages.settings.Divider
@@ -94,11 +96,15 @@ import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.pages.settings.SwitchItem
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.widgets.basic.HorizontalBottomBarHeight
 import yos.music.player.ui.widgets.basic.RoundColumn
+import yos.music.player.ui.widgets.basic.SonifyDemoBottomBar
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.Title
+import yos.music.player.ui.widgets.basic.houseGlasmioTabItem
 import yos.music.player.ui.widgets.liquid.LiquidBottomTab
 import yos.music.player.ui.widgets.liquid.LiquidBottomTabs
+import yos.music.player.ui.widgets.liquid.LiquidHorizontalBottomTab
 import yos.music.player.ui.widgets.liquid.LocalLiquidBottomTabDirectAccent
 
 private val PreviewCorner = 20.dp
@@ -148,7 +154,7 @@ internal fun BottomBarSettingContent() {
     val launchTabKey = BottomBarLayoutStore.launchTabKey.value
     val visibleTabIds = remember(tabs) { BottomBarLayoutStore.visibleTabIds() }
     val isDefault = BottomBarLayoutLogic.isDefault(tabs, launchTabKey) &&
-        (!supportsCompactChrome || SettingsLibrary.AutoCollapseBottomBar)
+        (!supportsCompactChrome || (SettingsLibrary.AutoCollapseBottomBar && !SettingsLibrary.BottomBarDetachSearch))
     var showResetConfirm by remember { mutableStateOf(false) }
 
     if (showResetConfirm) {
@@ -162,6 +168,7 @@ internal fun BottomBarSettingContent() {
                 Vibrator.click(context)
                 BottomBarLayoutStore.reset()
                 SettingsLibrary.AutoCollapseBottomBar = true
+                SettingsLibrary.BottomBarDetachSearch = false
             },
             negativeContent = stringResource(id = R.string.bottom_bar_setting_reset_confirm_no),
             onNegative = { showResetConfirm = false },
@@ -211,7 +218,7 @@ internal fun BottomBarSettingContent() {
         if (supportsCompactChrome) {
             GroupSpacer()
 
-            // 4. 滑动自动收缩底栏与播放控件（仅手机端生效）
+            // 4. 滑动自动收缩与独立搜索按钮（仅手机端生效）
             ListHeader(content = stringResource(id = R.string.bottom_bar_setting_behavior_header))
             RoundColumn {
                 SwitchItem(
@@ -222,6 +229,16 @@ internal fun BottomBarSettingContent() {
                             !SettingsLibrary.AutoCollapseBottomBar
                     },
                     checkedLambda = { SettingsLibrary.AutoCollapseBottomBar }
+                )
+                Divider()
+                SwitchItem(
+                    title = stringResource(id = R.string.bottom_bar_setting_detach_search_title),
+                    desc = stringResource(id = R.string.bottom_bar_setting_detach_search_desc),
+                    onClick = {
+                        SettingsLibrary.BottomBarDetachSearch =
+                            !SettingsLibrary.BottomBarDetachSearch
+                    },
+                    checkedLambda = { SettingsLibrary.BottomBarDetachSearch }
                 )
             }
         }
@@ -247,6 +264,9 @@ internal fun BottomBarSettingContent() {
 @Composable
 private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isPhone = supportsCompactBottomChrome(configuration.smallestScreenWidthDp)
+    val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
     val isDark = isFlamingoInDarkMode()
     val solidCapsule = !SettingsLibrary.BarBlurEffect
     val contentColor = if (isDark) Color.White else Color.Black
@@ -261,6 +281,10 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
         }
     }
     val selectedIndex = visibleTabIds.indexOf(selectedPreviewTab).coerceAtLeast(0)
+    val defaultHome = stringResource(R.string.page_home_title)
+    val defaultFavorites = stringResource(R.string.page_favorites_title)
+    val defaultLibrary = stringResource(R.string.page_library_title)
+    val defaultSearch = stringResource(R.string.page_search_title)
 
     GlasmioBackdropHost(
         sampledContentClipped = true,
@@ -280,47 +304,117 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
             )
         },
         overlayContent = { previewBackdrop ->
-            LiquidBottomTabs(
-                selectedTabIndex = { selectedIndex },
-                onTabSelected = { idx ->
-                    visibleTabIds.getOrNull(idx)?.let { tabId ->
-                        Vibrator.click(context)
-                        selectedPreviewTab = tabId
+            if (isPhone && !isLandscape) {
+                val detachTrailing = SettingsLibrary.BottomBarDetachSearch
+                val visibleHouses = remember(visibleTabIds) { visibleTabIds.map { it.toHouseId() } }
+                val trailingHouse = remember(visibleHouses, detachTrailing) {
+                    if (visibleHouses.size >= 2) {
+                        if (detachTrailing) compactRightHouse(visibleHouses) else visibleHouses.lastOrNull()
+                    } else {
+                        null
                     }
-                },
-                onTabReselected = { Vibrator.click(context) },
-                backdrop = previewBackdrop,
-                tabsCount = visibleTabIds.size.coerceAtLeast(1),
-                solidCapsule = solidCapsule,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-            ) {
-                visibleTabIds.forEachIndexed { index, tabId ->
-                    LiquidBottomTab(
-                        onClick = {
+                }
+                val mainHouses = remember(visibleHouses, trailingHouse) {
+                    if (trailingHouse == null) visibleHouses else visibleHouses.filter { it != trailingHouse }
+                }
+                val mainItems = remember(mainHouses, defaultHome, defaultFavorites, defaultLibrary, defaultSearch) {
+                    mainHouses.map {
+                        houseGlasmioTabItem(it, defaultHome, defaultFavorites, defaultLibrary, defaultSearch)
+                    }
+                }
+                val trailingItem = remember(trailingHouse, defaultHome, defaultFavorites, defaultLibrary, defaultSearch) {
+                    trailingHouse?.let {
+                        houseGlasmioTabItem(it, defaultHome, defaultFavorites, defaultLibrary, defaultSearch)
+                    }
+                }
+                val restingCompactProgress = remember { mutableFloatStateOf(0f) }
+                SonifyDemoBottomBar(
+                    items = mainItems,
+                    trailingItem = trailingItem,
+                    selectedKey = selectedPreviewTab.toHouseId(),
+                    onSelected = { house ->
+                        Vibrator.click(context)
+                        selectedPreviewTab = house.tabId
+                    },
+                    onReselect = { Vibrator.click(context) },
+                    onExpand = {},
+                    compactProgress = restingCompactProgress,
+                    detachTrailingItem = detachTrailing,
+                    backdrop = previewBackdrop,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                )
+            } else {
+                val horizontalLayout = isPhone && isLandscape
+                LiquidBottomTabs(
+                    selectedTabIndex = { selectedIndex },
+                    onTabSelected = { idx ->
+                        visibleTabIds.getOrNull(idx)?.let { tabId ->
                             Vibrator.click(context)
                             selectedPreviewTab = tabId
-                        },
-                    ) {
+                        }
+                    },
+                    onTabReselected = { Vibrator.click(context) },
+                    backdrop = previewBackdrop,
+                    tabsCount = visibleTabIds.size.coerceAtLeast(1),
+                    barHeight = if (horizontalLayout) HorizontalBottomBarHeight else 58.dp,
+                    solidCapsule = solidCapsule,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                ) {
+                    visibleTabIds.forEachIndexed { index, tabId ->
                         val selected = index == selectedIndex
                         val useDirectAccent = solidCapsule || LocalLiquidBottomTabDirectAccent.current()
                         val tint = if (useDirectAccent && selected) accentColor else contentColor
-                        Icon(
-                            painter = painterResource(id = tabIconRes(tabId)),
-                            contentDescription = tabTitle(tabId),
-                            tint = tint,
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Text(
-                            text = tabTitle(tabId),
-                            color = tint,
-                            fontSize = 11.5.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
+                        if (horizontalLayout) {
+                            LiquidHorizontalBottomTab(
+                                onClick = {
+                                    Vibrator.click(context)
+                                    selectedPreviewTab = tabId
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = tabIconRes(tabId)),
+                                    contentDescription = tabTitle(tabId),
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = tabTitle(tabId),
+                                    color = tint,
+                                    fontSize = 13.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            LiquidBottomTab(
+                                onClick = {
+                                    Vibrator.click(context)
+                                    selectedPreviewTab = tabId
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = tabIconRes(tabId)),
+                                    contentDescription = tabTitle(tabId),
+                                    tint = tint,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                                Text(
+                                    text = tabTitle(tabId),
+                                    color = tint,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }

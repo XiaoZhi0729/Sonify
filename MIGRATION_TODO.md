@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 4.5 推进中（按 D9 决议实现三端 1:1 Demo 自适应导航：手机竖屏 `BottomNavigationContact` 液态分离底栏 + 手机横屏居中上下横排底栏 + 平板 `GlasmioTabBar <-> GlasmioSidebar` 分栏，并去掉底栏/迷你条染色）  
+> **当前阶段**：Phase 4.5 已完成（三端 1:1 Glasmio Demo 自适应导航 + 去底栏/迷你条染色，已提交并双端安装验收）；下一步进入 Phase 5（业务页面与调试页直调点收口）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -130,7 +130,7 @@
 
 ---
 
-## Phase 4.5：三端 1:1 Glasmio Demo 自适应导航与去底栏/迷你条染色（D9）
+## Phase 4.5：三端 1:1 Glasmio Demo 自适应导航与去底栏/迷你条染色（D9）（已完成）
 
 - [x] **4.5.1 手机竖屏 1:1 Demo 液态分离底栏与图标适配**
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyGlasmioIconResolver.kt`（通过 `LocalGlasmioIconResolver` 将 `GlasmioNavigationBar` / `GlasmioTabBar` 图标映射到 Sonify `ic_uitabbar_*` 矢量图标，同时保留 Glasmio 原生 `sidebar.left` / 箭头图标）
@@ -143,10 +143,10 @@
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyAdaptiveSidebar.kt`（1:1 复刻 `_UITabMorphTransition`、`GlasmioSidebarMorphSurface`、`GlasmioSidebar`、`rememberSidebarBackgroundExtensionBackdrop`、`LocalSonifyTopTabBarActive`、`LocalSonifySidebarInsetPx` 与 `sonifyAdaptiveSidebarContent`）
   - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyTabletSidebarContent.kt`（1:1 `GlasmioSidebarToolbar` / `GlasmioSidebarSearchField` / `GlasmioSidebarRow` / `GlasmioSidebarSectionHeader` 主导航与资料库/设置快捷入口）
   - `Title.kt` 在 `LocalSonifyTopTabBarActive` 时隐藏顶栏居中重复小标题，避免与顶部 `GlasmioTabBar` 重叠，`:app:compileDebugKotlin` 零新增警告通过
-- [ ] **4.5.4 `MainActivity.kt` 接入三端自适应导航 + 去除底栏/迷你条染色 + 全量验收**
-  - `MainActivity.kt` 接入手机竖屏（`SonifyDemoBottomBar`）、手机横屏（居中上下横排底栏，取消旧左右分栏）与平板（`SonifyAdaptiveSidebarHost` + `GlasmioTabBar` + `GlasmioSidebar`，全屏播放页覆盖双栏）三态切换，并移除底栏与 `PlayerShell` 的详情页取色染色
-  - `BottomBarSetting.kt` 增加「独立搜索按钮」选项并同步预览
-  - 运行完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 与全部相关单测
+- [x] **4.5.4 `MainActivity.kt` 接入三端自适应导航 + 去除底栏/迷你条染色 + 全量验收**
+  - `MainActivity.kt` 接入手机竖屏（`SonifyDemoBottomBar`）、手机横屏（居中上下横排底栏，取消旧左右分栏）与平板（`SonifyAdaptiveSidebarHost` + `GlasmioTabBar` + `GlasmioSidebar`，全屏播放页覆盖双栏）三态切换，并彻底移除底栏、紧凑圆钮与 `PlayerShell` 的详情页取色染色
+  - `BottomBarSetting.kt` 与四语 `strings.xml` 增加「独立搜索按钮」选项并同步实时预览
+  - 运行完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 与 9 组核心单测全部绿灯通过
 
 ---
 

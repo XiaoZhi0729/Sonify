@@ -1029,6 +1029,8 @@
     <string name="bottom_bar_setting_behavior_header">交互</string>
     <string name="bottom_bar_setting_auto_collapse_title">滑动时自动收缩</string>
     <string name="bottom_bar_setting_auto_collapse_desc">向下浏览页面时自动收起底栏并紧凑显示播放控件</string>
+    <string name="bottom_bar_setting_detach_search_title">独立搜索按钮</string>
+    <string name="bottom_bar_setting_detach_search_desc">静止时将搜索标签拆分为右侧独立玻璃圆钮（iOS 27 样式）</string>
 
     <!-- 自定义主题色 -->
     <string name="settings_performance_ui_accent_color_title">主题色</string>

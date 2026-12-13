@@ -893,6 +893,8 @@
     <string name="bottom_bar_setting_behavior_header">動作</string>
     <string name="bottom_bar_setting_auto_collapse_title">スクロール時に自動で折りたたむ</string>
     <string name="bottom_bar_setting_auto_collapse_desc">下にスクロールするとボトムバーとミニプレーヤーをコンパクト表示にします</string>
+    <string name="bottom_bar_setting_detach_search_title">独立した検索ボタン</string>
+    <string name="bottom_bar_setting_detach_search_desc">検索タブを右側の独立したガラス円形ボタンとして表示します</string>
 
     <!-- テーマカラー -->
     <string name="settings_performance_ui_accent_color_title">テーマカラー</string>

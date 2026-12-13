@@ -1030,6 +1030,8 @@
     <string name="bottom_bar_setting_behavior_header">Behavior</string>
     <string name="bottom_bar_setting_auto_collapse_title">Auto-collapse on scroll</string>
     <string name="bottom_bar_setting_auto_collapse_desc">Shrink the bottom bar and mini player when scrolling down</string>
+    <string name="bottom_bar_setting_detach_search_title">Detached search button</string>
+    <string name="bottom_bar_setting_detach_search_desc">Place the search tab as a separate circular glass button on the right</string>
 
     <!-- Custom Theme Color -->
     <string name="settings_performance_ui_accent_color_title">Theme Color</string>
