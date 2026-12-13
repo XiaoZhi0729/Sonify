@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId "com.sonify.music"
-        minSdk 23
+        minSdk 31
         targetSdk 34
         // 版本号单一来源在根目录 gradle.properties（APP_VERSION_*），在此读取
         versionCode APP_VERSION_CODE.toInteger()
@@ -127,11 +127,10 @@ dependencies {
     implementation "com.mocharealm.accompanist:lyrics-ui:2.0.0-rc.2-patched28"
     implementation "com.mocharealm.accompanist:lyrics-core-jvm:0.5.0"
 
-    // 液态玻璃：backdrop 已按官方 fork 源码移植进 app/src/main/java/com/kyant/backdrop
-    // （不再依赖 io.github.kyant0:backdrop:1.0.5 —— 该 artifact 缺 obtainGraphicsLayer()
-    //   按需建层路径，会导致 drawBackdrop 走「直采」分支、玻璃层无输出）
-    implementation "io.github.kyant0:shapes:1.0.0"
-    // fork 的 AGSL 注解（@Language("AGSL")）
+    // 液态玻璃：Glasmio 0.1.6（Maven Central 预编译 AAR，传递引入 glasmio-glass / glasmio-core /
+    // glasmio-icons / capsule:2.1.3 / shapes:1.2.1）；过渡期与旧 com.kyant.backdrop 共存直至 Phase 6 清理
+    implementation "io.github.neoruaa.glasmio:glasmio-ui:0.1.6"
+    // 旧 backdrop fork 的 AGSL 注解（@Language("AGSL")），Phase 6 随 com.kyant.backdrop 一并评估清理
     implementation "org.jetbrains:annotations:26.1.0"
 
     // 关于页横幅连点 10 次的彩带（与 Cresto 同版本、同参数）
@@ -195,13 +194,6 @@ dependencies {
     implementation "com.github.FunnySaltyFish.ComposeDataSaver:data-saver:1.1.9"
 
     implementation "com.github.promeg:tinypinyin:2.0.2"
-
-    // 2.1.0：Blur 样式可在样式块内直接读动画值（无需重建样式/重组调用点），
-    // 并修复 content 自模糊的边缘漏透明像素（#1726）与 API 31 滚动时陈旧内容（#1509）。
-    // 版本选择只动这里；Compose 版本由 Haze 的传递依赖决定（见依赖报告），不在本文件锁死。
-    implementation("dev.chrisbanes.haze:haze:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur-materials:2.1.0")
 
     // 人声分离实时推理（TFLite 解释器 + 硬件加速）
     // -api 件不可省：Interpreter/Tensor 的公开类型在 api artifact 里，缺了会报

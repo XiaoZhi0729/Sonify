@@ -36,10 +36,11 @@
    - **引入 Glasmio 的同一批次，必须删除 `app/src/main/java/com/kyant/capsule/` 全部 16 个源码文件**，否则编译必然报 Duplicate Class。
    - 同时检查 `MochiPrimitives.kt`、`ListenTogether*.kt`、`SearchPage.kt` 等文件对 `ContinuousCapsule`、`G1Continuity`、`toPath` 的引用与 `capsule:2.1.3` 的兼容性。
 2. **形状库版本（`com.kyant.shapes`）**：
-   - `glasmio-glass:0.1.6` 通过 `api("io.github.kyant0:shapes:1.2.1")` 传递形状库；移除 `app/build.gradle` 中旧的 `io.github.kyant0:shapes:1.0.0`。
-3. **JVM 与 Compose 版本对齐**：
-   - Glasmio 0.1.6 使用 `JavaVersion.VERSION_21`、`compose-bom:2026.09.00`、`foundation:1.12.1`、`activity-compose:1.13.0`。
-   - 引入后需检查 `app/build.gradle` 的 `compileOptions`（升至 `VERSION_21` 或核对 Kotlin `jvmTarget`）以及 `cupertino` / `lyrics-ui` / `overscroll_core` / `accompanist` 与 Compose 1.12.1 的二进制兼容性。
+   - `glasmio-glass:0.1.6` 通过 `api("io.github.kyant0:shapes:1.2.1")` 传递形状库；已移除 `app/build.gradle` 中旧的 `io.github.kyant0:shapes:1.0.0`。
+   - **实测 `shapes:1.2.1` 签名变更**：`RoundedRectangularShape.cornerRadii(...)` 已替换为 `corners(size, direction, density)`（返回 `.topLeft/.topRight/.bottomRight/.bottomLeft`）；`Capsule` 变为类构造 `Capsule()`（不再是伴生对象）。
+3. **JVM、内存与 Compose 版本对齐**：
+   - Glasmio 0.1.6 传递引入 `compose-bom:2026.09.00`、`foundation:1.12.1`、`activity-compose:1.13.0`；在当前 `compileOptions = VERSION_11` + Kotlin `2.4.20` 下实测与全仓第三方库零冲突通过。
+   - **内存约束**：首次全量编译含 Glasmio 与 Compose 1.12.1 会超出原 `1536m` 堆上限，已将 `gradle.properties` 中 `kotlin.daemon.jvmargs` 提升至 `-Xmx2560m`。
 4. **可同步清理的死依赖**：
    - `dev.chrisbanes.haze:haze*:2.1.0`（全仓 Kotlin 代码 0 引用）。
    - 迁移完成后删除 `app/src/main/java/com/kyant/backdrop/`（41 main + 2 test）、`:liquid_menu_core` 模块、以及不再需要的 `org.jetbrains:annotations:26.1.0`。
@@ -67,6 +68,7 @@
 ### 2. 主题适配（`YosMusicTheme` → `GlasmioTheme`）
 - 保留 `YosMusicTheme` 的莫奈动态取色、封面取色与深浅色切换逻辑，在内部组装 `GlassColors`、`GlassAppearance`、`GlasmioShapes`，再委托给 `GlasmioTheme(...)`。
 - **禁止双层 `MaterialTheme` 嵌套**：`GlasmioTheme` 内部已经调用 `MaterialTheme(colorScheme, materialShapes, materialTypography, content)`。原有的 `LocalTextSelectionColors`、`LocalOverscrollFactory`、`LocalMonetThemeStatus` 仍须置于 `GlasmioTheme` 内容块**内部**，防止被内部 `MaterialTheme` 覆盖。
+- **关闭 Glasmio 自动刘海/Insets 覆盖**：`GlasmioTheme` 默认会调用 `ProvideGlasmioDisplayCutoutFix()` 覆盖宿主 View 的 `OnApplyWindowInsetsListener` 与 `WindowInsetsAnimation.Callback`。由于 Sonify 已有 `enableEdgeToEdge()` + `ProvideRawWindowInsets` + `StatusBarTopPin`，必须在 `GlasmioTheme` 外层显式提供 `LocalGlasmioDisplayCutoutFixEnabled provides false`。
 - `GlassAppearance` 映射约定（已按 D5 确认）：
   - `liquidGlassEnabled = SettingsLibrary.BarBlurEffect`
   - `reduceTransparency = false`

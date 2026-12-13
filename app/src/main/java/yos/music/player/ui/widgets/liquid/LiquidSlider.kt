@@ -64,7 +64,8 @@ import yos.music.player.ui.widgets.mochi.MochiSlider
  * [backdrop] 必须是"不会包含自身"的采样源 —— 本页在 `Title` 的录制子树内，
  * 传页面 backdrop 会自引用递归（SIGSEGV），设置页内按 LiquidSwitch 的先例传画布色兜底。
  */
-private val LiquidSliderCapsuleShapeProvider: () -> Shape = { Capsule }
+private val LiquidSliderCapsuleShape = Capsule()
+private val LiquidSliderCapsuleShapeProvider: () -> Shape = { LiquidSliderCapsuleShape }
 private val LiquidSliderThumbShadow = Shadow(
     radius = 4f.dp,
     color = Color.Black.copy(alpha = 0.05f)
@@ -210,7 +211,7 @@ fun LiquidSlider(
             // 44dp 全行命中区放在下面同级节点上。
             Box(
                 Modifier
-                    .clip(Capsule)
+                    .clip(LiquidSliderCapsuleShape)
                     .background(trackColor)
                     .height(6f.dp)
                     .fillMaxWidth()
@@ -218,7 +219,7 @@ fun LiquidSlider(
 
             Box(
                 Modifier
-                    .clip(Capsule)
+                    .clip(LiquidSliderCapsuleShape)
                     .background(accentColor)
                     .height(6f.dp)
                     .layout { measurable, constraints ->

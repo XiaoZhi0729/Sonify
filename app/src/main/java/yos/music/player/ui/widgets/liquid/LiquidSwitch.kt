@@ -83,7 +83,8 @@ internal fun isLiquidControlGlassActive(
     pressProgress: Float,
 ): Boolean = isPressed || pressProgress > 0.001f
 
-private val LiquidCapsuleShapeProvider: () -> Shape = { Capsule }
+private val LiquidCapsuleShape = Capsule()
+private val LiquidCapsuleShapeProvider: () -> Shape = { LiquidCapsuleShape }
 
 @Composable
 fun LiquidSwitch(
@@ -235,7 +236,7 @@ fun LiquidSwitch(
         Box(
             Modifier
                 .layerBackdrop(trackBackdrop, enabled = trackBackdropEnabled)
-                .clip(Capsule)
+                .clip(LiquidCapsuleShape)
                 .drawBehind {
                     drawRect(lerp(trackColor, accentColor, dampedDragAnimation.value))
                 }

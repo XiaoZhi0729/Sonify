@@ -8,10 +8,10 @@
 ## Phase 0：准备、依赖接入与主题桥接（当前批次）
 
 - [x] **0.1 确认 D1~D7 决策并从 `7ea742c` 切出 `feat/migrate-glasmio` 分支**
-- [ ] **0.2 Gradle 依赖接入与冲突清理**
-  - `app/build.gradle`：`minSdk` 升至 `31`，引入 `io.github.neoruaa.glasmio:glasmio-ui:0.1.6`，移除 `io.github.kyant0:shapes:1.0.0` 与未使用的 `dev.chrisbanes.haze:*`（`:liquid_menu_core` 保留至 Phase 2 移除）；核查 `JavaVersion` / Compose 版本对齐
+- [x] **0.2 Gradle 依赖接入与冲突清理**
+  - `app/build.gradle`：`minSdk` 升至 `31`，引入 `io.github.neoruaa.glasmio:glasmio-ui:0.1.6`，移除 `io.github.kyant0:shapes:1.0.0` 与未使用的 `dev.chrisbanes.haze:*`（`:liquid_menu_core` 保留至 Phase 2 移除）；`gradle.properties` 将 `kotlin.daemon.jvmargs` 提至 `-Xmx2560m`
   - 删除 `app/src/main/java/com/kyant/capsule/`（16 文件，消除与 `io.github.kyant0:capsule:2.1.3` 的 Duplicate Class 冲突）
-  - 验证全仓 24 个 `com.kyant.capsule.*` 与 14 个 `com.kyant.shapes.*` 调用点编译通过（重点核查 `MochiPrimitives.kt`、`ListenTogether*.kt`、`CirroCornerMaskClip.kt`、`NavigationCaller.kt`）
+  - 适配 `shapes:1.2.1`（`corners()` 与 `Capsule()`）：`CirroCornerMaskClip.kt`、`Lens.kt`、`HighlightStyle.kt`、`Ios27GlassEdge.kt`、`WrapHighlightStyle.kt`、`LiquidSlider.kt`、`LiquidSwitch.kt`，`:app:compileDebugKotlin` 编译通过
 - [ ] **0.3 主题桥接与临时共存桥接器**
   - `app/src/main/java/yos/music/player/ui/theme/Theme.kt`（在 `YosMusicTheme` 内接入 `GlasmioTheme` + `GlassColors` + `GlassAppearance(glassDiffusion)` + `GlasmioShapes`，避免双层 `MaterialTheme` 嵌套）
   - 新增临时桥接 `app/src/main/java/yos/music/player/ui/widgets/liquid/GlasmioBackdropBridge.kt`（实现 `com.kyant.backdrop.Backdrop` ↔ `io.github.neoruaa.glasmio.glass.render.Backdrop` 零拷贝互转，Phase 6 删除）

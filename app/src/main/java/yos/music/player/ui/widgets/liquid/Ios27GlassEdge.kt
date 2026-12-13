@@ -441,12 +441,12 @@ private fun DrawScope.getEdgeCornerRadii(shape: Shape): FloatArray {
     val maxRadius = size.minDimension / 2f
     return when (shape) {
         is RoundedRectangularShape -> {
-            val radii = shape.cornerRadii(size, layoutDirection, this)
+            val corners = shape.corners(size, layoutDirection, this)
             floatArrayOf(
-                radii[0].fastCoerceAtMost(maxRadius),
-                radii[1].fastCoerceAtMost(maxRadius),
-                radii[2].fastCoerceAtMost(maxRadius),
-                radii[3].fastCoerceAtMost(maxRadius),
+                corners.topLeft.fastCoerceAtMost(maxRadius),
+                corners.topRight.fastCoerceAtMost(maxRadius),
+                corners.bottomRight.fastCoerceAtMost(maxRadius),
+                corners.bottomLeft.fastCoerceAtMost(maxRadius),
             )
         }
         is AbsoluteRoundedCornerShape -> {

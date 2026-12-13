@@ -128,10 +128,13 @@ internal fun BackdropEffectScope.createLensRenderEffect(
 private val BackdropEffectScope.cornerRadii: FloatArray?
     get() = when (val shape = shape) {
         is RoundedRectangularShape -> {
-            // shapes 1.0.0 的 API：cornerRadii(size, layoutDirection, density) 直接返回
-            // [topLeft, topRight, bottomRight, bottomLeft] 的 px 数组。
-            // （1.2.1 起改成了 corners() 返回对象，本项目用 1.0.0，故走旧签名。）
-            shape.cornerRadii(size, layoutDirection, this)
+            val corners = shape.corners(size, layoutDirection, this)
+            floatArrayOf(
+                corners.topLeft,
+                corners.topRight,
+                corners.bottomRight,
+                corners.bottomLeft,
+            )
         }
 
         is AbsoluteRoundedCornerShape -> {

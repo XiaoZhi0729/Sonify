@@ -74,15 +74,13 @@ data class CirroCornerSpec(
     fun resolve(size: Size, direction: LayoutDirection, density: Density): CirroCornerRadii {
         val maxHalf = (minOf(size.width, size.height) * 0.5f).coerceAtLeast(0f)
         shapeOverride?.let { shape ->
-            val arr = shape.cornerRadii(size, direction, density)
-            if (arr.size >= 4) {
-                return CirroCornerRadii(
-                    topLeft = arr[0].coerceIn(0f, maxHalf),
-                    topRight = arr[1].coerceIn(0f, maxHalf),
-                    bottomRight = arr[2].coerceIn(0f, maxHalf),
-                    bottomLeft = arr[3].coerceIn(0f, maxHalf),
-                )
-            }
+            val corners = shape.corners(size, direction, density)
+            return CirroCornerRadii(
+                topLeft = corners.topLeft.coerceIn(0f, maxHalf),
+                topRight = corners.topRight.coerceIn(0f, maxHalf),
+                bottomRight = corners.bottomRight.coerceIn(0f, maxHalf),
+                bottomLeft = corners.bottomLeft.coerceIn(0f, maxHalf),
+            )
         }
         val ts = with(density) { topStart.toPx() }.coerceIn(0f, maxHalf)
         val te = with(density) { topEnd.toPx() }.coerceIn(0f, maxHalf)
