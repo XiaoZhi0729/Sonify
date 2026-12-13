@@ -243,17 +243,24 @@ fun LiquidDropdownRow(
     // 跟手滑选：面板下发状态时，行不再挂 clickable（两个手势状态互相抢事件正是
     // 「先按住再滑动会跳状态」的根因），改由面板手势层统一命中 + 执行 + 画高亮
     val dragSelect = LocalDropdownPanelDragSelect.current
+    val inCascadingChild = yos.music.player.ui.widgets.dropdown.LocalCascadingSubmenuChild.current
     // 行高可能小于 2.0125×17dp（歌曲菜单收紧行距时），未钳制的 squircle 角曲线会在
     // 左右两侧中点自相交出倒三角，必须走钳制版
     val rowShape = squircle(17.dp)
 
     Row(
         modifier = modifier
-            .padding(
-                start = 8.dp,
-                end = 8.dp,
-                top = if (isFirst) 8.dp else 0.dp,
-                bottom = if (isLast) 8.dp else 0.dp,
+            .then(
+                if (inCascadingChild) {
+                    Modifier
+                } else {
+                    Modifier.padding(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = if (isFirst) 8.dp else 0.dp,
+                        bottom = if (isLast) 8.dp else 0.dp,
+                    )
+                }
             )
             .clip(rowShape)
             .then(
@@ -283,7 +290,10 @@ fun LiquidDropdownRow(
                         )
                 }
             )
-            .padding(horizontal = 14.dp, vertical = verticalPadding)
+            .padding(
+                horizontal = if (inCascadingChild) 12.dp else 14.dp,
+                vertical = verticalPadding,
+            )
             .alpha(if (enabled) 1f else 0.4f),
         verticalAlignment = Alignment.CenterVertically,
     ) {

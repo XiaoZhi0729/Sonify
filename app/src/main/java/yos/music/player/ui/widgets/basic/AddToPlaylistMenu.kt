@@ -3,18 +3,10 @@ package yos.music.player.ui.widgets.basic
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -74,7 +65,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick as onSemanticsClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -106,26 +96,27 @@ import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.LocalDropdownPanelDragSelect
+import yos.music.player.ui.widgets.dropdown.SonifyCascadingState
+import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuHeader
+import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuOverlay
+import yos.music.player.ui.widgets.dropdown.cascadingSourceRowBounds
 import yos.music.player.ui.widgets.dropdown.dropdownPanelEntry
 import yos.music.player.ui.widgets.dropdown.dropdownTriggerGesture
 import yos.music.player.ui.widgets.dropdown.rememberDropdownTriggerGestureState
+import yos.music.player.ui.widgets.dropdown.rememberSonifyCascadingState
 
-/** 两块页面（一级菜单 / 歌单列表）共用固定宽度：列宽按内容算，换页会跳宽。 */
+/** 一级操作菜单固定宽度（二级级联歌单卡自动继承此宽度，展开零跳宽）。 */
 private val AddToPlaylistPanelWidth = 216.dp
 
-/** 歌单列表固定表头高度（行高 ≈ 8 + 10.5×2 + 19）。 */
+/** 歌单列表固定表头高度（独立模式使用）。 */
 private val AddToPlaylistHeaderHeight = 48.dp
 
 /** 歌曲菜单专用行内上下边距：比默认 10.5dp 收紧一点。 */
 private val SongMenuRowVerticalPadding = 8.dp
 
-// 一级菜单 ⇄ 歌单列表的换页动画：弹簧都不过冲太明显，可被下一次点击直接打断重定向。
-// 位移只走面板宽度的 1/5，配合淡入淡出，读感是"内容平移"而不是整块玻璃在飞。
-private val AddToPlaylistSlideSpec = spring<IntOffset>(dampingRatio = 0.9f, stiffness = 420f)
 private val AddToPlaylistSizeSpec = spring<IntSize>(dampingRatio = 0.92f, stiffness = 380f)
-private val AddToPlaylistFadeSpec = tween<Float>(180, easing = FastOutSlowInEasing)
 
-private enum class AddToPlaylistPage { Actions, Playlists }
+private enum class SongMenuSubmenu { Playlists }
 
 private class SongMenuAnchor {
     var coords: LayoutCoordinates? = null
@@ -198,7 +189,7 @@ fun SongAddToPlaylistButton(
             music.mediaId != null && queue[currentIndex + 1].mediaId == music.mediaId
     } else false
 
-    var page by remember { mutableStateOf(AddToPlaylistPage.Actions) }
+    val cascading = rememberSonifyCascadingState<SongMenuSubmenu>(parentVisible = expanded)
     val anchor = remember { SongMenuAnchor() }
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
     val heightCap = if (menuActive) rememberAddToPlaylistHeightCap(anchorBounds) else 290.dp
@@ -209,6 +200,7 @@ fun SongAddToPlaylistButton(
         if (menuAccount != anchor.openedAccount) {
             LaunchedEffect(menuAccount) {
                 follow.reset()
+                cascading.close()
                 expanded = false
                 retainedForExit = false
             }
@@ -223,13 +215,12 @@ fun SongAddToPlaylistButton(
     }
 
     // 跟手滑选：面板级**单一竖轴状态 + 二维命中**——顶排横钮靠 X 区间区分、
-    // 下方行靠 Y 区间区分，一次手势可跨区域自由滑选；歌单列表页置 null 让行回 clickable。
+    // 下方行靠 Y 区间区分，一次手势可跨区域自由滑选；二级歌单卡走独立级联覆层。
     // 提到触发区前面：触发区手势要与面板共享同一份状态（长按展开后不停手滑选）。
     val dragSelect = remember { DropdownPanelDragSelectState() }
     val triggerGesture = rememberDropdownTriggerGestureState(dragSelect)
     val openMenu: () -> Unit = {
-        // 每次打开都回到一级页，避免上次停在歌单列表
-        page = AddToPlaylistPage.Actions
+        cascading.close()
         anchor.openedAccount = KugouAccountState.userid
         anchorBounds = anchor.currentBounds()
         retainedForExit = true
@@ -300,20 +291,44 @@ fun SongAddToPlaylistButton(
                 onDismissRequest = { expanded = false },
                 onDismissFinished = { retainedForExit = false },
                 backdrop = LocalTitlePageBackdrop.current,
+                recedeFraction = { cascading.geometry },
+                backEnabled = !cascading.isSubmenuExpanded,
                 onFractionProgress = follow::onProgress,
-                dragSelectState = if (page == AddToPlaylistPage.Actions) dragSelect else null,
+                dragSelectState = dragSelect,
+                overlayContent = { overlayScope ->
+                    SonifyCascadingSubmenuOverlay(
+                        overlayScope = overlayScope,
+                        state = cascading,
+                        onDismissAll = { expanded = false },
+                        header = { _, headerState ->
+                            SonifyCascadingSubmenuHeader(
+                                title = stringResource(R.string.add_to_playlist_menu_entry),
+                                headerState = headerState,
+                                leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
+                                verticalPadding = SongMenuRowVerticalPadding,
+                            )
+                        },
+                        body = {
+                            AddToPlaylistPickerPanel(
+                                song = music,
+                                heightCap = heightCap,
+                                onBack = { cascading.close() },
+                                onDismiss = { expanded = false },
+                                embeddedInCascadingSubmenu = true,
+                            )
+                        },
+                    )
+                },
             ) {
-                AddToPlaylistPanel(
-                    page = page,
+                AddToPlaylistActionsPanel(
+                    cascading = cascading,
                     heightCap = heightCap,
-                    song = music,
                     canOpenArtist = canOpenArtist,
                     isFavorite = isFavorite,
                     showNotInterested = isOnline,
                     notInterested = notInterested,
                     isNextInQueue = isNextInQueue,
-                    onBack = { page = AddToPlaylistPage.Actions },
-                    onOpenPicker = { page = AddToPlaylistPage.Playlists },
+                    onOpenPicker = { cascading.toggle(SongMenuSubmenu.Playlists) },
                     onOpenArtist = {
                         expanded = false
                         artistNavigator?.invoke(music)
@@ -375,7 +390,7 @@ fun SongAddToPlaylistButton(
                         }
                     },
                     onNotInterested = {
-                        val onlineHash = hash ?: return@AddToPlaylistPanel
+                        val onlineHash = hash ?: return@AddToPlaylistActionsPanel
                         // 可切换：已标记则取消；点完自动收起菜单
                         expanded = false
                         val target = !notInterested
@@ -407,7 +422,6 @@ fun SongAddToPlaylistButton(
                             delete()
                         }
                     },
-                    onDismiss = { expanded = false },
                 )
             }
         }
@@ -435,22 +449,17 @@ private fun rememberAddToPlaylistHeightCap(anchorBounds: IntRect): Dp {
 }
 
 /**
- * 面板内容：一级菜单 / 歌单列表。
- *
- * [page] 等值全部由调用方读好后传入（见 [SongAddToPlaylistButton] 里的说明），
- * 不要在这里读 State。
+ * 一级操作菜单面板：顶部三按钮 + 操作行，点击「添加至歌单」后通过 Glasmio 1:1 级联覆层原位展开歌单卡。
  */
 @Composable
-private fun AddToPlaylistPanel(
-    page: AddToPlaylistPage,
+private fun AddToPlaylistActionsPanel(
+    cascading: SonifyCascadingState<SongMenuSubmenu>,
     heightCap: Dp,
-    song: YosMediaItem,
     canOpenArtist: Boolean,
     isFavorite: Boolean,
     showNotInterested: Boolean,
     notInterested: Boolean,
     isNextInQueue: Boolean,
-    onBack: () -> Unit,
     onOpenPicker: () -> Unit,
     onOpenArtist: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -458,201 +467,140 @@ private fun AddToPlaylistPanel(
     onPlayNext: () -> Unit,
     onNotInterested: () -> Unit,
     onDelete: (() -> Unit)?,
-    onDismiss: () -> Unit,
 ) {
+    val contentColor = Color.Black withNight Color.White
+    val isPlaylistLast = !showNotInterested && onDelete == null
     Column(
         modifier = Modifier
             .width(AddToPlaylistPanelWidth)
             .heightIn(max = heightCap)
+            .verticalScroll(rememberScrollState()),
     ) {
-        // 换页动画：新页从行进方向平移 1/5 宽 + 淡入，旧页反向退出，容器高度由
-        // SizeTransform 弹簧跟随。两个方向对称、全部走 spring，重复点击可在动画中途
-        // 直接改向（可打断），每次展开的观感一致（可复现）。
-        AnimatedContent(
-            targetState = page,
-            transitionSpec = {
-                val direction = if (targetState == AddToPlaylistPage.Playlists) 1 else -1
-                ContentTransform(
-                    targetContentEnter = slideInHorizontally(
-                        animationSpec = AddToPlaylistSlideSpec,
-                        initialOffsetX = { width -> direction * (width / 5) }
-                    ) + fadeIn(animationSpec = AddToPlaylistFadeSpec),
-                    initialContentExit = slideOutHorizontally(
-                        animationSpec = AddToPlaylistSlideSpec,
-                        targetOffsetX = { width -> -direction * (width / 5) }
-                    ) + fadeOut(animationSpec = AddToPlaylistFadeSpec),
-                    sizeTransform = SizeTransform(clip = true) { _, _ ->
-                        AddToPlaylistSizeSpec
-                    }
-                )
-            },
-            modifier = Modifier.clipToBounds(),
-            label = "AddToPlaylistPage",
-        ) { currentPage ->
-            AddToPlaylistPageContent(
-                page = currentPage,
-                heightCap = heightCap,
-                song = song,
-                canOpenArtist = canOpenArtist,
-                isFavorite = isFavorite,
-                showNotInterested = showNotInterested,
-                notInterested = notInterested,
-                isNextInQueue = isNextInQueue,
-                onBack = onBack,
-                onOpenPicker = onOpenPicker,
-                onOpenArtist = onOpenArtist,
-                onToggleFavorite = onToggleFavorite,
-                onPlay = onPlay,
-                onPlayNext = onPlayNext,
-                onNotInterested = onNotInterested,
-                onDelete = onDelete,
-                onDismiss = onDismiss,
+        // 顶部竖版动作区（对齐参考图）：图标在上、文字在下，按钮等分宽度。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = cascading.parentContentAlpha() }
+                .padding(start = 8.dp, end = 8.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TopActionButton(
+                icon = painterResource(
+                    if (isFavorite) R.drawable.ic_song_menu_star
+                    else R.drawable.ic_song_menu_star_outline
+                ),
+                label = stringResource(
+                    if (isFavorite) R.string.song_menu_unfavorite
+                    else R.string.song_menu_favorite
+                ),
+                onClick = onToggleFavorite,
+                modifier = Modifier.weight(1f),
+            )
+            TopActionButton(
+                icon = painterResource(
+                    if (isNextInQueue) R.drawable.ic_song_menu_plus_circle_fill
+                    else R.drawable.ic_song_menu_plus_circle
+                ),
+                // 已在下一首时按钮变成「取消」语义：再点一次把这一条从播放列表移除
+                label = stringResource(
+                    if (isNextInQueue) R.string.song_menu_play_next_cancel
+                    else R.string.song_menu_play_next
+                ),
+                onClick = onPlayNext,
+                modifier = Modifier.weight(1f),
+            )
+            TopActionButton(
+                icon = painterResource(R.drawable.ic_song_menu_play),
+                label = stringResource(R.string.song_menu_play),
+                onClick = onPlay,
+                modifier = Modifier.weight(1f),
+                // play.fill 的三角形占满 24 高，同尺寸下比圆/星显得更大，缩一档做视觉配平
+                iconSize = 19.dp,
             )
         }
-    }
-}
-
-@Composable
-private fun AddToPlaylistPageContent(
-    page: AddToPlaylistPage,
-    heightCap: Dp,
-    song: YosMediaItem,
-    canOpenArtist: Boolean,
-    isFavorite: Boolean,
-    showNotInterested: Boolean,
-    notInterested: Boolean,
-    isNextInQueue: Boolean,
-    onBack: () -> Unit,
-    onOpenPicker: () -> Unit,
-    onOpenArtist: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onPlay: () -> Unit,
-    onPlayNext: () -> Unit,
-    onNotInterested: () -> Unit,
-    onDelete: (() -> Unit)?,
-    onDismiss: () -> Unit,
-) {
-    when (page) {
-        AddToPlaylistPage.Actions -> Column(
-            modifier = Modifier
-                .width(AddToPlaylistPanelWidth)
-                .verticalScroll(rememberScrollState())
-        ) {
-            // 顶部竖版动作区（对齐参考图）：图标在上、文字在下，两个按钮等分宽度。
-            // 六个选项共用面板的单一滑选手势：竖轴状态下顶排三钮靠**二维命中的
-            // X 区间**区分（同一条 Y 带），与下方文字行可在一次手势里连续滑选
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 8.dp, top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TopActionButton(
-                    icon = painterResource(
-                        if (isFavorite) R.drawable.ic_song_menu_star
-                        else R.drawable.ic_song_menu_star_outline
-                    ),
-                    label = stringResource(
-                        if (isFavorite) R.string.song_menu_unfavorite
-                        else R.string.song_menu_favorite
-                    ),
-                    onClick = onToggleFavorite,
-                    modifier = Modifier.weight(1f),
-                )
-                TopActionButton(
-                    icon = painterResource(
-                        if (isNextInQueue) R.drawable.ic_song_menu_plus_circle_fill
-                        else R.drawable.ic_song_menu_plus_circle
-                    ),
-                    // 已在下一首时按钮变成「取消」语义：再点一次把这一条从播放列表移除
-                    label = stringResource(
-                        if (isNextInQueue) R.string.song_menu_play_next_cancel
-                        else R.string.song_menu_play_next
-                    ),
-                    onClick = onPlayNext,
-                    modifier = Modifier.weight(1f),
-                )
-                TopActionButton(
-                    icon = painterResource(R.drawable.ic_song_menu_play),
-                    label = stringResource(R.string.song_menu_play),
-                    onClick = onPlay,
-                    modifier = Modifier.weight(1f),
-                    // play.fill 的三角形占满 24 高，同尺寸下比圆/星显得更大，缩一档做视觉配平
-                    iconSize = 19.dp,
-                )
-            }
-            MenuDivider()
-            if (canOpenArtist) {
-                LiquidDropdownRow(
-                    text = stringResource(R.string.song_menu_go_artist),
-                    selected = false,
-                    onClick = onOpenArtist,
-                    isFirst = false,
-                    showSelectedIcon = false,
-                    verticalPadding = SongMenuRowVerticalPadding,
-                    leadingIcon = painterResource(R.drawable.ic_song_recognition),
-                )
-                MenuDivider()
-            }
+        MenuDivider(modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() })
+        if (canOpenArtist) {
             LiquidDropdownRow(
-                text = stringResource(R.string.add_to_playlist_menu_entry),
+                text = stringResource(R.string.song_menu_go_artist),
                 selected = false,
-                onClick = onOpenPicker,
+                onClick = onOpenArtist,
                 isFirst = false,
-                isLast = !showNotInterested && onDelete == null,
                 showSelectedIcon = false,
                 verticalPadding = SongMenuRowVerticalPadding,
-                leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
+                leadingIcon = painterResource(R.drawable.ic_song_recognition),
+                modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
             )
-            if (showNotInterested) {
-                MenuDivider()
-                LiquidDropdownRow(
-                    text = stringResource(
-                        if (notInterested) R.string.song_menu_cancel_not_interested
-                        else R.string.song_menu_not_interested
-                    ),
-                    selected = false,
-                    onClick = onNotInterested,
-                    isFirst = false,
-                    isLast = onDelete == null,
-                    showSelectedIcon = false,
-                    verticalPadding = SongMenuRowVerticalPadding,
-                    leadingIcon = painterResource(
-                        if (notInterested) R.drawable.ic_song_menu_thumbs_down_fill
-                        else R.drawable.ic_song_menu_thumbs_down
-                    ),
-                )
-            }
-            if (onDelete != null) {
-                MenuDivider()
-                LiquidDropdownRow(
-                    text = stringResource(R.string.online_playlist_track_remove),
-                    selected = false,
-                    onClick = onDelete,
-                    isFirst = false,
-                    isLast = true,
-                    showSelectedIcon = false,
-                    verticalPadding = SongMenuRowVerticalPadding,
-                    leadingIcon = painterResource(R.drawable.ic_song_menu_trash),
-                    destructive = true,
-                )
-            }
+            MenuDivider(modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() })
         }
-
-        AddToPlaylistPage.Playlists -> AddToPlaylistPickerPanel(
-            song = song,
-            heightCap = heightCap,
-            onBack = onBack,
-            onDismiss = onDismiss,
+        LiquidDropdownRow(
+            text = stringResource(R.string.add_to_playlist_menu_entry),
+            selected = false,
+            onClick = onOpenPicker,
+            isFirst = false,
+            isLast = isPlaylistLast,
+            showSelectedIcon = false,
+            verticalPadding = SongMenuRowVerticalPadding,
+            leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
+            modifier = Modifier
+                .cascadingSourceRowBounds(
+                    state = cascading,
+                    key = SongMenuSubmenu.Playlists,
+                    isFirst = false,
+                    isLast = isPlaylistLast,
+                )
+                .graphicsLayer { alpha = cascading.parentRowAlpha(SongMenuSubmenu.Playlists) },
+            trailing = {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_action_next),
+                    contentDescription = null,
+                    modifier = Modifier.height(9.dp),
+                    tint = contentColor.copy(alpha = 0.45f),
+                )
+            },
         )
+        if (showNotInterested) {
+            MenuDivider(modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() })
+            LiquidDropdownRow(
+                text = stringResource(
+                    if (notInterested) R.string.song_menu_cancel_not_interested
+                    else R.string.song_menu_not_interested
+                ),
+                selected = false,
+                onClick = onNotInterested,
+                isFirst = false,
+                isLast = onDelete == null,
+                showSelectedIcon = false,
+                verticalPadding = SongMenuRowVerticalPadding,
+                leadingIcon = painterResource(
+                    if (notInterested) R.drawable.ic_song_menu_thumbs_down_fill
+                    else R.drawable.ic_song_menu_thumbs_down
+                ),
+                modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
+            )
+        }
+        if (onDelete != null) {
+            MenuDivider(modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() })
+            LiquidDropdownRow(
+                text = stringResource(R.string.online_playlist_track_remove),
+                selected = false,
+                onClick = onDelete,
+                isFirst = false,
+                isLast = true,
+                showSelectedIcon = false,
+                verticalPadding = SongMenuRowVerticalPadding,
+                leadingIcon = painterResource(R.drawable.ic_song_menu_trash),
+                destructive = true,
+                modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
+            )
+        }
     }
 }
 
 /**
  * 歌单选择面板（不含外层玻璃）：加载「我的歌单」→ 列表（含封面）→ 选中后确认弹窗。
  *
- * 同时供歌曲行菜单和播放页「更多」菜单复用：调用方只需要给一块下拉/子面板的位置，
- * 本组件自己负责加载、返回表头、确认弹窗与加歌提交。
+ * 同时供歌曲行菜单和播放页「更多」菜单复用；[embeddedInCascadingSubmenu] 为 true 时由外层
+ * [SonifyCascadingSubmenuOverlay] 统一提供 Glasmio 1:1 变形表头、返回键与滚动容器。
  */
 @Composable
 fun AddToPlaylistPickerPanel(
@@ -660,6 +608,7 @@ fun AddToPlaylistPickerPanel(
     heightCap: Dp,
     onBack: () -> Unit,
     onDismiss: () -> Unit,
+    embeddedInCascadingSubmenu: Boolean = false,
 ) {
     val hash = song.kugouHash()
     if (hash == null) {
@@ -668,6 +617,7 @@ fun AddToPlaylistPickerPanel(
             heightCap = heightCap,
             onBack = onBack,
             onDismiss = onDismiss,
+            embeddedInCascadingSubmenu = embeddedInCascadingSubmenu,
         )
         return
     }
@@ -714,85 +664,95 @@ fun AddToPlaylistPickerPanel(
         loading = false
     }
 
-    // 系统返回先回一级菜单；点面板外仍然整体关闭（onDismissRequest 不经过这里）
-    BackHandler(onBack = onBack)
-    Column(
-        modifier = Modifier
-            .width(AddToPlaylistPanelWidth)
-            .heightIn(max = heightCap)
-    ) {
-        PickerHeaderRow(onBack = onBack)
-        // 内容滚到表头下面时渐隐（只在已滚动时出现，静止态第一行不被削顶）
-        val listScrollState = rememberScrollState()
-        val scrolled by remember {
-            derivedStateOf { listScrollState.value > 0 }
+    val pickerRows: @Composable () -> Unit = {
+        when {
+            loading -> PickerStatusRow(R.string.add_to_playlist_loading)
+            loginRequired -> PickerStatusRow(R.string.add_to_playlist_login_required)
+            loadFailed -> LiquidDropdownRow(
+                text = stringResource(R.string.playlist_collect_load_failed),
+                selected = false,
+                onClick = { retry++ },
+                isFirst = true,
+                isLast = true,
+                showSelectedIcon = false
+            )
+            options.isEmpty() -> PickerStatusRow(R.string.add_to_playlist_empty)
+            else -> options.forEachIndexed { index, option ->
+                LiquidDropdownRow(
+                    text = option.name,
+                    selected = false,
+                    onClick = { confirmTarget = option },
+                    isFirst = index == 0,
+                    isLast = index == options.lastIndex,
+                    showSelectedIcon = false,
+                    verticalPadding = SongMenuRowVerticalPadding,
+                    marquee = true,
+                    leading = {
+                        Box(Modifier.size(26.dp)) {
+                            ShadowImageWithCache(
+                                dataLambda = {
+                                    option.coverUrl.takeIf { it.isNotEmpty() }
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadius = 4.dp,
+                                shadowAlpha = 0f,
+                                imageQuality = ImageQuality.LOW,
+                            )
+                        }
+                    },
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                R.string.add_to_playlist_song_count,
+                                option.songCount
+                            ),
+                            fontSize = 12.sp,
+                            lineHeight = 12.sp,
+                            color = (Color.Black withNight Color.White)
+                                .copy(alpha = 0.5f),
+                        )
+                    },
+                )
+            }
         }
-        val topFade by animateDpAsState(
-            targetValue = if (scrolled) 16.dp else 0.dp,
-            animationSpec = tween(180),
-            label = "pickerTopFade",
-        )
+    }
+
+    if (embeddedInCascadingSubmenu) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            pickerRows()
+        }
+    } else {
+        // 系统返回先回一级菜单；点面板外仍然整体关闭（onDismissRequest 不经过这里）
+        BackHandler(onBack = onBack)
         Column(
             modifier = Modifier
                 .width(AddToPlaylistPanelWidth)
-                // 加载中 → 列表落地的高度变化也走同一条弹簧，避免硬跳
-                .animateContentSize(AddToPlaylistSizeSpec)
-                .heightIn(
-                    max = (heightCap - AddToPlaylistHeaderHeight).coerceAtLeast(120.dp)
-                )
-                .fadeTopEdge(topFade)
-                .verticalScroll(listScrollState)
+                .heightIn(max = heightCap)
         ) {
-            when {
-                loading -> PickerStatusRow(R.string.add_to_playlist_loading)
-                loginRequired -> PickerStatusRow(R.string.add_to_playlist_login_required)
-                loadFailed -> LiquidDropdownRow(
-                    text = stringResource(R.string.playlist_collect_load_failed),
-                    selected = false,
-                    onClick = { retry++ },
-                    isFirst = true,
-                    isLast = true,
-                    showSelectedIcon = false
-                )
-                options.isEmpty() -> PickerStatusRow(R.string.add_to_playlist_empty)
-                else -> options.forEachIndexed { index, option ->
-                    LiquidDropdownRow(
-                        text = option.name,
-                        selected = false,
-                        onClick = { confirmTarget = option },
-                        isFirst = index == 0,
-                        isLast = index == options.lastIndex,
-                        showSelectedIcon = false,
-                        verticalPadding = SongMenuRowVerticalPadding,
-                        marquee = true,
-                        leading = {
-                            Box(Modifier.size(26.dp)) {
-                                ShadowImageWithCache(
-                                    dataLambda = {
-                                        option.coverUrl.takeIf { it.isNotEmpty() }
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    cornerRadius = 4.dp,
-                                    shadowAlpha = 0f,
-                                    imageQuality = ImageQuality.LOW,
-                                )
-                            }
-                        },
-                        trailing = {
-                            Text(
-                                text = stringResource(
-                                    R.string.add_to_playlist_song_count,
-                                    option.songCount
-                                ),
-                                fontSize = 12.sp,
-                                lineHeight = 12.sp,
-                                color = (Color.Black withNight Color.White)
-                                    .copy(alpha = 0.5f),
-                            )
-                        },
+            PickerHeaderRow(onBack = onBack)
+            // 内容滚到表头下面时渐隐（只在已滚动时出现，静止态第一行不被削顶）
+            val listScrollState = rememberScrollState()
+            val scrolled by remember {
+                derivedStateOf { listScrollState.value > 0 }
+            }
+            val topFade by animateDpAsState(
+                targetValue = if (scrolled) 16.dp else 0.dp,
+                animationSpec = tween(180),
+                label = "pickerTopFade",
+            )
+            Column(
+                modifier = Modifier
+                    .width(AddToPlaylistPanelWidth)
+                    // 加载中 → 列表落地的高度变化也走同一条弹簧，避免硬跳
+                    .animateContentSize(AddToPlaylistSizeSpec)
+                    .heightIn(
+                        max = (heightCap - AddToPlaylistHeaderHeight).coerceAtLeast(120.dp)
                     )
-                }
+                    .fadeTopEdge(topFade)
+                    .verticalScroll(listScrollState)
+            ) {
+                pickerRows()
             }
         }
     }
@@ -867,6 +827,7 @@ private fun LocalAddToPlaylistPickerPanel(
     heightCap: Dp,
     onBack: () -> Unit,
     onDismiss: () -> Unit,
+    embeddedInCascadingSubmenu: Boolean = false,
 ) {
     val songTitle = song.title ?: defaultTitle
     val context = LocalContext.current
@@ -884,85 +845,95 @@ private fun LocalAddToPlaylistPickerPanel(
     var newPlaylistName by remember { mutableStateOf("") }
     var createError by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(onBack = onBack)
-    Column(
-        modifier = Modifier
-            .width(AddToPlaylistPanelWidth)
-            .heightIn(max = heightCap)
-    ) {
-        PickerHeaderRow(onBack = onBack)
-        val listScrollState = rememberScrollState()
-        val scrolled by remember {
-            derivedStateOf { listScrollState.value > 0 }
-        }
-        val topFade by animateDpAsState(
-            targetValue = if (scrolled) 16.dp else 0.dp,
-            animationSpec = tween(180),
-            label = "localPickerTopFade",
+    val localRows: @Composable () -> Unit = {
+        LiquidDropdownRow(
+            text = stringResource(R.string.online_playlists_create),
+            selected = false,
+            onClick = {
+                newPlaylistName = ""
+                createError = null
+                showCreateDialog = true
+            },
+            isFirst = true,
+            isLast = playlists.isEmpty(),
+            showSelectedIcon = false,
+            verticalPadding = SongMenuRowVerticalPadding,
+            leadingIcon = painterResource(R.drawable.ic_song_menu_plus_circle),
         )
+        if (playlists.isNotEmpty()) {
+            MenuDivider()
+            playlists.forEachIndexed { index, playlist ->
+                val coverUri: Uri? = coverByPlaylistId[playlist.listID]
+                LiquidDropdownRow(
+                    text = playlist.name,
+                    selected = false,
+                    onClick = { confirmTarget = playlist },
+                    isFirst = false,
+                    isLast = index == playlists.lastIndex,
+                    showSelectedIcon = false,
+                    verticalPadding = SongMenuRowVerticalPadding,
+                    marquee = true,
+                    leading = {
+                        Box(Modifier.size(26.dp)) {
+                            ShadowImageWithCache(
+                                dataLambda = { coverUri },
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadius = 4.dp,
+                                shadowAlpha = 0f,
+                                imageQuality = ImageQuality.LOW,
+                            )
+                        }
+                    },
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                R.string.add_to_playlist_song_count,
+                                playlist.songDataList.size
+                            ),
+                            fontSize = 12.sp,
+                            lineHeight = 12.sp,
+                            color = (Color.Black withNight Color.White)
+                                .copy(alpha = 0.5f),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    if (embeddedInCascadingSubmenu) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            localRows()
+        }
+    } else {
+        BackHandler(onBack = onBack)
         Column(
             modifier = Modifier
                 .width(AddToPlaylistPanelWidth)
-                .animateContentSize(AddToPlaylistSizeSpec)
-                .heightIn(
-                    max = (heightCap - AddToPlaylistHeaderHeight).coerceAtLeast(120.dp)
-                )
-                .fadeTopEdge(topFade)
-                .verticalScroll(listScrollState)
+                .heightIn(max = heightCap)
         ) {
-            LiquidDropdownRow(
-                text = stringResource(R.string.online_playlists_create),
-                selected = false,
-                onClick = {
-                    newPlaylistName = ""
-                    createError = null
-                    showCreateDialog = true
-                },
-                isFirst = true,
-                isLast = playlists.isEmpty(),
-                showSelectedIcon = false,
-                verticalPadding = SongMenuRowVerticalPadding,
-                leadingIcon = painterResource(R.drawable.ic_song_menu_plus_circle),
+            PickerHeaderRow(onBack = onBack)
+            val listScrollState = rememberScrollState()
+            val scrolled by remember {
+                derivedStateOf { listScrollState.value > 0 }
+            }
+            val topFade by animateDpAsState(
+                targetValue = if (scrolled) 16.dp else 0.dp,
+                animationSpec = tween(180),
+                label = "localPickerTopFade",
             )
-            if (playlists.isNotEmpty()) {
-                MenuDivider()
-                playlists.forEachIndexed { index, playlist ->
-                    val coverUri: Uri? = coverByPlaylistId[playlist.listID]
-                    LiquidDropdownRow(
-                        text = playlist.name,
-                        selected = false,
-                        onClick = { confirmTarget = playlist },
-                        isFirst = false,
-                        isLast = index == playlists.lastIndex,
-                        showSelectedIcon = false,
-                        verticalPadding = SongMenuRowVerticalPadding,
-                        marquee = true,
-                        leading = {
-                            Box(Modifier.size(26.dp)) {
-                                ShadowImageWithCache(
-                                    dataLambda = { coverUri },
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    cornerRadius = 4.dp,
-                                    shadowAlpha = 0f,
-                                    imageQuality = ImageQuality.LOW,
-                                )
-                            }
-                        },
-                        trailing = {
-                            Text(
-                                text = stringResource(
-                                    R.string.add_to_playlist_song_count,
-                                    playlist.songDataList.size
-                                ),
-                                fontSize = 12.sp,
-                                lineHeight = 12.sp,
-                                color = (Color.Black withNight Color.White)
-                                    .copy(alpha = 0.5f),
-                            )
-                        },
+            Column(
+                modifier = Modifier
+                    .width(AddToPlaylistPanelWidth)
+                    .animateContentSize(AddToPlaylistSizeSpec)
+                    .heightIn(
+                        max = (heightCap - AddToPlaylistHeaderHeight).coerceAtLeast(120.dp)
                     )
-                }
+                    .fadeTopEdge(topFade)
+                    .verticalScroll(listScrollState)
+            ) {
+                localRows()
             }
         }
     }
@@ -1113,10 +1084,10 @@ private fun TopActionButton(
 
 /** 菜单分割线：细线 + 左右缩进，与参考图的行间分隔一致。 */
 @Composable
-private fun MenuDivider() {
+private fun MenuDivider(modifier: Modifier = Modifier) {
     val contentColor = Color.Black withNight Color.White
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
             .height(0.5.dp)

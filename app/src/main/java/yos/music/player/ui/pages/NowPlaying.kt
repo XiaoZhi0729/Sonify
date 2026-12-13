@@ -322,12 +322,17 @@ import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.DropdownTriggerState
 import yos.music.player.ui.widgets.dropdown.LiquidDropdownLayout
 import yos.music.player.ui.widgets.dropdown.LiquidOverlayDropdownPopup
+import yos.music.player.ui.widgets.dropdown.LocalCascadingSubmenuChild
+import yos.music.player.ui.widgets.dropdown.SonifyCascadingHeaderState
+import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuHeader
+import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuOverlay
+import yos.music.player.ui.widgets.dropdown.cascadingSourceRowBounds
 import yos.music.player.ui.widgets.dropdown.dropdownTriggerAlpha
 import yos.music.player.ui.widgets.dropdown.dropdownTriggerGesture
 import yos.music.player.ui.widgets.dropdown.dropdownTriggerMeasure
 import yos.music.player.ui.widgets.dropdown.rememberDropdownTriggerGestureState
 import yos.music.player.ui.widgets.dropdown.rememberDropdownTriggerState
-import yos.music.player.ui.widgets.dropdown.stackBelowAnchorPositionProvider
+import yos.music.player.ui.widgets.dropdown.rememberSonifyCascadingState
 
 
 @Stable
@@ -3970,8 +3975,8 @@ internal fun ActionButtonsRow(
     }
 }
 
-/** 更多菜单的段落：Root = 两级都收起（只看到根列表），Speed/Sleep/Playlists = 对应子面板展开。*/
-private enum class MoreSection { Root, Speed, Sleep, Playlists }
+/** 更多菜单的二级级联子段落。 */
+private enum class MoreSection { Speed, Sleep, Playlists }
 
 /** 倍速候选（与改造前底部弹层的取值逐值一致）。*/
 private val MoreSpeedOptions = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
@@ -4036,65 +4041,90 @@ private fun NowPlayingMoreMenu(
             currentSyncedLyrics?.lines?.any { it.shareText().isNotBlank() } == true
     )
 
-    // 二级状态与行锚点提在这一层：父面板写锚点、子面板读锚点
-    var section by remember { mutableStateOf(MoreSection.Root) }
-    var speedRowBounds by remember { mutableStateOf(IntRect.Zero) }
-    var sleepRowBounds by remember { mutableStateOf(IntRect.Zero) }
-    var playlistsRowBounds by remember { mutableStateOf(IntRect.Zero) }
-    // 退场动画期间 section 已回到 Root，锚点与内容都得留在上一段，否则子面板会在收起
-    // 途中跳到 (0,0) 或闪成另一段（Miuix 用 displayedItem 做同一件事）
-    var subAnchor by remember { mutableStateOf(IntRect.Zero) }
-    var displayedSection by remember { mutableStateOf(MoreSection.Root) }
-    LaunchedEffect(section, speedRowBounds, sleepRowBounds, playlistsRowBounds) {
-        val next = when (section) {
-            MoreSection.Speed -> speedRowBounds
-            MoreSection.Sleep -> sleepRowBounds
-            MoreSection.Playlists -> playlistsRowBounds
-            MoreSection.Root -> IntRect.Zero
-        }
-        if (next != IntRect.Zero) {
-            subAnchor = next
-            displayedSection = section
-        }
-    }
-    // 父面板退让进度：弹簧数值同 Miuix（folmeSpring(0.99,0.45s) / (0.95,0.2s) 换算成 stiffness）
-    val recede = remember { Animatable(0f) }
-    LaunchedEffect(section) {
-        val open = section != MoreSection.Root
-        recede.animateTo(
-            targetValue = if (open) 1f else 0f,
-            animationSpec = if (open) {
-                spring(dampingRatio = 0.99f, stiffness = 195f)
-            } else {
-                spring(dampingRatio = 0.95f, stiffness = 987f)
-            }
-        )
-    }
-    LaunchedEffect(visible) { if (!visible) section = MoreSection.Root }
+    val cascading = rememberSonifyCascadingState<MoreSection>(parentVisible = visible)
+    val playlistsTitle = stringResource(R.string.add_to_playlist_menu_entry)
 
-    val speedOpen = section == MoreSection.Speed
-    val sleepOpen = section == MoreSection.Sleep
-    val playlistsOpen = section == MoreSection.Playlists
-
-    // 跟手滑选：一级入口行 + 倍速二级纯行菜单（歌单/睡眠含滑块与列表，不接）
+    // 跟手滑选：一级入口行保持跟手滑选；二级级联卡在同层 overlayContent 内展开
     val dragSelect = dragSelectState
-    val speedDragSelect = remember { DropdownPanelDragSelectState() }
 
-    // ---------- 一级：两行入口 ----------
+    // ---------- 一级 + 1:1 Glasmio 级联二级 ----------
     // 不能 if (!visible) return：弹层靠常驻组合播退出动画（同 MusicQualityIndicator 的用法）
     LiquidDropdownLayout(
         expanded = visible,
         anchorBounds = anchorBounds,
         onDismissRequest = onDismiss,
         backdrop = LocalTitlePageBackdrop.current,
-        recedeFraction = { recede.value },
+        recedeFraction = { cascading.geometry },
+        backEnabled = !cascading.isSubmenuExpanded,
         // 逐帧进度回传给按钮本体：图标随面板的揭示方向下沉/收缩/淡出（与音质胶囊同一套联动）
         onFractionProgress = onAnchorProgress,
-        dragSelectState = dragSelect
+        dragSelectState = dragSelect,
+        overlayContent = { overlayScope ->
+            SonifyCascadingSubmenuOverlay(
+                overlayScope = overlayScope,
+                state = cascading,
+                onDismissAll = onDismiss,
+                header = { sectionKey, headerState ->
+                    when (sectionKey) {
+                        MoreSection.Playlists -> SonifyCascadingSubmenuHeader(
+                            title = playlistsTitle,
+                            headerState = headerState,
+                            leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
+                        )
+                        MoreSection.Speed -> SonifyCascadingSubmenuHeader(
+                            title = speedTitle,
+                            headerState = headerState,
+                            value = "${currentSpeed}x",
+                        )
+                        MoreSection.Sleep -> MoreSleepCascadingHeader(
+                            visible = visible,
+                            title = sleepTitle,
+                            headerState = headerState,
+                        )
+                    }
+                },
+                body = { sectionKey ->
+                    when (sectionKey) {
+                        MoreSection.Playlists -> {
+                            currentSong?.let { song ->
+                                AddToPlaylistPickerPanel(
+                                    song = song,
+                                    heightCap = 400.dp,
+                                    onBack = { cascading.close() },
+                                    onDismiss = onDismiss,
+                                    embeddedInCascadingSubmenu = true,
+                                )
+                            }
+                        }
+                        MoreSection.Speed -> {
+                            MoreSpeedOptions.forEachIndexed { index, speed ->
+                                LiquidDropdownRow(
+                                    text = "${speed}x",
+                                    selected = speed == currentSpeed,
+                                    isFirst = index == 0,
+                                    isLast = index == MoreSpeedOptions.lastIndex,
+                                    onClick = {
+                                        Vibrator.click(context)
+                                        MediaController.applyPlaybackSpeed(speed)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
+                        MoreSection.Sleep -> {
+                            MoreSleepSectionContent(
+                                visible = visible,
+                                isSleepOpen = cascading.displayedKey == MoreSection.Sleep,
+                                onDismiss = onDismiss,
+                            )
+                        }
+                    }
+                },
+            )
+        },
     ) {
         // 宽度钉死让父子两块面板对齐（列宽取前 8 个子项固有宽度，不钉会随内容跳）；
         // 高度按锚点到屏底余量封顶，超出部分走列自带的 verticalScroll 内滚。
-        // 一级面板走默认 OverlayAnchor（下方放不下会翻到上方，故取上下两侧较大余量）
         LiquidDropdownColumn(
             modifier = Modifier
                 .width(MoreMenuPanelWidth)
@@ -4108,6 +4138,7 @@ private fun NowPlayingMoreMenu(
                     isFirst = true,
                     showSelectedIcon = false,
                     leadingIcon = painterResource(R.drawable.ic_song_recognition),
+                    modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
                     onClick = {
                         Vibrator.click(context)
                         onOpenArtist(artistName)
@@ -4122,6 +4153,7 @@ private fun NowPlayingMoreMenu(
                     isFirst = !showArtist,
                     showSelectedIcon = false,
                     leadingIcon = painterResource(R.drawable.ic_song_menu_album),
+                    modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
                     onClick = {
                         Vibrator.click(context)
                         onOpenAlbum()
@@ -4130,16 +4162,22 @@ private fun NowPlayingMoreMenu(
                 )
             }
             if (showPlaylistPicker) {
+                val isFirstPlaylist = !showArtist && !showAlbum
                 MoreEntryRow(
-                    title = stringResource(R.string.add_to_playlist_menu_entry),
+                    title = playlistsTitle,
                     value = null,
-                    expanded = playlistsOpen,
                     leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
-                    isFirst = !showArtist && !showAlbum,
-                    onBounds = { playlistsRowBounds = it },
+                    isFirst = isFirstPlaylist,
+                    modifier = Modifier
+                        .cascadingSourceRowBounds(
+                            state = cascading,
+                            key = MoreSection.Playlists,
+                            isFirst = isFirstPlaylist,
+                        )
+                        .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Playlists) },
                     onClick = {
                         Vibrator.click(context)
-                        section = if (playlistsOpen) MoreSection.Root else MoreSection.Playlists
+                        cascading.toggle(MoreSection.Playlists)
                     }
                 )
             }
@@ -4150,6 +4188,7 @@ private fun NowPlayingMoreMenu(
                     isFirst = !showArtist && !showAlbum && !showPlaylistPicker,
                     showSelectedIcon = false,
                     leadingIcon = painterResource(R.drawable.ic_share),
+                    modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
                     onClick = {
                         Vibrator.click(context)
                         val resolved = resolveSyncedLyrics(
@@ -4170,102 +4209,70 @@ private fun NowPlayingMoreMenu(
                     }
                 )
             }
+            val isFirstSpeed = !showArtist && !showAlbum && !showPlaylistPicker && !showShareLyrics
             MoreEntryRow(
                 title = speedTitle,
                 value = "${currentSpeed}x",
-                expanded = speedOpen,
-                isFirst = !showArtist && !showAlbum && !showPlaylistPicker && !showShareLyrics,
-                onBounds = { speedRowBounds = it },
+                isFirst = isFirstSpeed,
+                modifier = Modifier
+                    .cascadingSourceRowBounds(
+                        state = cascading,
+                        key = MoreSection.Speed,
+                        isFirst = isFirstSpeed,
+                    )
+                    .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Speed) },
                 onClick = {
                     Vibrator.click(context)
-                    section = if (speedOpen) MoreSection.Root else MoreSection.Speed
+                    cascading.toggle(MoreSection.Speed)
                 }
             )
             MoreSleepEntryRow(
                 visible = visible,
                 title = sleepTitle,
-                expanded = sleepOpen,
-                onBounds = { sleepRowBounds = it },
+                modifier = Modifier
+                    .cascadingSourceRowBounds(
+                        state = cascading,
+                        key = MoreSection.Sleep,
+                        isLast = true,
+                    )
+                    .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Sleep) },
                 onClick = {
                     Vibrator.click(context)
-                    section = if (sleepOpen) MoreSection.Root else MoreSection.Sleep
+                    cascading.toggle(MoreSection.Sleep)
                 }
             )
         }
     }
+}
 
-    // ---------- 二级：堆叠在触发行下方的第二块玻璃 ----------
-    LiquidDropdownLayout(
-        expanded = visible && section != MoreSection.Root,
-        anchorBounds = subAnchor,
-        // 点外（含点父面板）只收回二级；返回键也先到这一层——本层的 BackHandler 比父面板
-        // 更晚注册，OnBackPressedDispatcher 逆序派发
-        onDismissRequest = { section = MoreSection.Root },
-        backdrop = LocalTitlePageBackdrop.current,
-        placement = LiquidDropdownPlacement.StackBelowAnchor,
-        // 宿主 slots 是 HashMap 快照、插入序不可控，靠 zIndex 显式压在父面板之上
-        zIndex = 1f,
-        // 跟手滑选只给倍速（纯行菜单）；睡眠面板含滑块/Toggle，歌单是列表——手势会抢
-        dragSelectState = if (displayedSection == MoreSection.Speed) speedDragSelect else null
-    ) {
-        if (displayedSection == MoreSection.Playlists) {
-            currentSong?.let { song ->
-                AddToPlaylistPickerPanel(
-                    song = song,
-                    // 二级堆叠面板只往下长，上限只能是这一行下缘到窗口底
-                    heightCap = liquidDropdownHeightCap(
-                        subAnchor,
-                        LiquidDropdownPlacement.StackBelowAnchor
-                    ),
-                    onBack = { section = MoreSection.Root },
-                    onDismiss = onDismiss,
-                )
-            }
-        } else {
-            LiquidDropdownColumn(
-                modifier = Modifier
-                    .width(MoreMenuPanelWidth)
-                    .heightIn(
-                        max = liquidDropdownHeightCap(
-                            subAnchor,
-                            LiquidDropdownPlacement.StackBelowAnchor
-                        )
-                    ),
-                onFitsOnScreen = { fits -> speedDragSelect.fitsOnScreen = fits }
-            ) {
-                if (displayedSection == MoreSection.Speed) {
-                    MoreSpeedOptions.forEachIndexed { index, speed ->
-                        LiquidDropdownRow(
-                            text = "${speed}x",
-                            selected = speed == currentSpeed,
-                            isFirst = index == 0,
-                            isLast = index == MoreSpeedOptions.lastIndex,
-                            onClick = {
-                                Vibrator.click(context)
-                                MediaController.applyPlaybackSpeed(speed)
-                                // 选完即收：单选菜单停在屏幕上会让用户以为没生效（同音质面板）
-                                onDismiss()
-                            }
-                        )
-                    }
-                } else {
-                    MoreSleepSectionContent(
-                        visible = visible,
-                        section = section,
-                        onDismiss = onDismiss
-                    )
-                }
-            }
+@Composable
+private fun MoreSleepCascadingHeader(
+    visible: Boolean,
+    title: String,
+    headerState: SonifyCascadingHeaderState,
+) {
+    val cachedRemaining = remember { mutableIntStateOf(0) }
+    val sleepRemaining = if (visible) {
+        MediaController.sleepTimerRemainingSeconds.intValue.also {
+            cachedRemaining.intValue = it
         }
+    } else {
+        cachedRemaining.intValue
     }
+    SonifyCascadingSubmenuHeader(
+        title = title,
+        headerState = headerState,
+        value = if (sleepRemaining > 0)
+            stringResource(id = R.string.sleep_timer_remaining, formatSleepRemaining(sleepRemaining))
+        else stringResource(id = R.string.sleep_timer_off),
+    )
 }
 
 @Composable
 private fun MoreSleepEntryRow(
     visible: Boolean,
     title: String,
-    expanded: Boolean,
-    onBounds: (IntRect) -> Unit,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     // 收起期间不订阅 1Hz 定时倒计时；保留关闭瞬间的值避免退场淡出时闪回“关闭”。
@@ -4282,9 +4289,8 @@ private fun MoreSleepEntryRow(
         value = if (sleepRemaining > 0)
             stringResource(id = R.string.sleep_timer_remaining, formatSleepRemaining(sleepRemaining))
         else stringResource(id = R.string.sleep_timer_off),
-        expanded = expanded,
         isLast = true,
-        onBounds = onBounds,
+        modifier = modifier,
         onClick = onClick,
     )
 }
@@ -4292,7 +4298,7 @@ private fun MoreSleepEntryRow(
 @Composable
 private fun MoreSleepSectionContent(
     visible: Boolean,
-    section: MoreSection,
+    isSleepOpen: Boolean,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -4304,7 +4310,7 @@ private fun MoreSleepSectionContent(
     } else {
         cachedRemaining.intValue
     }
-    val sleepPanelMinutes = remember(section, sleepRemaining) {
+    val sleepPanelMinutes = remember(isSleepOpen, sleepRemaining) {
         if (sleepRemaining > 0) {
             ((sleepRemaining + 59) / 60).coerceIn(SleepCustomMinMinutes, SleepCustomMaxMinutes)
         } else {
@@ -4398,22 +4404,12 @@ private fun formatSleepRemaining(totalSeconds: Int): String {
 private fun MoreEntryRow(
     title: String,
     value: String?,
-    expanded: Boolean,
-    onBounds: (IntRect) -> Unit,
     isFirst: Boolean = false,
     isLast: Boolean = false,
     leadingIcon: Painter? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    // 尖角走比面板更快的弹簧（Miuix 的错峰：展开时箭头先到位、面板后收尾）
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) -90f else 0f,
-        animationSpec = spring(
-            dampingRatio = 0.95f,
-            stiffness = if (expanded) 987f else 439f
-        ),
-        label = "moreChevron"
-    )
     // 与 LiquidDropdownRow 同一种单色：深色白、浅色黑
     val rowTextColor = Color.Black withNight Color.White
     LiquidDropdownRow(
@@ -4423,18 +4419,7 @@ private fun MoreEntryRow(
         isLast = isLast,
         showSelectedIcon = false,
         leadingIcon = leadingIcon,
-        modifier = Modifier.onGloballyPositioned { coords ->
-            val pos = coords.positionInWindow()
-            val size = coords.size
-            onBounds(
-                IntRect(
-                    left = pos.x.toInt(),
-                    top = pos.y.toInt(),
-                    right = pos.x.toInt() + size.width,
-                    bottom = pos.y.toInt() + size.height
-                )
-            )
-        },
+        modifier = modifier,
         onClick = onClick,
         trailing = {
             if (value != null) {
@@ -4444,9 +4429,7 @@ private fun MoreEntryRow(
             Icon(
                 painter = painterResource(id = R.drawable.ic_action_next),
                 contentDescription = null,
-                modifier = Modifier
-                    .height(9.dp)
-                    .graphicsLayer { rotationZ = chevronRotation },
+                modifier = Modifier.height(9.dp),
                 tint = rowTextColor.copy(alpha = 0.45f)
             )
         }
@@ -4516,17 +4499,25 @@ private fun SleepTimerSliderRow(
         return thumbPx + usable * fraction
     }
 
+    val inCascadingChild = LocalCascadingSubmenuChild.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = 8.dp,
-                end = 8.dp,
-                top = 0.dp,
-                // 与 LiquidDropdownRow 的 isLast 同规则：末行多给 8dp 呼吸
-                bottom = if (isLast) 8.dp else 0.dp
+            .then(
+                if (inCascadingChild) {
+                    Modifier.padding(horizontal = 12.dp, vertical = 10.5.dp)
+                } else {
+                    Modifier
+                        .padding(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 0.dp,
+                            // 与 LiquidDropdownRow 的 isLast 同规则：末行多给 8dp 呼吸
+                            bottom = if (isLast) 8.dp else 0.dp
+                        )
+                        .padding(start = 14.dp, end = 14.dp, top = 10.5.dp, bottom = 10.5.dp)
+                }
             )
-            .padding(start = 14.dp, end = 14.dp, top = 10.5.dp, bottom = 10.5.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(

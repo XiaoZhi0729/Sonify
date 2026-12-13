@@ -87,10 +87,11 @@
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/LiquidGlassDropdownMenu.kt` & `TitleBarGlassMenu.kt` & `Title.kt`（收起态顶栏圆钮对齐 44dp、移除外层裁切与 `drawBlurredPathShadow`/`CollapsedShadowColor*`/旧高光/旧 `PanelBlur` 覆写；`TitleBar` 开启液态玻璃时按 iOS 27 规范常驻原生 `GlasmioIconButton`，`:app:compileDebugKotlin` 绿灯通过）
 - [x] **3.5.2 一级下拉菜单 1:1 对齐 Glasmio `IosMenus.kt`**
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt` & `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidDropdownLegacy.kt`（对齐 `34.dp` 连续圆角、直接沿用 `LocalGlassColors` / `LocalGlassAppearance` / `rememberGlassMaterialContext(inheritLuminance = false)`、移除 `accentTint` 覆盖与旧暗幕、退让比例切为 `0.97f` + `TransformOrigin(0.5f, 0f)`、新增 `backEnabled` 与同层 `overlayContent: SonifyMenuOverlayScope` 供二级级联复用；`:app:compileDebugKotlin`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest` 全部绿灯通过）
-- [ ] **3.5.3 二级 Cascading Dropdown 1:1 复刻 Glasmio `IosCascadingMenu.kt` 动效**
-  - 新增 `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyCascadingSubmenu.kt`（1:1 复刻 UIKit 四组弹簧 `0.85/0.40s`、`1.0/0.40s`、`1.0/0.20s`、`1.0/0.50s`，父面板 `1 - 0.03 * geometry` 顶中缩放 + `1 - 0.5 * geometry` 内容渐淡，点击行原位淡出并长出 `ContinuousRoundedRectangle(32.dp)` 二级玻璃卡、`surfaceOutset 10dp→0dp`、`openingPivot`、头部 `FontWeight 400→600` + 箭头 `0°→90°` 旋转）
-  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（`NowPlayingMoreMenu` 倍速 / 歌单 / 定时关闭全部接入 1:1 级联展开，移除旧 Miuix `StackBelowAnchor` 与 `recede` 弹簧）
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/AddToPlaylistMenu.kt`（歌曲行「加入歌单」切至 1:1 级联展开，替代旧横向滑页）
+- [x] **3.5.3 二级 Cascading Dropdown 1:1 复刻 Glasmio `IosCascadingMenu.kt` 动效**
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyCascadingSubmenu.kt`（1:1 复刻 UIKit 四组弹簧 `0.85/0.40s`、`1.0/0.40s`、`1.0/0.20s`、`1.0/0.50s`，父面板 `1 - 0.03 * geometry` 顶中缩放 + `1 - 0.5 * geometry` 内容渐淡，点击行原位淡出并长出 `ContinuousRoundedRectangle(32.dp)` 二级玻璃卡、`surfaceOutset 10dp→0dp`、`openingPivot`、头部 `FontWeight 500→700` + 箭头 `0°→90°` 旋转 + `rememberStationaryBackdrop`）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidDropdown.kt`（通过 `LocalCascadingSubmenuChild` 避免二级卡内行双层内边距，确保与表头 22dp 零像素错位）
+  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（`NowPlayingMoreMenu` 歌单 / 倍速 / 定时关闭全部接入 1:1 级联展开，移除旧 Miuix `StackBelowAnchor` 与 `recede` 弹簧）
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/AddToPlaylistMenu.kt`（歌曲行「加入歌单」切至 1:1 级联展开，替代旧横向滑页，`:app:compileDebugKotlin` 零新增告警通过）
 - [ ] **3.5.4 对话框 `SonifyDialog.kt` 1:1 对齐 Glasmio `IosAlerts.kt` 并真机安装验收**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDialog.kt`（液态分支对齐 `IosAlerts.kt`：`rememberSettledBackdrop`、`rememberGlassMaterialContext`、Glasmio 原生 `io.github.neoruaa.glasmio.glass.InteractiveHighlight`、`applyGlassDragScale`、`34.dp` 连续圆角、移除旧 `InteractiveHighlight` 与冗余调参）
   - 完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及单测回归，并无线 ADB 安装到手机验证
