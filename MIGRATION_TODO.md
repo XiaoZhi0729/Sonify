@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 4 推进中（4.1 底部导航栏 1:1 迁移至 Glasmio `navigationGlassBackground` + `nativeControlLens(TabBarIndicator)` 已完成，接下来迁移 4.2 `BottomBarSetting.kt` 与 4.3 `MainActivity.kt`）  
+> **当前阶段**：Phase 4 推进中（4.1 底部导航栏与 4.2 底栏设置预览页均已完成，接下来迁移 4.3 `MainActivity.kt` 主壳层与 `NowPlaying.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -120,8 +120,8 @@
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidBottomTabs.kt` & `LiquidBottomTab.kt`（外壳切至 Glasmio `navigationGlassBackground` + `layerBackdrop(ownBarBackdrop, reuseContent = true)`；指示器切至 `nativeControlLens(NativeControlLensStyle.TabBarIndicator)` + 独立隐藏 `tabsBackdrop` 选中内容源与 2 帧预热；紧凑圆钮切至 `navigationGlassBackground` + `applyGlassDragScale`，保留过渡期 `LegacyBackdrop` 重载）
   - `app/src/main/java/yos/music/player/ui/widgets/basic/BottomNavgator.kt`（切至 Glasmio `Backdrop` 与 `core.LocalGlassContentColor`，移除旧 `Shadow`，保留过渡期 `LegacyBackdrop` 重载）
   - `:app:compileDebugKotlin` 与 `LiquidBottomTabsIdleGateTest` 全部绿灯通过
-- [ ] **4.2 底栏设置预览页迁移**
-  - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/BottomBarSetting.kt`
+- [x] **4.2 底栏设置预览页迁移**
+  - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/BottomBarSetting.kt`（移除全部 `com.kyant.backdrop.*` 与旧 `PreviewBottomBar` 模拟代码，预览卡切至 `GlasmioBackdropHost(sampledContentClipped = true)` + 真实可交互的 Glasmio `LiquidBottomTabs` / `LiquidBottomTab`，`:app:compileDebugKotlin` 零警告通过）
 - [ ] **4.3 主壳层 `MainActivity.kt` 迁移**
   - `app/src/main/java/yos/music/player/MainActivity.kt`（`navBackdrop` / `playerBackdrop` 切至 Glasmio `LayerBackdrop` / `GlasmioBackdropHost`；移除 `recordSharedHaze`；`PlayerShell` 液态/磨砂双分支切至 Glasmio `GlassSurface` / `drawBackdrop`；适配 `core.LocalGlassContentColor`）
   - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`（同步 `LocalGlassContentColor` 与 `LocalTitlePageBackdrop` 引用）

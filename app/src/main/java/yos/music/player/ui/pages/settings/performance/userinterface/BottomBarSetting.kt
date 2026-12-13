@@ -1,6 +1,5 @@
 package yos.music.player.ui.pages.settings.performance.userinterface
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -21,14 +20,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -69,25 +63,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import yos.music.player.R
 import yos.music.player.supportsCompactBottomChrome
 import yos.music.player.code.utils.others.Vibrator
@@ -114,9 +97,11 @@ import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.Title
+import yos.music.player.ui.widgets.liquid.LiquidBottomTab
+import yos.music.player.ui.widgets.liquid.LiquidBottomTabs
+import yos.music.player.ui.widgets.liquid.LocalLiquidBottomTabDirectAccent
 
 private val PreviewCorner = 20.dp
-private val PreviewCapsuleShape = Capsule()
 private val CardCorner = 16.dp
 private val CardHeight = 60.dp
 private val CardGap = 10.dp
@@ -131,13 +116,6 @@ private val SlotSettleSpec: FiniteAnimationSpec<Float> = spring(
     visibilityThreshold = 0.5f
 )
 private val DragSnapSpec: FiniteAnimationSpec<Float> = snap()
-
-/**
- * 预览卡录制层 onDraw（文件级稳定单例，与 GlassTuningPanel 同约定，避免反复重建 LayerBackdrop）。
- */
-private val PreviewBackdropOnDraw: ContentDrawScope.() -> Unit = {
-    drawContent()
-}
 
 @Composable
 fun BottomBarSetting(navController: NavController) {
@@ -268,12 +246,11 @@ internal fun BottomBarSettingContent() {
 
 @Composable
 private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
-    val previewBackdrop = rememberLayerBackdrop(onDraw = PreviewBackdropOnDraw)
+    val context = LocalContext.current
     val isDark = isFlamingoInDarkMode()
-    val liquid = SettingsLibrary.BarBlurEffect
-    val liquidScaleState = rememberUpdatedState(SettingsLibrary.GlassBlurScale.coerceIn(0f, 2f))
-    val frostedScaleState = rememberUpdatedState(SettingsLibrary.FrostedBlurScale.coerceIn(0f, 2f))
-    val isDarkState = rememberUpdatedState(isDark)
+    val solidCapsule = !SettingsLibrary.BarBlurEffect
+    val contentColor = if (isDark) Color.White else Color.Black
+    val accentColor = MaterialTheme.colorScheme.primary
 
     var selectedPreviewTab by rememberSaveable {
         mutableStateOf(BottomBarLayoutStore.resolveLaunchTab())
@@ -283,20 +260,16 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
             selectedPreviewTab = visibleTabIds.firstOrNull() ?: BottomBarTabId.Home
         }
     }
+    val selectedIndex = visibleTabIds.indexOf(selectedPreviewTab).coerceAtLeast(0)
 
-    Box(
+    GlasmioBackdropHost(
+        sampledContentClipped = true,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
             .height(132.dp)
-            .clip(RoundedCornerShape(PreviewCorner))
-    ) {
-        // 兄弟节点 ①：仅录制背景图，绝不把预览底栏放进 layerBackdrop 子树
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .layerBackdrop(previewBackdrop)
-        ) {
+            .clip(RoundedCornerShape(PreviewCorner)),
+        sampledContent = {
             Image(
                 painter = painterResource(
                     id = if (isDark) R.drawable.sonify_banner_dark else R.drawable.sonify_banner_light
@@ -305,153 +278,40 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-        }
-
-        // 兄弟节点 ②：key(liquid) 强制材质切换时整棵重建 RenderEffect 管线，与 GlassPreviewCard 同机制
-        key(liquid) {
-            PreviewBottomBar(
-                visibleTabIds = visibleTabIds,
-                selectedTab = selectedPreviewTab,
-                onSelectTab = { selectedPreviewTab = it },
+        },
+        overlayContent = { previewBackdrop ->
+            LiquidBottomTabs(
+                selectedTabIndex = { selectedIndex },
+                onTabSelected = { idx ->
+                    visibleTabIds.getOrNull(idx)?.let { tabId ->
+                        Vibrator.click(context)
+                        selectedPreviewTab = tabId
+                    }
+                },
+                onTabReselected = { Vibrator.click(context) },
                 backdrop = previewBackdrop,
-                liquid = liquid,
-                liquidScaleState = liquidScaleState,
-                frostedScaleState = frostedScaleState,
-                isDarkState = isDarkState,
+                tabsCount = visibleTabIds.size.coerceAtLeast(1),
+                solidCapsule = solidCapsule,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PreviewBottomBar(
-    visibleTabIds: List<BottomBarTabId>,
-    selectedTab: BottomBarTabId,
-    onSelectTab: (BottomBarTabId) -> Unit,
-    backdrop: Backdrop,
-    liquid: Boolean,
-    liquidScaleState: State<Float>,
-    frostedScaleState: State<Float>,
-    isDarkState: State<Boolean>,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val isDark = isDarkState.value
-    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val contentColor = if (isDark) Color.White else Color(0xFF1B1B1D)
-    val accentColor = MaterialTheme.colorScheme.primary
-
-    val tabCount = visibleTabIds.size.coerceAtLeast(1)
-    val selectedIndex = visibleTabIds.indexOf(selectedTab).coerceAtLeast(0)
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
-        label = "previewTabIndex"
-    )
-
-    val containerModifier = if (liquid) {
-        Modifier.drawBackdrop(
-            backdrop = backdrop,
-            shape = { PreviewCapsuleShape },
-            effects = {
-                vibrancy()
-                blur((8f * liquidScaleState.value).dp.toPx())
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    lens(
-                        refractionHeight = 14.dp.toPx(),
-                        refractionAmount = 32.dp.toPx(),
-                        chromaticAberration = true
-                    )
-                }
-            },
-            highlight = {
-                Highlight.Default.copy(
-                    alpha = if (isDarkState.value) 0.55f else 0.90f
-                )
-            },
-            shadow = { Shadow.Default },
-            onDrawSurface = {
-                drawRect(
-                    Color.White.copy(
-                        alpha = if (isDarkState.value) 0.10f else 0.18f
-                    )
-                )
-            }
-        )
-    } else {
-        val borderColor = if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.08f)
-        Modifier
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { PreviewCapsuleShape },
-                effects = {
-                    blur((18f * frostedScaleState.value).dp.toPx())
-                },
-                highlight = { null },
-                shadow = { Shadow.Default },
-                onDrawSurface = {
-                    drawRect(
-                        if (isDarkState.value) Color(0xFF1E1E24).copy(alpha = 0.52f)
-                        else Color.White.copy(alpha = 0.60f)
-                    )
-                }
-            )
-            .border(0.75.dp, borderColor, PreviewCapsuleShape)
-    }
-
-    Box(
-        modifier = modifier
-            .height(58.dp)
-            .then(containerModifier)
-            .padding(4.dp)
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val tabWidthPx = constraints.maxWidth.toFloat() / tabCount
-            val pillColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
-
-            // 选中态滑动胶囊
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(1f / tabCount)
-                    .graphicsLayer {
-                        translationX = if (isLtr) animatedIndex * tabWidthPx else -animatedIndex * tabWidthPx
-                    }
-                    .clip(PreviewCapsuleShape)
-                    .background(pillColor)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp),
             ) {
                 visibleTabIds.forEachIndexed { index, tabId ->
-                    val selected = index == selectedIndex
-                    val tint = if (!liquid && selected) accentColor else contentColor
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(PreviewCapsuleShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                Vibrator.click(context)
-                                onSelectTab(tabId)
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                    LiquidBottomTab(
+                        onClick = {
+                            Vibrator.click(context)
+                            selectedPreviewTab = tabId
+                        },
                     ) {
+                        val selected = index == selectedIndex
+                        val useDirectAccent = solidCapsule || LocalLiquidBottomTabDirectAccent.current()
+                        val tint = if (useDirectAccent && selected) accentColor else contentColor
                         Icon(
                             painter = painterResource(id = tabIconRes(tabId)),
                             contentDescription = tabTitle(tabId),
                             tint = tint,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(26.dp),
                         )
                         Text(
                             text = tabTitle(tabId),
@@ -459,13 +319,13 @@ private fun PreviewBottomBar(
                             fontSize = 11.5.sp,
                             lineHeight = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1
+                            maxLines = 1,
                         )
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @Stable
