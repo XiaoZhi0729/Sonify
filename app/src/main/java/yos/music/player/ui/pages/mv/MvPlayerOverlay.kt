@@ -18,7 +18,10 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -59,8 +62,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
@@ -80,13 +85,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -120,17 +127,28 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.emptyBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.defaultGlassColors
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.applyGlassDragScale
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import yos.music.player.R
@@ -145,14 +163,9 @@ import yos.music.player.data.repositories.KugouMvItem
 import yos.music.player.data.repositories.KugouMvRepository
 import yos.music.player.data.repositories.formatMvPlaybackTime
 import yos.music.player.ui.pages.FadingMarqueeText
-import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBorderWidth
-import yos.music.player.ui.widgets.liquid.applyGlassDragScale
-import yos.music.player.ui.widgets.liquid.classyabaBlackRim
-import yos.music.player.ui.widgets.liquid.classyabaWhiteEdge
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
-import yos.music.player.ui.widgets.liquid.glassBlurScale
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
 import yos.music.player.ui.widgets.mochi.MochiToastDefaults
 import yos.music.player.ui.widgets.mochi.MochiToastHost
@@ -437,29 +450,26 @@ private fun MvPlayerTheaterModal(
         derivedStateOf { speedBoostTargetState.value > 0.5f || speedBoostProgressState.value > 0.005f }
     }
 
-    // 实时采样底层视频帧的液态玻璃背景源：
-    // - 展开 300ms 期间为纯黑背景，跳过 Frame 0 Offscreen GraphicsLayer 分配与 AGSL Lens 编译；
+    // 实时采样底层视频帧的 Glasmio 液态玻璃背景源：
+    // - 展开 300ms 期间为纯黑背景，跳过 Frame 0 录制与折射；
     // - 落稳后（hasEverSettled=true）永久保持液态玻璃折射激活，切换 MV 加载期间绝不丢失玻璃材质；
-    // - 关闭缩回期（isClosing=true）冻结折射缓存，直接复用已缓存纹理做缩放淡出。
-    val videoBackdrop = rememberLayerBackdrop(blitRecordedContent = true)
+    // - 关闭缩回期（isClosing=true）暂停录制，复用既有缓冲帧完成淡出。
+    val videoBackdrop = rememberLayerBackdrop()
     val videoFrameTick = remember { mutableIntStateOf(0) }
     val isClosingState = rememberUpdatedState(isClosing)
     val isSettledState = rememberUpdatedState(isSettled)
     val glassBackdropActive = hasEverSettled
     val effectiveGlassBackdrop: Backdrop = if (glassBackdropActive) videoBackdrop else emptyBackdrop()
-    val freezeGlassSample = remember { { isClosingState.value } }
-    val backdropEnabled = remember {
-        {
+    val backdropCaptureEnabled by remember {
+        derivedStateOf {
             isSettledState.value &&
                 !isClosingState.value &&
                 (hudProgressState.value > 0.005f || speedBoostProgressState.value > 0.005f || loadErrorState.value != null)
         }
     }
-    val mustRecordVideo = remember {
-        {
-            videoFrameTick.intValue
-            true
-        }
+    val mvAccent = MaterialTheme.colorScheme.primary
+    val mvGlassColors = remember(mvAccent) {
+        defaultGlassColors(isDark = true, accent = mvAccent)
     }
     LaunchedEffect(activeItem.mvHash, isPlaying, hudMounted, speedBoostMounted, loadError, isClosing, isSettled) {
         if (isSettled && !isClosing && (hudMounted || speedBoostMounted || loadError != null)) {
@@ -960,11 +970,17 @@ private fun MvPlayerTheaterModal(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .layerBackdrop(
+                .drawWithContent {
+                    // 读取 30fps 视频帧 tick 触发重绘，让 conditionalLayerBackdrop 实时捕获 TextureView 新帧
+                    videoFrameTick.intValue
+                    drawContent()
+                }
+                .conditionalLayerBackdrop(
                     backdrop = videoBackdrop,
-                    mustRecord = mustRecordVideo,
-                    enabled = backdropEnabled
+                    captureEnabled = backdropCaptureEnabled,
+                    reuseContent = true,
                 )
+                .trackBackdropPosition(videoBackdrop)
         ) {
             if (hasEverSettled) {
                 AndroidView(
@@ -988,6 +1004,9 @@ private fun MvPlayerTheaterModal(
             }
         }
 
+        // 覆盖层（失败重试、HUD 控件、倍速指示）位于视频录制子树之外，安全下发深色玻璃配色与 GlasmioBackdropProvider
+        GlasmioBackdropProvider(videoBackdrop) {
+        CompositionLocalProvider(LocalGlassColors provides mvGlassColors) {
         // 2. 初始解析/缓冲居中指示器（HUD 隐藏时也能感知加载）
         if ((isResolving || isBuffering) && loadError == null && !hudMounted) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -997,16 +1016,9 @@ private fun MvPlayerTheaterModal(
 
         // 3. 解析/播放失败兜底态
         if (loadError != null) {
-            val retryScope = rememberCoroutineScope()
-            val retryHighlight = remember(retryScope) {
-                InteractiveHighlight(
-                    animationScope = retryScope,
-                    onTap = {
-                        loadError = null
-                        reloadNonce += 1
-                    },
-                    isDarkMode = true
-                )
+            val retryAction = {
+                loadError = null
+                reloadNonce += 1
             }
             Column(
                 modifier = Modifier
@@ -1021,31 +1033,62 @@ private fun MvPlayerTheaterModal(
                     fontWeight = FontWeight.Normal
                 )
                 Spacer(Modifier.height(16.dp))
-                MvLiquidGlassCapsule(
-                    backdrop = effectiveGlassBackdrop,
-                    backdropActive = glassBackdropActive,
-                    freezeSample = freezeGlassSample,
-                    surfaceAlpha = 0.34f,
-                    interactiveHighlight = retryHighlight,
-                    modifier = Modifier.then(retryHighlight.claimingGestureModifier)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                if (SettingsLibrary.BarBlurEffect) {
+                    GlassSurface(
+                        backdrop = effectiveGlassBackdrop,
+                        shape = CircleShape,
+                        material = NavigationGlassMaterial.Clear,
+                        nativeNavigationFlex = true,
+                        sampleBackdrop = glassBackdropActive,
+                        onClick = retryAction,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(id = R.string.mv_retry),
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                } else {
+                    MvLiquidGlassCapsule(
+                        backdrop = effectiveGlassBackdrop,
+                        backdropActive = glassBackdropActive,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = retryAction,
                         )
-                        Text(
-                            text = stringResource(id = R.string.mv_retry),
-                            color = Color.White,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(id = R.string.mv_retry),
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -1117,7 +1160,6 @@ private fun MvPlayerTheaterModal(
                     MvLiquidCircleButton(
                         backdrop = effectiveGlassBackdrop,
                         backdropActive = glassBackdropActive,
-                        freezeSample = freezeGlassSample,
                         size = 40.dp,
                         interactive = hudInteractive,
                         onTouchActiveChange = ::onControlTouchChange,
@@ -1159,7 +1201,6 @@ private fun MvPlayerTheaterModal(
                     MvVolumeGlassCapsule(
                         backdrop = effectiveGlassBackdrop,
                         backdropActive = glassBackdropActive,
-                        freezeSample = freezeGlassSample,
                         volumeFraction = volumeFraction,
                         capsuleWidth = if (isLandscape) 156.dp else 128.dp,
                         enabled = hudInteractive,
@@ -1205,7 +1246,6 @@ private fun MvPlayerTheaterModal(
                             MvLiquidCircleButton(
                                 backdrop = effectiveGlassBackdrop,
                                 backdropActive = glassBackdropActive,
-                                freezeSample = freezeGlassSample,
                                 size = 44.dp,
                                 enabled = hasPrevious,
                                 interactive = hudInteractive,
@@ -1231,7 +1271,6 @@ private fun MvPlayerTheaterModal(
                         MvLiquidCircleButton(
                             backdrop = effectiveGlassBackdrop,
                             backdropActive = glassBackdropActive,
-                            freezeSample = freezeGlassSample,
                             size = 52.dp,
                             enabled = !isResolving && hasDuration,
                             interactive = hudInteractive,
@@ -1263,13 +1302,9 @@ private fun MvPlayerTheaterModal(
                         MvLiquidCircleButton(
                             backdrop = effectiveGlassBackdrop,
                             backdropActive = glassBackdropActive,
-                            freezeSample = freezeGlassSample,
                             size = 70.dp,
                             enabled = true,
                             interactive = hudInteractive && !isResolving,
-                            surfaceAlpha = 0.28f,
-                            refractionHeight = 10.dp,
-                            refractionAmount = 26.dp,
                             onTouchActiveChange = ::onControlTouchChange,
                             onClick = {
                                 val player = exoPlayer ?: return@MvLiquidCircleButton
@@ -1331,7 +1366,6 @@ private fun MvPlayerTheaterModal(
                         MvLiquidCircleButton(
                             backdrop = effectiveGlassBackdrop,
                             backdropActive = glassBackdropActive,
-                            freezeSample = freezeGlassSample,
                             size = 52.dp,
                             enabled = !isResolving && hasDuration,
                             interactive = hudInteractive,
@@ -1360,7 +1394,6 @@ private fun MvPlayerTheaterModal(
                             MvLiquidCircleButton(
                                 backdrop = effectiveGlassBackdrop,
                                 backdropActive = glassBackdropActive,
-                                freezeSample = freezeGlassSample,
                                 size = 44.dp,
                                 enabled = hasNext,
                                 interactive = hudInteractive,
@@ -1389,7 +1422,6 @@ private fun MvPlayerTheaterModal(
                 MvBottomHudSection(
                     backdrop = effectiveGlassBackdrop,
                     backdropActive = glassBackdropActive,
-                    freezeSample = freezeGlassSample,
                     hudProgressState = hudProgressState,
                     stableNavBottomDp = stableNavBottomDp,
                     isLandscape = isLandscape,
@@ -1482,8 +1514,6 @@ private fun MvPlayerTheaterModal(
                 MvLiquidGlassCapsule(
                     backdrop = effectiveGlassBackdrop,
                     backdropActive = glassBackdropActive,
-                    freezeSample = freezeGlassSample,
-                    surfaceAlpha = 0.42f
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1506,6 +1536,8 @@ private fun MvPlayerTheaterModal(
                     }
                 }
             }
+        }
+        }
         }
 
         // 6. 顶部 Mochi 胶囊提示宿主（画质就绪 / 画面铺满切换轻提示）
@@ -1534,7 +1566,6 @@ private fun MvPlayerTheaterModal(
 private fun MvBottomHudSection(
     backdrop: Backdrop,
     backdropActive: Boolean,
-    freezeSample: () -> Boolean,
     hudProgressState: State<Float>,
     stableNavBottomDp: Dp,
     isLandscape: Boolean,
@@ -1602,8 +1633,6 @@ private fun MvBottomHudSection(
                 MvLiquidGlassCapsule(
                     backdrop = backdrop,
                     backdropActive = backdropActive,
-                    freezeSample = freezeSample,
-                    surfaceAlpha = 0.42f
                 ) {
                     Text(
                         text = formatMvPlaybackTime(scrubPreviewMsState.longValue),
@@ -1656,7 +1685,6 @@ private fun MvBottomHudSection(
             MvBottomScrubberCapsule(
                 backdrop = backdrop,
                 backdropActive = backdropActive,
-                freezeSample = freezeSample,
                 elapsedText = elapsedText,
                 rightTimeText = rightTimeText,
                 timeSlotWidth = timeSlotWidth,
@@ -1674,7 +1702,6 @@ private fun MvBottomHudSection(
             MvLiquidCircleButton(
                 backdrop = backdrop,
                 backdropActive = backdropActive,
-                freezeSample = freezeSample,
                 size = 40.dp,
                 interactive = hudInteractive,
                 onTouchActiveChange = onTouchActiveChange,
@@ -1719,114 +1746,131 @@ private fun Modifier.trackControlTouch(
     }
 }
 
+private val MvCircleShapeProvider: () -> Shape = { CircleShape }
+
 /**
- * iOS 27 液态玻璃圆形按钮（对齐 [LiquidTopBarButton] / [SonifyDialog] 材质与拖拽形变规范）：
- * - 采样底层视频实时画面进行 vibrancy + blur + lens 折射，叠加 iOS 27 双层立体边框（[classyabaWhiteEdge]）；
- * - 按住拖拽时通过 [claimingGestureModifier] + [applyGlassDragScale] 产生各向异性形变拉伸、tanh 弹性位移与跟手高光，
- *   未拖过 touchSlop 抬手触发点击；
- * - 使用 [CompositingStrategy.ModulateAlpha] 避免离屏合成层引起的黑色背景边缘发白。
+ * 音量胶囊与进度胶囊的外部手势按压态桥接：驱动 Glasmio 原生 [InteractiveHighlight] 弥散高光，
+ * 并维护跟手弹簧位移供宽胶囊受限形变使用。
+ */
+private class MvCapsulePressState(
+    private val animationScope: CoroutineScope,
+) {
+    private var startPosition = Offset.Zero
+    private var currentPosition by mutableStateOf(Offset.Zero)
+    private val highlight = InteractiveHighlight(
+        animationScope = animationScope,
+        position = { _, _ -> currentPosition },
+    )
+    private val dragOffsetAnim = Animatable(Offset.Zero, Offset.VectorConverter)
+
+    val pressProgress: Float get() = highlight.pressProgress
+    val offset: Offset get() = dragOffsetAnim.value
+    val modifier: Modifier = highlight.highlightModifier(positionProvider = { currentPosition })
+
+    fun onStart(position: Offset) {
+        startPosition = position
+        currentPosition = position
+        highlight.startPress(position)
+        animationScope.launch { dragOffsetAnim.snapTo(Offset.Zero) }
+    }
+
+    fun onMove(position: Offset) {
+        currentPosition = position
+        animationScope.launch { dragOffsetAnim.snapTo(position - startPosition) }
+    }
+
+    fun onEnd() {
+        highlight.endPress()
+        animationScope.launch {
+            dragOffsetAnim.animateTo(Offset.Zero, spring(0.5f, 300f, Offset.VisibilityThreshold))
+        }
+    }
+}
+
+/**
+ * iOS 27 液态玻璃圆形按钮（Glasmio 0.1.6 `GlassSurface(NavigationGlassMaterial.Clear, nativeNavigationFlex = true)`）：
+ * - 液态玻璃态直走 Glasmio 原生 Clear 光学材质与弹性按压形变；
+ * - 磨砂回退态走 Glasmio `drawBackdrop` + `blur` + 原生 `InteractiveHighlight` 与 `applyGlassDragScale`。
  */
 @Composable
 private fun MvLiquidCircleButton(
     backdrop: Backdrop,
     backdropActive: Boolean,
-    freezeSample: () -> Boolean,
     size: Dp,
     enabled: Boolean = true,
     interactive: Boolean = true,
-    surfaceAlpha: Float = 0.26f,
-    refractionHeight: Dp = 8.dp,
-    refractionAmount: Dp = 22.dp,
     onTouchActiveChange: (Boolean) -> Unit = {},
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassOn = SettingsLibrary.BarBlurEffect
-    val glassScale = glassBlurScale
     val frostedScale = frostedBlurScale
-    val animationScope = rememberCoroutineScope()
     val canInteract = enabled && interactive
-    val latestCanInteract by rememberUpdatedState(canInteract)
-    val latestOnClick by rememberUpdatedState(onClick)
-    val interactiveHighlight = remember(animationScope) {
-        InteractiveHighlight(
-            animationScope = animationScope,
-            onTap = {
-                if (latestCanInteract) latestOnClick()
-            },
-            isDarkMode = true
-        )
-    }
     val contentAlphaState = animateFloatAsState(
         targetValue = if (enabled) 1f else 0.36f,
         animationSpec = tween(150),
         label = "mv_circle_alpha"
     )
-    val interactionSource = remember { MutableInteractionSource() }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-                applyGlassDragScale(interactiveHighlight.pressProgress, interactiveHighlight.offset)
+    if (glassOn) {
+        GlassSurface(
+            backdrop = backdrop,
+            shape = CircleShape,
+            material = NavigationGlassMaterial.Clear,
+            nativeNavigationFlex = true,
+            sampleBackdrop = backdropActive,
+            enabled = canInteract,
+            onClick = onClick,
+            modifier = Modifier
+                .size(size)
+                .trackControlTouch(enabled = interactive, onTouchActiveChange = onTouchActiveChange),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                        alpha = contentAlphaState.value
+                    }
+            ) {
+                content()
             }
-            .size(size)
-            .drawWithCache {
-                // 纯 GPU 径向渐变阴影替代 BlurMaskFilter 路径模糊：免去 6 颗圆钮的软件模糊光栅化，保持外环柔影一致
-                val innerR = this.size.minDimension / 2f
-                val circleCenter = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
-                val spreadPx = 1.5f * density
-                val featherPx = 8f * density
-                val outerR = (innerR + spreadPx + featherPx).coerceAtLeast(1f)
-                val innerStop = (innerR / outerR).coerceIn(0f, 0.99f)
-                val midStop = ((innerR + spreadPx + featherPx * 0.35f) / outerR).coerceIn(innerStop, 0.99f)
-                val softStop = ((innerR + spreadPx + featherPx * 0.70f) / outerR).coerceIn(midStop, 0.995f)
-                val shadowBrush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to Color.Transparent,
-                        innerStop to Color.Black.copy(alpha = 0.14f),
-                        midStop to Color.Black.copy(alpha = 0.065f),
-                        softStop to Color.Black.copy(alpha = 0.020f),
-                        1f to Color.Transparent
-                    ),
-                    center = circleCenter,
-                    radius = outerR
-                )
-                onDrawBehind {
-                    drawCircle(brush = shadowBrush, radius = outerR, center = circleCenter)
-                }
-            }
-    ) {
+        }
+    } else {
+        val animationScope = rememberCoroutineScope()
+        val interactiveHighlight = remember(animationScope) { InteractiveHighlight(animationScope) }
+        val interactionSource = remember { MutableInteractionSource() }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                    applyGlassDragScale(
+                        pressProgress = interactiveHighlight.pressProgress,
+                        offset = interactiveHighlight.offset,
+                        nativeButtonLift = true,
+                        allowPressOvershoot = true,
+                    )
+                }
                 .size(size)
                 .clip(CircleShape)
                 .trackControlTouch(enabled = interactive, onTouchActiveChange = onTouchActiveChange)
-                // 点击统一由 claimingGestureModifier 的 onTap 承接，clickable 仅保留无障碍语义不重复触发
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
                     enabled = canInteract,
-                    onClick = {}
+                    onClick = onClick,
                 )
-                .mvLiquidGlassSurface(
+                .mvFrostedGlassSurface(
                     backdrop = backdrop,
                     backdropActive = backdropActive,
-                    freezeSample = freezeSample,
-                    glassOn = glassOn,
-                    glassScale = glassScale,
                     frostedScale = frostedScale,
-                    surfaceAlpha = surfaceAlpha,
-                    refractionHeight = refractionHeight,
-                    refractionAmount = refractionAmount,
                     pressProgress = { interactiveHighlight.pressProgress }
                 )
-                .then(interactiveHighlight.modifier)
-                .then(if (canInteract) interactiveHighlight.claimingGestureModifier else Modifier)
+                .then(if (canInteract) interactiveHighlight.modifier else Modifier)
+                .then(if (canInteract) interactiveHighlight.gestureModifier else Modifier)
         ) {
-            // 禁用态仅降低内部图标不透明度，保持外层完整液态玻璃折射与双层描边材质不丢失
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1844,63 +1888,77 @@ private fun MvLiquidCircleButton(
 
 /**
  * 通用 iOS 27 液态玻璃胶囊容器（用于音量胶囊、进度条胶囊、时间预览气泡、2x 倍速指示、重试胶囊等）：
- * 针对长条宽胶囊改按「固定 dp 绝对扩张量」分别计算 X/Y 缩放（而非沿用圆形按 height 算 10% 乘在整条宽度上），
- * 防止手机横屏或平板宽屏下进度条胶囊按压放大溢出屏幕边缘，同时保留跟手弹性位移与各向异性微拉伸。
+ * 液态态直走 Glasmio 原生 `navigationGlassBackground(NavigationGlassMaterial.Clear)`，
+ * 并将宽胶囊受限 dp 弹性形变通过 `layerBlock` 同步作用于折射层与前景内容。
  */
 @Composable
 private fun MvLiquidGlassCapsule(
     backdrop: Backdrop,
     backdropActive: Boolean,
-    freezeSample: () -> Boolean,
     modifier: Modifier = Modifier,
-    surfaceAlpha: Float = 0.28f,
-    refractionHeight: Dp = 8.dp,
-    refractionAmount: Dp = 22.dp,
-    interactiveHighlight: InteractiveHighlight? = null,
+    pressState: MvCapsulePressState? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassOn = SettingsLibrary.BarBlurEffect
-    val glassScale = glassBlurScale
     val frostedScale = frostedBlurScale
+    val glassColors = LocalGlassColors.current
+    val glassAppearance = LocalGlassAppearance.current
+    val innerShadows = rememberNavigationInnerShadows(enabled = glassOn)
+    val capsuleLayerBlock: GraphicsLayerScope.() -> Unit = remember(pressState) {
+        {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+            if (pressState != null) {
+                val progress = pressState.pressProgress.coerceIn(0f, 1f)
+                val offset = pressState.offset
+                if (progress > 0f || offset != Offset.Zero) {
+                    val w = size.width.coerceAtLeast(1f)
+                    val h = size.height.coerceAtLeast(1f)
+                    val maxDim = size.maxDimension.coerceAtLeast(1f)
+                    val growXPx = 3f.dp.toPx() * progress
+                    val growYPx = 2.5f.dp.toPx() * progress
+                    val angle = atan2(offset.y, offset.x)
+                    val dragStretchX = (2f.dp.toPx() / w) * abs(cos(angle) * offset.x / maxDim)
+                    val dragStretchY = (1.5f.dp.toPx() / h) * abs(sin(angle) * offset.y / maxDim)
+                    scaleX *= (1f + growXPx / w + dragStretchX)
+                    scaleY *= (1f + growYPx / h + dragStretchY)
+                    translationX += 3.5f.dp.toPx() * tanh(offset.x / 90f.dp.toPx())
+                    translationY += 2.5f.dp.toPx() * tanh(offset.y / 60f.dp.toPx())
+                }
+            }
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.ModulateAlpha
-                if (interactiveHighlight != null) {
-                    val progress = interactiveHighlight.pressProgress.coerceIn(0f, 1f)
-                    val offset = interactiveHighlight.offset
-                    if (progress > 0f || offset != Offset.Zero) {
-                        val w = size.width.coerceAtLeast(1f)
-                        val h = size.height.coerceAtLeast(1f)
-                        val maxDim = size.maxDimension.coerceAtLeast(1f)
-                        val growXPx = 3f.dp.toPx() * progress
-                        val growYPx = 2.5f.dp.toPx() * progress
-                        val angle = atan2(offset.y, offset.x)
-                        val dragStretchX = (2f.dp.toPx() / w) * abs(cos(angle) * offset.x / maxDim)
-                        val dragStretchY = (1.5f.dp.toPx() / h) * abs(sin(angle) * offset.y / maxDim)
-                        scaleX *= (1f + growXPx / w + dragStretchX)
-                        scaleY *= (1f + growYPx / h + dragStretchY)
-                        translationX += 3.5f.dp.toPx() * tanh(offset.x / 90f.dp.toPx())
-                        translationY += 2.5f.dp.toPx() * tanh(offset.y / 60f.dp.toPx())
-                    }
+            .then(
+                if (glassOn) {
+                    Modifier.navigationGlassBackground(
+                        backdrop = backdrop,
+                        shape = MvCircleShapeProvider,
+                        containerColor = glassColors.container,
+                        navigationMaterial = true,
+                        innerShadows = innerShadows,
+                        isDark = true,
+                        appearance = glassAppearance,
+                        sampleBackdrop = backdropActive,
+                        layerBlock = capsuleLayerBlock,
+                        shadowAlpha = 0f,
+                        material = NavigationGlassMaterial.Clear,
+                    )
+                } else {
+                    Modifier
+                        .graphicsLayer(capsuleLayerBlock)
+                        .clip(CircleShape)
+                        .mvFrostedGlassSurface(
+                            backdrop = backdrop,
+                            backdropActive = backdropActive,
+                            frostedScale = frostedScale,
+                            pressProgress = { pressState?.pressProgress ?: 0f }
+                        )
                 }
-            }
-            .clip(CircleShape)
-            .mvLiquidGlassSurface(
-                backdrop = backdrop,
-                backdropActive = backdropActive,
-                freezeSample = freezeSample,
-                glassOn = glassOn,
-                glassScale = glassScale,
-                frostedScale = frostedScale,
-                surfaceAlpha = surfaceAlpha,
-                refractionHeight = refractionHeight,
-                refractionAmount = refractionAmount,
-                pressProgress = { interactiveHighlight?.pressProgress ?: 0f }
             )
-            .then(interactiveHighlight?.modifier ?: Modifier)
+            .then(pressState?.modifier ?: Modifier)
     ) {
         content()
     }
@@ -1915,7 +1973,6 @@ private fun MvLiquidGlassCapsule(
 private fun MvVolumeGlassCapsule(
     backdrop: Backdrop,
     backdropActive: Boolean,
-    freezeSample: () -> Boolean,
     volumeFraction: Float,
     capsuleWidth: Dp,
     enabled: Boolean,
@@ -1942,23 +1999,14 @@ private fun MvVolumeGlassCapsule(
         else -> 3
     }
     val animationScope = rememberCoroutineScope()
-    val highlight = remember(animationScope) {
-        InteractiveHighlight(
-            animationScope = animationScope,
-            isDarkMode = true
-        )
-    }
+    val pressState = remember(animationScope) { MvCapsulePressState(animationScope) }
     val latestDragChange by rememberUpdatedState(onDragStateChange)
     val latestVolumeChange by rememberUpdatedState(onVolumeChange)
 
     MvLiquidGlassCapsule(
         backdrop = backdrop,
         backdropActive = backdropActive,
-        freezeSample = freezeSample,
-        surfaceAlpha = 0.26f,
-        refractionHeight = 8.dp,
-        refractionAmount = 22.dp,
-        interactiveHighlight = highlight,
+        pressState = pressState,
         modifier = Modifier
             .width(capsuleWidth)
             .height(40.dp)
@@ -1983,7 +2031,7 @@ private fun MvVolumeGlassCapsule(
                             val w = size.width.coerceAtLeast(1).toFloat()
                             dragging = true
                             latestDragChange(true)
-                            highlight.externalDragStart(Offset(down.position.x + startPadPx, down.position.y))
+                            pressState.onStart(Offset(down.position.x + startPadPx, down.position.y))
                             latestVolumeChange((down.position.x / w).coerceIn(0f, 1f))
                             try {
                                 while (true) {
@@ -1994,7 +2042,7 @@ private fun MvVolumeGlassCapsule(
                                         break
                                     }
                                     change.consume()
-                                    highlight.externalDragMove(
+                                    pressState.onMove(
                                         Offset(change.position.x + startPadPx, change.position.y)
                                     )
                                     latestVolumeChange((change.position.x / w).coerceIn(0f, 1f))
@@ -2002,7 +2050,7 @@ private fun MvVolumeGlassCapsule(
                             } finally {
                                 dragging = false
                                 latestDragChange(false)
-                                highlight.externalDragEnd()
+                                pressState.onEnd()
                             }
                         }
                     }
@@ -2042,7 +2090,7 @@ private fun MvVolumeGlassCapsule(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
-                            highlight.externalDragStart(Offset(down.position.x + speakerStartX, down.position.y + 6.dp.toPx()))
+                            pressState.onStart(Offset(down.position.x + speakerStartX, down.position.y + 6.dp.toPx()))
                             var moved = false
                             var releasedCleanly = false
                             try {
@@ -2058,12 +2106,12 @@ private fun MvVolumeGlassCapsule(
                                         moved = true
                                     }
                                     change.consume()
-                                    highlight.externalDragMove(
+                                    pressState.onMove(
                                         Offset(change.position.x + speakerStartX, change.position.y + 6.dp.toPx())
                                     )
                                 }
                             } finally {
-                                highlight.externalDragEnd()
+                                pressState.onEnd()
                             }
                             if (releasedCleanly && !moved) {
                                 latestToggleMute()
@@ -2113,7 +2161,6 @@ private fun MvVolumeGlassCapsule(
 private fun MvBottomScrubberCapsule(
     backdrop: Backdrop,
     backdropActive: Boolean,
-    freezeSample: () -> Boolean,
     elapsedText: String,
     rightTimeText: String,
     timeSlotWidth: Dp,
@@ -2134,12 +2181,7 @@ private fun MvBottomScrubberCapsule(
         label = "mv_scrubber_height"
     )
     val animationScope = rememberCoroutineScope()
-    val highlight = remember(animationScope) {
-        InteractiveHighlight(
-            animationScope = animationScope,
-            isDarkMode = true
-        )
-    }
+    val pressState = remember(animationScope) { MvCapsulePressState(animationScope) }
     val latestProgressProvider by rememberUpdatedState(progressProvider)
     val latestStart by rememberUpdatedState(onScrubStart)
     val latestMove by rememberUpdatedState(onScrubMove)
@@ -2149,11 +2191,7 @@ private fun MvBottomScrubberCapsule(
     MvLiquidGlassCapsule(
         backdrop = backdrop,
         backdropActive = backdropActive,
-        freezeSample = freezeSample,
-        surfaceAlpha = 0.26f,
-        refractionHeight = 9.dp,
-        refractionAmount = 24.dp,
-        interactiveHighlight = highlight,
+        pressState = pressState,
         modifier = modifier
             .height(40.dp)
             .trackControlTouch(enabled = enabled, onTouchActiveChange = onTouchActiveChange)
@@ -2170,7 +2208,7 @@ private fun MvBottomScrubberCapsule(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (down.isConsumed) return@awaitEachGesture
                         down.consume()
-                        highlight.externalDragStart(down.position)
+                        pressState.onStart(down.position)
                         var moved = false
                         var releasedCleanly = false
                         try {
@@ -2186,10 +2224,10 @@ private fun MvBottomScrubberCapsule(
                                     moved = true
                                 }
                                 change.consume()
-                                highlight.externalDragMove(change.position)
+                                pressState.onMove(change.position)
                             }
                         } finally {
-                            highlight.externalDragEnd()
+                            pressState.onEnd()
                         }
                         if (releasedCleanly && !moved && down.position.x >= rightZoneStartPx) {
                             latestToggleTime()
@@ -2228,7 +2266,7 @@ private fun MvBottomScrubberCapsule(
                             var totalAbsDx = 0f
                             var hasMoved = false
                             pressed = true
-                            highlight.externalDragStart(Offset(down.position.x + leadPx, down.position.y))
+                            pressState.onStart(Offset(down.position.x + leadPx, down.position.y))
                             latestStart(currentFrac)
                             try {
                                 while (true) {
@@ -2239,7 +2277,7 @@ private fun MvBottomScrubberCapsule(
                                         break
                                     }
                                     change.consume()
-                                    highlight.externalDragMove(
+                                    pressState.onMove(
                                         Offset(change.position.x + leadPx, change.position.y)
                                     )
                                     val dx = change.position.x - prevX
@@ -2257,7 +2295,7 @@ private fun MvBottomScrubberCapsule(
                                 }
                             } finally {
                                 pressed = false
-                                highlight.externalDragEnd()
+                                pressState.onEnd()
                                 latestEnd(currentFrac, hasMoved)
                             }
                         }
@@ -2310,72 +2348,34 @@ private fun MvBottomScrubberCapsule(
 }
 
 /**
- * MV 剧场统一的 iOS 27 液态玻璃材质修饰器：
- * - [backdropActive] == false（展开 300ms 及首帧视频上屏前纯黑背景）：跳过空的 vibrancy/blur/lens 离屏层，
- *   保留完全等价的半透明底色与 iOS 27 双层描边（纯黑背景下数学像素级一致），首帧零离屏层与 AGSL 编译开销；
- * - [backdropActive] == true：按设置开启完整 vibrancy + blur(4dp × glassScale) + lens(API 33+) 折射，
- *   并在 [freezeSample] 返回 true（关闭淡出期间）直接复用已缓存的折射纹理。
+ * MV 剧场关闭液态玻璃开关时的磨砂回退表面（Glasmio `drawBackdrop` + `blur`）。
  */
-private fun Modifier.mvLiquidGlassSurface(
+private fun Modifier.mvFrostedGlassSurface(
     backdrop: Backdrop,
     backdropActive: Boolean,
-    freezeSample: () -> Boolean,
-    glassOn: Boolean,
-    glassScale: Float,
     frostedScale: Float,
-    surfaceAlpha: Float,
-    refractionHeight: Dp,
-    refractionAmount: Dp,
     pressProgress: () -> Float
-): Modifier = if (glassOn) {
-    this
-        .drawBackdrop(
-            backdrop = backdrop,
-            shape = { CircleShape },
-            effects = {
-                if (backdropActive) {
-                    vibrancy()
-                    blur(4.dp.toPx() * glassScale)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        lens(refractionHeight.toPx(), refractionAmount.toPx())
-                    }
-                }
-            },
-            highlight = classyabaBlackRim,
-            shadow = { null },
-            onDrawSurface = {
-                drawRect(Color(0xFF1C1C1E).copy(alpha = surfaceAlpha))
-                val p = pressProgress()
-                if (p > 0.005f) {
-                    drawRect(Color.White.copy(alpha = 0.08f * p))
-                }
-            },
-            freezeSample = freezeSample
-        )
-        .classyabaWhiteEdge(CircleShape)
-} else {
-    this
-        .drawBackdrop(
-            backdrop = backdrop,
-            shape = { CircleShape },
-            effects = {
-                if (backdropActive) {
-                    blur(TitleBarFrostedBlurDp.toPx() * frostedScale)
-                }
-            },
-            highlight = { null },
-            shadow = { null },
-            onDrawSurface = {
-                drawRect(Color(0xFF1E1E24).copy(alpha = 0.64f))
-                val p = pressProgress()
-                if (p > 0.005f) {
-                    drawRect(Color.White.copy(alpha = 0.08f * p))
-                }
-            },
-            freezeSample = freezeSample
-        )
-        .border(TitleBarFrostedBorderWidth, Color.White.copy(alpha = 0.18f), CircleShape)
-}
+): Modifier = this
+    .drawBackdrop(
+        backdrop = backdrop,
+        shape = MvCircleShapeProvider,
+        effects = {
+            if (backdropActive) {
+                val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale
+                if (radiusPx > 0.01f) blur(radiusPx)
+            }
+        },
+        highlight = { null },
+        shadow = { null },
+        onDrawSurface = {
+            drawRect(Color(0xFF1E1E24).copy(alpha = 0.64f))
+            val p = pressProgress()
+            if (p > 0.005f) {
+                drawRect(Color.White.copy(alpha = 0.08f * p))
+            }
+        },
+    )
+    .border(TitleBarFrostedBorderWidth, Color.White.copy(alpha = 0.18f), CircleShape)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

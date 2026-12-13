@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 5 进行中（5.1~5.3 已完成，下一步 5.4 MV 播放浮层）  
+> **当前阶段**：Phase 5 进行中（5.1~5.4 已完成，下一步 5.5 演示页与调试页收口）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -164,8 +164,8 @@
 - [x] **5.3 搜索页与音乐画廊**
   - [x] `app/src/main/java/yos/music/player/ui/pages/search/SearchPage.kt`（`resultsBackdrop` 切至 Glasmio `rememberGlasmioTitleBackdrop` + `conditionalLayerBackdrop` + `trackBackdropPosition` + Glasmio `titleBarProgressiveBlur` / `drawPlainBackdrop`；`ZoneCardShape` 改为 `ZoneCardShapes` 惰性持有，消除 JDK 17 单测 `<clinit>` 崩溃，`SearchStateAndSanitizeTest` 8/8 全部通过）
   - [x] `app/src/main/java/yos/music/player/ui/pages/gallery/MusicGalleryPage.kt` & `MusicGallerySettingsSheet.kt`（画廊切至 Glasmio `conditionalLayerBackdrop(reuseContent = true)` + `trackBackdropPosition` + 深色 `GlasmioBackdropProvider` + 原生 `GlassSurface(NavigationGlassMaterial.Clear, nativeNavigationFlex = true)`，移除 `classyabaWhiteEdge` / 旧 `InteractiveHighlight` / 手工 `vibrancy+blur+lens`；设置页开关切至 Glasmio `rememberCanvasBackdrop(cardColor)`，`:app:compileDebugKotlin` 零告警通过）
-- [ ] **5.4 MV 播放浮层**
-  - `app/src/main/java/yos/music/player/ui/pages/mv/MvPlayerOverlay.kt`（`videoBackdrop` 切至 `layerBackdrop(reuseContent = true)` / `conditionalLayerBackdrop`，按钮切至 `GlassSurface(NavigationGlassMaterial.Clear)` 或 `GlasmioIconButton`）
+- [x] **5.4 MV 播放浮层**
+  - `app/src/main/java/yos/music/player/ui/pages/mv/MvPlayerOverlay.kt`（`videoBackdrop` 切至 Glasmio `conditionalLayerBackdrop(reuseContent = true)` + `trackBackdropPosition` + 30fps `drawWithContent` 帧触发；按钮/重试胶囊切至原生 `GlassSurface(NavigationGlassMaterial.Clear, nativeNavigationFlex = true)`，音量/进度/预览/倍速胶囊切至 `navigationGlassBackground(NavigationGlassMaterial.Clear)` + `MvCapsulePressState` 驱动 Glasmio 原生 `InteractiveHighlight`，磨砂回退切至 Glasmio `drawBackdrop`，移除全部旧 Backdrop / `classyaba*` / `freezeSample`，`:app:compileDebugKotlin` 零告警通过）
 - [ ] **5.5 演示页与调试页**
   - `app/src/main/java/yos/music/player/ui/pages/demo/ProgressiveBlurDemoPage.kt`
   - `app/src/debug/java/yos/music/player/debug/DiagnosticActivity.kt`
