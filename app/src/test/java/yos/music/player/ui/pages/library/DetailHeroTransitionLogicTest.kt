@@ -1,6 +1,5 @@
 package yos.music.player.ui.pages.library
 
-import com.kyant.backdrop.shouldReuseFrozenBackdropSample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -119,53 +118,6 @@ class DetailHeroTransitionLogicTest {
                 isTransitioning = true,
                 backdropContentVersion = 2,
                 minRequiredContentVersion = 2,
-            )
-        )
-    }
-
-    @Test
-    fun frozenBackdropSampleReusesSameVersionAndWakesOnNewBackdropVersion() {
-        assertTrue(
-            shouldReuseFrozenBackdropSample(
-                frozen = true,
-                hasCachedLayer = true,
-                cachedBackdropVersion = 31,
-                currentBackdropVersion = 31,
-            )
-        )
-        // When titleBackdrop legitimately re-records (31 -> 62), glass must re-sample once
-        assertFalse(
-            shouldReuseFrozenBackdropSample(
-                frozen = true,
-                hasCachedLayer = true,
-                cachedBackdropVersion = 31,
-                currentBackdropVersion = 62,
-            )
-        )
-        // Never reuse if no cached layer exists yet
-        assertFalse(
-            shouldReuseFrozenBackdropSample(
-                frozen = true,
-                hasCachedLayer = false,
-                cachedBackdropVersion = 31,
-                currentBackdropVersion = 31,
-            )
-        )
-        // Static backdrop without version counter still reuses when frozen
-        assertTrue(
-            shouldReuseFrozenBackdropSample(
-                frozen = true,
-                hasCachedLayer = true,
-                cachedBackdropVersion = 0,
-                currentBackdropVersion = 0,
-            )
-        )
-        assertFalse(
-            shouldReuseFrozenBackdropSample(
-                frozen = false,
-                hasCachedLayer = true,
-                cachedBackdropVersion = 31,
-                currentBackdropVersion = 31,
             )
         )
     }

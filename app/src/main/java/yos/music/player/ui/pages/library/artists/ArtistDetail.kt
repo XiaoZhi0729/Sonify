@@ -161,7 +161,6 @@ import yos.music.player.ui.navigation.rememberBackdropSecondaryTextSource
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.PageScrimTransition
 import yos.music.player.ui.pages.library.drawHeroSmoothAlphaMask
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
@@ -697,7 +696,6 @@ fun ArtistDetail(
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
         LocalTitlePageGlasmioBackdrop provides pageBackdrop,
-        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides overlayHost,
         LocalBackdropSecondaryText provides secondaryTextSource,
     ) {

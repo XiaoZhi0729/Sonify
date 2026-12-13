@@ -4,7 +4,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
@@ -37,33 +36,6 @@ fun LiquidSlider(
         backdrop = backdrop,
         onValueChangeFinished = onValueChangeFinished,
         modifier = modifier.testTag("liquid_slider"),
-    )
-}
-
-/**
- * 过渡期重载：兼容仍传入旧 [com.kyant.backdrop.Backdrop] 的调用方，内部通过 [rememberGlasmioBackdrop]
- * 零拷贝桥接至 Glasmio（Phase 6 删除旧 Backdrop 时一并移除）。
- */
-@Composable
-fun LiquidSlider(
-    value: () -> Float,
-    onValueChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float>,
-    backdrop: LegacyBackdrop,
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") visibilityThreshold: Float = 0.001f,
-    enabled: Boolean = true,
-    onValueChangeFinished: (() -> Unit)? = null,
-) {
-    val glasmioBackdrop = rememberGlasmioBackdrop(backdrop)
-    LiquidSlider(
-        value = value,
-        onValueChange = onValueChange,
-        valueRange = valueRange,
-        backdrop = glasmioBackdrop,
-        modifier = modifier,
-        enabled = enabled,
-        onValueChangeFinished = onValueChangeFinished,
     )
 }
 
@@ -126,7 +98,6 @@ fun YosSlider(
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier,
-    contentBackdrop: LegacyBackdrop? = null,
     glasmioBackdrop: GlasmioBackdrop? = null,
     steps: Int = 0,
     origin: Float? = null,
@@ -135,11 +106,7 @@ fun YosSlider(
 ) {
     if (SettingsLibrary.BarBlurEffect) {
         val fallbackCardColor = MaterialTheme.colorScheme.onSecondary
-        val resolvedBackdrop: GlasmioBackdrop = when {
-            glasmioBackdrop != null -> glasmioBackdrop
-            contentBackdrop != null -> rememberGlasmioBackdrop(contentBackdrop)
-            else -> rememberCanvasBackdrop(fallbackCardColor)
-        }
+        val resolvedBackdrop: GlasmioBackdrop = glasmioBackdrop ?: rememberCanvasBackdrop(fallbackCardColor)
         LiquidSlider(
             value = value,
             onValueChange = onValueChange,

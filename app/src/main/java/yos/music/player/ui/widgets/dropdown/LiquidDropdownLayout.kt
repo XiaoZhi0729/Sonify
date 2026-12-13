@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.ui.widgets.basic.LiquidDropdownColumn
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
@@ -284,7 +283,6 @@ fun LiquidDropdownLayout(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit = {},
-    backdrop: LegacyBackdrop? = null,
     glasmioBackdrop: GlasmioBackdrop? = null,
     alignment: PopupPositionProvider.Align = PopupPositionProvider.Align.End,
     positionProvider: PopupPositionProvider = liquidDropdownPositionProvider(),
@@ -318,7 +316,6 @@ fun LiquidDropdownLayout(
         onDismissFinished = onDismissFinished,
         maxHeight = maxHeight,
         minWidth = ListPopupDefaults.MinWidth,
-        liquidGlassBackdrop = backdrop,
         glasmioBackdrop = glasmioBackdrop,
         onFractionProgress = onFractionProgress,
         collapseSize = collapseSize,
@@ -367,7 +364,6 @@ fun LiquidOverlayDropdownPopup(
     show: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
-    backdrop: LegacyBackdrop? = null,
     glasmioBackdrop: GlasmioBackdrop? = null,
     collapseSize: IntSize? = null,
     collapseExtra: DpSize = DpSize(14.dp, 10.dp),
@@ -395,7 +391,6 @@ fun LiquidOverlayDropdownPopup(
         expanded = show,
         onDismissRequest = onDismissRequest,
         onDismissFinished = onDismissFinished,
-        backdrop = backdrop,
         glasmioBackdrop = glasmioBackdrop,
         alignment = alignment,
         positionProvider = positionProvider,

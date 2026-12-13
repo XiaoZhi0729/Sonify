@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -70,7 +69,6 @@ fun LiquidDropdownLayout(
     anchorBounds: IntRect,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit = {},
-    backdrop: LegacyBackdrop? = null,
     glasmioBackdrop: GlasmioBackdrop? = null,
     alignCenterHorizontally: Boolean = false,
     surfaceAlpha: Float? = null,
@@ -101,7 +99,6 @@ fun LiquidDropdownLayout(
         show = expanded,
         onDismissRequest = onDismissRequest,
         onDismissFinished = onDismissFinished,
-        backdrop = backdrop,
         glasmioBackdrop = glasmioBackdrop,
         anchorBoundsInWindow = anchorBounds,
         positionProvider = positionProvider,

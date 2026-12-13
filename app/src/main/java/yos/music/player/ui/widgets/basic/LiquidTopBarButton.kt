@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
@@ -38,7 +37,6 @@ import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
-import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /**
  * 顶栏液态玻璃圆钮（1:1 复刻 Glasmio `GlasmioIconButton` / iOS 27 导航圆钮）：
@@ -185,45 +183,4 @@ fun LiquidTopBarButton(
             }
         }
     }
-}
-
-/**
- * 过渡期旧 Backdrop 桥接重载：供尚未切换至 Glasmio `LayerBackdrop` 的页面（`ArtistDetail`）
- * 无缝过渡；Phase 5/6 收口后移除。
- */
-@Composable
-fun LiquidTopBarButton(
-    onClick: () -> Unit,
-    backdrop: LegacyBackdrop,
-    icon: Painter,
-    contentDescription: String? = null,
-    modifier: Modifier = Modifier,
-    iconSize: Dp = 24.dp,
-    iconOffset: DpOffset = DpOffset.Zero,
-    buttonHeight: Dp = 44.dp,
-    backdropAlpha: () -> Float = { 1f },
-    shadowAlpha: () -> Float = { 1f },
-    iconTint: Color = Color.Unspecified,
-    idleIconTint: Color? = null,
-    containerColor: Color = Color.Unspecified,
-    draggable: Boolean = false,
-    @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
-) {
-    val bridgedBackdrop = rememberGlasmioBackdrop(backdrop)
-    LiquidTopBarButton(
-        onClick = onClick,
-        backdrop = bridgedBackdrop,
-        icon = icon,
-        contentDescription = contentDescription,
-        modifier = modifier,
-        iconSize = iconSize,
-        iconOffset = iconOffset,
-        buttonHeight = buttonHeight,
-        backdropAlpha = backdropAlpha,
-        shadowAlpha = shadowAlpha,
-        iconTint = iconTint,
-        idleIconTint = idleIconTint,
-        containerColor = containerColor,
-        draggable = draggable,
-    )
 }

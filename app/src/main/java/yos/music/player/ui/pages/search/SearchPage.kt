@@ -202,7 +202,6 @@ import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer
 import yos.music.player.ui.widgets.basic.LocalSonifyTopTabBarActive
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.SearchCancelButton
@@ -2131,7 +2130,6 @@ private fun SearchResultsLayer(
 
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides resultsBackdrop,
-        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides resultsOverlayHost,
     ) {
     Box(

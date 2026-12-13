@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassContentColor
@@ -629,44 +628,6 @@ fun LiquidBottomTabs(
     }
 }
 
-/** 过渡期旧 `com.kyant.backdrop.Backdrop` 重载（Phase 4.3 / 5.5 调用方迁移完成后移除）。 */
-@Composable
-fun LiquidBottomTabs(
-    selectedTabIndex: () -> Int,
-    onTabSelected: (index: Int) -> Unit,
-    onTabReselected: () -> Unit = {},
-    backdrop: LegacyBackdrop,
-    tabsCount: Int,
-    modifier: Modifier = Modifier,
-    barHeight: Dp = BottomBarHeight,
-    enableInteractiveHighlight: Boolean = true,
-    solidCapsule: Boolean = false,
-    containerGlassEnabled: Boolean = true,
-    hiddenProducerEnabled: Boolean = true,
-    tabGlassEnabled: Boolean = true,
-    containerTintProvider: (() -> Color)? = null,
-    freezeSample: (() -> Boolean)? = null,
-    content: @Composable RowScope.() -> Unit,
-) {
-    LiquidBottomTabs(
-        selectedTabIndex = selectedTabIndex,
-        onTabSelected = onTabSelected,
-        onTabReselected = onTabReselected,
-        backdrop = rememberGlasmioBackdrop(backdrop),
-        tabsCount = tabsCount,
-        modifier = modifier,
-        barHeight = barHeight,
-        enableInteractiveHighlight = enableInteractiveHighlight,
-        solidCapsule = solidCapsule,
-        containerGlassEnabled = containerGlassEnabled,
-        hiddenProducerEnabled = hiddenProducerEnabled,
-        tabGlassEnabled = tabGlassEnabled,
-        containerTintProvider = containerTintProvider,
-        freezeSample = freezeSample,
-        content = content,
-    )
-}
-
 /**
  * 紧凑态底栏左右圆形按钮（1:1 复刻 Glasmio `navigationGlassBackground` + `applyGlassDragScale` + 原生投影）。
  */
@@ -789,30 +750,4 @@ fun LiquidCompactNavigationButton(
             }
         }
     }
-}
-
-/** 过渡期旧 `com.kyant.backdrop.Backdrop` 重载（Phase 4.3 / 5.5 调用方迁移完成后移除）。 */
-@Composable
-fun LiquidCompactNavigationButton(
-    onClick: () -> Unit,
-    backdrop: LegacyBackdrop,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    solidCapsule: Boolean = false,
-    containerGlassEnabled: Boolean = true,
-    containerTintProvider: (() -> Color)? = null,
-    freezeSample: (() -> Boolean)? = null,
-    content: @Composable () -> Unit,
-) {
-    LiquidCompactNavigationButton(
-        onClick = onClick,
-        backdrop = rememberGlasmioBackdrop(backdrop),
-        modifier = modifier,
-        enabled = enabled,
-        solidCapsule = solidCapsule,
-        containerGlassEnabled = containerGlassEnabled,
-        containerTintProvider = containerTintProvider,
-        freezeSample = freezeSample,
-        content = content,
-    )
 }

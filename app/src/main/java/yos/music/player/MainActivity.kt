@@ -88,7 +88,6 @@ import androidx.compose.runtime.key
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassContentColor
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import androidx.compose.runtime.remember
@@ -2516,7 +2515,6 @@ class MainActivity : BaseActivity() {
                                     }
                                     CompositionLocalProvider(
                                         LocalTitlePageGlasmioBackdrop provides playerBackdrop,
-                                        LocalTitlePageBackdrop provides null,
                                         LocalTitleOverlayHost provides playerOverlayHost,
                                         LocalTrackArtworkTransition provides trackArtworkTransition,
                                     ) {

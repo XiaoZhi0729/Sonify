@@ -28,14 +28,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleBarGlass
 import yos.music.player.ui.widgets.basic.LocalTitleBarMenuBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
-import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /**
  * 顶栏「更多」的**本体化玻璃菜单**（照抄 NexioSchedule 1.6.5 CourseScheduleApp.kt:711-914
@@ -63,7 +60,6 @@ fun TitleBarGlassMenu(
     modifier: Modifier = Modifier,
     fraction: Animatable<Float, *> = remember { Animatable(0f) },
     offsetPx: () -> Offset = { Offset.Zero },
-    backdrop: LegacyBackdrop? = null,
     glasmioBackdrop: GlasmioBackdrop? = null,
     // 收起态那张面在「工具栏液态玻璃」关闭时的图标色（页面底色 ≠ App 主题色的页面，
     // 如在线专辑/歌单详情，传页面文字色）。玻璃开启时图标恒为黑/白 85%，
@@ -131,11 +127,8 @@ fun TitleBarGlassMenu(
     val glassOn = isDropdownGlassEnabled()
     val barGlass = LocalTitleBarGlass.current
     val materialAlpha = if (!glassOn) 1f else if (barGlass != null) barGlass.backdropAlpha() else 1f
-    val legacyPageBackdrop = LocalTitlePageBackdrop.current
     val pageGlasmioBackdrop: GlasmioBackdrop? = LocalTitlePageGlasmioBackdrop.current
-        ?: legacyPageBackdrop?.let { rememberGlasmioBackdrop(it) }
     val explicitBackdrop: GlasmioBackdrop? = glasmioBackdrop
-        ?: backdrop?.let { rememberGlasmioBackdrop(it) }
     // 采样源优先级（从高到低）：
     // - 液态玻璃开启：调用方显式传的 backdrop > 顶栏玻璃上下文 > 顶栏菜单采样源 > 页面内容层；
     // - 液态玻璃关闭：直接采样页面原始内容层（避免在已模糊的 barSurfaceBackdrop 上二次叠糊，
@@ -173,7 +166,6 @@ fun TitleBarGlassMenu(
         ) {
             LiquidGlassDropdownMenu(
                 show = expanded,
-                backdrop = null,
                 glasmioBackdrop = resolvedGlasmioBackdrop,
                 fraction = fraction,
                 onDismiss = { onDismissState.value() },

@@ -127,10 +127,8 @@ dependencies {
     implementation "com.mocharealm.accompanist:lyrics-core-jvm:0.5.0"
 
     // 液态玻璃：Glasmio 0.1.6（Maven Central 预编译 AAR，传递引入 glasmio-glass / glasmio-core /
-    // glasmio-icons / capsule:2.1.3 / shapes:1.2.1）；过渡期与旧 com.kyant.backdrop 共存直至 Phase 6 清理
+    // glasmio-icons / capsule:2.1.3 / shapes:1.2.1）
     implementation "io.github.neoruaa.glasmio:glasmio-ui:0.1.6"
-    // 旧 backdrop fork 的 AGSL 注解（@Language("AGSL")），Phase 6 随 com.kyant.backdrop 一并评估清理
-    implementation "org.jetbrains:annotations:26.1.0"
 
     // 关于页横幅连点 10 次的彩带（与 Cresto 同版本、同参数）
     implementation "io.github.vinceglb:confettikit:0.8.0"

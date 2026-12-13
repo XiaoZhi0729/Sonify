@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
@@ -88,7 +87,6 @@ import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarIconTint
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /** 外层为阴影预留的内缩；外部按"占位槽真实位置"摆放本控件时需要减掉它 */
 val LiquidGlassDropdownShadowPadding = 24.dp
@@ -154,7 +152,6 @@ private fun titleBarDropdownPositionProvider(): PopupPositionProvider = remember
 @Composable
 fun LiquidGlassDropdownMenu(
     show: Boolean,
-    backdrop: LegacyBackdrop? = null,
     modifier: Modifier = Modifier,
     glasmioBackdrop: GlasmioBackdrop? = null,
     fraction: Animatable<Float, *> = remember { Animatable(0f) },
@@ -190,7 +187,6 @@ fun LiquidGlassDropdownMenu(
     val pageGlasmioBackdrop = yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop.current
     val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
         glasmioBackdrop != null -> glasmioBackdrop
-        backdrop != null -> rememberGlasmioBackdrop(backdrop)
         pageGlasmioBackdrop != null -> pageGlasmioBackdrop
         else -> remember { emptyBackdrop() }
     }
@@ -384,7 +380,6 @@ fun LiquidGlassDropdownMenu(
             morphActive = false
             coroutineScope.launch { fraction.snapTo(0f) }
         },
-        backdrop = null,
         glasmioBackdrop = resolvedGlasmioBackdrop,
         anchorBoundsInWindow = buttonBoundsInWindow,
         positionProvider = titleBarDropdownPositionProvider(),

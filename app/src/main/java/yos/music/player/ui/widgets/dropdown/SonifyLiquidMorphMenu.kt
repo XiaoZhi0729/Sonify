@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
@@ -74,7 +73,6 @@ import yos.music.player.ui.widgets.liquid.TitleBarFrostedBorderWidth
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 import kotlin.math.roundToInt
 
 /**
@@ -159,7 +157,6 @@ internal fun SonifyLiquidMorphMenu(
     show: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit = {},
-    backdrop: LegacyBackdrop?,
     glasmioBackdrop: GlasmioBackdrop? = null,
     anchorBoundsInWindow: IntRect,
     positionProvider: PopupPositionProvider = liquidDropdownPositionProvider(),
@@ -318,11 +315,10 @@ internal fun SonifyLiquidMorphMenu(
     val pageGlasmioBackdrop = LocalTitlePageGlasmioBackdrop.current
     val resolvedGlasmioBackdrop: GlasmioBackdrop = when {
         glasmioBackdrop != null -> glasmioBackdrop
-        backdrop != null -> rememberGlasmioBackdrop(backdrop)
         pageGlasmioBackdrop != null -> pageGlasmioBackdrop
         else -> remember { emptyBackdrop() }
     }
-    val hasLiveBackdrop = glasmioBackdrop != null || backdrop != null || pageGlasmioBackdrop != null
+    val hasLiveBackdrop = glasmioBackdrop != null || pageGlasmioBackdrop != null
     val safeDrawingInsets = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
     val hapticFeedback = LocalHapticFeedback.current

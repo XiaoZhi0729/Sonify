@@ -13,16 +13,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop as LegacyBackdrop
-import com.kyant.backdrop.backdrops.LayerBackdrop as LegacyLayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop as legacyLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope as GlasmioBackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop as GlasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop as glasmioDrawPlainBackdrop
 import io.github.neoruaa.glasmio.glass.render.effects.blur as glasmioBlur
 import io.github.neoruaa.glasmio.glass.render.effects.runtimeShaderEffect
-import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 import kotlin.math.pow
 
 /**
@@ -113,44 +109,16 @@ fun titleBarProgressiveBlur(
     backdrop = backdrop,
     tintColor = tintColor,
     exportedBackdrop = exportedBackdrop,
-    legacyExportedBackdrop = null,
     tintMaxAlpha = tintMaxAlpha,
     tintFadeStartFraction = tintFadeStartFraction,
     tintCurveExponent = tintCurveExponent,
 )
-
-/**
- * 过渡期旧 Backdrop 桥接重载：供尚未切换至 Glasmio `LayerBackdrop` 的调用方（`Title` / `ArtistDetail` / `SearchPage`）
- * 无缝过渡；Phase 5/6 收口后移除。
- */
-@Composable
-fun titleBarProgressiveBlur(
-    backdrop: LegacyBackdrop,
-    tintColor: Color,
-    exportedBackdrop: LegacyLayerBackdrop? = null,
-    tintMaxAlpha: Float = TINT_MAX_ALPHA,
-    tintFadeStartFraction: Float = DEFAULT_TINT_FADE_START_FRACTION,
-    tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT,
-    @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
-): Modifier {
-    val bridgedBackdrop = rememberGlasmioBackdrop(backdrop)
-    return titleBarProgressiveBlurImpl(
-        backdrop = bridgedBackdrop,
-        tintColor = tintColor,
-        exportedBackdrop = null,
-        legacyExportedBackdrop = exportedBackdrop,
-        tintMaxAlpha = tintMaxAlpha,
-        tintFadeStartFraction = tintFadeStartFraction,
-        tintCurveExponent = tintCurveExponent,
-    )
-}
 
 @Composable
 private fun titleBarProgressiveBlurImpl(
     backdrop: GlasmioBackdrop,
     tintColor: Color,
     exportedBackdrop: GlasmioLayerBackdrop?,
-    legacyExportedBackdrop: LegacyLayerBackdrop?,
     tintMaxAlpha: Float,
     tintFadeStartFraction: Float,
     tintCurveExponent: Float,
@@ -272,13 +240,6 @@ private fun titleBarProgressiveBlurImpl(
                 layout(placeable.width, barHeight) { placeable.place(0, 0) }
             }
         }
-        .then(
-            if (legacyExportedBackdrop != null) {
-                Modifier.legacyLayerBackdrop(legacyExportedBackdrop)
-            } else {
-                Modifier
-            }
-        )
         // API 31–32 的 DstIn 淡出必须跑在独立离屏缓冲里，前置独立 graphicsLayer 避免禁用层复用缓存。
         .then(
             if (isApi31To32) {

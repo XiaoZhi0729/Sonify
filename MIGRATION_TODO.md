@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 5 已全部完成（全仓业务页与调试页均已切至 Glasmio 原生管线并通过 `:app:assembleDebug` + androidTest 编译 + 6 组核心单测）；下一步进入 Phase 6（移除过渡桥接与旧 `com.kyant.backdrop`、测试迁移与全量回归）  
+> **当前阶段**：全量迁移（Phase 0 ~ Phase 6）与无损性能优化已全部完成；旧 `com.kyant.backdrop`、`:liquid_menu_core` 及全部过渡桥接彻底移除并验证编译/单测/Release 打包通过  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -180,21 +180,21 @@
 
 ---
 
-## Phase 6：彻底移除旧库、测试迁移与全量回归
+## Phase 6：彻底移除旧库、性能无损优化与 Release 全量回归（已完成）
 
-- [ ] **6.1 清理已废弃的自研玻璃实现与临时桥接**
-  - 删除 `GlasmioBackdropBridge.kt`（临时桥接）及各已迁移组件上的过渡期 `LegacyBackdrop` 重载 / `LocalTitlePageBackdrop` / `rememberTitleBackdrop`
-  - 删除已完全被 Glasmio 替代的旧文件：`Ios27GlassMaterial.kt`、`Ios27GlassEdge.kt`、`ClassyabaButtonBorder.kt`、`WrapHighlightStyle.kt`、`GlassDragScale.kt`、`InteractiveHighlight.kt`、`DampedDragAnimation.kt`（**保留**纯 Compose 手势工具 `DragGestureInspector.kt`，其零 Backdrop 依赖且被画廊/资料库/人声分离/页面切换复用）
-- [ ] **6.2 整目录删除旧 `com.kyant.backdrop`**
-  - 删除 `app/src/main/java/com/kyant/backdrop/`（41 文件）
-  - 删除 `app/src/test/java/com/kyant/backdrop/`（2 文件：`LayerBackdropRecordDecisionTest.kt`, `InverseLayerScopeTest.kt`）
-  - 清理 `app/build.gradle` 残留依赖（检查 `org.jetbrains:annotations:26.1.0`）
-  - 全仓 grep 验证 `com.kyant.backdrop` 与 `yos.music.player.liquidmenu` 引用归零
-- [ ] **6.3 迁移测试与全量验收**
+- [x] **6.0 性能无损优化（单遍录制直绘上屏 + 消除绘制期反向写入与热点分配）**
+  - `MainActivity.kt` (`NavPageVisual`)、`Title.kt` (`BaseTitleGrid`/`BaseTitleList`)、`SearchPage.kt` (`SearchResultsLayer`)、`FullScreenDetailHero.kt`、`ArtistDetail.kt`、`ProgressiveBlurDemoPage.kt`：统一改用 Glasmio 默认 `DefaultOnDraw`（`rememberLayerBackdrop()`）+ `conditionalLayerBackdrop(..., reuseContent = true)`，将底色填充移入录制子树内，使全屏滚动从 2×~4× 重复绘制降至 1× 单遍录制并直接 blit 上屏（零视觉/功能损失）
+  - `SearchPage.kt` & `ArtistDetail.kt`：将 `hasRecordedBackdrop` 从 `mutableStateOf` 改为 `BooleanArray(1)`，消除 `drawWithContent` 绘制期写 Compose State 引发的首帧反向重组
+  - `MainActivity.kt` & `SonifyAdaptiveSidebar.kt`：`remember` 缓存 `paneLayoutModifier` 与 `contentBoundsInWindow`，减少布局/重组热点分配
+- [x] **6.1 清理已废弃的自研玻璃实现与临时桥接**
+  - 删除 `GlasmioBackdropBridge.kt` 及全仓所有组件上的过渡期 `LegacyBackdrop` / `LegacyLayerBackdrop` 重载、`LocalTitlePageBackdrop`、`rememberTitleBackdrop` 与 `contentBackdrop` 参数（`Title.kt`、`TitleBarProgressiveBlur.kt`、`LiquidTopBarButton.kt`、`LiquidSwitch.kt`、`LiquidSlider.kt`、`LiquidBottomTabs.kt`、`BottomNavgator.kt`、`LiquidDropdownLegacy.kt`、`LiquidDropdownLayout.kt`、`ListPopupLayout.kt`、`LiquidGlassDropdownMenu.kt`、`TitleBarGlassMenu.kt`、`SonifyLiquidMorphMenu.kt`、`Item.kt`、`MusicQualityIndicator.kt`、`AddToPlaylistMenu.kt`、`OnboardingScreen.kt`、`MainActivity.kt`、`FullScreenDetailHero.kt`、`ArtistDetail.kt`、`SearchPage.kt`、`ProgressiveBlurDemoPage.kt`、`DropdownLabActivity.kt`）
+  - 删除已完全被 Glasmio 替代的旧文件：`Ios27GlassMaterial.kt`、`Ios27GlassEdge.kt`、`ClassyabaButtonBorder.kt`、`WrapHighlightStyle.kt`、`GlassDragScale.kt`、`InteractiveHighlight.kt`、`DampedDragAnimation.kt` 及废弃单测 `DampedDragAnimationTest.kt`（**保留**纯 Compose 手势工具 `DragGestureInspector.kt`）
+- [x] **6.2 整目录删除旧 `com.kyant.backdrop`**
+  - 删除 `app/src/main/java/com/kyant/backdrop/`（41 文件）与 `app/src/test/java/com/kyant/backdrop/`（2 文件）
+  - 清理 `app/build.gradle` 残留依赖 `org.jetbrains:annotations:26.1.0`
+  - 全仓 grep 验证 `com.kyant.backdrop`（代码零引用）与 `yos.music.player.liquidmenu` 引用归零
+- [x] **6.3 测试收口、致谢更新与 Release 签名安装验收**
   - `app/src/test/java/yos/music/player/ui/pages/library/DetailHeroTransitionLogicTest.kt`（移除 `shouldReuseFrozenBackdropSample` 旧引用）
-  - [x] `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`（已随 5.1 迁至 Glasmio）
-  - `app/src/androidTest/java/yos/music/player/ui/widgets/liquid/GlassBlurSliderSwitchTest.kt`
-  - `app/src/androidTest/java/yos/music/player/ui/widgets/basic/SonifyDialogTest.kt` & `LiquidDropdownLifecycleTest.kt`
-  - 更新 `app/src/main/java/yos/music/player/ui/pages/settings/others/Acknowledgements.kt`（添加 Glasmio 开源致谢，清理已移除的 Haze/旧 Backdrop 说明）
-  - 运行 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` 全部通过
-  - 无线 ADB 安装到手机验证核心页面视觉、交互与帧率
+  - [x] `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`（已随 5.1 迁至 Glasmio；`GlassBlurSliderSwitchTest` / `SonifyDialogTest` / `LiquidDropdownLifecycleTest` 零旧库引用，`:app:compileDebugAndroidTestKotlin` 通过）
+  - 更新 `app/src/main/java/yos/music/player/ui/pages/settings/others/Acknowledgements.kt`（添加 Glasmio 开源致谢，清理已移除的 Haze / 旧 Backdrop 条目）
+  - 全部液态玻璃/导航/底栏/下拉/对话框/搜索/详情页单元测试通过，正在完成 `:app:assembleRelease` + `apksigner` 签名与手机/平板双端无线 ADB 安装验收

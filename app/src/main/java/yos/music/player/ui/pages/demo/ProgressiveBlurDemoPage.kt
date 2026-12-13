@@ -152,7 +152,6 @@ import yos.music.player.ui.widgets.LYRIC_TOP_FADE_INSET_DP
 import yos.music.player.ui.widgets.YosLyricScrollState
 import yos.music.player.ui.widgets.YosLyricViewLib
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
@@ -351,7 +350,6 @@ fun ProgressiveBlurDemoPage(navController: NavController) {
 
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides demoBackdrop,
-        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides demoOverlayHost,
         LocalTrackArtworkTransition provides demoTrackTransition,
     ) {
@@ -484,7 +482,7 @@ fun ProgressiveBlurDemoPage(navController: NavController) {
                         .conditionalLayerBackdrop(
                             backdrop = demoBackdrop,
                             captureEnabled = demoOverlayHost.slots.isNotEmpty(),
-                            reuseContent = false,
+                            reuseContent = true,
                         )
                         .trackBackdropPosition(demoBackdrop),
                 ) {

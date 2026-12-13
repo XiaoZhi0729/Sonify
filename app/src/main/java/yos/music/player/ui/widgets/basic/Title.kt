@@ -94,8 +94,6 @@ import com.cormor.overscroll.core.overScrollVertical
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
-import com.kyant.backdrop.backdrops.LayerBackdrop as LegacyLayerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberLegacyLayerBackdrop
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope as GlasmioBackdropEffectScope
@@ -124,7 +122,6 @@ import yos.music.player.ui.widgets.liquid.frostedBlurScale
 import yos.music.player.ui.widgets.liquid.frostedTopBarBorderColor
 import yos.music.player.ui.widgets.liquid.frostedTopBarIconTint
 import yos.music.player.ui.widgets.liquid.frostedTopBarSurfaceColor
-import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 
 /*@OptIn(ExperimentalCupertinoApi::class)
 @Composable
@@ -457,42 +454,6 @@ fun rememberGlasmioTitleBackdrop(
     return rememberGlasmioLayerBackdrop(onDraw = onDraw)
 }
 
-/**
- * 过渡期旧 Backdrop 兼容入口：供尚未迁完的 Phase 5 业务页（详情/搜索等）临时使用；
- * Phase 5 收口完成后与 [LocalTitlePageBackdrop] 一并移除。
- */
-@Composable
-fun rememberTitleBackdrop(
-    pageColorOverride: Color? = null,
-    blit: Boolean = false,
-    gradient: PageGradient? = null
-): LegacyLayerBackdrop {
-    val pageColor = pageColorOverride
-        ?: LocalTitlePageColor.current
-        ?: MaterialTheme.colorScheme.background
-    val pageColorState = rememberUpdatedState(pageColor)
-    val onDraw: ContentDrawScope.() -> Unit = remember(gradient) {
-        {
-            val active = gradient?.current()
-            if (active != null) {
-                drawRect(
-                    brush = active.tripleCanvasBrush,
-                    size = Size(size.width * 3f, size.height * 3f),
-                    topLeft = Offset(-size.width, -size.height)
-                )
-            } else {
-                drawRect(
-                    color = pageColorState.value,
-                    size = Size(size.width * 3f, size.height * 3f),
-                    topLeft = Offset(-size.width, -size.height)
-                )
-            }
-            drawContent()
-        }
-    }
-    return rememberLegacyLayerBackdrop(onDraw = onDraw, blitRecordedContent = blit)
-}
-
 @SuppressLint("RestrictedApi")
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -566,7 +527,6 @@ private fun BaseTitleGrid(
     // 套在录制源自身子树上，避免列表内控件误采 titleBackdrop 触发 RenderNode 自引用循环。
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides titleBackdrop,
-        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides overlayHost,
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -744,7 +704,6 @@ private fun BaseTitleList(
 
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides titleBackdrop,
-        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides overlayHost,
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -1116,12 +1075,6 @@ internal val LocalTitleBackdropContentEpoch = compositionLocalOf<(() -> Int)?> {
 val LocalTitlePageGlasmioBackdrop = compositionLocalOf<GlasmioLayerBackdrop?> { null }
 
 /**
- * 过渡期旧页面级 Backdrop Local：供尚未迁完的 Phase 4/5 页面提供旧 `LayerBackdrop`；
- * 已迁移的 `Title` 页面将其置为 `null` 并改为提供 [LocalTitlePageGlasmioBackdrop]。
- */
-val LocalTitlePageBackdrop = compositionLocalOf<LegacyLayerBackdrop?> { null }
-
-/**
  * 页面级弹层宿主：设置页下拉弹层渲染在 Title 页根 Box 顶层，与页面同窗口同帧。
  * androidx Popup 是独立子窗口：窗口创建/首帧合成的延迟会把展开弹簧的起步截断
  * （弹出来时动画已跑过半，观感生硬），返回键与触摸也走独立输入通道。
@@ -1222,9 +1175,7 @@ fun TitleBarIcon(
         }
     } else {
         val isLightTheme = !isFlamingoInDarkMode()
-        val legacyPageBackdrop = LocalTitlePageBackdrop.current
         val pageBackdrop: GlasmioBackdrop? = LocalTitlePageGlasmioBackdrop.current
-            ?: legacyPageBackdrop?.let { rememberGlasmioBackdrop(it) }
         val frostedScale = frostedBlurScale
         val surfaceColor = frostedTopBarSurfaceColor(isLightTheme)
         val borderColor = frostedTopBarBorderColor(isLightTheme)
@@ -1512,37 +1463,6 @@ fun TitleBar(
             }
         }
     }
-}
-
-/**
- * 过渡期旧 Backdrop 桥接重载：供尚未迁完的 Phase 5 详情页无缝调用 Glasmio 版 [TitleBar]。
- */
-@Composable
-fun TitleBar(
-    title: String,
-    onBack: (() -> Unit)?,
-    rightBarIcon: @Composable (RowScope.() -> Unit)? = null,
-    leftBarIcon: @Composable (RowScope.() -> Unit)? = null,
-    showSmallTitle: State<Boolean>,
-    backdrop: LegacyLayerBackdrop,
-    barBackgroundVisible: State<Boolean>? = null,
-    backIconTint: Color? = null,
-    alwaysShowButtonGlass: Boolean = false,
-    backdropContentEpoch: (() -> Int)? = null,
-) {
-    val bridgedBackdrop = rememberGlasmioBackdrop(backdrop)
-    TitleBar(
-        title = title,
-        onBack = onBack,
-        rightBarIcon = rightBarIcon,
-        leftBarIcon = leftBarIcon,
-        showSmallTitle = showSmallTitle,
-        backdrop = bridgedBackdrop,
-        barBackgroundVisible = barBackgroundVisible,
-        backIconTint = backIconTint,
-        alwaysShowButtonGlass = alwaysShowButtonGlass,
-        backdropContentEpoch = backdropContentEpoch,
-    )
 }
 
 @Composable

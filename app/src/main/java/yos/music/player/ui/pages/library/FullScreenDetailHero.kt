@@ -124,7 +124,6 @@ import yos.music.player.ui.pages.library.artists.drawHeroPhotoAndReflection
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleBar
@@ -312,7 +311,6 @@ internal fun FullScreenDetailScaffold(
         // TitleBar 顶栏背景仅在滚过 55% Hero 后才出现，rememberGlasmioTitleBackdrop 已通过绘制期 State 跟随过渡。
         LocalTitlePageColor provides if (useTrackGradient) themeBackground else effectiveColors.bgColor,
         LocalTitlePageGlasmioBackdrop provides titleBackdrop,
-        LocalTitlePageBackdrop provides null,
         LocalTitleOverlayHost provides overlayHost,
         LocalBackdropSecondaryText provides if (useTrackGradient) null else secondaryTextSource,
     ) {

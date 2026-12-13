@@ -59,7 +59,6 @@ import yos.music.player.ui.widgets.basic.LiquidDropdownColumn
 import yos.music.player.ui.widgets.basic.LiquidDropdownPlacement
 import yos.music.player.ui.widgets.basic.LiquidDropdownRow
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
@@ -315,7 +314,6 @@ private fun DropdownLabScreen(case: String, isDark: Boolean) {
 
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides backdrop,
-        LocalTitlePageBackdrop provides null,
         LocalDropdownDarkThemeOverride provides isDark,
         LocalDropdownGlassEnabledOverride provides (case != "glass_off"),
     ) {

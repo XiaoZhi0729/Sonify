@@ -89,7 +89,6 @@ import yos.music.player.ui.widgets.basic.LiquidDropdownColumn
 import yos.music.player.ui.widgets.basic.LiquidDropdownLayout
 import yos.music.player.ui.widgets.basic.LiquidDropdownProgress
 import yos.music.player.ui.widgets.basic.LiquidDropdownRow
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.YosWrapper
 import yos.music.player.ui.widgets.basic.liquidDropdownAnchorFollow
@@ -442,7 +441,6 @@ private fun QualitySheet(
         anchorBounds = anchorBounds,
         alignCenterHorizontally = true,
         onDismissRequest = onDismiss,
-        backdrop = LocalTitlePageBackdrop.current,
         glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
         onFractionProgress = onFractionProgress,
         dragSelectState = if (uiModel.isOnline) dragSelect else null
