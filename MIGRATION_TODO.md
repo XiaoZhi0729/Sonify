@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 1 执行中（1.1~1.2 已完成，当前进行 1.3 `LiquidSlider.kt`）  
+> **当前阶段**：Phase 1 执行中（1.1~1.3 已完成，当前进行 1.4 玻璃调参面板/设置页/引导页）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -26,8 +26,10 @@
   - `app/src/test/java/yos/music/player/PlayerShellShadowTest.kt`（3/3 用例通过）
 - [x] **1.2 液态开关迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSwitch.kt`（`YosSwitch` / `LiquidSwitch` 底层切至 `GlasmioSwitch`，保留 `switchHeight` 等比缩放、`checkedState` 受控回弹、纯色静态 `rememberCanvasBackdrop` 兜底与过渡期 `contentBackdrop` 桥接，`:app:compileDebugKotlin` 编译通过）
-- [ ] **1.3 液态滑块迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSlider.kt`（`YosSlider` / `LiquidSlider` 底层切至 `GlasmioSlider`；验证 `LyricSetting.kt`、`DataStorage.kt`、`ScreenCornerSetDialog.kt` 与 `LyricSettingTest.kt`）
+- [x] **1.3 液态滑块迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSlider.kt`（`YosSlider` / `LiquidSlider` 底层切至 `GlasmioSlider`，通过极简叶子 `GlasmioSliderValueLeaf` / `MochiSliderValueLeaf` 隔离 `value()` 读取作用域，保留 `testTag("liquid_slider")`、静态纯色 `rememberCanvasBackdrop` 兜底与过渡期旧 `Backdrop` 桥接重载）
+  - 同步校准 `app/src/main/java/yos/music/player/ui/pages/settings/performance/LyricSetting.kt` 的 `sliderAnchorCenterX` 至 `GlasmioSlider` 37dp 拇指几何（同步惠及 `DataStorage.kt` 刻度点）并更新 `LyricSettingTest.kt`
+  - `SliderSwitchRecompositionTest`、`LyricSettingTest`、`LiquidBottomTabsIdleGateTest` 全部绿灯通过
 - [ ] **1.4 玻璃调参面板、设置页与引导页**
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBlurStrength.kt`（按 D5 对齐 `GlassAppearance.glassDiffusion` / 模糊倍率）
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassTuningPanel.kt`（预览卡切至 `GlasmioBackdropHost` + `GlassSurface`）

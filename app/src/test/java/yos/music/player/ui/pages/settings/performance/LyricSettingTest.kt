@@ -61,10 +61,10 @@ class LyricSettingTest {
         assertEquals(450f, sliderAnchorCenterX(width, 0.5f, isLiquidGlass = false, density = density), 0.01f)
         assertEquals(843f, sliderAnchorCenterX(width, 1f, isLiquidGlass = false, density = density), 0.01f)
 
-        // LiquidSlider：40dp 拇指，中心在 width * fraction 并夹持在 [10dp, width - 10dp]（30px..870px）
-        assertEquals(30f, sliderAnchorCenterX(width, 0f, isLiquidGlass = true, density = density), 0.01f)
+        // LiquidSlider（GlasmioSlider）：37dp 拇指，两端中心内缩 18.5dp（55.5px），有效行程 789px
+        assertEquals(55.5f, sliderAnchorCenterX(width, 0f, isLiquidGlass = true, density = density), 0.01f)
         assertEquals(450f, sliderAnchorCenterX(width, 0.5f, isLiquidGlass = true, density = density), 0.01f)
-        assertEquals(870f, sliderAnchorCenterX(width, 1f, isLiquidGlass = true, density = density), 0.01f)
-        assertEquals(225f, sliderAnchorCenterX(width, 0.25f, isLiquidGlass = true, density = density), 0.01f)
+        assertEquals(844.5f, sliderAnchorCenterX(width, 1f, isLiquidGlass = true, density = density), 0.01f)
+        assertEquals(252.75f, sliderAnchorCenterX(width, 0.25f, isLiquidGlass = true, density = density), 0.01f)
     }
 }
