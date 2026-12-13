@@ -159,6 +159,7 @@ fun SelectItem(
                     backdrop = pageBackdrop,
                     collapseSize = trigger.size,
                     dragSelectState = dragSelect,
+                    sourcePortal = trigger.portal,
                     collapseContent = {
                         DropdownValueCollapseContent(resolvedValue)
                     },

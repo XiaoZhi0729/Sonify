@@ -296,6 +296,7 @@ fun LiquidDropdownLayout(
     recedeFraction: (() -> Float)? = null,
     surfaceAlpha: Float? = null,
     onFractionProgress: ((Float) -> Unit)? = null,
+    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     ListPopupLayout(
@@ -324,6 +325,9 @@ fun LiquidDropdownLayout(
         recedeFraction = recedeFraction,
         bottomInset = LocalBottomOverlayHeight.current,
         surfaceAlpha = surfaceAlpha,
+        zIndex = zIndex,
+        forceWindowHost = forceWindowHost,
+        sourcePortal = sourcePortal,
         content = content,
     )
 }
@@ -374,6 +378,7 @@ fun LiquidOverlayDropdownPopup(
     recedeFraction: (() -> Float)? = null,
     dragSelectEnabled: Boolean = true,
     dragSelectState: DropdownPanelDragSelectState? = null,
+    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     // 跟手滑选状态必须由调用方持有：弹窗在独立窗口/宿主任意一侧，菜单项要靠它跨层回传选中。
@@ -398,6 +403,7 @@ fun LiquidOverlayDropdownPopup(
         dragSelectState = dragSelectState,
         recedeFraction = recedeFraction,
         surfaceAlpha = surfaceAlpha,
+        sourcePortal = sourcePortal,
     ) {
         LiquidDropdownColumn(
             modifier = columnModifier,

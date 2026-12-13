@@ -234,7 +234,7 @@ fun LiquidDropdownRow(
 ) {
     // 文字统一单色：深色模式白、浅色模式黑，不随选中态换 primary（选中只靠尾部的勾表达）。
     val contentColor = if (destructive) DropdownDestructiveColor
-    else Color.Black withNight Color.White
+    else if (yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme()) Color.White else Color.Black
     val selectedColor = MaterialTheme.colorScheme.primary
     val interactionSource = remember { MutableInteractionSource() }
     // 按下遮罩：M3 涟漪在这层玻璃上会画出方形色斑所以 indication 关掉，但行内补一块

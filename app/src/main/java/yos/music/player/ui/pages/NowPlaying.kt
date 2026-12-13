@@ -2762,6 +2762,7 @@ internal fun PlayingList(
                                     backdrop = LocalTitlePageBackdrop.current,
                                     collapseSize = sortTrigger.size,
                                     dragSelectState = sortDragSelect,
+                                    sourcePortal = sortTrigger.portal,
                                 ) {
                                     val sortOptions = listOf(
                                         R.string.queue_sort_title_asc to { descending: Boolean ->

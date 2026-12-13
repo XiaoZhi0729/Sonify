@@ -225,6 +225,23 @@ class DropdownPanelDragSelectState(
     /** 面板左缘在 root 里的 x（横轴用，竖轴不读） */
     var panelLeftInRoot by mutableFloatStateOf(0f)
 
+    /** 当前活跃拖拽手势的屏幕坐标起点与实时位置（供 MenuPanelFlex 驱动速度型弹性形变） */
+    var activeDragOriginInScreen by mutableStateOf<Offset?>(null)
+        internal set
+
+    var activeDragPositionInScreen by mutableStateOf<Offset?>(null)
+        internal set
+
+    internal fun updateScreenDrag(origin: Offset?, position: Offset?) {
+        activeDragOriginInScreen = origin
+        activeDragPositionInScreen = position
+    }
+
+    internal fun clearScreenDrag() {
+        activeDragOriginInScreen = null
+        activeDragPositionInScreen = null
+    }
+
     /**
      * 面板展开进度提供者（0..1，可能过冲）。面板在组合期经
      * `registerFractionProvider` 登记，供**面板外**的手势（长按触发区）判断时机：
@@ -486,7 +503,7 @@ fun Modifier.dropdownPanelEntry(
     // drawBehind 的 lambda 不是 @Composable，主题色必须在这里取好再传进去。
     // 必须读 **App 主题**（theme_mode 偏好 + 壁纸强制），不能读系统深浅色：
     // 两者不一致时遮罩颜色会反（深色面板盖黑遮罩、浅色面板盖白遮罩，看起来就像遮罩消失了）。
-    val appDark = isFlamingoInDarkMode()
+    val appDark = isDropdownDarkTheme()
     val highlightColor = dropdownPanelEntryHighlightColor(appDark)
     this
         .onGloballyPositioned {

@@ -194,6 +194,11 @@ fun Modifier.dropdownTriggerGesture(
                         if (!state.dragSelect.isReadyForHitTest()) continue
                         if (readyAnchor == null) readyAnchor = change.position
                         val root = rootPosition(coords.value, change.position)
+                        val screen = screenPosition(coords.value, change.position)
+                        if (screen != null) {
+                            val originScreen = state.dragSelect.activeDragOriginInScreen ?: screen
+                            state.dragSelect.updateScreenDrag(originScreen, screen)
+                        }
                         if (root != null) {
                             // root 坐标命中：换算（减面板原点）收在状态里，调用点不必各自记得
                             val hit = state.dragSelect.hitTest2DInRoot(root.x, root.y)
@@ -214,13 +219,17 @@ fun Modifier.dropdownTriggerGesture(
                         // 松手重读会让动作静默丢失
                         val commit = if (drag.fitsOnScreen && movedEnough) lastHit else null
                         drag.clear()
+                        drag.clearScreenDrag()
                         commit?.action?.invoke()
                     } else if (released && !aborted) {
                         currentOnTap.value?.invoke()
                     }
                 } finally {
                     state.pressed = false
-                    if (longPressed) state.dragSelect.clear()
+                    if (longPressed) {
+                        state.dragSelect.clear()
+                        state.dragSelect.clearScreenDrag()
+                    }
                 }
             }
         }
@@ -233,4 +242,13 @@ private fun rootPosition(
 ): Offset? {
     if (coords == null || !coords.isAttached) return null
     return coords.localToRoot(local)
+}
+
+/** 节点局部坐标 → 屏幕坐标（供 MenuPanelFlex 与 screenOrigin 同系计算）。 */
+private fun screenPosition(
+    coords: LayoutCoordinates?,
+    local: Offset,
+): Offset? {
+    if (coords == null || !coords.isAttached) return null
+    return coords.localToScreen(local)
 }

@@ -129,7 +129,7 @@ fun TitleBarGlassMenu(
     )
 
     // 顶栏材质透明度：玻璃开启时随滚动渐隐渐显；关闭时恒为 1f（常显半透明磨砂圆钮）
-    val glassOn = SettingsLibrary.BarBlurEffect
+    val glassOn = isDropdownGlassEnabled()
     val barGlass = LocalTitleBarGlass.current
     val materialAlpha = if (!glassOn) 1f else if (barGlass != null) barGlass.backdropAlpha() else 1f
     val pageBackdrop = LocalTitlePageBackdrop.current ?: remember { emptyBackdrop() }
@@ -200,7 +200,6 @@ fun TitleBarGlassMenu(
                 triggerIcon = triggerIcon,
                 triggerContentDescription = triggerContentDescription,
                 onExpand = {
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
                     onExpandState.value()
                 },
                 offsetPx = offsetPx,
@@ -296,9 +295,6 @@ private fun TitleBarMenuLayer(
                 }
             }
     ) {
-        if (expanded) {
-            DropdownDismissScrim(onDismiss = onDismiss)
-        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

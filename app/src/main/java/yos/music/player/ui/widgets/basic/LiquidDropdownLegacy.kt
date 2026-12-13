@@ -336,67 +336,65 @@ fun LiquidDropdownLayout(
     dragSelectState: DropdownPanelDragSelectState? = null,
     content: @Composable () -> Unit,
 ) {
-    var retainedForExit by remember { mutableStateOf(false) }
-    val currentExpanded by rememberUpdatedState(expanded)
-    val currentOnDismissFinished by rememberUpdatedState(onDismissFinished)
-    SideEffect {
-        if (expanded) retainedForExit = true
+    val positionProvider = when {
+        placement == LiquidDropdownPlacement.StackBelowAnchor ->
+            yos.music.player.ui.widgets.dropdown.stackBelowAnchorPositionProvider()
+        alignCenterHorizontally ->
+            yos.music.player.ui.widgets.dropdown.centeredDropdownPositionProvider()
+        else ->
+            yos.music.player.ui.widgets.dropdown.liquidDropdownPositionProvider()
     }
-    if (!expanded && !retainedForExit) return
+    val alignment = when {
+        placement == LiquidDropdownPlacement.StackBelowAnchor || alignCenterHorizontally ->
+            yos.music.player.ui.widgets.dropdown.PopupPositionProvider.Align.Start
+        else ->
+            yos.music.player.ui.widgets.dropdown.PopupPositionProvider.Align.End
+    }
 
-    val finishDismiss: () -> Unit = {
-        if (!currentExpanded) {
-            retainedForExit = false
-            currentOnDismissFinished()
-        }
-    }
-    val host = LocalTitleOverlayHost.current
-    if (host != null) {
-        // 保留宿主内容直到退出动画完成，关闭态不占用 slot 或独立窗口。
-        val slotKey = remember(host) { Any() }
-        SideEffect {
-            host.set(slotKey) {
-                LiquidDropdownBody(
-                    expanded = expanded,
-                    anchorBounds = anchorBounds,
-                    onDismissRequest = onDismissRequest,
-                    onDismissFinished = finishDismiss,
-                    backdrop = backdrop,
-                    alignCenterHorizontally = alignCenterHorizontally,
-                    surfaceAlpha = surfaceAlpha,
-                    placement = placement,
-                    zIndex = zIndex,
-                    recedeFraction = recedeFraction,
-                    onFractionProgress = onFractionProgress,
-                    dragSelectState = dragSelectState,
-                    content = content,
+    var latestLayout by remember { mutableStateOf<yos.music.player.ui.widgets.dropdown.SonifyMenuResolvedLayout?>(null) }
+
+    yos.music.player.ui.widgets.dropdown.SonifyLiquidMorphMenu(
+        show = expanded,
+        onDismissRequest = onDismissRequest,
+        onDismissFinished = onDismissFinished,
+        backdrop = backdrop,
+        anchorBoundsInWindow = anchorBounds,
+        positionProvider = positionProvider,
+        alignment = alignment,
+        alignCenterHorizontally = alignCenterHorizontally,
+        sourceHasGlassBackground = false,
+        bottomInset = LocalBottomOverlayHeight.current,
+        dragSelectState = dragSelectState,
+        recedeFraction = recedeFraction,
+        surfaceAlpha = surfaceAlpha,
+        zIndex = zIndex,
+        // 播放页背景含实时流光动画，落定后以 30fps 节流采样底图，面板交互与滑选仍跑满高刷
+        settledRefreshIntervalMs = 33L,
+        onLayoutResolved = { resolved -> latestLayout = resolved },
+        onMorphFraction = onFractionProgress?.let { callback ->
+            { progress ->
+                val layout = latestLayout
+                val pos = LiquidDropdownLayoutPosition(
+                    showBelow = layout?.showBelow ?: true,
+                    showAbove = layout?.opensAbove ?: false,
+                    isRightAligned = layout?.isRightAligned ?: (!alignCenterHorizontally && placement != LiquidDropdownPlacement.StackBelowAnchor),
+                )
+                val pivotX = when {
+                    alignCenterHorizontally -> 0.5f
+                    pos.isRightAligned -> 1f
+                    else -> 0f
+                }
+                callback(
+                    LiquidDropdownProgress(
+                        fraction = progress,
+                        position = pos,
+                        pivotX = pivotX,
+                    ),
                 )
             }
-        }
-        DisposableEffect(slotKey) { onDispose { host.remove(slotKey) } }
-    } else {
-        Popup(
-            alignment = Alignment.TopStart,
-            offset = IntOffset.Zero,
-            properties = PopupProperties(focusable = false),
-        ) {
-            LiquidDropdownBody(
-                expanded = expanded,
-                anchorBounds = anchorBounds,
-                onDismissRequest = onDismissRequest,
-                onDismissFinished = finishDismiss,
-                backdrop = backdrop,
-                alignCenterHorizontally = alignCenterHorizontally,
-                surfaceAlpha = surfaceAlpha,
-                placement = placement,
-                zIndex = zIndex,
-                recedeFraction = recedeFraction,
-                onFractionProgress = onFractionProgress,
-                dragSelectState = dragSelectState,
-                content = content,
-            )
-        }
-    }
+        },
+        content = content,
+    )
 }
 
 /**

@@ -188,66 +188,15 @@ fun ListPopupLayout(
     collapseSize: IntSize? = null,
     collapseExtra: DpSize = DpSize.Zero,
     collapseContent: (@Composable () -> Unit)? = null,
-    /** 跟手滑选状态。透传给 [ListPopupContent]；为 null 时不启用。 */
     dragSelectState: DropdownPanelDragSelectState? = null,
-    /** 父面板退让进度（本项目二级堆叠语义，原版无对应物）。 */
     recedeFraction: (() -> Float)? = null,
-    /**
-     * 窗口底部被固定浮层（迷你播放条 + 底栏）遮住的高度：定位与高度上限都避开这块。
-     * 原版没有这层壳，所以引擎里没有对应参数。
-     */
     bottomInset: Dp = 0.dp,
-    /** 表面不透明度覆盖（null = 原版 0.72/0.8）。 */
     surfaceAlpha: Float? = null,
+    zIndex: Float = 0f,
+    forceWindowHost: Boolean = false,
+    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
-    val fractionProgress = remember { Animatable(0f) }
-    // 锚点迁移进度：比尺寸更快到 1，先「移向面板中心」再放大
-    val originProgress = remember { Animatable(0f) }
-    val dimProgress = remember { Animatable(0f) }
-    // 预测性返回手势进度（取消时据此决定是否要恢复）
-    val backProgress = remember { Animatable(0f) }
-    val currentOnDismiss by rememberUpdatedState(onDismissRequest)
-    val currentOnDismissFinished by rememberUpdatedState(onDismissFinished)
-    val internalVisible = remember { mutableStateOf(false) }
-    var popupContentSize by remember { mutableStateOf(IntSize.Zero) }
-    var hostPositionInWindow by remember { mutableStateOf(Offset.Zero) }
-
-    LaunchedEffect(show) {
-        if (show) {
-            internalVisible.value = true
-            launch { fractionProgress.animateTo(1f, FractionEnterAnimSpec) }
-            launch { originProgress.animateTo(1f, OriginEnterAnimSpec) }
-            if (enableWindowDim) {
-                launch { dimProgress.animateTo(1f, DimEnterAnimSpec) }
-            }
-        } else {
-            if (!internalVisible.value) return@LaunchedEffect
-            launch { fractionProgress.animateTo(0f, FractionExitAnimSpec) }
-            if (enableWindowDim) {
-                launch { dimProgress.animateTo(0f, DimExitAnimSpec) }
-            }
-            // 这里必须「等」动画跑完（不能立刻 snapTo，否则会把上面的动画取消掉）；
-            // 用锚点 tween 兜住，结束后再收尾
-            originProgress.animateTo(0f, OriginExitAnimSpec)
-            fractionProgress.snapTo(0f)
-            originProgress.snapTo(0f)
-            dimProgress.snapTo(0f)
-            internalVisible.value = false
-            currentOnDismissFinished?.invoke()
-        }
-    }
-
-    val currentOnFractionProgress by rememberUpdatedState(onFractionProgress)
-    LaunchedEffect(Unit) {
-        currentOnFractionProgress?.let { callback ->
-            snapshotFlow { fractionProgress.value }
-                .collect { callback(it) }
-        }
-    }
-
-    if (!show && !internalVisible.value) return
-
     var parentBounds by remember { mutableStateOf(IntRect.Zero) }
 
     Spacer(
@@ -267,179 +216,25 @@ fun ListPopupLayout(
 
     if (parentBounds == IntRect.Zero) return
 
-    val layoutInfo = rememberListPopupLayoutInfo(
+    SonifyLiquidMorphMenu(
+        show = show,
+        onDismissRequest = { onDismissRequest?.invoke() },
+        onDismissFinished = { onDismissFinished?.invoke() },
+        backdrop = liquidGlassBackdrop,
+        anchorBoundsInWindow = parentBounds,
+        positionProvider = popupPositionProvider,
         alignment = alignment,
-        popupPositionProvider = popupPositionProvider,
-        parentBounds = parentBounds,
-        popupContentSize = popupContentSize,
+        sourceHasGlassBackground = false,
+        sourcePortal = sourcePortal,
+        bottomInset = bottomInset,
+        maxHeight = maxHeight,
+        minWidth = minWidth,
+        dragSelectState = dragSelectState,
+        recedeFraction = recedeFraction,
+        surfaceAlpha = surfaceAlpha,
+        zIndex = zIndex,
+        forceWindowHost = forceWindowHost,
+        onMorphFraction = onFractionProgress,
+        content = content,
     )
-
-    // layout 阶段算出的真实锚点，与 calculatedOffset 使用同一个 measuredSize，
-    // 避免 composition 阶段的 popupContentSize 与 layout 阶段的 measuredSize 不一致。
-    //
-    // 用 PopupAnchors 而非 state：state 要下一帧才生效，draw 会先用错一帧。
-    val popupAnchors = remember { PopupAnchors() }
-
-    val requestDismiss: () -> Unit = remember {
-        { currentOnDismiss?.invoke() }
-    }
-
-    // 传给宿主的可见性用 `internalVisible`（**不是** `show`）：
-    // 退场动画由本函数自己驱动（fraction/origin/dim 三个 Animatable），
-    // 期间必须保持内容在渲染，否则动画会被直接掐断。
-    //
-    // 曾试过传 `show`（照官方 PopupEntry 用 showState 驱动 AnimatedVisibility 的写法），
-    // 实测结果是「关闭时动画消失、直接闪没」—— 因为 show=false 当帧宿主那层的
-    // AnimatedVisibility(exit=None) 就把内容移除了，本函数的 340ms 退场动画来不及跑。
-    // 官方能用 show 驱动，是因为它的退场过渡走 AnimatedVisibility 自己的 transition；
-    // 本项目退场完全由 ListPopupLayout 负责，宿主层不能再抢跑。
-    popupHost(internalVisible.value) {
-        val coroutineScope = rememberCoroutineScope()
-        // 预测性返回：commonMain 走本模块的 expect 封装（utils/NavigationBack.kt），
-        // Android 实现内部仍用 androidx.navigationevent，进度语义与原代码一致。
-        val navBackState = rememberNavigationBack()
-        val predictiveBackEnabled = LocalPredictiveBackEnabled.current
-
-        // 手势进度驱动 fraction/origin/dim 全部收敛到 0（弹窗缩回消失），
-        // 取消恢复、完成关闭；低版本 NavigationBackHandler 自动退化为立即关闭
-        navBackState.handler(
-            enabled = show,
-            onBackCancelled = {
-                coroutineScope.launch {
-                    if (backProgress.value > 0f) {
-                        fractionProgress.animateTo(1f, BackCancelAnimSpec)
-                        originProgress.animateTo(1f, BackCancelAnimSpec)
-                        if (enableWindowDim) {
-                            dimProgress.animateTo(1f, DimEnterAnimSpec)
-                        }
-                        backProgress.snapTo(0f)
-                    }
-                }
-            },
-            onBackCompleted = {
-                requestDismiss()
-            },
-        )
-
-        // 逐帧收集返回手势进度（单独协程，避免手势期间每帧取消/重启 LaunchedEffect）
-        LaunchedEffect(Unit) {
-            snapshotFlow { navBackState.backProgress() }
-                .collect { progress ->
-                    // 预测性返回动画开关：关闭时不驱动跟随动画（返回仍被拦截，直接关闭）
-                    if (progress != null && predictiveBackEnabled) {
-                        backProgress.snapTo(progress)
-                        fractionProgress.snapTo(1f - progress)
-                        originProgress.snapTo(1f - progress)
-                        if (enableWindowDim) {
-                            dimProgress.snapTo(1f - progress)
-                        }
-                    }
-                }
-        }
-
-        // 玻璃盒余量 + 外层阴影留白的总 chrome（每边一份）：
-        // maxHeight 和定位尺寸都按它扣减，两者必须一致，否则弹窗会整体偏移。
-        val chromePaddingPx = with(LocalDensity.current) {
-            (PopupShadowPadding + PopupOvershootRoom).toPx()
-        }
-        val bottomInsetPx = with(LocalDensity.current) { bottomInset.toPx() }
-        Box(
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = popupModifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { coordinates ->
-                        hostPositionInWindow = coordinates.positionInWindow()
-                    }
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { requestDismiss() },
-                        )
-                    }
-                    .layout { measurable, constraints ->
-                        // 底部浮层（迷你播放条/底栏）不算可用区域：面板不摆到它后面
-                        val windowBounds = if (bottomInsetPx > 0f) {
-                            val b = layoutInfo.windowBounds
-                            IntRect(b.left, b.top, b.right, (b.bottom - bottomInsetPx.toInt()).coerceAtLeast(b.top + 1))
-                        } else {
-                            layoutInfo.windowBounds
-                        }
-                        val popupMargin = layoutInfo.popupMargin
-                        val minHeightPx = LocalMinPopupHeight.roundToPx()
-                        // chrome = 弹窗外一圈非面板留白（每边 shadowPadding + overshootRoom）。
-                        // maxHeight、measuredSize、place 三处必须扣同一个量，少扣一处就整体偏移。
-                        val chromePadPx = (2 * chromePaddingPx).roundToInt()
-                        val chromeOffPx = chromePaddingPx.roundToInt()
-                        val placeable = measurable.measure(
-                            constraints.copy(
-                                maxHeight = (
-                                    maxHeight?.roundToPx()?.coerceAtLeast(minHeightPx)
-                                        ?: (windowBounds.height - popupMargin.top - popupMargin.bottom)
-                                            .coerceAtLeast(minHeightPx)
-                                    ).minus(chromePadPx).coerceAtLeast(minHeightPx),
-                                minHeight = if (minHeightPx <= constraints.maxHeight) minHeightPx else constraints.maxHeight,
-                                maxWidth = constraints.maxWidth,
-                                minWidth = minWidth.roundToPx().coerceAtMost(constraints.maxWidth),
-                            ),
-                        )
-                        val measuredSize = IntSize(
-                            (placeable.width - chromePadPx).coerceAtLeast(0),
-                            (placeable.height - chromePadPx).coerceAtLeast(0),
-                        )
-
-                        val positionResult = popupPositionProvider.calculatePosition(
-                            parentBounds,
-                            windowBounds,
-                            layoutDirection,
-                            measuredSize,
-                            popupMargin,
-                            alignment,
-                        )
-                        val calculatedOffset = positionResult.offset
-
-                        val (_, transformOrigin) = resolvePopupAnchors(
-                            positionResult, calculatedOffset, measuredSize, parentBounds, alignment, layoutDirection,
-                        )
-                        // 写普通 holder 而非 state：state 要下一帧才生效，draw 会先用错一帧，
-                        // 导致 panelRect 的锚点分支选错（位置差一整个面板宽）。
-                        popupAnchors.right = transformOrigin.pivotFractionX >= 0.5f
-                        popupAnchors.bottom = transformOrigin.pivotFractionY >= 0.5f
-
-                        val adjustedOffset = IntOffset(
-                            x = calculatedOffset.x - hostPositionInWindow.x.toInt() - chromeOffPx,
-                            y = calculatedOffset.y - hostPositionInWindow.y.toInt() - chromeOffPx,
-                        )
-
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            placeable.place(adjustedOffset)
-                        }
-                    },
-            ) {
-                ListPopupContent(
-                    popupContentSize = popupContentSize,
-                    onPopupContentSizeChange = { popupContentSize = it },
-                    fractionProgress = { fractionProgress.value },
-                    originProgress = { originProgress.value },
-                    localTransformOrigin = layoutInfo.localTransformOrigin,
-                    anchors = popupAnchors,
-                    liquidGlassBackdrop = liquidGlassBackdrop,
-                    collapseSize = collapseSize,
-                    collapseExtra = collapseExtra,
-                    collapseContent = collapseContent,
-                    // show 为 true 即进场；退场动画期间 show 已是 false 但仍在渲染，
-                    // 正好对应「淡出用晚一档」的时机。
-                    isEntering = show,
-                    dragSelectState = dragSelectState,
-                    recedeFraction = recedeFraction,
-                    surfaceAlpha = surfaceAlpha,
-                    content = {
-                        CompositionLocalProvider(LocalDismissState provides requestDismiss) {
-                            content()
-                        }
-                    },
-                )
-            }
-        }
-    }
 }

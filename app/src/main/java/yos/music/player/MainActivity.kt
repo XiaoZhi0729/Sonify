@@ -3241,6 +3241,9 @@ class MainActivity : BaseActivity() {
                             }
                         )
 
+                        // 液态玻璃下拉管线静默预热（冷启首帧 600ms 后仅绘制 4 帧即移除，消除首点 ~100ms 编译掉帧）
+                        yos.music.player.ui.widgets.dropdown.LiquidMenuPipelinePrewarm()
+
                         // 启动幕布：整屏页面底色 + 正中品牌红 Logo，压在所有内容之上
                         // （含底栏、迷你条、全屏播放页）。
                         // 整段结束后 launchCurtainAlive 变 false，本层离开组合，运行期零成本。

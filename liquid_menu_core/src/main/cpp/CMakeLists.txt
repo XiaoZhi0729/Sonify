@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(sonify_liquid_menu_core LANGUAGES CXX)
+add_library(sonify_liquid_menu_sdf SHARED liquid_menu_sdf.cpp)
+target_compile_features(sonify_liquid_menu_sdf PRIVATE cxx_std_17)
+target_compile_options(sonify_liquid_menu_sdf PRIVATE -O3 -fno-math-errno -ffp-contract=off -fvisibility=hidden)
+target_link_options(sonify_liquid_menu_sdf PRIVATE -Wl,-z,max-page-size=16384)
+set_target_properties(sonify_liquid_menu_sdf PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
