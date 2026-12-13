@@ -30,6 +30,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -96,6 +97,7 @@ import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.LocalDropdownPanelDragSelect
+import yos.music.player.ui.widgets.dropdown.LocalMenuEntryAutoNavigateDelayMillis
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingState
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuHeader
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuOverlay
@@ -300,6 +302,7 @@ fun SongAddToPlaylistButton(
                         overlayScope = overlayScope,
                         state = cascading,
                         onDismissAll = { expanded = false },
+                        maxHeight = heightCap.coerceIn(280.dp, 340.dp),
                         header = { _, headerState ->
                             SonifyCascadingSubmenuHeader(
                                 title = stringResource(R.string.add_to_playlist_menu_entry),
@@ -532,32 +535,34 @@ private fun AddToPlaylistActionsPanel(
             )
             MenuDivider(modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() })
         }
-        LiquidDropdownRow(
-            text = stringResource(R.string.add_to_playlist_menu_entry),
-            selected = false,
-            onClick = onOpenPicker,
-            isFirst = false,
-            isLast = isPlaylistLast,
-            showSelectedIcon = false,
-            verticalPadding = SongMenuRowVerticalPadding,
-            leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
-            modifier = Modifier
-                .cascadingSourceRowBounds(
-                    state = cascading,
-                    key = SongMenuSubmenu.Playlists,
-                    isFirst = false,
-                    isLast = isPlaylistLast,
-                )
-                .graphicsLayer { alpha = cascading.parentRowAlpha(SongMenuSubmenu.Playlists) },
-            trailing = {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_action_next),
-                    contentDescription = null,
-                    modifier = Modifier.height(9.dp),
-                    tint = contentColor.copy(alpha = 0.45f),
-                )
-            },
-        )
+        CompositionLocalProvider(LocalMenuEntryAutoNavigateDelayMillis provides 500L) {
+            LiquidDropdownRow(
+                text = stringResource(R.string.add_to_playlist_menu_entry),
+                selected = false,
+                onClick = onOpenPicker,
+                isFirst = false,
+                isLast = isPlaylistLast,
+                showSelectedIcon = false,
+                verticalPadding = SongMenuRowVerticalPadding,
+                leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
+                modifier = Modifier
+                    .cascadingSourceRowBounds(
+                        state = cascading,
+                        key = SongMenuSubmenu.Playlists,
+                        isFirst = false,
+                        isLast = isPlaylistLast,
+                    )
+                    .graphicsLayer { alpha = cascading.parentRowAlpha(SongMenuSubmenu.Playlists) },
+                trailing = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_action_next),
+                        contentDescription = null,
+                        modifier = Modifier.height(9.dp),
+                        tint = contentColor.copy(alpha = 0.45f),
+                    )
+                },
+            )
+        }
         if (showNotInterested) {
             MenuDivider(modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() })
             LiquidDropdownRow(

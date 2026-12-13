@@ -233,8 +233,10 @@ fun LiquidDropdownRow(
     destructive: Boolean = false,
 ) {
     // 文字统一单色：深色模式白、浅色模式黑，不随选中态换 primary（选中只靠尾部的勾表达）。
+    val isDarkDropdown = yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme()
     val contentColor = if (destructive) DropdownDestructiveColor
-    else if (yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme()) Color.White else Color.Black
+    else if (isDarkDropdown) Color.White else Color.Black
+    val fallbackPressColor = (if (isDarkDropdown) Color.White else Color(0xFF767680)).copy(alpha = 0.12f)
     val selectedColor = MaterialTheme.colorScheme.primary
     val interactionSource = remember { MutableInteractionSource() }
     // 按下遮罩：M3 涟漪在这层玻璃上会画出方形色斑所以 indication 关掉，但行内补一块
@@ -277,7 +279,7 @@ fun LiquidDropdownRow(
                             drawContent()
                             if (pressed) {
                                 drawRoundRect(
-                                    color = contentColor.copy(alpha = 0.10f),
+                                    color = fallbackPressColor,
                                     cornerRadius = CornerRadius(17.dp.toPx()),
                                 )
                             }

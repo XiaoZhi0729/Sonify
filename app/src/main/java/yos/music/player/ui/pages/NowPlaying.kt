@@ -323,6 +323,7 @@ import yos.music.player.ui.widgets.dropdown.DropdownTriggerState
 import yos.music.player.ui.widgets.dropdown.LiquidDropdownLayout
 import yos.music.player.ui.widgets.dropdown.LiquidOverlayDropdownPopup
 import yos.music.player.ui.widgets.dropdown.LocalCascadingSubmenuChild
+import yos.music.player.ui.widgets.dropdown.LocalMenuEntryAutoNavigateDelayMillis
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingHeaderState
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuHeader
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuOverlay
@@ -4064,6 +4065,9 @@ private fun NowPlayingMoreMenu(
                 overlayScope = overlayScope,
                 state = cascading,
                 onDismissAll = onDismiss,
+                maxHeight = 340.dp,
+                // 睡眠面板内含横向自定义时长滑块与开关，不拦截横向拖选；倍速与歌单启用 1:1 滑动矩形
+                enableDragSelect = { sectionKey -> sectionKey != MoreSection.Sleep },
                 header = { sectionKey, headerState ->
                     when (sectionKey) {
                         MoreSection.Playlists -> SonifyCascadingSubmenuHeader(
@@ -4163,23 +4167,25 @@ private fun NowPlayingMoreMenu(
             }
             if (showPlaylistPicker) {
                 val isFirstPlaylist = !showArtist && !showAlbum
-                MoreEntryRow(
-                    title = playlistsTitle,
-                    value = null,
-                    leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
-                    isFirst = isFirstPlaylist,
-                    modifier = Modifier
-                        .cascadingSourceRowBounds(
-                            state = cascading,
-                            key = MoreSection.Playlists,
-                            isFirst = isFirstPlaylist,
-                        )
-                        .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Playlists) },
-                    onClick = {
-                        Vibrator.click(context)
-                        cascading.toggle(MoreSection.Playlists)
-                    }
-                )
+                CompositionLocalProvider(LocalMenuEntryAutoNavigateDelayMillis provides 500L) {
+                    MoreEntryRow(
+                        title = playlistsTitle,
+                        value = null,
+                        leadingIcon = painterResource(R.drawable.ic_song_menu_playlist),
+                        isFirst = isFirstPlaylist,
+                        modifier = Modifier
+                            .cascadingSourceRowBounds(
+                                state = cascading,
+                                key = MoreSection.Playlists,
+                                isFirst = isFirstPlaylist,
+                            )
+                            .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Playlists) },
+                        onClick = {
+                            Vibrator.click(context)
+                            cascading.toggle(MoreSection.Playlists)
+                        }
+                    )
+                }
             }
             if (showShareLyrics) {
                 LiquidDropdownRow(
@@ -4210,37 +4216,39 @@ private fun NowPlayingMoreMenu(
                 )
             }
             val isFirstSpeed = !showArtist && !showAlbum && !showPlaylistPicker && !showShareLyrics
-            MoreEntryRow(
-                title = speedTitle,
-                value = "${currentSpeed}x",
-                isFirst = isFirstSpeed,
-                modifier = Modifier
-                    .cascadingSourceRowBounds(
-                        state = cascading,
-                        key = MoreSection.Speed,
-                        isFirst = isFirstSpeed,
-                    )
-                    .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Speed) },
-                onClick = {
-                    Vibrator.click(context)
-                    cascading.toggle(MoreSection.Speed)
-                }
-            )
-            MoreSleepEntryRow(
-                visible = visible,
-                title = sleepTitle,
-                modifier = Modifier
-                    .cascadingSourceRowBounds(
-                        state = cascading,
-                        key = MoreSection.Sleep,
-                        isLast = true,
-                    )
-                    .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Sleep) },
-                onClick = {
-                    Vibrator.click(context)
-                    cascading.toggle(MoreSection.Sleep)
-                }
-            )
+            CompositionLocalProvider(LocalMenuEntryAutoNavigateDelayMillis provides 500L) {
+                MoreEntryRow(
+                    title = speedTitle,
+                    value = "${currentSpeed}x",
+                    isFirst = isFirstSpeed,
+                    modifier = Modifier
+                        .cascadingSourceRowBounds(
+                            state = cascading,
+                            key = MoreSection.Speed,
+                            isFirst = isFirstSpeed,
+                        )
+                        .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Speed) },
+                    onClick = {
+                        Vibrator.click(context)
+                        cascading.toggle(MoreSection.Speed)
+                    }
+                )
+                MoreSleepEntryRow(
+                    visible = visible,
+                    title = sleepTitle,
+                    modifier = Modifier
+                        .cascadingSourceRowBounds(
+                            state = cascading,
+                            key = MoreSection.Sleep,
+                            isLast = true,
+                        )
+                        .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Sleep) },
+                    onClick = {
+                        Vibrator.click(context)
+                        cascading.toggle(MoreSection.Sleep)
+                    }
+                )
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 3.6 进行中（按真机反馈彻底清零顶栏按钮染色、1:1 移植 Glasmio `MenuDragTargets` 滑动高亮矩形与面板形变、修复二级级联卡高度封顶与长列表/底部展开动效）  
+> **当前阶段**：Phase 3.6 已完成（去顶栏按钮染色、Glasmio 原版单矩形滑动高亮与面板弹性、二级级联卡限高与动效修复全部落地，待真机验收后进入 Phase 4）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -98,7 +98,7 @@
 
 ---
 
-## Phase 3.6：真机反馈 1:1 精修（去按钮染色 + 原版滑动矩形 + 二级卡限高与动效修复）
+## Phase 3.6：真机反馈 1:1 精修（去按钮染色 + 原版滑动矩形 + 二级卡限高与动效修复）（已完成）
 
 - [x] **3.6.1 彻底清除全站顶栏按钮染色并 1:1 对齐收起态菜单圆钮与 `GlasmioIconButton`**
   - 删除 `LocalTitleBarAccentTint` 定义与全部下发/绘制：`Title.kt`、`FullScreenDetailHero.kt`、`ArtistDetail.kt`、`PageData.kt`、`OnlineAlbumDetail.kt`、`OnlinePlaylistDetail.kt`
@@ -106,10 +106,10 @@
 - [x] **3.6.2 1:1 移植 Glasmio 原版 `MenuDragTargets.kt` 滑动高亮矩形与 `MenuPanelMotion.kt` 面板动效**
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/DropdownPanelDragSelect.kt` & `DropdownTriggerGesture.kt`（实现单矩形平滑滑动高亮 `SonifyMenuDragHighlight`：`ContinuousRoundedRectangle`、`SelectionBoundsSpring 0.12s`、`SelectionRadiusSpring 0.12s`、`SelectionFadeSpring 0.30s`、`White@12% / #767680@12%`、`SegmentFrequentTick` 触觉、500ms 悬停自动展开二级、`DragSelectReadyFraction = 0.5f` 与 `10.dp` 滚动仲裁迟滞）
   - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyLiquidMorphMenu.kt`（挂载面板级 `dropdownPanelSlidingHighlight` 与精确内容容器坐标 `parentContentCoordinates`，驱动完整 `MenuPanelFlex`；`:app:compileDebugKotlin`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest` 全部绿灯通过）
-- [ ] **3.6.3 修复二级级联卡片限高、长列表/底栏展开动效并接入二级滑动高亮与面板弹性**
-  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyCascadingSubmenu.kt`（增加 `maxHeight = 360.dp` / `58%` 视口高度封顶；改用 `parentContentCoordinates.localBoundingBoxOf` 免疫 `graphicsLayer` 缩放漂移；修正底栏/贴底菜单 `openingPivot` 双重上冲回弹；修正首末行 `8.dp` 内缩防 2dp 跳动；接入同款 `dropdownPanelSlidingHighlight` + `MenuPanelFlex`）
-  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt` & `app/src/main/java/yos/music/player/ui/widgets/basic/AddToPlaylistMenu.kt`（传入合适 `maxHeight` 上限并启用入口行 500ms 拖选悬停自动展开）
-  - 全量 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin`、单测回归与手机无线 ADB 安装验收
+- [x] **3.6.3 修复二级级联卡片限高、长列表/底栏展开动效并接入二级滑动高亮与面板弹性**
+  - `app/src/main/java/yos/music/player/ui/widgets/dropdown/SonifyCascadingSubmenu.kt`（增加 `maxHeight = 340.dp` / `56%` 视口高度封顶；改用 `parentContentCoordinates.localBoundingBoxOf` 免疫 `graphicsLayer` 缩放漂移；修正底栏/贴底菜单 `openingPivot` 双重上冲回弹；修正首末行 `8.dp` 内缩防 2dp 跳动；主体列表区挂载同款 `dropdownPanelSlidingHighlight` + `MenuPanelFlex` 且独立于表头点击）
+  - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`、`AddToPlaylistMenu.kt`、`LiquidDropdown.kt`（传入限高并启用入口行 `500ms` 拖选悬停自动展开；回退按压高亮对齐 Glasmio `0.12f`）
+  - 全量 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及 5 组单测全部绿灯通过
 
 ---
 
