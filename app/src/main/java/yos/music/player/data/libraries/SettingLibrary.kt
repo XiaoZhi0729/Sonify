@@ -758,6 +758,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 手机竖屏底栏静止态是否将末尾搜索按钮独立拆分为圆形胶囊（false = 整条合并胶囊，滚动收缩时原生液态拉丝分离；true = 静止态即拆分为独立搜索圆钮）。
+     */
+    var BottomBarDetachSearch by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_ui_bottom_bar_detach_search",
+        initialValue = false
+    )
+
+    /**
      * 玻璃模糊强度倍率（0f..2f，1f = 原样）。
      *
      * 只乘在**玻璃控件**的模糊半径上（顶栏圆钮 / 底栏容器 / 迷你播放器外壳 / 玻璃开关 /

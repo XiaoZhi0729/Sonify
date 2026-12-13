@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 4 已完成（底部导航栏、底栏设置预览页、主壳层 `MainActivity.kt` 迷你播放器与 `NowPlaying.kt` 全量切至 Glasmio 0.1.6，完整 `:app:assembleDebug` 与 8 组单测全绿，待进入 Phase 5）  
+> **当前阶段**：Phase 4.5 推进中（按 D9 决议实现三端 1:1 Demo 自适应导航：手机竖屏 `BottomNavigationContact` 液态分离底栏 + 手机横屏居中上下横排底栏 + 平板 `GlasmioTabBar <-> GlasmioSidebar` 分栏，并去掉底栏/迷你条染色）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -127,6 +127,26 @@
   - `app/src/main/java/yos/music/player/ui/pages/NowPlaying.kt`、`MusicQualityIndicator.kt`、`AddToPlaylistMenu.kt`（同步切至 `core.LocalGlassContentColor` 与 `LocalTitlePageGlasmioBackdrop`）
   - `app/src/main/java/yos/music/player/code/utils/others/GlassProbe.kt` & `GlassDiagnostics.kt`（已核对零 `com.kyant.backdrop` 依赖且兼容全量消融位）
   - 完整 Phase 4 验收通过：`:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 及 8 组单测（`LiquidBottomTabsIdleGateTest`、`PlayerShellShadowTest`、`LiquidBackdropLuminanceTest`、`AdaptiveBackdropLuminanceFormulaTest`、`CrestoDialogStyleTest`、`SonifyLiquidMenuViewportTest`、`LiquidDropdownWidthTest`、`SliderSwitchRecompositionTest`）全部绿灯
+
+---
+
+## Phase 4.5：三端 1:1 Glasmio Demo 自适应导航与去底栏/迷你条染色（D9）
+
+- [x] **4.5.1 手机竖屏 1:1 Demo 液态分离底栏与图标适配**
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyGlasmioIconResolver.kt`（通过 `LocalGlasmioIconResolver` 将 `GlasmioNavigationBar` / `GlasmioTabBar` 图标映射到 Sonify `ic_uitabbar_*` 矢量图标，同时保留 Glasmio 原生 `sidebar.left` / 箭头图标）
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyDemoBottomBar.kt`（1:1 复刻 Glasmio `BottomNavigationContact` + `GlasmioNavigationBar` + `FloatingNavigationControl` 液态拉丝分离动画，默认合并单胶囊、支持独立搜索圆钮模式）
+  - `app/src/main/java/yos/music/player/data/libraries/SettingLibrary.kt` 增加 `BottomBarDetachSearch`（默认 `false`），`:app:compileDebugKotlin` 编译通过
+- [ ] **4.5.2 手机横屏居中上下横排底栏与几何校准**
+  - `LiquidBottomTabs.kt` / `LiquidBottomTab.kt` / `BottomNavgator.kt` 新增 `horizontalTabLayout`（图标在左、文字在右，46dp 紧凑胶囊）
+  - `BottomChromeGeometry.kt` 与 `BottomChromeGeometryTest.kt` 扩展并验证竖屏液态分离对齐偏移、横屏居中上下叠放与平板侧边栏右移几何
+- [ ] **4.5.3 平板 1:1 Demo `GlasmioTabBar <-> GlasmioSidebar` 分栏宿主**
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyAdaptiveSidebar.kt`（1:1 复刻 `_UITabMorphTransition`、`GlasmioSidebarMorphSurface`、`GlasmioSidebar`、`rememberSidebarBackgroundExtensionBackdrop`、`LocalSonifyTopTabBarActive`、`LocalSonifySidebarInsetPx`）
+  - 新增 `app/src/main/java/yos/music/player/ui/widgets/basic/SonifyTabletSidebarContent.kt`（1:1 `GlasmioSidebarToolbar` / `GlasmioSidebarSearchField` / `GlasmioSidebarRow` / `GlasmioSidebarSectionHeader` 主导航与资料库/设置快捷入口）
+  - `Title.kt` 在 `LocalSonifyTopTabBarActive` 时隐藏顶栏居中重复小标题，避免与顶部 `GlasmioTabBar` 重叠
+- [ ] **4.5.4 `MainActivity.kt` 接入三端自适应导航 + 去除底栏/迷你条染色 + 全量验收**
+  - `MainActivity.kt` 接入手机竖屏（`SonifyDemoBottomBar`）、手机横屏（居中上下横排底栏，取消旧左右分栏）与平板（`SonifyAdaptiveSidebarHost` + `GlasmioTabBar` + `GlasmioSidebar`，全屏播放页覆盖双栏）三态切换，并移除底栏与 `PlayerShell` 的详情页取色染色
+  - `BottomBarSetting.kt` 增加「独立搜索按钮」选项并同步预览
+  - 运行完整 `:app:assembleDebug`、`:app:compileDebugAndroidTestKotlin` 与全部相关单测
 
 ---
 
