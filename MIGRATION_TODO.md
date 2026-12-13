@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 2 已全部完成，下一阶段为 Phase 3（从 3.1 `TitleBarProgressiveBlur.kt` 开始）  
+> **当前阶段**：Phase 3 进行中（3.1 已完成，下一项为 3.2 `LiquidTopBarButton.kt` & `ArtistActionButtons.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -63,8 +63,8 @@
 
 ## Phase 3：顶栏按钮、渐进模糊、自适应亮度与页面骨架 `Title.kt`
 
-- [ ] **3.1 顶栏渐进模糊迁移**
-  - `app/src/main/java/yos/music/player/ui/widgets/basic/TitleBarProgressiveBlur.kt`（去掉 `internal.RuntimeShaderEffect` 与 `freezeSample`，切至 Glasmio `progressiveBackdropBlur` / `runtimeShaderEffect`）
+- [x] **3.1 顶栏渐进模糊迁移**
+  - `app/src/main/java/yos/music/player/ui/widgets/basic/TitleBarProgressiveBlur.kt`（移除 `com.kyant.backdrop.internal.RuntimeShaderEffect`、API `< 31` 死分支与未用 `PROGRESSIVE_DENOISE_SHADER`，主实现切至 Glasmio `drawPlainBackdrop` + `runtimeShaderEffect` + `blur`；保留 `evaluateTitleBarTintAlpha` 与过渡期旧 `Backdrop` / `exportedBackdrop` 桥接重载，`:app:compileDebugKotlin` 及 `SearchStateAndSanitizeTest.evaluateTitleBarTintAlpha` 通过）
 - [ ] **3.2 顶栏液态圆钮迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/basic/LiquidTopBarButton.kt`（切至 `GlasmioIconButton` / `GlassSurface(NavigationGlassMaterial.RegularSmall)`，保留 `backdropAlpha` / `idleIconTint` / 拖动微倾交互）
   - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistActionButtons.kt`（解耦对 `circleEdgeLight` 的依赖或迁至原生高亮）

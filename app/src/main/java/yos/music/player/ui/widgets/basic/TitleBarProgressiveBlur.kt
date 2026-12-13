@@ -13,27 +13,27 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.effect
-import com.kyant.backdrop.internal.RuntimeShaderEffect
+import com.kyant.backdrop.Backdrop as LegacyBackdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop as LegacyLayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as legacyLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
+import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope as GlasmioBackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop as GlasmioLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop as glasmioDrawPlainBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur as glasmioBlur
+import io.github.neoruaa.glasmio.glass.render.effects.runtimeShaderEffect
+import yos.music.player.ui.widgets.liquid.rememberGlasmioBackdrop
 import kotlin.math.pow
 
 /**
- * 顶栏真·渐进模糊（移植自 NexioSchedule 的 ProgressiveBlurTopBar，AGSL 版）。
+ * 顶栏真·渐进模糊（AGSL 版，基于 Glasmio `drawPlainBackdrop` + `runtimeShaderEffect`）。
  *
- * 与旧实现（整块恒定 blur(4dp) + 一道垂直 alpha 渐变遮罩，即库示例自述的
- * "alpha-masked progressive blur"）的区别：这里模糊**半径本身**随 Y 连续变化，
- * 顶部最大 12dp、向下收到 0，是真正逐像素的渐进散焦，而不是"糊得均匀、只是淡出得渐变"。
+ * 模糊**半径本身**随 Y 连续变化，顶部最大 14dp、向下收到 0，是真正逐像素的渐进散焦。
  *
- * 管线（API 33+）：AGSL 32 点黄金角抖动多重采样近似高斯散焦 → 8 点小半径去噪。
- * 着色器直接写在离屏缓冲上，缓冲由 backdrop 的 `padding` 向外扩一圈，
- * 使模糊能采样到节点框外的真实内容，边缘不发虚。
+ * 管线（API 33+）：AGSL 黄金角抖动多重采样近似高斯散焦，直接运行在 Glasmio 离屏缓冲上，
+ * 缓冲由 backdrop 的 `padding` 向外扩一圈，使模糊能采样到节点框外的真实内容，边缘不发虚。
  *
- * API 31–32（有 RenderEffect、无 AGSL）：6dp 均匀模糊 + 垂直底色渐变 + 底部 DstIn 柔和淡出。
- * API < 31（无 RenderEffect）：多段平滑垂直底色渐变遮罩（跳过无效的 backdrop 模糊拷贝）。
+ * API 31–32（有 RenderEffect、无 AGSL）：6dp Glasmio 均匀模糊 + 垂直底色渐变 + 底部 DstIn 柔和淡出。
  */
 private val MaxBlurRadius = 14.dp
 
@@ -103,124 +103,135 @@ internal fun evaluateTitleBarTintAlpha(
  */
 @Composable
 fun titleBarProgressiveBlur(
-    backdrop: Backdrop,
+    backdrop: GlasmioBackdrop,
     tintColor: Color,
-    exportedBackdrop: LayerBackdrop? = null,
+    exportedBackdrop: GlasmioLayerBackdrop? = null,
     tintMaxAlpha: Float = TINT_MAX_ALPHA,
     tintFadeStartFraction: Float = DEFAULT_TINT_FADE_START_FRACTION,
     tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT,
-    freezeSample: (() -> Boolean)? = null,
+): Modifier = titleBarProgressiveBlurImpl(
+    backdrop = backdrop,
+    tintColor = tintColor,
+    exportedBackdrop = exportedBackdrop,
+    legacyExportedBackdrop = null,
+    tintMaxAlpha = tintMaxAlpha,
+    tintFadeStartFraction = tintFadeStartFraction,
+    tintCurveExponent = tintCurveExponent,
+)
+
+/**
+ * 过渡期旧 Backdrop 桥接重载：供尚未切换至 Glasmio `LayerBackdrop` 的调用方（`Title` / `ArtistDetail` / `SearchPage`）
+ * 无缝过渡；Phase 5/6 收口后移除。
+ */
+@Composable
+fun titleBarProgressiveBlur(
+    backdrop: LegacyBackdrop,
+    tintColor: Color,
+    exportedBackdrop: LegacyLayerBackdrop? = null,
+    tintMaxAlpha: Float = TINT_MAX_ALPHA,
+    tintFadeStartFraction: Float = DEFAULT_TINT_FADE_START_FRACTION,
+    tintCurveExponent: Float = DEFAULT_TINT_CURVE_EXPONENT,
+    @Suppress("UNUSED_PARAMETER") freezeSample: (() -> Boolean)? = null,
+): Modifier {
+    val bridgedBackdrop = rememberGlasmioBackdrop(backdrop)
+    return titleBarProgressiveBlurImpl(
+        backdrop = bridgedBackdrop,
+        tintColor = tintColor,
+        exportedBackdrop = null,
+        legacyExportedBackdrop = exportedBackdrop,
+        tintMaxAlpha = tintMaxAlpha,
+        tintFadeStartFraction = tintFadeStartFraction,
+        tintCurveExponent = tintCurveExponent,
+    )
+}
+
+@Composable
+private fun titleBarProgressiveBlurImpl(
+    backdrop: GlasmioBackdrop,
+    tintColor: Color,
+    exportedBackdrop: GlasmioLayerBackdrop?,
+    legacyExportedBackdrop: LegacyLayerBackdrop?,
+    tintMaxAlpha: Float,
+    tintFadeStartFraction: Float,
+    tintCurveExponent: Float,
 ): Modifier {
     val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val isApi31To32 = !isApi33Plus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val isApi31To32 = !isApi33Plus
     val safeTintMax = tintMaxAlpha.coerceIn(0f, 1f)
     val safeTintStart = tintFadeStartFraction.coerceIn(0f, 0.99f)
     val safeTintExp = tintCurveExponent.coerceAtLeast(0.01f)
 
-    val effects: com.kyant.backdrop.BackdropEffectScope.() -> Unit =
+    val effects: GlasmioBackdropEffectScope.() -> Unit =
         remember(tintColor, safeTintMax, safeTintStart, safeTintExp) {
             {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val scale = this.downsampleScale
                     val maxRadiusPx = MaxBlurRadius.roundToPx().toFloat()
-                    // 缓冲向外扩一圈，边缘采样可摸到框外真实内容
+                    // Glasmio BackdropEffectScope 的 size 与 density 已按 samplingScale 缩放，
+                    // 缓冲向外扩一圈，边缘采样可摸到框外真实内容。
                     padding = maxRadiusPx
-                    val pad = padding * scale
-                    val contentW = size.width * scale
-                    val contentH = size.height * scale
+                    val pad = padding
+                    val contentW = size.width
+                    val contentH = size.height
                     val bufferW = contentW + 2f * pad
                     val bufferH = contentH + 2f * pad
                     // 淡出终点固定在层底（否则层底出现硬边），起点由 FadeLength 决定
-                    val fadeStart = ((size.height - FadeLength.toPx()) * scale).coerceAtLeast(0f)
+                    val fadeStart = (size.height - FadeLength.toPx()).coerceAtLeast(0f)
 
-                    val blurShader =
-                        obtainRuntimeShader("ProgressiveBlur", PROGRESSIVE_BLUR_SHADER)
-                    blurShader.setFloatUniform("contentOrigin", pad, pad)
-                    blurShader.setFloatUniform("contentSize", contentW, contentH)
-                    blurShader.setFloatUniform("bufferSize", bufferW, bufferH)
-                    blurShader.setFloatUniform("maxRadius", maxRadiusPx * scale)
-                    blurShader.setFloatUniform("fadeStart", fadeStart)
-                    blurShader.setColorUniform("tint", tintColor)
-                    blurShader.setFloatUniform("tintMax", safeTintMax)
-                    blurShader.setFloatUniform("tintFadeStart", safeTintStart)
-                    blurShader.setFloatUniform("tintCurveExp", safeTintExp)
-                    effect(RuntimeShaderEffect(blurShader, "content"))
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runtimeShaderEffect(
+                        key = "ProgressiveBlur",
+                        shaderString = PROGRESSIVE_BLUR_SHADER,
+                        uniformShaderName = "content",
+                    ) {
+                        setFloatUniform("contentOrigin", pad, pad)
+                        setFloatUniform("contentSize", contentW, contentH)
+                        setFloatUniform("bufferSize", bufferW, bufferH)
+                        setFloatUniform("maxRadius", maxRadiusPx)
+                        setFloatUniform("fadeStart", fadeStart)
+                        setColorUniform("tint", tintColor)
+                        setFloatUniform("tintMax", safeTintMax)
+                        setFloatUniform("tintFadeStart", safeTintStart)
+                        setFloatUniform("tintCurveExp", safeTintExp)
+                    }
+                } else {
                     // API 31–32：无 AGSL，使用 6dp 均匀模糊，配合表面底色渐变与底部柔和淡出
-                    blur(6.dp.toPx())
+                    glasmioBlur(6.dp.toPx())
                 }
             }
         }
-
-    val onDrawBackdrop: DrawScope.(DrawScope.() -> Unit) -> Unit = remember(isApi33Plus, isApi31To32) {
-        if (isApi33Plus || isApi31To32) {
-            { drawBackdrop -> drawBackdrop() }
-        } else {
-            // API < 31 无 RenderEffect 支持，跳过无模糊的 backdrop 拷贝
-            {}
-        }
-    }
 
     val onDrawSurface: (DrawScope.() -> Unit)? = remember(
         tintColor,
         isApi33Plus,
-        isApi31To32,
         safeTintMax,
         safeTintStart,
         safeTintExp
     ) {
-        val isCustomTintCurve = safeTintMax != TINT_MAX_ALPHA ||
-            safeTintStart != DEFAULT_TINT_FADE_START_FRACTION ||
-            safeTintExp != DEFAULT_TINT_CURVE_EXPONENT
-        when {
-            isApi33Plus -> null
-            isApi31To32 -> {
-                val brush = if (isCustomTintCurve) {
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.00f, safeTintMax, safeTintStart, safeTintExp)),
-                            0.35f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.35f, safeTintMax, safeTintStart, safeTintExp)),
-                            0.55f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.55f, safeTintMax, safeTintStart, safeTintExp)),
-                            0.72f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.72f, safeTintMax, safeTintStart, safeTintExp)),
-                            0.88f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.88f, safeTintMax, safeTintStart, safeTintExp)),
-                            1.00f to tintColor.copy(alpha = 0.0f)
-                        )
+        if (isApi33Plus) {
+            null
+        } else {
+            val isCustomTintCurve = safeTintMax != TINT_MAX_ALPHA ||
+                safeTintStart != DEFAULT_TINT_FADE_START_FRACTION ||
+                safeTintExp != DEFAULT_TINT_CURVE_EXPONENT
+            val brush = if (isCustomTintCurve) {
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.00f, safeTintMax, safeTintStart, safeTintExp)),
+                        0.35f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.35f, safeTintMax, safeTintStart, safeTintExp)),
+                        0.55f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.55f, safeTintMax, safeTintStart, safeTintExp)),
+                        0.72f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.72f, safeTintMax, safeTintStart, safeTintExp)),
+                        0.88f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.88f, safeTintMax, safeTintStart, safeTintExp)),
+                        1.00f to tintColor.copy(alpha = 0.0f)
                     )
-                } else {
-                    Brush.verticalGradient(
-                        0.0f to tintColor.copy(alpha = 0.85f),
-                        0.55f to tintColor.copy(alpha = 0.50f),
-                        1.0f to tintColor.copy(alpha = 0.0f)
-                    )
-                }
-                {
-                    drawRect(brush = brush)
-                }
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.0f to tintColor.copy(alpha = 0.85f),
+                    0.55f to tintColor.copy(alpha = 0.50f),
+                    1.0f to tintColor.copy(alpha = 0.0f)
+                )
             }
-            else -> {
-                val brush = if (isCustomTintCurve) {
-                    val boostedMax = (safeTintMax + 0.06f).coerceAtMost(0.98f)
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.00f, boostedMax, safeTintStart, safeTintExp)),
-                            0.40f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.40f, boostedMax, safeTintStart, safeTintExp)),
-                            0.68f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.68f, boostedMax, safeTintStart, safeTintExp)),
-                            0.86f to tintColor.copy(alpha = evaluateTitleBarTintAlpha(0.86f, boostedMax, safeTintStart, safeTintExp)),
-                            1.00f to tintColor.copy(alpha = 0.00f)
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        0.00f to tintColor.copy(alpha = 0.96f),
-                        0.45f to tintColor.copy(alpha = 0.86f),
-                        0.72f to tintColor.copy(alpha = 0.52f),
-                        0.88f to tintColor.copy(alpha = 0.18f),
-                        1.00f to tintColor.copy(alpha = 0.00f)
-                    )
-                }
-                {
-                    drawRect(brush = brush)
-                }
+            {
+                drawRect(brush = brush)
             }
         }
     }
@@ -261,8 +272,14 @@ fun titleBarProgressiveBlur(
                 layout(placeable.width, barHeight) { placeable.place(0, 0) }
             }
         }
-        // API 31–32 的 DstIn 淡出必须跑在独立离屏缓冲里，且不能通过 drawPlainBackdrop 的 layerBlock
-        // 传参（会禁用 DrawBackdropNode 的 canReuse 层缓存），故前置独立 graphicsLayer。
+        .then(
+            if (legacyExportedBackdrop != null) {
+                Modifier.legacyLayerBackdrop(legacyExportedBackdrop)
+            } else {
+                Modifier
+            }
+        )
+        // API 31–32 的 DstIn 淡出必须跑在独立离屏缓冲里，前置独立 graphicsLayer 避免禁用层复用缓存。
         .then(
             if (isApi31To32) {
                 Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -270,15 +287,13 @@ fun titleBarProgressiveBlur(
                 Modifier
             }
         )
-        .drawPlainBackdrop(
+        .glasmioDrawPlainBackdrop(
             backdrop = backdrop,
             shape = rectShapeProvider,
             effects = effects,
             exportedBackdrop = exportedBackdrop,
-            onDrawBackdrop = onDrawBackdrop,
             onDrawSurface = onDrawSurface,
             onDrawFront = onDrawFront,
-            freezeSample = freezeSample,
         )
 }
 
@@ -394,41 +409,5 @@ half4 main(float2 coord) {
     }
     color *= (1.0 - edge);
     return color;
-}
-"""
-
-/** 小半径盒式平均，压掉上一阶段抖动细噪；半径与模糊强度成正比。 */
-private const val PROGRESSIVE_DENOISE_SHADER = """
-uniform shader content;
-uniform float2 contentOrigin;
-uniform float2 contentSize;
-uniform float2 bufferSize;
-uniform float maxRadius;
-
-half4 main(float2 coord) {
-    float2 local = coord - contentOrigin;
-    if (local.x < 0.0 || local.y < 0.0 ||
-        local.x >= contentSize.x || local.y >= contentSize.y) {
-        return content.eval(coord);
-    }
-    float t = clamp(local.y / max(contentSize.y, 1.0), 0.0, 1.0);
-    float r = maxRadius * (1.0 - smoothstep(0.0, 1.0, t)) * 0.18;
-    if (r < 0.4) {
-        return content.eval(coord);
-    }
-    half4 sum = content.eval(coord);
-    float wsum = 1.0;
-    float2 dir = float2(1.0, 0.0);
-    float2 g = float2(cos(0.7853981634), sin(0.7853981634));
-    for (int i = 0; i < 8; i++) {
-        float2 sc = clamp(coord + dir * r, float2(0.0), max(bufferSize - 1.0, float2(0.0)));
-        half4 c = content.eval(sc);
-        if (c.a > 0.02) {
-            sum += c;
-            wsum += 1.0;
-        }
-        dir = float2(dir.x * g.x - dir.y * g.y, dir.x * g.y + dir.y * g.x);
-    }
-    return sum / wsum;
 }
 """
