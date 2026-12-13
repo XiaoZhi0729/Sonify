@@ -35,12 +35,12 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.internal.blur
-import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.RoundedRectangle
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -164,13 +164,31 @@ private val ShadowClearPaint = Paint().apply {
     isAntiAlias = true
 }
 
+@Immutable
+private data class PlayerShellShadowSpec(
+    val radius: Dp = 24.dp,
+    val offset: DpOffset = DpOffset(0.dp, 4.dp),
+    val color: Color = Color.Black.copy(alpha = 0.1f),
+    val blendMode: BlendMode = DrawScope.DefaultBlendMode,
+)
+
+/** 迷你播放器九宫格外投影规格（沿用既定 24dp 扩散与 4dp 下移，避免随 Glasmio Shadow.Default 4dp/8dp 收缩，也避免 JVM 单测在 JDK 17 下加载 Glasmio 类）。 */
+private val MiniPlayerShellShadow = PlayerShellShadowSpec()
+
+@Suppress("DEPRECATION")
+private fun Paint.applyShadowBlur(radius: Float) {
+    asFrameworkPaint().maskFilter =
+        if (radius > 0f) BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+        else null
+}
+
 @Composable
 internal fun rememberMiniPlayerShadowAtlas(
     miniPlayerHeightPx: Float,
 ): MiniPlayerShadowAtlas {
     val density = LocalDensity.current
     return remember(density.density, miniPlayerHeightPx) {
-        val shadow = Shadow.Default
+        val shadow = MiniPlayerShellShadow
         val blurPx = with(density) { shadow.radius.toPx() }
         val offsetXPx = with(density) { shadow.offset.x.toPx() }
         val offsetYPx = with(density) { shadow.offset.y.toPx() }
@@ -213,9 +231,7 @@ internal fun rememberMiniPlayerShadowAtlas(
         val shadowPaint = Paint().apply {
             color = shadow.color
             isAntiAlias = true
-            if (blurPx > 0f) {
-                asFrameworkPaint().maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-            }
+            applyShadowBlur(blurPx)
         }
         canvas.save()
         canvas.translate(metrics.margin + offsetXPx, metrics.margin + offsetYPx)
@@ -464,7 +480,7 @@ private class PlayerShellShadowNode(
 
     private fun DrawScope.drawCachedLayerShadow(alpha: Float) {
         val layer = shadowLayer ?: return
-        val shadow = Shadow.Default
+        val shadow = MiniPlayerShellShadow
         val density: Density = this
         val radius = shadow.radius.toPx()
         val outline = shapeProvider().createOutline(size, layoutDirection, density)
@@ -486,7 +502,7 @@ private class PlayerShellShadowNode(
                 ceil(size.height + radius * 4f + offsetY).toInt(),
             )
             paint.color = shadow.color
-            paint.blur(radius)
+            paint.applyShadowBlur(radius)
 
             layer.record(shadowSize) {
                 translate(radius * 2f + offsetX, radius * 2f + offsetY) {

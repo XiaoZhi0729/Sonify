@@ -40,6 +40,7 @@
    - **实测 `shapes:1.2.1` 签名变更**：`RoundedRectangularShape.cornerRadii(...)` 已替换为 `corners(size, direction, density)`（返回 `.topLeft/.topRight/.bottomRight/.bottomLeft`）；`Capsule` 变为类构造 `Capsule()`（不再是伴生对象）。
 3. **JVM、内存与 Compose 版本对齐**：
    - Glasmio 0.1.6 传递引入 `compose-bom:2026.09.00`、`foundation:1.12.1`、`activity-compose:1.13.0`；在当前 `compileOptions = VERSION_11` + Kotlin `2.4.20` 下实测与全仓第三方库零冲突通过。
+   - **JVM 单测 JDK 21 注意**：Glasmio AAR 为 Java 21（classfile v65）编译，Android APK 经 D8 转译无碍，但本地 JVM 单测（`:app:testDebugUnitTest`）若直接加载 Glasmio 类且在默认 JDK 17 下运行，会报 `UnsupportedClassVersionError`。遇到此类单测时，设置 `$env:JAVA_HOME = 'C:\Users\Administrator\.jbr\jbr_jcef-21.0.10-windows-x64-b1163.108'` 执行 Gradle。
    - **内存约束**：首次全量编译含 Glasmio 与 Compose 1.12.1 会超出原 `1536m` 堆上限，已将 `gradle.properties` 中 `kotlin.daemon.jvmargs` 提升至 `-Xmx2560m`。
 4. **可同步清理的死依赖**：
    - `dev.chrisbanes.haze:haze*:2.1.0`（全仓 Kotlin 代码 0 引用）。

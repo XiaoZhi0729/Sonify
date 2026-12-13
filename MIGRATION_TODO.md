@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 0 已全部完成（分支 `feat/migrate-glasmio`，基于 `master@7ea742c`），**下一步进入 Phase 1（1.1 `PlayerShellShadow.kt`）**  
+> **当前阶段**：Phase 1 执行中（1.1 已完成，当前进行 1.2 `LiquidSwitch.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -21,9 +21,9 @@
 
 ## Phase 1：基础工具、独立原子控件与玻璃设置面板
 
-- [ ] **1.1 播放壳独立阴影去 Backdrop internal 依赖**
-  - `app/src/main/java/yos/music/player/PlayerShellShadow.kt`（移除 `com.kyant.backdrop.internal.blur` 与 `shadow.Shadow`）
-  - `app/src/test/java/yos/music/player/PlayerShellShadowTest.kt`（验证通过）
+- [x] **1.1 播放壳独立阴影去 Backdrop internal 依赖**
+  - `app/src/main/java/yos/music/player/PlayerShellShadow.kt`（移除 `com.kyant.backdrop.internal.blur` 与 `shadow.Shadow`，改用本地 `PlayerShellShadowSpec` + `BlurMaskFilter`）
+  - `app/src/test/java/yos/music/player/PlayerShellShadowTest.kt`（3/3 用例通过）
 - [ ] **1.2 液态开关迁移**
   - `app/src/main/java/yos/music/player/ui/widgets/liquid/LiquidSwitch.kt`（`YosSwitch` / `LiquidSwitch` 底层切至 `GlasmioSwitch`；验证 7 处调用方及 `SliderSwitchRecompositionTest.kt`）
 - [ ] **1.3 液态滑块迁移**
