@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 1 执行中（1.1~1.3 已完成，当前进行 1.4 玻璃调参面板/设置页/引导页）  
+> **当前阶段**：Phase 1 执行中（1.1~1.3 与 1.4a 已完成，当前进行 1.4b `GlassEffectSetting.kt` / `OnboardingGlassStage.kt` / `OnboardingFrame.kt`）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -31,10 +31,10 @@
   - 同步校准 `app/src/main/java/yos/music/player/ui/pages/settings/performance/LyricSetting.kt` 的 `sliderAnchorCenterX` 至 `GlasmioSlider` 37dp 拇指几何（同步惠及 `DataStorage.kt` 刻度点）并更新 `LyricSettingTest.kt`
   - `SliderSwitchRecompositionTest`、`LyricSettingTest`、`LiquidBottomTabsIdleGateTest` 全部绿灯通过
 - [ ] **1.4 玻璃调参面板、设置页与引导页**
-  - `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBlurStrength.kt`（按 D5 对齐 `GlassAppearance.glassDiffusion` / 模糊倍率）
-  - `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassTuningPanel.kt`（预览卡切至 `GlasmioBackdropHost` + `GlassSurface`）
-  - `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/GlassEffectSetting.kt`
-  - `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（`rememberCanvasBackdrop` 迁移，复用迁移后的顶栏按钮）
+  - [x] `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassBlurStrength.kt`（按 D5 对齐 `GlassAppearance.glassDiffusion` `0f..1f` 扩散度与 `0.5f` 默认值，无损映射既有持久化键并保留磨砂倍率独立）
+  - [x] `app/src/main/java/yos/music/player/ui/widgets/liquid/GlassTuningPanel.kt`（预览卡切至 `GlasmioBackdropHost(sampledContentClipped = true)` + 原生 `GlassSurface(NavigationGlassMaterial.RegularSmall)` + `LocalGlassAppearance` 实时扩散度预览，磨砂预览切至 Glasmio `drawBackdrop`，滑块切至 Glasmio `LiquidSlider` 与扩散度文案）
+  - [ ] `app/src/main/java/yos/music/player/ui/pages/settings/performance/userinterface/GlassEffectSetting.kt` & `OnboardingGlassStage.kt`
+  - [ ] `app/src/main/java/yos/music/player/ui/onboarding/OnboardingFrame.kt`（`rememberCanvasBackdrop` 迁移）
 
 ---
 

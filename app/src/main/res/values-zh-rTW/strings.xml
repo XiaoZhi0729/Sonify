@@ -833,6 +833,8 @@
     <string name="settings_performance_ui_glass_material_liquid">液態玻璃</string>
     <string name="onboarding_phone_format_error">手機號碼格式不正確，請檢查後重試</string>
     <string name="settings_performance_ui_glass_material_frosted">混色模糊</string>
+    <string name="settings_performance_ui_glass_diffusion">玻璃擴散度</string>
+    <string name="settings_performance_ui_glass_diffusion_reset">重設為預設（50%）</string>
 
     <!-- 桌面小工具 -->
     <string name="widget_4x2_name">Sonify 播放器 (4×2)</string>

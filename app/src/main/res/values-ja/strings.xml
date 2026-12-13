@@ -826,6 +826,8 @@
     <string name="settings_performance_ui_glass_material_liquid">リキッドグラス</string>
     <string name="onboarding_phone_format_error">電話番号の形式が正しくありません。確認してやり直してください</string>
     <string name="settings_performance_ui_glass_material_frosted">色付きぼかし</string>
+    <string name="settings_performance_ui_glass_diffusion">ガラス拡散度</string>
+    <string name="settings_performance_ui_glass_diffusion_reset">デフォルトに戻す（50%）</string>
 
     <!-- デスクトップウィジェット -->
     <string name="widget_4x2_name">Sonify プレーヤー (4×2)</string>
