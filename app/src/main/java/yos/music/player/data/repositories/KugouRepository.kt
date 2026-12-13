@@ -2808,6 +2808,10 @@ object KugouRepository {
     internal fun stampedOfCachedUrl(hash: String, requested: String): String? =
         urlCache["${hash.lowercase()}:$requested"]?.stamped
 
+    /** 测试专用：覆盖登录态检查，避免纯 JVM 单测因未初始化 Android/MMKV 报未登录。 */
+    @Volatile
+    internal var isLoggedInOverrideForTest: (() -> Boolean)? = null
+
     /** 测试专用：清空音质相关内存态，保证用例之间不互相污染。 */
     internal fun resetQualityStateForTest() {
         urlCache.clear()
@@ -2815,6 +2819,7 @@ object KugouRepository {
         factByHash.clear()
         pendingByHash.clear()
         authCooldown.clear()
+        isLoggedInOverrideForTest = null
         // 能力表由解析结果回写，不一起清会让用例之间互相污染
         SongQualityCapabilityStore.clearForTest()
     }
@@ -2861,14 +2866,46 @@ object KugouRepository {
      * 会先被 [prepareForExplicitSwitch] 丢掉——显式意图优先于被动复用（否则省流量的
      * 设置会在 30 分钟内被静默推翻）。
      */
+    internal data class ResolvedPlayUrlResult(val url: String, val fromCache: Boolean)
+
+    /**
+     * 淘汰指向失效 CDN 地址的缓存项（如跨重启预热的签名链接已过期或切网被 CDN 拒流）。
+     * 仅按 `(hash, url)` 精确移除，不动音质事实与负缓存；返回是否确实移除了至少一条缓存。
+     */
+    internal fun evictCachedUrl(hash: String, url: String): Boolean {
+        val lower = hash.lowercase()
+        var removed = false
+        for (q in KugouQuality.ALL) {
+            val key = "$lower:$q"
+            val existing = urlCache[key]
+            if (existing != null && existing.url == url) {
+                if (urlCache.remove(key, existing)) {
+                    removed = true
+                }
+            }
+        }
+        if (removed) {
+            scheduleUrlCachePersist()
+        }
+        return removed
+    }
+
     fun resolvePlayUrlBlocking(
         hash: String,
         quality: String,
         intentSource: IntentSource = IntentSource.WIFI_PREF,
         purpose: PlaybackRequestPurpose = PlaybackRequestPurpose.PLAYBACK
-    ): String {
+    ): String = resolvePlayUrlDetailedBlocking(hash, quality, intentSource, purpose).url
+
+    internal fun resolvePlayUrlDetailedBlocking(
+        hash: String,
+        quality: String,
+        intentSource: IntentSource = IntentSource.WIFI_PREF,
+        purpose: PlaybackRequestPurpose = PlaybackRequestPurpose.PLAYBACK
+    ): ResolvedPlayUrlResult {
         val lower = hash.lowercase()
-        if (!KugouApiService.isLoggedIn()) {
+        val loggedIn = isLoggedInOverrideForTest?.invoke() ?: KugouApiService.isLoggedIn()
+        if (!loggedIn) {
             QualityTrace.log("RESOLVE", "path" to "not_logged_in", "hash" to lower, "intent" to quality)
             throw KugouNotLoggedInException("未登录酷狗账号")
         }
@@ -2881,13 +2918,13 @@ object KugouRepository {
                     "RESOLVE", "path" to "cache_hit", "hash" to lower,
                     "intent" to quality, "stamped" to it.stamped
                 )
-                return it.url
+                return ResolvedPlayUrlResult(it.url, fromCache = true)
             }
         if (isAuthInvalidWindow()) {
             val cached = findHighestCachedUrl(hash)
             if (cached != null) {
                 rememberResolvedQuality(hash, quality, intentSource, cached.stamped)
-                return cached.url
+                return ResolvedPlayUrlResult(cached.url, fromCache = true)
             }
             QualityTrace.log("RESOLVE", "path" to "auth_cooldown", "hash" to lower, "intent" to quality)
             throw KugouAuthInvalidException("当前凭据已被拒绝，等待重试")
@@ -2905,7 +2942,7 @@ object KugouRepository {
                         "RESOLVE", "path" to "failcache_salvage", "hash" to lower,
                         "intent" to quality, "stamped" to lastGood.stamped
                     )
-                    return lastGood.url
+                    return ResolvedPlayUrlResult(lastGood.url, fromCache = true)
                 }
                 throw KugouPlayBlockedException(failed.reason, "负缓存命中 hash=$hash: ${failed.reason}")
             }
@@ -2918,7 +2955,7 @@ object KugouRepository {
                 "RESOLVE", "path" to "sticky_higher", "hash" to lower,
                 "intent" to quality, "stamped" to cached.stamped
             )
-            return cached.url
+            return ResolvedPlayUrlResult(cached.url, fromCache = true)
         }
         val resolveStartedAt = System.currentTimeMillis()
         // 整链全局截止：降档链(≤5档) × 每档重试 × 单次 OkHttp readTimeout(15s) 的乘积
@@ -2961,7 +2998,7 @@ object KugouRepository {
                     "RESOLVE", "path" to "fallback_lastgood", "hash" to lower,
                     "intent" to quality, "stamped" to lastGood.stamped
                 )
-                return lastGood.url
+                return ResolvedPlayUrlResult(lastGood.url, fromCache = true)
             }
             val cause = result.exceptionOrNull()
             if (KugouUpstreamError.hasAuthInvalidCause(cause)) {
@@ -3011,7 +3048,7 @@ object KugouRepository {
             "intent" to quality, "stamped" to resolved.quality,
             "cost" to (System.currentTimeMillis() - resolveStartedAt)
         )
-        return resolved.url
+        return ResolvedPlayUrlResult(resolved.url, fromCache = false)
     }
 
     /** 缓存项是否仍在 TTL 内。 */

@@ -1,6 +1,8 @@
 package yos.music.player.data.repositories
 
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,7 +23,13 @@ class KugouQualityResolutionTest {
     @Before
     fun cleanState() {
         KugouRepository.resetQualityStateForTest()
+        KugouRepository.isLoggedInOverrideForTest = { true }
         PerSongQualityIntent.clearAll()
+    }
+
+    @After
+    fun tearDown() {
+        KugouRepository.resetQualityStateForTest()
     }
 
     @Test
@@ -209,5 +217,23 @@ class KugouQualityResolutionTest {
         assertNull(PerSongQualityIntent.overrideOf(hash))
         // 撤销一首不得连带抹掉另一首：本曲覆盖的作用域就是这一首
         assertEquals(KugouQuality.STANDARD, PerSongQualityIntent.overrideOf(other))
+    }
+
+    @Test
+    fun detailedResolveFlagsCacheHitAndEvictRemovesMatchingUrlOnly() {
+        KugouRepository.seedCachedUrlForTest(hash, KugouQuality.HIRES, "https://cdn/stale-flac", KugouQuality.LOSSLESS)
+        KugouRepository.seedCachedUrlForTest(hash, KugouQuality.LOSSLESS, "https://cdn/stale-flac", KugouQuality.LOSSLESS)
+        KugouRepository.seedCachedUrlForTest(hash, KugouQuality.STANDARD, "https://cdn/fresh-128", KugouQuality.STANDARD)
+
+        val hit = KugouRepository.resolvePlayUrlDetailedBlocking(hash, KugouQuality.LOSSLESS)
+        assertEquals("https://cdn/stale-flac", hit.url)
+        assertTrue(hit.fromCache)
+
+        // 仅淘汰指向失效地址的缓存项（含跨档别名），不误伤同曲其它地址或不存在的地址
+        assertTrue(KugouRepository.evictCachedUrl(hash, "https://cdn/stale-flac"))
+        assertNull(KugouRepository.stampedOfCachedUrl(hash, KugouQuality.HIRES))
+        assertNull(KugouRepository.stampedOfCachedUrl(hash, KugouQuality.LOSSLESS))
+        assertEquals(KugouQuality.STANDARD, KugouRepository.stampedOfCachedUrl(hash, KugouQuality.STANDARD))
+        assertFalse(KugouRepository.evictCachedUrl(hash, "https://cdn/stale-flac"))
     }
 }

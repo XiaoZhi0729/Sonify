@@ -62,6 +62,12 @@ object OnlineSkipState {
         YosDiagnostics.log("SKIP_USER_INTENT", "why" to reason, "round" to session.retryRounds)
     }
 
+    /** 仅撤掉待触发的自动重备定时器（例如用户主动暂停），不抹除账号级恢复状态。主线程调用。 */
+    fun cancelRearm(reason: String) {
+        session.cancelRearm()
+        YosDiagnostics.log("SKIP_REARM_CANCEL", "why" to reason)
+    }
+
     /**
      * 登录/退出/切账号完成后的全清入口。API 层可能在 IO 线程调用，因此始终向主线程投递，
      * 账号变化和播放器侧 decide/回调取消在同一队列中串行处理。

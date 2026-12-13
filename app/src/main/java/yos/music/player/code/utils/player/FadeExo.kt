@@ -90,6 +90,9 @@ object FadeExo {
     internal fun shouldReportPlayingForFadePlay(playbackState: Int): Boolean =
         playbackState == Player.STATE_READY
 
+    internal fun shouldPrepareBeforePlay(playbackState: Int, mediaItemCount: Int): Boolean =
+        playbackState == Player.STATE_IDLE && mediaItemCount > 0
+
     internal fun shouldReportPlayingFromEngine(isPlayingNow: Boolean, playbackState: Int): Boolean =
         isPlayingNow && playbackState == Player.STATE_READY
 
@@ -145,7 +148,13 @@ object FadeExo {
             targetStatus = 0
             setPlaying(0)
             runCatching { this.volume = 1f }
+            // 先 play() 再 prepare()：确保 playWhenReady 在加载开始前就已置 true，
+            // 避免瞬间失败以 playWhenReady=false 抵达 onPlayerError 被静默吞掉；
+            // 同时支持冷启动在线队列停在 STATE_IDLE 时，点击任意播放入口即自动 prepare 并起播。
             this.play()
+            if (shouldPrepareBeforePlay(state, this.mediaItemCount)) {
+                this.prepare()
+            }
             return
         }
         setPlaying(1)

@@ -148,4 +148,20 @@ class OnlineSkipPolicyTest {
         assertEquals(5, OnlineSkipPolicy.RETRY_BACKOFF_MS.size)
         assertTrue(OnlineSkipPolicy.TRANSIENT_LIMIT > 0)
     }
+
+    @Test
+    fun idleOrPausedErrorsDoNotTriggerSkipOrToast() {
+        assertFalse(OnlineSkipPolicy.shouldReactToPlayerError(playWhenReady = false))
+        assertTrue(OnlineSkipPolicy.shouldReactToPlayerError(playWhenReady = true))
+    }
+
+    @Test
+    fun coldStartOnlineRestoreDefersPrepareUntilPlay() {
+        // 冷启动恢复在线曲（play=false）不提前 prepare，避免未点播即连网误报跳歌
+        assertFalse(OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = false, isOnline = true))
+        // 冷启动恢复本地曲（零网络）以及主动点播（play=true）照常立即 prepare
+        assertTrue(OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = false, isOnline = false))
+        assertTrue(OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = true, isOnline = true))
+        assertTrue(OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = true, isOnline = false))
+    }
 }

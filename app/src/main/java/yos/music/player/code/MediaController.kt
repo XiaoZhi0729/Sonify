@@ -237,15 +237,15 @@ object MediaController {
      */
     fun retryCurrentPlayback(reason: String) {
         OnlineSkipState.onUserIntent(reason)
-        runCatching { mediaControl?.prepare() }
         runCatching { mediaControl?.fadePlay() }
+        runCatching { mediaControl?.prepare() }
     }
 
     /** UI 动作：验证通过后继续播当前曲（清退避预算，视为账号级失败已解除）。 */
     fun resumeAfterVerified() {
         OnlineSkipState.reset("verified")
-        runCatching { mediaControl?.prepare() }
         runCatching { mediaControl?.fadePlay() }
+        runCatching { mediaControl?.prepare() }
     }
 
     /**
@@ -1057,8 +1057,8 @@ object MediaController {
                 if (forward) controller.seekToNextMediaItem() else controller.seekToPreviousMediaItem()
             }
             if (rearm) {
-                controller.prepare()
                 controller.fadePlay()
+                controller.prepare()
             }
             YosDiagnostics.log(
                 "SRC",
@@ -1342,31 +1342,33 @@ object MediaController {
             }
 
 
-            withContext(Dispatchers.Main) {
-                mediaControl?.setMediaItems(itemList, index, position)
-                mediaControl?.prepare()
-            }
+            val targetItem = normalizedList.getOrNull(index) ?: music
+            val isOnlineTarget = isOnlineMedia(targetItem.mediaId) ||
+                targetItem.uri?.scheme == KugouRepository.PLACEHOLDER_SCHEME
 
-            println("prepare 调用切列表")
-            if (!play && playingMusicList.value == null) {
+            withContext(Dispatchers.Main) {
+                val wasEmpty = playingMusicList.value == null
                 // 必须在 Main 线程写入:IO 线程写 snapshot state 会让主线程
-                // measure 中的 LazyColumn 当帧读到新列表,而 key 快照还是旧的(越界崩溃)
-                withContext(Dispatchers.Main) { playingMusicList.value = normalizedList }
-                //refresh(music)
-                withContext(Dispatchers.Main) {
+                // measure 中的 LazyColumn 当帧读到新列表,而 key 快照还是旧的(越界崩溃)；
+                // 且先于 setMediaItems 写入，确保 onMediaItemTransition 回调里能命中完整条目。
+                playingMusicList.value = normalizedList
+                mediaControl?.setMediaItems(itemList, index, position)
+                if (!play && wasEmpty) {
                     mediaControl?.shuffleModeEnabled = shuffleModeEnabled
                     mediaControl?.repeatMode = repeatMode
                     mediaControl?.let { YosPlaybackService().setCustomButtons(it) }
                 }
-            } else {
-                withContext(Dispatchers.Main) { playingMusicList.value = normalizedList }
-            }
-
-            if (play) {
-                withContext(Dispatchers.Main) {
+                if (play) {
+                    // 先把 playWhenReady 置 true 再 prepare：否则瞬间失败（如未登录/负缓存）
+                    // 会以 playWhenReady=false 抵达 onPlayerError，被当成后台预载静默吞掉。
                     mediaControl?.fadePlay()
+                    mediaControl?.prepare()
+                } else if (OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = false, isOnline = isOnlineTarget)) {
+                    mediaControl?.prepare()
                 }
             }
+
+            println("prepare 调用切列表")
 
             // 播放列表切换事件
             println("prepare 尝试保存播放列表")
@@ -2796,8 +2798,21 @@ class YosPlaybackService : MediaSessionService() {
                         "code" to error.errorCodeName,
                         "mediaId" to p.currentMediaItem?.mediaId,
                         "chain" to errorCause,
-                        "buf" to p.bufferedPosition
+                        "buf" to p.bufferedPosition,
+                        "pwr" to p.playWhenReady
                     )
+                    if (!OnlineSkipPolicy.shouldReactToPlayerError(p.playWhenReady)) {
+                        // 用户并未请求播放（例如冷启动恢复、暂停态重载等后台预载失败）：
+                        // 绝不弹“网络异常”提示，也不跳歌、不排自动重播，静默停在当前曲待用户点播。
+                        FadeExo.cancelOnError()
+                        YosDiagnostics.log(
+                            "PLAY_ERROR_SUPPRESSED",
+                            "why" to "not_playing",
+                            "code" to error.errorCodeName,
+                            "mediaId" to p.currentMediaItem?.mediaId
+                        )
+                        return
+                    }
                     // 在线歌曲 URL 解析/加载失败：按失败**类型**分别处理——逐首拦截时
                     // 跳下一首是对的，整账号鉴权失效时跳多少首都一样，应挂起退避而不是数满 10 首。
                     val failedItem = p.currentMediaItem
@@ -3244,6 +3259,8 @@ class YosPlaybackService : MediaSessionService() {
             val fp = forwardingPlayer
             when {
                 fp == null -> YosDiagnostics.log("SKIP_REARM_SKIP", "why" to "no_player")
+                !fp.playWhenReady ->
+                    YosDiagnostics.log("SKIP_REARM_SKIP", "why" to "not_playing")
                 // 已经自己在播了（用户动过、或上一轮重试已成功）：什么都不做
                 fp.playbackState == Player.STATE_READY && fp.isPlaying ->
                     YosDiagnostics.log("SKIP_REARM_SKIP", "why" to "already_playing")
@@ -3251,8 +3268,8 @@ class YosPlaybackService : MediaSessionService() {
                 else -> {
                     CrossfadeExo.abort("skip_rearm")
                     runCatching {
-                        fp.prepare()
                         fp.play()
+                        fp.prepare()
                     }
                 }
             }
@@ -3413,6 +3430,10 @@ class YosPlaybackService : MediaSessionService() {
     private fun makeForwardingPlayer(p: ExoPlayer): ForwardingPlayer =
         object : ForwardingPlayer(p) {
             override fun play() {
+                if (FadeExo.shouldPrepareBeforePlay(p.playbackState, p.mediaItemCount)) {
+                    // 从 IDLE（冷启动延迟加载或出错停住）主动起播：清掉上一轮失败锁存与退避计数
+                    OnlineSkipState.onUserIntent("play_from_idle")
+                }
                 if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
                     val session = ListenTogetherObject.activeSession
                     if (session != null && !session.closed) {
@@ -3476,6 +3497,7 @@ class YosPlaybackService : MediaSessionService() {
             }
 
             override fun pause() {
+                OnlineSkipState.cancelRearm("user_pause")
                 p.fadePause()
                 if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
                     val session = ListenTogetherObject.activeSession

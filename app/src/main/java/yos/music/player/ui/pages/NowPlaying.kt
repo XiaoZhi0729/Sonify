@@ -3680,7 +3680,9 @@ internal fun Lyric(
                         scrub
                     } else {
                         val rawPos = mediaControl?.currentPosition ?: 0L
-                        val dur = mediaControl?.duration?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        val dur = mediaControl?.duration?.takeIf { it > 0L }
+                            ?: musicPlaying.value?.duration?.takeIf { it > 0L }
+                            ?: Long.MAX_VALUE
                         val roomPos = ListenTogetherObject.activeSession?.liveGuestRoomPositionMs(
                             nowMs = System.currentTimeMillis(),
                             maxDurationMs = dur,
@@ -5625,7 +5627,12 @@ internal fun PlayerControl(
                             var lastDurationMs = Long.MIN_VALUE
                             var lastPositionSecond = Long.MIN_VALUE
                             while (isActive) {
-                                val duration = mediaControl?.duration ?: 0L
+                                val rawDuration = mediaControl?.duration ?: 0L
+                                val duration = if (rawDuration > 0L) {
+                                    rawDuration
+                                } else {
+                                    musicPlaying.value?.duration?.takeIf { it > 0L } ?: 0L
+                                }
                                 val rawPosition = mediaControl?.currentPosition ?: 0L
                                 val roomProjected = ListenTogetherObject.activeSession?.liveGuestRoomPositionMs(
                                     nowMs = System.currentTimeMillis(),

@@ -87,6 +87,20 @@ object OnlineSkipPolicy {
     fun latchExpired(nowElapsed: Long, latchedAtElapsed: Long): Boolean =
         latchedAtElapsed != 0L && nowElapsed - latchedAtElapsed >= LATCH_RESET_MS
 
+    /**
+     * 仅在用户有明确播放意图（`playWhenReady == true`）时，才对播放器错误弹窗、自动切歌或排期退避重备。
+     * 冷启动恢复、暂停态重建等非播放态下若触发底层加载错误，应静默停留在当前曲目等待用户主动点播。
+     */
+    fun shouldReactToPlayerError(playWhenReady: Boolean): Boolean = playWhenReady
+
+    /**
+     * 载入队列时是否立即调用 `prepare()`：
+     * - 需要起播（`play = true`）：总是立即准备；
+     * - 仅恢复队列（`play = false`）：本地曲目仍立即探测时长/内嵌歌词（零网络开销），
+     *   在线曲目推迟到用户点击播放时自动 `prepare()`，避免冷启动未播歌却偷偷连网引发误报与跳歌。
+     */
+    fun shouldEagerPrepareOnLoad(play: Boolean, isOnline: Boolean): Boolean = play || !isOnline
+
     /** 这些失败切歌无益，用户切歌也不能补回鉴权类退避预算。 */
     fun requiresAccountRecovery(kind: OnlineFailureKind): Boolean = when (kind) {
         OnlineFailureKind.AUTH_INVALID,

@@ -34,4 +34,14 @@ class FadeExoPolicyTest {
         assertFalse(FadeExo.shouldDeferEngineSyncToFade(animatorRunning = true, playbackState = Player.STATE_IDLE))
         assertFalse(FadeExo.shouldDeferEngineSyncToFade(animatorRunning = true, playbackState = Player.STATE_ENDED))
     }
+
+    @Test
+    fun fadePlay_preparesOnlyWhenIdleWithNonEmptyQueue() {
+        assertTrue(FadeExo.shouldPrepareBeforePlay(Player.STATE_IDLE, mediaItemCount = 1))
+        assertTrue(FadeExo.shouldPrepareBeforePlay(Player.STATE_IDLE, mediaItemCount = 20))
+        assertFalse(FadeExo.shouldPrepareBeforePlay(Player.STATE_IDLE, mediaItemCount = 0))
+        assertFalse(FadeExo.shouldPrepareBeforePlay(Player.STATE_BUFFERING, mediaItemCount = 1))
+        assertFalse(FadeExo.shouldPrepareBeforePlay(Player.STATE_READY, mediaItemCount = 1))
+        assertFalse(FadeExo.shouldPrepareBeforePlay(Player.STATE_ENDED, mediaItemCount = 1))
+    }
 }

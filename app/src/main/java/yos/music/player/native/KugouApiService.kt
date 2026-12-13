@@ -213,11 +213,23 @@ class KugouApiService private constructor() {
         @Volatile private var dfid: String? = null
     }
 
+    // 本地 Rust 服务全部监听在 127.0.0.1 loopback：强制 NO_PROXY，避免系统代理/VPN 拦截本机回环
+    // 导致冷启动 /song/url 等请求偶发 IOException（此前只有 qrClient 加了 NO_PROXY）。
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .proxy(java.net.Proxy.NO_PROXY)
         .build()
+
+    /** 走系统默认代理的公网 client（仅用于公网直连接口，失败时回退 directPublicClient）。 */
+    private val proxyPublicClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
 
     private val mutationClient by lazy {
         client.newBuilder().retryOnConnectionFailure(false)
@@ -2217,7 +2229,7 @@ class KugouApiService private constructor() {
             .build()
 
         val preferDirect = yos.music.player.code.OnlineProxyHealth.isBypassed()
-        val firstClient = if (preferDirect) directPublicClient else client
+        val firstClient = if (preferDirect) directPublicClient else proxyPublicClient
         val firstAttempt = runCatching {
             val (code, body) = firstClient.newCall(request).awaitResponseBody()
             if (code !in 200..299 || body.isEmpty()) {

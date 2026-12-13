@@ -132,7 +132,7 @@ class KugouResolvingDataSource(
         return openResolved(dataSpec, hash, decision, upgrade?.tier ?: decision.tier, openedAt)
     }
 
-    /** 联网解析 + 真实 open（含代理失败回退直连）。 */
+    /** 联网解析 + 真实 open（含代理失败回退直连、过期缓存 URL 自动淘汰重解析）。 */
     private fun openResolved(
         dataSpec: DataSpec,
         hash: String,
@@ -140,9 +140,31 @@ class KugouResolvingDataSource(
         requestedTier: String,
         openedAt: Long
     ): Long {
+        val resolved = resolveUrlOrThrow(hash, requestedTier, decision)
+        try {
+            return openResolvedUrl(dataSpec, hash, resolved.url, requestedTier, openedAt)
+        } catch (e: IOException) {
+            if (!resolved.fromCache || Thread.currentThread().isInterrupted) throw e
+            // 跨重启预热或切网后，30 分钟 TTL 内的缓存签名 URL 可能已被 CDN 拒掉（403/410/断连）：
+            // 淘汰该失效缓存项并仅重解析一次，避免把可播曲目误判为“网络异常”直接跳歌。
+            YosDiagnostics.log("STALE_URL_EVICT", "hash" to hash, "why" to e.toString())
+            KugouRepository.evictCachedUrl(hash, resolved.url)
+            runCatching { active.close() }
+            resetChannel()
+            val fresh = resolveUrlOrThrow(hash, requestedTier, decision)
+            if (fresh.url == resolved.url) throw e
+            return openResolvedUrl(dataSpec, hash, fresh.url, requestedTier, openedAt)
+        }
+    }
+
+    private fun resolveUrlOrThrow(
+        hash: String,
+        requestedTier: String,
+        decision: QualityIntentResolver.Decision
+    ): KugouRepository.ResolvedPlayUrlResult {
         val resolveStartedAt = SystemClock.elapsedRealtime()
-        val realUrl = try {
-            KugouRepository.resolvePlayUrlBlocking(hash, requestedTier, decision.source, purpose())
+        val resolved = try {
+            KugouRepository.resolvePlayUrlDetailedBlocking(hash, requestedTier, decision.source, purpose())
         } catch (e: IOException) {
             YosDiagnostics.resolve(hash, SystemClock.elapsedRealtime() - resolveStartedAt, false, e.toString())
             // 确定性失败（鉴权失效/版权付费拦截）不等退避重试：见 asFatalIfDeterministic
@@ -161,7 +183,17 @@ class KugouResolvingDataSource(
         }
         YosDiagnostics.resolve(hash, SystemClock.elapsedRealtime() - resolveStartedAt, true, null)
         notifyQualityDowngradeIfNeeded(hash, decision)
-        println("惰性解析 hash=$hash quality=$requestedTier source=${decision.source} → $realUrl")
+        println("惰性解析 hash=$hash quality=$requestedTier source=${decision.source} cached=${resolved.fromCache} → ${resolved.url}")
+        return resolved
+    }
+
+    private fun openResolvedUrl(
+        dataSpec: DataSpec,
+        hash: String,
+        realUrl: String,
+        requestedTier: String,
+        openedAt: Long
+    ): Long {
         // 缓存 key 与 CDN URL 解耦：签名 URL 30 分钟就轮换，拿 URL 当 key 缓存永不命中。
         // 用 "hash:实际档位"（可能低于请求档的降级结果）标识一份字节流，
         // seek 出缓冲的重开、重播、crossfade 预取才能落到同一份磁盘缓存上。
