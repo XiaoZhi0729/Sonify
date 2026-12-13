@@ -1,6 +1,6 @@
 # Sonify 液态玻璃迁移进度清单（Backdrop → Glasmio 0.1.6）
 
-> **当前阶段**：Phase 4.5 已完成（三端 1:1 Glasmio Demo 自适应导航 + 去底栏/迷你条染色，已提交并双端安装验收）；下一步进入 Phase 5（业务页面与调试页直调点收口）  
+> **当前阶段**：Phase 5 进行中（5.1 发现页/私人 FM 已完成，下一步 5.2 资料库与详情页）  
 > **恢复指引**：上下文压缩或重置后，先读 `MIGRATION_RULES.md` 与本文件，接着从第一个 `[ ]` 条目执行。每完成 1~2 个文件即编译验证 → 打钩 → `git commit`（只显式 `git add` 迁移文件，禁止 `git add .`）。
 
 ---
@@ -153,10 +153,11 @@
 
 ## Phase 5：各业务页面与调试页直调点收口
 
-- [ ] **5.1 发现页 / 私人 FM**
-  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStage.kt` & `PersonalFmGeometry.kt`（移除 `recordKey`/`mustRecord`/`cacheRenderedSurface`，切至 Glasmio `GlasmioBackdropHost` / `GlassSurface`）
-  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmSection.kt`
-  - `app/src/main/java/yos/music/player/ui/pages/discovery/OnlineAlbumDetail.kt`
+- [x] **5.1 发现页 / 私人 FM**
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStage.kt` & `PersonalFmGeometry.kt`（切至 Glasmio `LayerBackdrop` / `layerBackdrop` / `navigationGlassBackground(RegularSmall)` / 磨砂 `drawBackdrop`，移除 `recordKey` / `mustRecord` / `cacheRenderedSurface` / `classyabaBlackRim` / `classyabaWhiteEdge`）
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/PersonalFmSection.kt`（切至 Glasmio `rememberLayerBackdrop` + `onGloballyPositioned` 渐变对齐 + `ContinuousRoundedRectangle(FmGlassCorner)` + 磨砂 `frostedBlurScale`）
+  - `app/src/main/java/yos/music/player/ui/pages/discovery/OnlineAlbumDetail.kt`（清除残留旧 Backdrop 导入）
+  - `app/src/androidTest/java/yos/music/player/ui/pages/discovery/PersonalFmGlassStageTest.kt`（同步切至 Glasmio `LayerBackdrop` / `ContinuousRoundedRectangle`，`:app:compileDebugKotlin`、`:app:compileDebugAndroidTestKotlin`、`PersonalFmSectionTest` 全部通过）
 - [ ] **5.2 资料库与详情页**
   - `app/src/main/java/yos/music/player/ui/pages/library/FullScreenDetailHero.kt`
   - `app/src/main/java/yos/music/player/ui/pages/library/artists/ArtistDetail.kt`（移除 `setBlitRecordedContent` / `freezeSample`，切至 Glasmio `conditionalLayerBackdrop` + `rememberCombinedBackdrop` + `drawPlainBackdrop`）
