@@ -34,6 +34,16 @@ _recovery_*/
 _handoff_backup_*/
 _handoff/
 HANDOFF_*.md
+docs/handoff/
+
+# AI 助手与本地 Skill 配置（不进公开仓库）
+.agents/
+.workbuddy/
+.trae-html-share-packages/
+skills-lock.json
+AGENTS.md
+MIGRATION_*.md
+tools/__pycache__/
 
 # 发版产物暂存（已签名 APK / 上传前文件）
 /_release/
