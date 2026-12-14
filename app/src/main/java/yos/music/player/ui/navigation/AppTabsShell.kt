@@ -77,6 +77,10 @@ fun AppTabsShell(
         label = "favorites-house-alpha"
     )
     if (houseTransitioningState != null) {
+        val targetHome = rememberUpdatedState(if (selectedHouse == HouseId.Home) 1f else 0f)
+        val targetLib = rememberUpdatedState(if (selectedHouse == HouseId.Library) 1f else 0f)
+        val targetSearch = rememberUpdatedState(if (selectedHouse == HouseId.Search) 1f else 0f)
+        val targetFav = rememberUpdatedState(if (selectedHouse == HouseId.Favorites) 1f else 0f)
         val anyTransitioning by remember(
             homeAlphaState,
             libraryAlphaState,
@@ -84,11 +88,10 @@ fun AppTabsShell(
             favoritesAlphaState,
         ) {
             derivedStateOf {
-                val h = homeAlphaState.value
-                val l = libraryAlphaState.value
-                val s = searchAlphaState.value
-                val f = favoritesAlphaState.value
-                (h > 0f && h < 1f) || (l > 0f && l < 1f) || (s > 0f && s < 1f) || (f > 0f && f < 1f)
+                homeAlphaState.value != targetHome.value ||
+                    libraryAlphaState.value != targetLib.value ||
+                    searchAlphaState.value != targetSearch.value ||
+                    favoritesAlphaState.value != targetFav.value
             }
         }
         androidx.compose.runtime.SideEffect {

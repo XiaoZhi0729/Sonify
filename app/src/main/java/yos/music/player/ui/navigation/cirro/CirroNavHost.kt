@@ -85,9 +85,13 @@ internal const val CirroScrimAlpha = 0.6f
  */
 object CirroTransitionTracker {
     private val activeCallerTransitionCount = mutableIntStateOf(0)
+    private val activeAnyTransitionCount = mutableIntStateOf(0)
 
     val isCallerTransitioning: Boolean
         get() = activeCallerTransitionCount.intValue > 0
+
+    val isAnyTransitioning: Boolean
+        get() = activeAnyTransitionCount.intValue > 0
 
     internal fun acquire() {
         activeCallerTransitionCount.intValue++
@@ -95,6 +99,14 @@ object CirroTransitionTracker {
 
     internal fun release() {
         activeCallerTransitionCount.intValue = (activeCallerTransitionCount.intValue - 1).coerceAtLeast(0)
+    }
+
+    internal fun acquireAny() {
+        activeAnyTransitionCount.intValue++
+    }
+
+    internal fun releaseAny() {
+        activeAnyTransitionCount.intValue = (activeAnyTransitionCount.intValue - 1).coerceAtLeast(0)
     }
 }
 
@@ -728,6 +740,14 @@ fun CirroNavHost(
             if (anyCallerTransitioning) {
                 CirroTransitionTracker.acquire()
                 onDispose { CirroTransitionTracker.release() }
+            } else {
+                onDispose { }
+            }
+        }
+        DisposableEffect(anyTransitioning) {
+            if (anyTransitioning) {
+                CirroTransitionTracker.acquireAny()
+                onDispose { CirroTransitionTracker.releaseAny() }
             } else {
                 onDispose { }
             }

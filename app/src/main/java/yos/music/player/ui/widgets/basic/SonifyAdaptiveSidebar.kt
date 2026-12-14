@@ -138,10 +138,13 @@ val LocalSonifyFullPaneWidthPx = compositionLocalOf { 0 }
 private class SonifyTopBandBackdrop(
     private val fallback: LayerBackdrop,
     private val rasterized: GraphicsLayer,
+    private val fallbackRecordEpoch: () -> Int = { 0 },
     private val renderScale: Float = 0.5f,
     private val maxCaptureHeight: Dp = 180.dp,
 ) : Backdrop {
     private var activeClean: LayerBackdrop? = null
+    private var previousClean: LayerBackdrop? = null
+    private var minFallbackEpoch: Int = 0
     private val sourceToConsumer = Matrix()
     private var recordedSource: LayerBackdrop? = null
     private var recordedSourceSize = IntSize.Zero
@@ -155,6 +158,14 @@ private class SonifyTopBandBackdrop(
 
     fun setActiveCleanSource(source: LayerBackdrop?) {
         if (activeClean === source) return
+        val prev = activeClean
+        if (source == null && prev != null) {
+            previousClean = prev
+            minFallbackEpoch = fallbackRecordEpoch() + 1
+        } else if (source != null) {
+            previousClean = null
+            minFallbackEpoch = 0
+        }
         cleanUnsubscribe?.invoke()
         cleanUnsubscribe = null
         activeClean = source
@@ -192,19 +203,27 @@ private class SonifyTopBandBackdrop(
         observerSnapshot.forEach { it() }
     }
 
+    private fun trySnapshot(candidate: LayerBackdrop?, consumer: LayoutCoordinates): Pair<LayerBackdrop, IntSize>? {
+        if (candidate == null) return null
+        val size = candidate.snapshotTransformIn(consumer, sourceToConsumer.values) ?: return null
+        if (size.width <= 0 || size.height <= 0 ||
+            candidate.graphicsLayer.size.width <= 0 || candidate.graphicsLayer.size.height <= 0
+        ) return null
+        return candidate to size
+    }
+
     private fun resolveSourceAndTransform(consumer: LayoutCoordinates): Pair<LayerBackdrop, IntSize>? {
         val clean = activeClean
         if (clean != null) {
-            val cleanSize = clean.snapshotTransformIn(consumer, sourceToConsumer.values)
-            if (cleanSize != null && cleanSize.width > 0 && cleanSize.height > 0 &&
-                clean.graphicsLayer.size.width > 0 && clean.graphicsLayer.size.height > 0
-            ) {
-                return clean to cleanSize
-            }
+            trySnapshot(clean, consumer)?.let { return it }
         }
-        val fbSize = fallback.snapshotTransformIn(consumer, sourceToConsumer.values) ?: return null
-        if (fbSize.width <= 0 || fbSize.height <= 0) return null
-        return fallback to fbSize
+        if (minFallbackEpoch > 0 && fallbackRecordEpoch() < minFallbackEpoch) {
+            trySnapshot(previousClean, consumer)?.let { return it }
+        } else if (minFallbackEpoch > 0) {
+            previousClean = null
+            minFallbackEpoch = 0
+        }
+        return trySnapshot(fallback, consumer)
     }
 
     override fun DrawScope.drawBackdrop(
@@ -253,12 +272,205 @@ private class SonifyTopBandBackdrop(
 private fun rememberSonifyTopBandBackdrop(
     fallback: LayerBackdrop,
     activeCleanSource: LayerBackdrop?,
+    fallbackRecordEpoch: () -> Int,
 ): SonifyTopBandBackdrop {
     val rasterized = rememberGraphicsLayer()
-    val backdrop = remember(fallback, rasterized) {
+    val backdrop = remember(fallback, rasterized, fallbackRecordEpoch) {
         SonifyTopBandBackdrop(
             fallback = fallback,
             rasterized = rasterized,
+            fallbackRecordEpoch = fallbackRecordEpoch,
+        )
+    }
+    androidx.compose.runtime.SideEffect {
+        backdrop.setActiveCleanSource(activeCleanSource)
+    }
+    return backdrop
+}
+
+/**
+ * 侧栏延展专用 0.25× 共享栅格源（替代全树 `rememberRasterizedBackdrop(navBackdrop)`）：
+ * - 先在完整视口 `[0..W, 0..H]` 铺满当前页面底色 [pageBackground]（对齐 Glasmio Demo：浅色模式纯白底、深色模式深色底，
+ *   彻底消除侧栏左侧发黑/灰蒙蒙）；
+ * - 再把当前可见纯净内容层 [activeClean]（或转场期 [fallback]）按真实窗格偏移叠加在右侧，
+ *   使侧栏展开/收起与侧栏常驻滚动期 `prepareTree` 同样摆脱 `TitleBar` 多重遍历（11.5ms → ~1ms）。
+ */
+private class SonifyExtensionSourceBackdrop(
+    private val fallback: LayerBackdrop,
+    private val rasterized: GraphicsLayer,
+    private val hostCoordinatesProvider: () -> LayoutCoordinates?,
+    private val pageBackground: () -> Color,
+    private val fallbackRecordEpoch: () -> Int,
+    private val renderScale: Float = 0.25f,
+) : Backdrop {
+    private var activeClean: LayerBackdrop? = null
+    private var previousClean: LayerBackdrop? = null
+    private var minFallbackEpoch: Int = 0
+    private val sourceToHost = Matrix()
+    private val hostToConsumer = Matrix()
+    private val screenToConsumer = Matrix()
+    private var recordedSource: LayerBackdrop? = null
+    private var recordedHostSize = IntSize.Zero
+    private var recordedBufferSize = IntSize.Zero
+    private var recordedBgColor = Color.Unspecified
+    private var recordedOffsetX = Float.NaN
+    private var recordedOffsetY = Float.NaN
+    private val observers = LinkedHashSet<() -> Unit>()
+    private var observerSnapshot = emptyList<() -> Unit>()
+    private var fallbackUnsubscribe: (() -> Unit)? = null
+    private var cleanUnsubscribe: (() -> Unit)? = null
+
+    override val isCoordinatesDependent: Boolean get() = true
+
+    fun setActiveCleanSource(source: LayerBackdrop?) {
+        if (activeClean === source) return
+        val prev = activeClean
+        if (source == null && prev != null) {
+            previousClean = prev
+            minFallbackEpoch = fallbackRecordEpoch() + 1
+        } else if (source != null) {
+            previousClean = null
+            minFallbackEpoch = 0
+        }
+        cleanUnsubscribe?.invoke()
+        cleanUnsubscribe = null
+        activeClean = source
+        if (observers.isNotEmpty() && source != null && source !== fallback) {
+            cleanUnsubscribe = source.observeSourceChanges(::onSourceChanged)
+        }
+        onSourceChanged()
+    }
+
+    override fun observeSourceChanges(observer: () -> Unit): () -> Unit {
+        if (observers.add(observer)) {
+            observerSnapshot = observers.toList()
+            if (fallbackUnsubscribe == null) {
+                fallbackUnsubscribe = fallback.observeSourceChanges(::onSourceChanged)
+            }
+            val clean = activeClean
+            if (cleanUnsubscribe == null && clean != null && clean !== fallback) {
+                cleanUnsubscribe = clean.observeSourceChanges(::onSourceChanged)
+            }
+        }
+        return {
+            if (observers.remove(observer)) {
+                observerSnapshot = observers.toList()
+                if (observers.isEmpty()) {
+                    fallbackUnsubscribe?.invoke()
+                    fallbackUnsubscribe = null
+                    cleanUnsubscribe?.invoke()
+                    cleanUnsubscribe = null
+                }
+            }
+        }
+    }
+
+    private fun onSourceChanged() {
+        observerSnapshot.forEach { it() }
+    }
+
+    private fun trySnapshotToHost(candidate: LayerBackdrop?, host: LayoutCoordinates): LayerBackdrop? {
+        if (candidate == null) return null
+        val size = candidate.snapshotTransformIn(host, sourceToHost.values) ?: return null
+        if (size.width <= 0 || size.height <= 0 ||
+            candidate.graphicsLayer.size.width <= 0 || candidate.graphicsLayer.size.height <= 0
+        ) return null
+        return candidate
+    }
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) {
+        val consumer = coordinates?.takeIf { it.isAttached } ?: return
+        val host = hostCoordinatesProvider()?.takeIf { it.isAttached } ?: return
+        val hostSize = host.size
+        if (hostSize.width <= 0 || hostSize.height <= 0) return
+
+        val source = trySnapshotToHost(activeClean, host)
+            ?: (if (minFallbackEpoch > 0 && fallbackRecordEpoch() < minFallbackEpoch) {
+                trySnapshotToHost(previousClean, host)
+            } else {
+                if (minFallbackEpoch > 0) {
+                    previousClean = null
+                    minFallbackEpoch = 0
+                }
+                null
+            })
+            ?: trySnapshotToHost(fallback, host)
+            ?: return
+
+        val bufferSize = IntSize(
+            ceil(hostSize.width * renderScale).toInt().coerceAtLeast(1),
+            ceil(hostSize.height * renderScale).toInt().coerceAtLeast(1),
+        )
+        val bgColor = pageBackground()
+        val offX = sourceToHost.values[Matrix.TranslateX]
+        val offY = sourceToHost.values[Matrix.TranslateY]
+        if (rasterized.size != bufferSize ||
+            recordedBufferSize != bufferSize ||
+            recordedHostSize != hostSize ||
+            recordedSource !== source ||
+            recordedBgColor != bgColor ||
+            recordedOffsetX != offX ||
+            recordedOffsetY != offY
+        ) {
+            rasterized.clip = true
+            rasterized.compositingStrategy = CompositingStrategy.Offscreen
+            rasterized.record(bufferSize) {
+                drawRect(bgColor)
+                withTransform({
+                    scale(renderScale, renderScale, Offset.Zero)
+                    transform(sourceToHost)
+                }) {
+                    drawLayer(source.graphicsLayer)
+                }
+            }
+            recordedSource = source
+            recordedHostSize = hostSize
+            recordedBufferSize = bufferSize
+            recordedBgColor = bgColor
+            recordedOffsetX = offX
+            recordedOffsetY = offY
+        }
+
+        hostToConsumer.reset()
+        try {
+            consumer.transformFrom(host, hostToConsumer)
+        } catch (_: Exception) {
+            hostToConsumer.reset()
+            host.transformToScreen(hostToConsumer)
+            screenToConsumer.reset()
+            consumer.transformToScreen(screenToConsumer)
+            screenToConsumer.invert()
+            hostToConsumer *= screenToConsumer
+        }
+        withTransform({
+            transform(hostToConsumer)
+            scale(1f / renderScale, 1f / renderScale, Offset.Zero)
+        }) {
+            drawLayer(rasterized)
+        }
+    }
+}
+
+@Composable
+private fun rememberSonifyExtensionSourceBackdrop(
+    fallback: LayerBackdrop,
+    activeCleanSource: LayerBackdrop?,
+    hostCoordinatesProvider: () -> LayoutCoordinates?,
+    pageBackground: () -> Color,
+    fallbackRecordEpoch: () -> Int,
+): SonifyExtensionSourceBackdrop {
+    val rasterized = rememberGraphicsLayer()
+    val backdrop = remember(fallback, rasterized, hostCoordinatesProvider, pageBackground, fallbackRecordEpoch) {
+        SonifyExtensionSourceBackdrop(
+            fallback = fallback,
+            rasterized = rasterized,
+            hostCoordinatesProvider = hostCoordinatesProvider,
+            pageBackground = pageBackground,
+            fallbackRecordEpoch = fallbackRecordEpoch,
         )
     }
     androidx.compose.runtime.SideEffect {
@@ -672,6 +884,11 @@ private fun SonifyTabSidebarContentPreview(
     progress: () -> Float,
 ) {
     val density = LocalDensity.current
+    // baked（1:1 端点分辨率的静态 Offscreen FBO，无动态模糊与缩放）：
+    // 把文本字形与矢量图标一次性光栅化到 GPU 纹理，供外层 rendered 承接逐帧变化的 0..4dp 高斯模糊与等比缩放，
+    // 消除 OpenGL 缩放模糊期每帧 39 次 CPU 字形 Texture upload/release（省 ~2.5ms/帧），
+    // 同时不抑制端点子树绘制，确保形变全程文字与图标实时清晰交叉淡化。
+    val baked = rememberGraphicsLayer()
     val rendered = rememberGraphicsLayer()
     Box(
         Modifier
@@ -681,11 +898,15 @@ private fun SonifyTabSidebarContentPreview(
                 val endpoint = endpointSize()
                 val padding = with(density) { 8.dp.roundToPx() }
                 if (source != null && endpoint.width > 0 && endpoint.height > 0) {
-                    rendered.clip = true
-                    rendered.record(
-                        size = IntSize(endpoint.width + padding * 2, endpoint.height + padding * 2),
-                    ) {
+                    val paddedSize = IntSize(endpoint.width + padding * 2, endpoint.height + padding * 2)
+                    baked.clip = true
+                    baked.compositingStrategy = CompositingStrategy.Offscreen
+                    baked.record(size = paddedSize) {
                         translate(padding.toFloat(), padding.toFloat()) { drawLayer(source) }
+                    }
+                    rendered.clip = true
+                    rendered.record(size = paddedSize) {
+                        drawLayer(baked)
                     }
                 }
                 val clip = Path()
@@ -742,6 +963,8 @@ fun SonifyAdaptiveSidebarHost(
     modifier: Modifier = Modifier,
     tabsBackdrop: Backdrop = contentBackdrop,
     activeCleanBackdrop: LayerBackdrop? = null,
+    pageBackground: () -> Color = { Color.Transparent },
+    fallbackRecordEpoch: () -> Int = { 0 },
     showTopBar: Boolean = true,
     hideSidebar: Boolean = !showTopBar,
     sidebarWidth: Dp = Dp.Unspecified,
@@ -851,9 +1074,16 @@ fun SonifyAdaptiveSidebarHost(
         }
     }
 
-    val sidebarExtensionActive = native.expanded || native.running
+    val hostCoordinatesHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val hostCoordinatesProvider = remember(hostCoordinatesHolder) { { hostCoordinatesHolder[0] } }
     val extensionSource = if (extendContentUnderSidebar) {
-        rememberRasterizedBackdrop(contentBackdrop, enabled = sidebarExtensionActive)
+        rememberSonifyExtensionSourceBackdrop(
+            fallback = contentBackdrop,
+            activeCleanSource = activeCleanBackdrop,
+            hostCoordinatesProvider = hostCoordinatesProvider,
+            pageBackground = pageBackground,
+            fallbackRecordEpoch = fallbackRecordEpoch,
+        )
     } else {
         tabsBackdrop
     }
@@ -884,6 +1114,7 @@ fun SonifyAdaptiveSidebarHost(
     val topBandTabsBackdrop = rememberSonifyTopBandBackdrop(
         fallback = contentBackdrop,
         activeCleanSource = activeCleanBackdrop,
+        fallbackRecordEpoch = fallbackRecordEpoch,
     )
 
     var sidebarLayer by remember { mutableStateOf<GraphicsLayer?>(null) }
@@ -917,7 +1148,10 @@ fun SonifyAdaptiveSidebarHost(
                 .clipToBounds()
                 .testTag("SonifyAdaptiveSidebarHost")
                 .onSizeChanged { viewport = it }
-                .onGloballyPositioned { coordinator.hostOrigin = it.positionInWindow() },
+                .onGloballyPositioned {
+                    hostCoordinatesHolder[0] = it
+                    coordinator.hostOrigin = it.positionInWindow()
+                },
             content = {
                 // Child 0: Main body (NavPageVisual, full-window backdrop with content shifted by insetProvider)
                 Box(Modifier.fillMaxSize(), content = content)
@@ -931,6 +1165,13 @@ fun SonifyAdaptiveSidebarHost(
                         .statusBarsPadding()
                         .padding(top = 5.dp)
                         .height(48.dp)
+                        // 仅在侧栏完全展开落定（!native.running）时跳过不可见的顶栏胶囊 9 层玻璃绘制；
+                        // 形变期（native.running == true）全程保持正常绘制，确保双向模糊预览 100% 完整。
+                        .drawWithContent {
+                            if (!(native.expanded && !native.running)) {
+                                drawContent()
+                            }
+                        }
                         .graphicsLayer {
                             if (occluded() || !showTopBar) alpha = 0f
                         },

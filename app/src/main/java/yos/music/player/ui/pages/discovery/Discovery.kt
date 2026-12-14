@@ -728,9 +728,8 @@ fun Discovery(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 16.dp)
-                    .alpha(0.2f)
                     .height(0.5.dp)
-                    .background(Color.Black withNight Color.White)
+                    .background((Color.Black withNight Color.White).copy(alpha = 0.2f))
             )
         }
 

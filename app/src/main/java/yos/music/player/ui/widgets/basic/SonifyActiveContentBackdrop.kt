@@ -29,15 +29,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavBackStackEntry
 import io.github.neoruaa.glasmio.glass.ViewportBackdrop
-import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import yos.music.player.ui.navigation.LocalHouseActive
+import yos.music.player.ui.navigation.cirro.LocalPageTransitionState
 import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
- * 标记当前页面位于 `SharedNavHost`（覆写于 `AppTabsShell` 之上的根导航栈，例如设置页），
+ * 标记当前页面位于 `SharedNavHost`（覆写于 `AppTabsShell` 之上的根导航栈，例如画廊/弹窗页），
  * 以便 [SonifyActiveContentBackdropHost] 优先选中根栈顶页而非底层隐藏的 Tab 页。
  */
 val LocalInRootSharedNav = compositionLocalOf { false }
@@ -47,20 +48,22 @@ val LocalInRootSharedNav = compositionLocalOf { false }
  *
  * 根因：如果底栏、迷你播放器与平板顶栏采样外层 `navBackdrop`（内含 `BaseTitleList` + `TitleBar`），
  * HWUI `prepareTree` 会按笛卡尔积遍历 `TitleBar(3x)` × `底部消费端(5x)` = `15x~20x LazyColumn`，
- * 导致旗舰机 `prepareTree` 飙至 10~12ms、帧率跌至 48fps。
+ * 导致 `prepareTree` 飙至 10~12ms、帧率跌至 48fps。
  *
- * 稳态滚动期由当前可见页将其不含 `TitleBar` 的 `titleBackdrop` 注册于此，
- * 底部/顶部玻璃消费端直接经 0.5× 共享栅格层采样该纯净内容层，且跳过外层 `navBackdrop` 录制，
- * 将 `prepareTree` 乘法拆成加法（20x → ~6-7x）；一旦进入转场、侧栏形变、Tab 交叉淡化或播放器展开，
- * 立即无缝切回外层 `navBackdrop`，保证 100% 视觉无损。
+ * 稳态期（无路由切换、无 Tab 交叉淡化、无播放器展开）由当前可见页将不含 `TitleBar` 的
+ * `titleBackdrop` 注册于此，底部/顶部/侧栏延展消费端直接经 0.5× / 0.25× 共享栅格层采样；
+ * 一旦 `expectedEntryId` 变化或任意 `CirroNavHost` / Tab 转场启动，首帧即无缝切回实时 `navBackdrop`，
+ * 杜绝切换设置页或子页时的旧页闪烁与采样滞后。
  */
 @Stable
 class SonifyActiveContentBackdropHost {
     internal class Entry(
         val backdrop: LayerBackdrop,
+        val entryId: String?,
         var inRootNav: Boolean,
         var houseActive: Boolean,
         var resumed: Boolean,
+        var pageTransitioning: Boolean,
     )
 
     private val entries = ArrayList<Entry>(8)
@@ -82,33 +85,43 @@ class SonifyActiveContentBackdropHost {
         inRootNav: Boolean,
         houseActive: Boolean,
         resumed: Boolean,
+        pageTransitioning: Boolean,
     ) {
         if (entry.inRootNav != inRootNav ||
             entry.houseActive != houseActive ||
-            entry.resumed != resumed
+            entry.resumed != resumed ||
+            entry.pageTransitioning != pageTransitioning
         ) {
             entry.inRootNav = inRootNav
             entry.houseActive = houseActive
             entry.resumed = resumed
+            entry.pageTransitioning = pageTransitioning
             version++
         }
     }
 
     /**
      * 解析当前稳态可见页的纯净内容 `LayerBackdrop`。
-     * 在 `derivedStateOf` 内读取 [version] 以自动感知路由切换或生命周期变化。
+     * 严格校验 [expectedEntryId]（与当前导航栈顶 `NavBackStackEntry.id` 一致）、
+     * `resumed == true` 且 `!pageTransitioning`：
+     * 这样在点击「设置」或任意二级页的第 0 帧，旧页因 `entryId` 不匹配立刻被拒绝，
+     * 立即切回实时 `navBackdrop` 逐帧折射滑入动画，直到新页真正落位才接管。
      */
-    fun resolve(inRootRoute: Boolean): LayerBackdrop? {
+    fun resolve(inRootRoute: Boolean, expectedEntryId: String?): LayerBackdrop? {
         @Suppress("UNUSED_EXPRESSION")
         version
         for (i in entries.lastIndex downTo 0) {
             val e = entries[i]
-            if (!e.resumed) continue
+            if (!e.resumed || e.pageTransitioning) continue
             if (inRootRoute) {
-                if (e.inRootNav) return e.backdrop
+                if (!e.inRootNav) continue
             } else {
-                if (!e.inRootNav && e.houseActive) return e.backdrop
+                if (e.inRootNav || !e.houseActive) continue
             }
+            if (expectedEntryId != null && e.entryId != null && e.entryId != expectedEntryId) {
+                continue
+            }
+            return e.backdrop
         }
         return null
     }
@@ -128,6 +141,8 @@ fun rememberRegisteredActiveContentBackdrop(backdrop: LayerBackdrop): Boolean {
     val inRootNav = LocalInRootSharedNav.current
     val houseActive = LocalHouseActive.current.value
     val lifecycleOwner = LocalLifecycleOwner.current
+    val entryId = (lifecycleOwner as? NavBackStackEntry)?.id
+    val pageTransitioning = LocalPageTransitionState.current?.isTransitioning?.value == true
     var resumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -141,12 +156,14 @@ fun rememberRegisteredActiveContentBackdrop(backdrop: LayerBackdrop): Boolean {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
-    val entry = remember(backdrop) {
+    val entry = remember(backdrop, entryId) {
         SonifyActiveContentBackdropHost.Entry(
             backdrop = backdrop,
+            entryId = entryId,
             inRootNav = inRootNav,
             houseActive = houseActive,
             resumed = resumed,
+            pageTransitioning = pageTransitioning,
         )
     }
     DisposableEffect(host, entry) {
@@ -161,6 +178,7 @@ fun rememberRegisteredActiveContentBackdrop(backdrop: LayerBackdrop): Boolean {
             inRootNav = inRootNav,
             houseActive = houseActive,
             resumed = resumed,
+            pageTransitioning = pageTransitioning,
         )
     }
     return true
@@ -170,20 +188,23 @@ private val SonifyBottomCaptureHeight = 240.dp
 
 /**
  * 动态源 0.5× 共享栅格 Backdrop（1:1 对齐 Glasmio `SharedGlassBackdrop` 几何与底部 240dp 切片策略）：
- * - 当 [activeCleanSource] 非空且已附着坐标时，自动从纯净页面内容层切片采样（不含 `TitleBar`）；
- * - 其余时刻（转场 / Tab 交叉淡化 / 侧栏展开或形变 / 播放器展开拖拽 / 未注册页）无缝回退到 [fallback]（`navBackdrop`）。
- * - 实例本身在全生命周期保持稳定，避免切换源时重建底层消费节点与 GPU 管线。
+ * - 稳态期从纯净页面内容层切片采样（不含 `TitleBar`）；
+ * - 转场/切换期回退至实时 [fallback]（`navBackdrop`），并通过 [fallbackRecordEpoch] 确保
+ *   绝不绘制 `navBackdrop` 在旁路期间残留的过期旧帧（零旧页闪烁）。
  */
 @Stable
 class SonifyDynamicSharedBackdrop(
     private val fallback: LayerBackdrop,
     private val fullRaster: GraphicsLayer,
     private val bottomRaster: GraphicsLayer,
+    private val fallbackRecordEpoch: () -> Int = { 0 },
     private val renderScale: Float = 0.5f,
     private val bottomCaptureHeight: Dp = SonifyBottomCaptureHeight,
 ) : ViewportBackdrop {
 
     private var activeClean: LayerBackdrop? = null
+    private var previousClean: LayerBackdrop? = null
+    private var minFallbackEpoch: Int = 0
     private val observers = LinkedHashSet<() -> Unit>()
     private var observerSnapshot = emptyList<() -> Unit>()
     private var fallbackUnsubscribe: (() -> Unit)? = null
@@ -203,6 +224,16 @@ class SonifyDynamicSharedBackdrop(
 
     fun setActiveCleanSource(source: LayerBackdrop?) {
         if (activeClean === source) return
+        val prev = activeClean
+        if (source == null && prev != null) {
+            // 刚从纯净层切回 navBackdrop：要求 navBackdrop 至少完成一次新帧录制，
+            // 绝不把旁路期间残留的上个页面快照画到屏幕上。
+            previousClean = prev
+            minFallbackEpoch = fallbackRecordEpoch() + 1
+        } else if (source != null) {
+            previousClean = null
+            minFallbackEpoch = 0
+        }
         cleanUnsubscribe?.invoke()
         cleanUnsubscribe = null
         activeClean = source
@@ -240,21 +271,35 @@ class SonifyDynamicSharedBackdrop(
         observerSnapshot.forEach { it() }
     }
 
+    private fun trySnapshot(
+        candidate: LayerBackdrop?,
+        consumer: LayoutCoordinates,
+    ): Pair<LayerBackdrop, IntSize>? {
+        if (candidate == null) return null
+        val size = candidate.snapshotTransformIn(consumer, sourceToConsumer.values) ?: return null
+        if (size.width <= 0 || size.height <= 0 ||
+            candidate.graphicsLayer.size.width <= 0 || candidate.graphicsLayer.size.height <= 0
+        ) {
+            return null
+        }
+        return candidate to size
+    }
+
     private fun resolveSourceAndTransform(
         consumer: LayoutCoordinates,
     ): Pair<LayerBackdrop, IntSize>? {
         val clean = activeClean
         if (clean != null) {
-            val cleanSize = clean.snapshotTransformIn(consumer, sourceToConsumer.values)
-            if (cleanSize != null && cleanSize.width > 0 && cleanSize.height > 0 &&
-                clean.graphicsLayer.size.width > 0 && clean.graphicsLayer.size.height > 0
-            ) {
-                return clean to cleanSize
-            }
+            trySnapshot(clean, consumer)?.let { return it }
         }
-        val fbSize = fallback.snapshotTransformIn(consumer, sourceToConsumer.values) ?: return null
-        if (fbSize.width <= 0 || fbSize.height <= 0) return null
-        return fallback to fbSize
+        // 若刚切回 navBackdrop 但本帧 navBackdrop 尚未完成新录制，暂保留上一有效纯净层避免闪旧帧。
+        if (minFallbackEpoch > 0 && fallbackRecordEpoch() < minFallbackEpoch) {
+            trySnapshot(previousClean, consumer)?.let { return it }
+        } else if (minFallbackEpoch > 0) {
+            previousClean = null
+            minFallbackEpoch = 0
+        }
+        return trySnapshot(fallback, consumer)
     }
 
     private fun useBottomBand(
@@ -262,7 +307,6 @@ class SonifyDynamicSharedBackdrop(
         sourceSize: IntSize,
         viewportTop: Float,
     ): Boolean {
-        // 仅在近似单位缩放的平直变换下按 Y 坐标切底部 240dp 带；存在缩放/旋转时走全屏层。
         val m = sourceToConsumer.values
         if (abs(m[Matrix.ScaleY] - 1f) > 0.01f || abs(m[Matrix.SkewY]) > 0.01f) return false
         val consumerTopInSource = -m[Matrix.TranslateY] + viewportTop
@@ -353,14 +397,16 @@ class SonifyDynamicSharedBackdrop(
 fun rememberSonifyDynamicSharedBackdrop(
     fallback: LayerBackdrop,
     activeCleanSource: LayerBackdrop?,
+    fallbackRecordEpoch: () -> Int = { 0 },
 ): SonifyDynamicSharedBackdrop {
     val fullRaster = rememberGraphicsLayer()
     val bottomRaster = rememberGraphicsLayer()
-    val backdrop = remember(fallback, fullRaster, bottomRaster) {
+    val backdrop = remember(fallback, fullRaster, bottomRaster, fallbackRecordEpoch) {
         SonifyDynamicSharedBackdrop(
             fallback = fallback,
             fullRaster = fullRaster,
             bottomRaster = bottomRaster,
+            fallbackRecordEpoch = fallbackRecordEpoch,
         )
     }
     SideEffect {

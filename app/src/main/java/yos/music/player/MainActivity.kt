@@ -1712,7 +1712,13 @@ class MainActivity : BaseActivity() {
                             }
                         }
                         val navBackdropRecorded = remember {
-                            object { var recorded = false }
+                            object {
+                                var recorded = false
+                                var epoch = 0
+                            }
+                        }
+                        val navBackdropRecordEpoch: () -> Int = remember(navBackdropRecorded) {
+                            { navBackdropRecorded.epoch }
                         }
                         // 默认 DefaultOnDraw 使 Glasmio LayerBackdrop.recordsContent == true，
                         // 配合 NavPageVisual 的 conditionalLayerBackdrop(..., reuseContent = true) 实现全屏单遍录制并直绘上屏，
@@ -1724,37 +1730,59 @@ class MainActivity : BaseActivity() {
                         val anyHouseTransitioning = remember("MainActivity_anyHouseTransitioning") {
                             mutableStateOf(false)
                         }
+                        // 追踪上次已落定的 Tab，避免点击切换 Tab 的第 0 帧（AppTabsShell SideEffect 尚未跑完前）
+                        // 提前命中新 Tab 的纯净层引发 1 帧闪烁。
+                        val lastSettledHouse = remember("MainActivity_lastSettledHouse") {
+                            mutableStateOf(selectedHouse.value)
+                        }
+                        LaunchedEffect(selectedHouse.value, anyHouseTransitioning.value) {
+                            if (!anyHouseTransitioning.value && lastSettledHouse.value != selectedHouse.value) {
+                                lastSettledHouse.value = selectedHouse.value
+                            }
+                        }
                         val activeCleanBackdrop by remember(
                             cleanBackdropHost,
                             anyHouseTransitioning,
+                            lastSettledHouse,
+                            selectedHouse,
                             rootEntry,
-                            isTabletMode,
-                            sidebarState,
+                            activeEntry,
                         ) {
                             derivedStateOf {
+                                val houseSwitchingFirstFrame = lastSettledHouse.value != selectedHouse.value
                                 val steadyState = !hideAppChromeState.value &&
                                     !hideChromeForSearchInputState.value &&
                                     !dragActive.value &&
                                     playerMotionJob.value == null &&
                                     bottomSheetConfigState.value.progress <= 0.001f &&
                                     !yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                                    !yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isAnyTransitioning &&
                                     !anyHouseTransitioning.value &&
-                                    (!isTabletMode || (!sidebarState.sidebarExpanded && !sidebarState.isMorphing))
+                                    !houseSwitchingFirstFrame
                                 if (!steadyState) {
                                     null
                                 } else {
-                                    val inRootRoute = rootEntry.value?.destination?.route?.let {
-                                        it != "shared_empty"
-                                    } == true
-                                    cleanBackdropHost.resolve(inRootRoute = inRootRoute)
+                                    val rootRoute = rootEntry.value?.destination?.route
+                                    val inRootRoute = rootRoute != null && rootRoute != "shared_empty"
+                                    val expectedEntryId = if (inRootRoute) {
+                                        rootEntry.value?.id
+                                    } else {
+                                        activeEntry.value?.id
+                                    }
+                                    cleanBackdropHost.resolve(
+                                        inRootRoute = inRootRoute,
+                                        expectedEntryId = expectedEntryId,
+                                    )
                                 }
                             }
                         }
-                        // 稳态滚动期动态从当前可见页的纯净 titleBackdrop（不含 TitleBar/顶栏圆钮）切片 0.5x 栅格，
-                        // 将 HWUI prepareTree 从 20x 笛卡尔积降为 ~7x；转场/侧栏形变/播放器展开时无缝回退 navBackdrop。
+                        // 稳态期（含平板侧栏展开/形变）从当前可见页的纯净 titleBackdrop 切片 0.5x 栅格，
+                        // 将 HWUI prepareTree 从 20x 降为 ~6-7x；任意路由切换/Tab 交叉淡化/播放器展开的首帧即切回实时 navBackdrop，
+                        // 配合 navBackdropRecordEpoch 杜绝旧页闪烁与采样滞后。
                         val sharedNavBackdrop = yos.music.player.ui.widgets.basic.rememberSonifyDynamicSharedBackdrop(
                             fallback = navBackdrop,
                             activeCleanSource = activeCleanBackdrop,
+                            fallbackRecordEpoch = navBackdropRecordEpoch,
                         )
                         GlassDiagnostics.state(
                             "nav_backdrop",
@@ -1943,6 +1971,8 @@ class MainActivity : BaseActivity() {
                                     contentBackdrop = navBackdrop,
                                     tabsBackdrop = sharedNavBackdrop,
                                     activeCleanBackdrop = activeCleanBackdrop,
+                                    pageBackground = pageBackgroundProvider,
+                                    fallbackRecordEpoch = navBackdropRecordEpoch,
                                     showTopBar = !hideAppChrome && !hideChromeForSearchInput && !hideBottomBarOnly,
                                     hideSidebar = hideAppChrome,
                                     occluded = playerFullyCoversScreen,
@@ -2071,7 +2101,10 @@ class MainActivity : BaseActivity() {
                                     backdropSuppressed = playerFullyCoversScreen,
                                     backdropRecordFrozen = mvBackdropRecordFrozen,
                                     backdropBypassed = { activeCleanBackdrop != null },
-                                    onNavBackdropRecorded = { navBackdropRecorded.recorded = true },
+                                    onNavBackdropRecorded = {
+                                        navBackdropRecorded.recorded = true
+                                        navBackdropRecorded.epoch++
+                                    },
                                     contentStartInsetPx = if (isTabletMode) {
                                         { sidebarState.contentInsetPx }
                                     } else {
@@ -3509,10 +3542,12 @@ class MainActivity : BaseActivity() {
                     )
                     .trackBackdropPosition(navBackdrop)
                     .drawBehind {
-                        // 在录制内容内读取 scrimColorProvider 建立绘制期状态依赖（保持页面切色时自动刷新），
-                        // 铺黑色底衬并配合 DefaultOnDraw + reuseContent=true 实现全屏单遍录制直绘上屏。
+                        // 在录制内容内读取 scrimColorProvider 建立绘制期状态依赖（保持页面切色时自动刷新）；
+                        // 1:1 对齐 Glasmio Demo（GlasmioAdaptiveNavigationScaffold）：
+                        // 常规浏览与平板侧栏展开/形变期（pageProgress == 0）全视口铺当前页面底色 pageBackground()，
+                        // 彻底消除侧栏下方露黑边与浅色模式侧栏灰蒙蒙；仅在全屏播放器上拉缩放页（pageProgress > 0）时铺黑底衬。
                         scrimColorProvider()
-                        drawRect(Color.Black)
+                        drawRect(if (pageProgress() > 0.001f) Color.Black else pageBackground())
                         if (navBackdropCaptureEnabled) {
                             onNavBackdropRecorded()
                         }
