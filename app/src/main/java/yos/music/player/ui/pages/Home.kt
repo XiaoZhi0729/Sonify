@@ -34,9 +34,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import yos.music.player.ui.navigation.cirro.cirroCornerMaskClipInLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -210,9 +212,8 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
             Text(text = subTitle, fontSize = 15.sp, lineHeight = 15.sp, modifier = Modifier.alpha(0.6f))
         }
 
-        // 16dp 卡片圆角使用硬件解析 RoundedCornerShape（Outline.Rounded），与连续曲率圆角视觉几乎无差，
-        // 彻底消除 Skia OpenGL 下每张 VIP 卡片逐帧触发的 550×740 + 550×300 CPU SW Mask 纹理上传（~1.1ms/帧）。
-        val shape = remember { androidx.compose.foundation.shape.RoundedCornerShape(RecommendCardCornerRadius) }
+        val shape = remember { YosRoundedCornerShape(RecommendCardCornerRadius) }
+        val cardCorners = remember { yos.music.player.ui.navigation.cirro.CirroCornerSpec(RecommendCardCornerRadius) }
         val borderColor = Color.Black.copy(alpha = 0.08f) withNight Color.White.copy(alpha = 0.14f)
 
         Box(
@@ -221,9 +222,9 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                 .padding(top = if (subTitle.isNotEmpty()) 14.dp else 0.dp)
                 .height(RecommendCardHeight)
                 .graphicsLayer {
-                    clip = true
-                    this.shape = shape
+                    compositingStrategy = CompositingStrategy.Offscreen
                 }
+                .cirroCornerMaskClipInLayer(corners = cardCorners)
                 .clickable(onClick = onClick)
         ) {
             val placeholderRes = placeholderMusicArtworkRes()

@@ -140,11 +140,7 @@ val LocalSonifyActiveContentBackdropHost =
 @Composable
 fun rememberRegisteredActiveContentBackdrop(
     backdrop: LayerBackdrop,
-    hasHeroEdgeBleed: Boolean = false,
 ): Boolean {
-    SideEffect {
-        SonifyTitleTopBandRegistry.setHeroEdgeBleed(backdrop, hasHeroEdgeBleed)
-    }
     val host = LocalSonifyActiveContentBackdropHost.current ?: return false
     val inRootNav = LocalInRootSharedNav.current
     val houseActive = LocalHouseActive.current.value
@@ -529,21 +525,12 @@ class SonifyTitleTopBandSource(
  */
 internal object SonifyTitleTopBandRegistry {
     private val map = java.util.WeakHashMap<LayerBackdrop, SonifyTitleTopBandSource>()
-    private val heroEdgeBleedSet = java.util.Collections.newSetFromMap(
-        java.util.WeakHashMap<LayerBackdrop, Boolean>(),
-    )
 
     fun bind(backdrop: LayerBackdrop, source: SonifyTitleTopBandSource) {
         map[backdrop] = source
     }
 
     fun get(backdrop: LayerBackdrop): SonifyTitleTopBandSource? = map[backdrop]
-
-    fun setHeroEdgeBleed(backdrop: LayerBackdrop, enabled: Boolean) {
-        if (enabled) heroEdgeBleedSet.add(backdrop) else heroEdgeBleedSet.remove(backdrop)
-    }
-
-    fun hasHeroEdgeBleed(backdrop: LayerBackdrop): Boolean = heroEdgeBleedSet.contains(backdrop)
 }
 
 val LocalTitleTopBandSource = staticCompositionLocalOf<SonifyTitleTopBandSource?> { null }

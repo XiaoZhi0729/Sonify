@@ -31,6 +31,8 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Precision
 import yos.music.player.R
+import yos.music.player.ui.navigation.cirro.CirroCornerSpec
+import yos.music.player.ui.navigation.cirro.cirroCornerMaskClipInLayer
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.effects.ShadowType
@@ -152,13 +154,8 @@ internal suspend fun warmUpPlaybackCover(context: android.content.Context, data:
     )
 }
 
-/**
- * 小半径封面（<=14dp，含列表缩略图/歌单专辑网格卡/迷你条封面）使用硬件解析 RRect，
- * 在 400~520dpi 屏幕上与连续曲率圆角几何差异 <0.5px、肉眼无感，同时彻底消除 Skia OpenGL
- * 下每张封面触发的 CPU Threaded SW Clip/Stroke Mask 光栅化与纹理上传开销。
- */
 private fun resolveShadowImageShape(cornerRadius: Dp): Shape =
-    if (cornerRadius <= 14.dp) RoundedCornerShape(cornerRadius) else YosRoundedCornerShape(cornerRadius)
+    YosRoundedCornerShape(cornerRadius)
 
 /**
  * 将按显示尺寸取图的像素边长向上量化至 128px 档位，避免平板侧栏分栏动画等连续缩放期间
@@ -289,21 +286,32 @@ fun ShadowImage(
                 } else Modifier
             )
             .then(
-                if (drawShadow) {
+                if (drawShadow && shadowAlpha > 0f) {
                     Modifier.dropShadow(shape, shadowAlpha, shadowType, shadowOverlay)
                 } else Modifier
             )
             .graphicsLayer {
-                // 仅用硬件裁切，无需 CompositingStrategy.Offscreen：Overlay 描边早已移除，
-                // 留着 Offscreen 会迫使列表每张封面分配独立 GPU FBO 纹理并切换渲染目标。
-                clip = true
-                this.shape = shape
+                // 使用 Offscreen + 预烘焙 G3 Alpha8 四角遮罩：
+                // 保持 100% 连续曲率圆角与描边，同时将整张封面在局部 (0,0) 一次性缓存进 GPU 纹理，
+                // 彻底消除 Skia OpenGL 下每帧 60+ 次 Threaded SW Clip/Stroke Mask CPU 光栅化与 skip_bindtex 阻塞！
+                compositingStrategy = if (cornerRadius > 0.dp) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
             }
+            .then(
+                if (cornerRadius > 0.dp) {
+                    Modifier.cirroCornerMaskClipInLayer(
+                        corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
+                    )
+                } else Modifier
+            )
             .drawWithCache {
                 val outline = shape.createOutline(
                     Size(size.width, size.height),
                     LayoutDirection.Ltr,
-                    density
+                    this
                 )
                 onDrawWithContent {
                     drawContent()
@@ -405,16 +413,24 @@ fun ShadowImageWithCache(
                 } else Modifier
             )
             .then(
-                if (drawShadow) {
+                if (drawShadow && shadowAlpha > 0f) {
                     Modifier.dropShadow(shape, shadowAlpha, shadowType, shadowOverlay)
                 } else Modifier
             )
             .graphicsLayer {
-                // 仅用硬件裁切，无需 CompositingStrategy.Offscreen：Overlay 描边早已移除，
-                // 留着 Offscreen 会迫使列表每张封面分配独立 GPU FBO 纹理并切换渲染目标。
-                clip = true
-                this.shape = shape
+                compositingStrategy = if (cornerRadius > 0.dp) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
             }
+            .then(
+                if (cornerRadius > 0.dp) {
+                    Modifier.cirroCornerMaskClipInLayer(
+                        corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
+                    )
+                } else Modifier
+            )
             .drawWithCache {
                 val outline = shape.createOutline(
                     Size(size.width, size.height),

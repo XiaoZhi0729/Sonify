@@ -331,7 +331,6 @@ private class SonifyExtensionSourceBackdrop(
     private val contentInsetPx: () -> Int = { 0 },
     private val isLtr: Boolean = true,
     private val freezeBackdrop: () -> Boolean = { false },
-    private val settledSidebar: () -> Boolean = { false },
     private val renderScale: Float = 0.18f,
 ) : Backdrop {
     private var activeClean: LayerBackdrop? = null
@@ -347,9 +346,7 @@ private class SonifyExtensionSourceBackdrop(
     private var recordedOffsetX = Float.NaN
     private var recordedOffsetY = Float.NaN
     private var recordedClipInset = -1
-    private var recordedSolidOnly = false
     private var lastFrozen = false
-    private var lastSettled = false
     private val observers = LinkedHashSet<() -> Unit>()
     private var observerSnapshot = emptyList<() -> Unit>()
     private var fallbackUnsubscribe: (() -> Unit)? = null
@@ -357,12 +354,10 @@ private class SonifyExtensionSourceBackdrop(
 
     override val isCoordinatesDependent: Boolean get() = !freezeBackdrop()
 
-    fun syncFrozenState(isFrozen: Boolean, isSettled: Boolean) {
+    fun syncFrozenState(isFrozen: Boolean) {
         val wasFrozen = lastFrozen
-        val wasSettled = lastSettled
         lastFrozen = isFrozen
-        lastSettled = isSettled
-        if (((wasFrozen && !isFrozen) || (wasSettled != isSettled)) && observerSnapshot.isNotEmpty()) {
+        if (wasFrozen && !isFrozen && observerSnapshot.isNotEmpty()) {
             observerSnapshot.forEach { it() }
         }
     }
@@ -412,15 +407,6 @@ private class SonifyExtensionSourceBackdrop(
 
     private fun onSourceChanged() {
         if (freezeBackdrop()) return
-        val clean = activeClean
-        if (recordedSolidOnly &&
-            settledSidebar() &&
-            clean != null &&
-            !SonifyTitleTopBandRegistry.hasHeroEdgeBleed(clean) &&
-            recordedBgColor == pageBackground()
-        ) {
-            return
-        }
         observerSnapshot.forEach { it() }
     }
 
@@ -469,10 +455,7 @@ private class SonifyExtensionSourceBackdrop(
             val bgColor = pageBackground()
             val offX = sourceToHost.values[Matrix.TranslateX]
             val offY = sourceToHost.values[Matrix.TranslateY]
-            val solidOnly = settledSidebar() &&
-                source === activeClean &&
-                !SonifyTitleTopBandRegistry.hasHeroEdgeBleed(source)
-            val clipInset = if (!solidOnly && source === fallback) {
+            val clipInset = if (source === fallback) {
                 contentInsetPx().coerceIn(0, hostSize.width)
             } else {
                 0
@@ -482,53 +465,51 @@ private class SonifyExtensionSourceBackdrop(
                 recordedHostSize != hostSize ||
                 recordedSource !== source ||
                 recordedBgColor != bgColor ||
-                recordedSolidOnly != solidOnly ||
-                (!solidOnly && (recordedOffsetX != offX || recordedOffsetY != offY || recordedClipInset != clipInset))
+                recordedOffsetX != offX ||
+                recordedOffsetY != offY ||
+                recordedClipInset != clipInset
             ) {
                 rasterized.clip = true
                 rasterized.compositingStrategy = CompositingStrategy.Offscreen
                 rasterized.record(bufferSize) {
                     drawRect(bgColor)
-                    if (!solidOnly) {
-                        val drawSource: DrawScope.() -> Unit = {
-                            withTransform({
-                                scale(renderScale, renderScale, Offset.Zero)
-                                transform(sourceToHost)
-                            }) {
-                                drawLayer(source.graphicsLayer)
-                            }
+                    val drawSource: DrawScope.() -> Unit = {
+                        withTransform({
+                            scale(renderScale, renderScale, Offset.Zero)
+                            transform(sourceToHost)
+                        }) {
+                            drawLayer(source.graphicsLayer)
                         }
-                        if (clipInset > 0) {
-                            val scaledInset = clipInset * renderScale
-                            if (isLtr) {
-                                clipRect(
-                                    left = scaledInset,
-                                    top = 0f,
-                                    right = bufferSize.width.toFloat(),
-                                    bottom = bufferSize.height.toFloat(),
-                                ) {
-                                    drawSource()
-                                }
-                            } else {
-                                clipRect(
-                                    left = 0f,
-                                    top = 0f,
-                                    right = (bufferSize.width.toFloat() - scaledInset).coerceAtLeast(0f),
-                                    bottom = bufferSize.height.toFloat(),
-                                ) {
-                                    drawSource()
-                                }
+                    }
+                    if (clipInset > 0) {
+                        val scaledInset = clipInset * renderScale
+                        if (isLtr) {
+                            clipRect(
+                                left = scaledInset,
+                                top = 0f,
+                                right = bufferSize.width.toFloat(),
+                                bottom = bufferSize.height.toFloat(),
+                            ) {
+                                drawSource()
                             }
                         } else {
-                            drawSource()
+                            clipRect(
+                                left = 0f,
+                                top = 0f,
+                                right = (bufferSize.width.toFloat() - scaledInset).coerceAtLeast(0f),
+                                bottom = bufferSize.height.toFloat(),
+                            ) {
+                                drawSource()
+                            }
                         }
+                    } else {
+                        drawSource()
                     }
                 }
                 recordedSource = source
                 recordedHostSize = hostSize
                 recordedBufferSize = bufferSize
                 recordedBgColor = bgColor
-                recordedSolidOnly = solidOnly
                 recordedOffsetX = offX
                 recordedOffsetY = offY
                 recordedClipInset = clipInset
@@ -565,11 +546,9 @@ private fun rememberSonifyExtensionSourceBackdrop(
     contentInsetPx: () -> Int,
     isLtr: Boolean,
     freezeBackdrop: () -> Boolean,
-    settledSidebar: () -> Boolean,
 ): SonifyExtensionSourceBackdrop {
     val rasterized = rememberGraphicsLayer()
     val freezeState = androidx.compose.runtime.rememberUpdatedState(freezeBackdrop)
-    val settledState = androidx.compose.runtime.rememberUpdatedState(settledSidebar)
     val backdrop = remember(
         fallback,
         rasterized,
@@ -588,15 +567,14 @@ private fun rememberSonifyExtensionSourceBackdrop(
             contentInsetPx = contentInsetPx,
             isLtr = isLtr,
             freezeBackdrop = { freezeState.value() },
-            settledSidebar = { settledState.value() },
         )
     }
     androidx.compose.runtime.SideEffect {
         backdrop.setActiveCleanSource(activeCleanSource)
     }
     LaunchedEffect(backdrop) {
-        androidx.compose.runtime.snapshotFlow { freezeState.value() to settledState.value() }
-            .collect { (isFrozen, isSettled) -> backdrop.syncFrozenState(isFrozen, isSettled) }
+        androidx.compose.runtime.snapshotFlow { freezeState.value() }
+            .collect { isFrozen -> backdrop.syncFrozenState(isFrozen) }
     }
     return backdrop
 }
@@ -1168,9 +1146,8 @@ private fun SonifySidebarMorphSurface(
     Layout(
         modifier = modifier.fillMaxSize(),
         content = {
-            // 高速形变中点单玻璃无缝切换（p < 0.50 走顶栏导航玻璃，p >= 0.50 走侧栏玻璃）：
-            // 彻底消除中段同时渲染两套 896×1216 + 875×1209 Mip 金字塔与 1195×1529 外层 Offscreen 的 16ms GPU 峰值，
-            // 两端均采样同一 extensionSource 且叠加 4dp 运动模糊预览，中点高速切换肉眼无缝丝滑。
+            // 1:1 对齐 Glasmio GlasmioSidebarMorphSurface：顶栏导航玻璃与侧栏延展玻璃按 materialProgress
+            // 连续平滑交叉淡化（仅在任一侧 alpha <= 0.001f 时跳过绘制），彻底消除中点硬切与终点映射闪现。
             Box(
                 Modifier.graphicsLayer {
                     outsets = shadowOutsets
@@ -1186,12 +1163,13 @@ private fun SonifySidebarMorphSurface(
                         Modifier
                             .matchParentSize()
                             .drawWithContent {
-                                if (sidebarMaterialProgress().coerceIn(0f, 1f) < 0.5f) {
+                                val tabsAlpha = 1f - sidebarMaterialProgress().coerceIn(0f, 1f)
+                                if (tabsAlpha > 0.001f) {
                                     drawContent()
                                 }
                             }
                             .graphicsLayer {
-                                alpha = if (sidebarMaterialProgress().coerceIn(0f, 1f) < 0.5f) 1f else 0f
+                                alpha = 1f - sidebarMaterialProgress().coerceIn(0f, 1f)
                                 outsets = shadowOutsets
                             }
                             .navigationGlassBackground(
@@ -1212,12 +1190,13 @@ private fun SonifySidebarMorphSurface(
                     Modifier
                         .matchParentSize()
                         .drawWithContent {
-                            if (sidebarMaterialProgress().coerceIn(0f, 1f) >= 0.5f) {
+                            val sideAlpha = sidebarMaterialProgress().coerceIn(0f, 1f)
+                            if (sideAlpha > 0.001f) {
                                 drawContent()
                             }
                         }
                         .graphicsLayer {
-                            alpha = if (sidebarMaterialProgress().coerceIn(0f, 1f) >= 0.5f) 1f else 0f
+                            alpha = sidebarMaterialProgress().coerceIn(0f, 1f)
                         }
                         .then(
                             if (!sidebarAppearance.usesBackdrop) {
@@ -1411,7 +1390,6 @@ fun SonifyAdaptiveSidebarHost(
             contentInsetPx = insetProvider,
             isLtr = direction == LayoutDirection.Ltr,
             freezeBackdrop = freezeExtensionBackdrop,
-            settledSidebar = { !native.running && native.expanded },
         )
     } else {
         tabsBackdrop
@@ -1436,15 +1414,11 @@ fun SonifyAdaptiveSidebarHost(
     } else {
         tabsBackdrop
     }
-    // 变形动画期（native.running）Child 1 (GlasmioTabBar) 与 Child 3 (GlasmioSidebar) 自身底板 alpha 恒为 0，
-    // 视觉玻璃完全由 SonifySidebarMorphSurface 承担；给两个隐藏端点临时切 reduceTransparency = true
-    // 与静态纯色 backdrop，彻底消除后台空跑的 23 层玻璃 Mip 金字塔（顶栏 9 层 + 侧栏 8 层 + 折叠圆钮 6 层），
-    // 同时保持两端的文字、图标与预览层 100% 完整清晰交叉淡化。
+    // 变形动画期（native.running）保持原版 LocalGlassAppearance（绝不切 reduceTransparency = true），
+    // 避免折叠圆钮 GlasmioIconButton 退化成直角方块及首尾帧全量着色器重建尖峰；
+    // 隐藏侧栏底板仍传静态 morphHiddenSidebarBackdrop 省去后台冗余延展采样。
     val morphHiddenSidebarBackdrop = rememberCanvasBackdrop(LocalGlassColors.current.elevatedBackground)
     val baseGlassAppearance = LocalGlassAppearance.current
-    val morphNoBackdropAppearance = remember(baseGlassAppearance) {
-        baseGlassAppearance.copy(reduceTransparency = true)
-    }
 
     val topBandTabsBackdrop = rememberSonifyTopBandBackdrop(
         fallback = contentBackdrop,
@@ -1454,6 +1428,12 @@ fun SonifyAdaptiveSidebarHost(
 
     var sidebarLayer by remember { mutableStateOf<GraphicsLayer?>(null) }
     var sidebarLayerSize by remember { mutableStateOf(IntSize.Zero) }
+    val onSidebarContentPreview = remember {
+        { layer: GraphicsLayer, size: IntSize ->
+            sidebarLayer = layer
+            sidebarLayerSize = size
+        }
+    }
     val focusManager = LocalFocusManager.current
     var sidebarHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(open) {
@@ -1485,7 +1465,10 @@ fun SonifyAdaptiveSidebarHost(
                 .onSizeChanged { viewport = it }
                 .onGloballyPositioned {
                     hostCoordinatesHolder[0] = it
-                    coordinator.hostOrigin = it.positionInWindow()
+                    val pos = it.positionInWindow()
+                    if (coordinator.hostOrigin != pos) {
+                        coordinator.hostOrigin = pos
+                    }
                 },
             content = {
                 // Child 0: Main body (NavPageVisual, full-window backdrop with content shifted by insetProvider)
@@ -1516,7 +1499,6 @@ fun SonifyAdaptiveSidebarHost(
                         GlasmioBackdropProvider(if (native.running) morphHiddenSidebarBackdrop else topBandTabsBackdrop) {
                             CompositionLocalProvider(
                                 LocalGlasmioTabBarPresentation provides coordinator.tabPresentation,
-                                LocalGlassAppearance provides if (native.running) morphNoBackdropAppearance else baseGlassAppearance,
                             ) {
                                 topBar(availableTopBarWidth)
                             }
@@ -1564,25 +1546,14 @@ fun SonifyAdaptiveSidebarHost(
                         ),
                 ) {
                     ProvideSonifyNavigationIcons {
-                        CompositionLocalProvider(
-                            LocalGlassAppearance provides if (native.running) morphNoBackdropAppearance else baseGlassAppearance,
+                        SonifyGlasmioSidebar(
+                            backdrop = if (native.running) morphHiddenSidebarBackdrop else sidebarBackdrop,
+                            backgroundAlpha = { if (native.running) 0f else 1f },
+                            pressResetKey = native.running to native.expanded,
+                            onContentPreview = if (native.running) onSidebarContentPreview else null,
+                            drawContentInPlace = !native.running,
                         ) {
-                            SonifyGlasmioSidebar(
-                                backdrop = if (native.running) morphHiddenSidebarBackdrop else sidebarBackdrop,
-                                backgroundAlpha = { if (native.running) 0f else 1f },
-                                pressResetKey = native.running to native.expanded,
-                                onContentPreview = if (native.running) {
-                                    { layer, size ->
-                                        sidebarLayer = layer
-                                        sidebarLayerSize = size
-                                    }
-                                } else {
-                                    null
-                                },
-                                drawContentInPlace = !native.running,
-                            ) {
-                                sidebar()
-                            }
+                            sidebar()
                         }
                     }
                 }
@@ -1595,9 +1566,9 @@ fun SonifyAdaptiveSidebarHost(
                             bounds = { native.bounds },
                             cornerRadius = { native.cornerRadius },
                             sidebarMaterialProgress = { native.materialProgress },
-                            // 形变飞行期直采 0.25x extensionSource（已含左侧页面底色与右侧实时内容），
-                            // 省去飞行中逐帧额外的 3 趟 391×340 背景延展高斯模糊（落定侧栏仍走完整 extension）。
-                            sidebarBackdrop = extensionSource,
+                            // 1:1 对齐 Glasmio Demo：形变全程挂载 morphSidebarBackdrop，
+                            // 让右侧内容镜像随侧栏展开自然渐现，彻底消除动画结束瞬间突然闪现的跳变。
+                            sidebarBackdrop = morphSidebarBackdrop,
                             tabsColors = coordinator.tabsColors ?: LocalGlassColors.current,
                             tabsAppearance = coordinator.tabsAppearance ?: baseGlassAppearance,
                         )

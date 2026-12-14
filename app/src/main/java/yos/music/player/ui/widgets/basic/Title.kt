@@ -514,8 +514,7 @@ private fun BaseTitleGrid(
     val overlayHost = remember { TitleOverlayHost() }
     val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
     val pageFrozen = yos.music.player.ui.navigation.cirro.LocalCirroPageFrozen.current
-    val sidebarMorphing = LocalSonifySidebarMorphing.current
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop, pageFrozen, sidebarMorphing) {
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop, pageFrozen) {
         derivedStateOf {
             val needed = registeredCleanBackdrop ||
                 collapse.showBarBackground.value ||
@@ -524,15 +523,14 @@ private fun BaseTitleGrid(
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
             needed &&
                 !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0]) &&
-                !(pageFrozen() && hasRecordedBackdrop[0]) &&
-                !(sidebarMorphing() && hasRecordedBackdrop[0])
+                !(pageFrozen() && hasRecordedBackdrop[0])
         }
     }
     val statusBarTopPx = rawStatusBarsTopPx()
     val density = LocalDensity.current
     val topBandCaptureHeight = remember(statusBarTopPx, density) {
-        // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 24dp 渐进模糊尾 + 14dp 半径 + 20dp 安全裕量
-        with(density) { statusBarTopPx.toDp() + 112.dp }
+        // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 34dp 渐进模糊尾 + 10dp 半径 + 20dp 安全裕量
+        with(density) { statusBarTopPx.toDp() + 118.dp }
     }
     val maxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
         derivedStateOf {
@@ -563,7 +561,7 @@ private fun BaseTitleGrid(
                         source = topBandSource,
                         backdrop = titleBackdrop,
                         maxHeight = topBandCaptureHeight,
-                        active = { captureEnabled && !sidebarMorphing() },
+                        active = { captureEnabled },
                     )
                     .conditionalLayerBackdrop(
                         backdrop = titleBackdrop,
@@ -723,8 +721,7 @@ private fun BaseTitleList(
     val overlayHost = remember { TitleOverlayHost() }
     val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
     val pageFrozen = yos.music.player.ui.navigation.cirro.LocalCirroPageFrozen.current
-    val sidebarMorphing = LocalSonifySidebarMorphing.current
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop, pageFrozen, sidebarMorphing) {
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop, pageFrozen) {
         derivedStateOf {
             val needed = registeredCleanBackdrop ||
                 collapse.showBarBackground.value ||
@@ -733,15 +730,14 @@ private fun BaseTitleList(
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
             needed &&
                 !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0]) &&
-                !(pageFrozen() && hasRecordedBackdrop[0]) &&
-                !(sidebarMorphing() && hasRecordedBackdrop[0])
+                !(pageFrozen() && hasRecordedBackdrop[0])
         }
     }
     val statusBarTopPx = rawStatusBarsTopPx()
     val density = LocalDensity.current
     val topBandCaptureHeight = remember(statusBarTopPx, density) {
-        // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 24dp 渐进模糊尾 + 14dp 半径 + 20dp 安全裕量
-        with(density) { statusBarTopPx.toDp() + 112.dp }
+        // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 34dp 渐进模糊尾 + 10dp 半径 + 20dp 安全裕量
+        with(density) { statusBarTopPx.toDp() + 118.dp }
     }
     val maxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
         derivedStateOf {
@@ -761,6 +757,7 @@ private fun BaseTitleList(
                 .fillMaxSize()
                 .onGloballyPositioned { topBandSource.rootCoordinates[0] = it }
         ) {
+            val sidebarMorphing = LocalSonifySidebarMorphing.current
             val morphWidthModifier = if (stableWidthDuringSidebarMorph && fullPaneWidthPx > 0) {
                 Modifier
                     .clipToBounds()
@@ -802,7 +799,7 @@ private fun BaseTitleList(
                             source = topBandSource,
                             backdrop = titleBackdrop,
                             maxHeight = topBandCaptureHeight,
-                            active = { captureEnabled && !sidebarMorphing() },
+                            active = { captureEnabled },
                         )
                         .conditionalLayerBackdrop(
                             backdrop = titleBackdrop,
@@ -829,7 +826,7 @@ private fun BaseTitleList(
                         top = 54.dp + effectiveExtraTopPadding,
                     )
                 ) {
-                    item("title") {
+                    item("title", contentType = "title_header") {
                         Column(
                             (if (revealIndex != null)
                                 yos.music.player.ui.launch.launchRevealModifier(revealIndex)
@@ -848,7 +845,7 @@ private fun BaseTitleList(
                         }
                     }
                     content()
-                    item("navbar") {
+                    item("navbar", contentType = "navbar_spacer") {
                         Spacer(modifier = Modifier.navigationBarsHeight(bottomPadding))
                     }
                 }

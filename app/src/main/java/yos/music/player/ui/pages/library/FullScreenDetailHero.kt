@@ -686,9 +686,7 @@ internal fun FullScreenDetailScaffold(
             }
             val registeredCleanBackdrop = yos.music.player.ui.widgets.basic.rememberRegisteredActiveContentBackdrop(
                 backdrop = titleBackdrop,
-                hasHeroEdgeBleed = true,
             )
-            val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
             val topBandSource = yos.music.player.ui.widgets.basic.rememberSonifyTitleTopBandSource(backdrop = titleBackdrop)
             val titleBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
                 derivedStateOf {
@@ -715,7 +713,7 @@ internal fun FullScreenDetailScaffold(
                         source = topBandSource,
                         backdrop = titleBackdrop,
                         maxHeight = topBandCaptureHeight,
-                        active = { titleBackdropCaptureEnabled && !sidebarMorphing() },
+                        active = { titleBackdropCaptureEnabled },
                     )
                     .conditionalLayerBackdrop(
                         backdrop = titleBackdrop,

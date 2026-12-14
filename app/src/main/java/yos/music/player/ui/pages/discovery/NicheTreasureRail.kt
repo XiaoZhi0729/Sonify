@@ -31,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import yos.music.player.ui.navigation.cirro.cirroCornerMaskClipInLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -131,8 +134,8 @@ private fun MusicStoryCard(
         animationSpec = tween(260),
         label = "musicStoryAccent"
     )
-    // 12dp 小圆角走硬件解析 RRect（与 ShadowImage <= 14dp 规则一致），消除滚动期 SW Clip Mask 上传
-    val coverShape = remember { RoundedCornerShape(MusicStoryCoverCornerRadius) }
+    val coverCorners = remember { yos.music.player.ui.navigation.cirro.CirroCornerSpec(MusicStoryCoverCornerRadius) }
+    val coverShape = remember { yos.music.player.ui.theme.YosRoundedCornerShape(MusicStoryCoverCornerRadius) }
 
     val storyQuote = remember(song) {
         song.recommendInfo?.takeIf { it.isNotBlank() }
@@ -172,7 +175,10 @@ private fun MusicStoryCard(
             modifier = Modifier
                 .width(MusicStoryCoverWidth)
                 .fillMaxHeight()
-                .clip(coverShape)
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .cirroCornerMaskClipInLayer(corners = coverCorners)
                 .border(
                     width = 0.5.dp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),

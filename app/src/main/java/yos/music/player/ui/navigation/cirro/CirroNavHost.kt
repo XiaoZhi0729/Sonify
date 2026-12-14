@@ -1180,39 +1180,6 @@ fun CirroNavHost(
                     val shouldClipCorners: () -> Boolean = remember(shouldClipCornersState) {
                         { shouldClipCornersState.value }
                     }
-                    val sidebarCornerShapeCache = remember {
-                        object {
-                            var lastInner = -1f
-                            var lastOuter = -1f
-                            var lastLtr = true
-                            var shape: androidx.compose.foundation.shape.RoundedCornerShape =
-                                androidx.compose.foundation.shape.RoundedCornerShape(0f)
-
-                            fun get(inner: Float, outer: Float, isLtr: Boolean): androidx.compose.foundation.shape.RoundedCornerShape {
-                                if (inner != lastInner || outer != lastOuter || isLtr != lastLtr) {
-                                    lastInner = inner
-                                    lastOuter = outer
-                                    lastLtr = isLtr
-                                    shape = if (isLtr) {
-                                        androidx.compose.foundation.shape.RoundedCornerShape(
-                                            topStart = inner,
-                                            topEnd = outer,
-                                            bottomEnd = outer,
-                                            bottomStart = inner,
-                                        )
-                                    } else {
-                                        androidx.compose.foundation.shape.RoundedCornerShape(
-                                            topStart = outer,
-                                            topEnd = inner,
-                                            bottomEnd = inner,
-                                            bottomStart = outer,
-                                        )
-                                    }
-                                }
-                                return shape
-                            }
-                        }
-                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1260,29 +1227,60 @@ fun CirroNavHost(
                                 }
                                 scaleX = scale
                                 scaleY = scale
-                                // 平板分栏侧栏展开时，把动态内侧圆角裁切放到外层变换 graphicsLayer（硬件解析 RRect），
-                                // 彻底避免原 cirroCornerMaskClipInLayer 放在 Offscreen 内部每帧读 underlayProgress
-                                // 导致 1925×2000 整页 Offscreen 纹理与顶栏 8 层玻璃每帧重建！
-                                if (hasStartSidebar && shouldClipCornersState.value) {
-                                    val full = deviceCorners.resolve(size, direction, this)
-                                    val rawP = when {
-                                        shouldClipUnderlayCornersState.value -> underlayP
-                                        isOriginDepthAnimatingState.value -> (1f - p).coerceIn(0f, 1f)
-                                        else -> 0f
-                                    }
-                                    val t = (rawP / 0.35f).coerceIn(0f, 1f)
-                                    val innerFraction = t * t * (3f - 2f * t)
-                                    val outerR = maxOf(full.topRight, full.bottomRight, full.topLeft, full.bottomLeft)
-                                    val innerR = outerR * innerFraction
-                                    shape = sidebarCornerShapeCache.get(innerR, outerR, direction == LayoutDirection.Ltr)
-                                    clip = outerR > 0.5f
-                                } else {
-                                    clip = false
-                                }
+                                clip = false
                             }
                             .drawWithContent {
                                 if (!isHiddenKeepAliveRoot) drawContent()
                             }
+                            // 平板分栏侧栏展开时，把动态 G3 预烘焙 Alpha8 四角遮罩（SrcOver）挂在外层变换层上、
+                            // 内层 1925×2000 静态 Offscreen 缓存之外：
+                            // 1) 避免内层 Offscreen 纹理因读取 underlayProgress 每帧重光栅化；
+                            // 2) 彻底避免非对称 RoundedCornerShape 在 rawP<0.35 退化为 RenderNode.setOutline(Path)
+                            //    引发的每帧巨型 SW Path Mask 与返回半途停顿闪现！
+                            .then(
+                                if (hasStartSidebar) {
+                                    val sidebarOverlayColor = if (shouldClipUnderlayCornersState.value) {
+                                        scrimColor
+                                    } else {
+                                        defaultPageBg
+                                    }
+                                    Modifier.cirroCornerMaskClipInLayer(
+                                        bounds = { Rect(Offset.Zero, it) },
+                                        corners = { rectSize ->
+                                            val full = deviceCorners.resolve(rectSize, direction, density)
+                                            val rawP = when {
+                                                shouldClipUnderlayCornersState.value ->
+                                                    (underlayDriver?.underlayProgress?.value ?: 0f).coerceIn(0f, 1f)
+                                                isOriginDepthAnimatingState.value ->
+                                                    (1f - transition.progress.value).coerceIn(0f, 1f)
+                                                else -> 0f
+                                            }
+                                            val t = (rawP / 0.35f).coerceIn(0f, 1f)
+                                            val innerFraction = t * t * (3f - 2f * t)
+                                            if (direction == LayoutDirection.Ltr) {
+                                                CirroCornerRadii(
+                                                    topLeft = full.topLeft * innerFraction,
+                                                    topRight = full.topRight,
+                                                    bottomRight = full.bottomRight,
+                                                    bottomLeft = full.bottomLeft * innerFraction,
+                                                )
+                                            } else {
+                                                CirroCornerRadii(
+                                                    topLeft = full.topLeft,
+                                                    topRight = full.topRight * innerFraction,
+                                                    bottomRight = full.bottomRight * innerFraction,
+                                                    bottomLeft = full.bottomLeft,
+                                                )
+                                            }
+                                        },
+                                        maximumRadiusPx = maxDeviceCornerPx,
+                                        enabled = shouldClipCorners,
+                                        overlayColor = sidebarOverlayColor,
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             // 1) 底页（Discovery/Library/Search 等）：把 CompositingStrategy.Offscreen 放在外层 scaleX/Y 之下，
                             //    使底页在 1.0x 固定比例下一次性光栅化进硬件纹理，缩放 1.0→0.92 期间 GPU 仅贴单张纹理四边形
                             //    （彻底避免 0.99/0.98/…/0.92 逐帧分数缩放引发的字形图集与卡片路径重光栅化）；

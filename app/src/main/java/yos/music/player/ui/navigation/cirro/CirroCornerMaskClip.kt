@@ -128,11 +128,13 @@ internal fun Modifier.cirroCornerMaskClipInLayer(
     corners: (Size) -> CirroCornerRadii,
     maximumRadiusPx: Float? = null,
     enabled: () -> Boolean = { true },
+    overlayColor: Color? = null,
 ): Modifier = drawWithCache {
     val maskRadius = maximumRadiusPx?.let { ceil(it) }
     val mask = maskRadius?.takeIf { it > 0f }?.let {
         CornerMaskCache.obtain(it, it * 4f, it * 4f)
     }
+    val tintFilter = overlayColor?.let { ColorFilter.tint(it) }
     onDrawWithContent {
         if (!enabled()) {
             drawContent()
@@ -146,12 +148,21 @@ internal fun Modifier.cirroCornerMaskClipInLayer(
         try {
             canvas.clipRect(rect)
             drawContent()
+            // SrcOver 覆盖模式（挂在静态 Offscreen 图层外部，零离屏重建）必须在 clipRect 内绘角，
+            // 防止 12px CornerMaskPadding 越过 rect 边界渗入左侧侧栏。
+            if (tintFilter != null && !resolved.isZero) {
+                if (maskRadius == null) {
+                    drawCornerMasks(rect, resolved, colorFilter = tintFilter)
+                } else if (mask != null) {
+                    drawScaledCornerMasks(mask, maskRadius, rect, resolved, colorFilter = tintFilter)
+                }
+            }
         } finally {
             canvas.restore()
         }
-        // 在 clipRect 恢复后执行四角 DstOut 擦除，避免 CornerMaskPadding 外延裕量被 rect 裁断，
+        // DstOut 模式在 clipRect 恢复后执行四角擦除，避免 CornerMaskPadding 外延裕量被 rect 裁断，
         // 消除子像素平移/缩放时四边外沿冒出的 1px 同色闪烁细线。
-        if (!resolved.isZero) {
+        if (tintFilter == null && !resolved.isZero) {
             if (maskRadius == null) {
                 drawCornerMasks(rect, resolved)
             } else if (mask != null) {
@@ -221,18 +232,19 @@ private fun DrawScope.drawScaledCornerMasks(
     maskRadius: Float,
     bounds: Rect,
     corners: CirroCornerRadii,
+    colorFilter: ColorFilter? = null,
 ) {
     if (corners.topLeft > 0f) {
-        drawCornerMask(mask, bounds, false, false, null, corners.topLeft / maskRadius)
+        drawCornerMask(mask, bounds, false, false, colorFilter, corners.topLeft / maskRadius)
     }
     if (corners.topRight > 0f) {
-        drawCornerMask(mask, bounds, true, false, null, corners.topRight / maskRadius)
+        drawCornerMask(mask, bounds, true, false, colorFilter, corners.topRight / maskRadius)
     }
     if (corners.bottomRight > 0f) {
-        drawCornerMask(mask, bounds, true, true, null, corners.bottomRight / maskRadius)
+        drawCornerMask(mask, bounds, true, true, colorFilter, corners.bottomRight / maskRadius)
     }
     if (corners.bottomLeft > 0f) {
-        drawCornerMask(mask, bounds, false, true, null, corners.bottomLeft / maskRadius)
+        drawCornerMask(mask, bounds, false, true, colorFilter, corners.bottomLeft / maskRadius)
     }
 }
 
