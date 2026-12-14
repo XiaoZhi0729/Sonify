@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="app/src/main/res/drawable-nodpi/sonify_banner_dark.jpg" />
+  <source media="(prefers-color-scheme: light)" srcset="app/src/main/res/drawable-nodpi/sonify_banner_light.jpg" />
+  <img src="app/src/main/res/drawable-nodpi/sonify_banner_light.jpg" width="680" alt="Sonify" />
+</picture>
+
 # Sonify
 
 <p>
