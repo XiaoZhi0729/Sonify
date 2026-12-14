@@ -1,45 +1,45 @@
 {
   "schemaVersion": 1,
   "applicationId": "com.sonify.music",
-  "versionCode": 17,
-  "versionName": "0.2.8v4",
-  "publishedAt": "2026-12-11T14:18:40Z",
-  "minSdk": 23,
+  "versionCode": 20,
+  "versionName": "0.3.0-preview2",
+  "publishedAt": "2026-12-14T09:16:44Z",
+  "minSdk": 31,
   "abis": [
     "arm64-v8a",
     "armeabi-v7a"
   ],
-  "apkUrl": "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.8v4/Sonify-v0.2.8v4.apk",
+  "apkUrl": "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.3.0-preview2/Sonify-v0.3.0-preview2.apk",
   "mirrorApkUrls": [
-    "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.8v4/Sonify-v0.2.8v4.apk"
+    "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.3.0-preview2/Sonify-v0.3.0-preview2.apk"
   ],
-  "apkSize": 29360272,
-  "sha256": "39689f52dd81f384e7cb46e26a4a559c0add1d7bebf417a2a7d089679db10482",
-  "releasePageUrl": "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.8v4",
+  "apkSize": 36619038,
+  "sha256": "e8c290e6593e5478dfe0993199df5b09729aba47786db856619636d8fc340811",
+  "releasePageUrl": "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.3.0-preview2",
   "releaseNotes": {
     "en": [
-      "Monet Dynamic Theming: switch theme color source between Manual, System Wallpaper (Android 12+), and Now Playing Artwork, with an optional Monet Surface Tint toggle for soft HCT-tinted backgrounds and cards.",
-      "Performance: quantized single-driver theme transitions, 64x64 strided cover sampling with LRU palette caching, and debounced cover extraction for smooth track skipping.",
-      "Playback & UI: Cirro-style audio output switcher with Listen Together room controls, Now Playing lyric layout styles, customizable library sections, and nonlinear cache sliders.",
-      "Fixes: resolved lyric jitter during network buffering, widget sync, vocal-cut track reset, and lyric share crashes."
+      "Glasmio 0.1.6 Liquid Glass Migration: migrated theme, controls, dialogs, cascading menus, top/bottom bars, player, search, gallery, detail pages, and MV player to the native Glasmio pipeline (minSdk raised to Android 12 / API 31).",
+      "Tri-Mode Navigation & Tablet Support: added portrait/landscape bottom bars, tablet top TabBar & morphing sidebar host, and a Detach Search Button toggle.",
+      "Performance & Size Optimization: trimmed unused glasmio-icons SF Symbols shards (APK reduced from ~105.6 MB to ~34.9 MB) and enabled lossless 120Hz single-pass backdrop rendering.",
+      "Fixes: resolved tablet split-pane corners, TabBar title overlap, sidebar morph dark flash/offset, mini-player surface, and cover gradient scrim leak."
     ],
     "zh-CN": [
-      "主题色莫奈取色：新增手动选色 / 系统壁纸（Android 12+）/ 播放封面三种主题色来源切换，以及全局「界面莫奈染色」开关（HCT 柔和背景与卡片染色）。",
-      "性能优化：单路 10 档量化过渡动画、64×64 步进封面抽样、HCT 色板 LRU 缓存与切歌防抖取消，大幅降低切歌重组与模糊重录开销。",
-      "播放与界面：新增 Cirro 风格音频输出切换面板与一起听房间控制、播放页歌词布局风格、本地资料库自定义排序显隐、非线性缓存上限滑块及搜索栏听歌识曲入口。",
-      "问题修复：修复网络缓冲期假播导致歌词抽搐、小组件同步、伴唱切歌关闭与分享歌词闪退等问题。"
+      "Glasmio 0.1.6 液态玻璃全面迁移：全局主题、控件、弹窗、级联下拉菜单、顶栏/底栏、播放页、搜索、画廊、详情页与 MV 播放器全部切换至 Glasmio 原生管线（最低支持 Android 12 / API 31）。",
+      "三模导航与平板适配：新增竖屏/横屏底栏、平板顶部 TabBar 与可折叠侧边栏变形宿主，以及底栏「独立搜索按钮」开关。",
+      "体积与性能双优化：裁剪未使用的 SF Symbols 图标分片，安装包由 ~105.6 MB 缩减至 ~34.9 MB；启用无损 120Hz 单遍背景录制管线。",
+      "问题修复：修复平板分栏圆角、TabBar 标题重叠、侧边栏暗闪与菜单偏移、迷你播放器表面及封面渐变遮罩泄漏。"
     ],
     "zh-TW": [
-      "主題色莫奈取色：新增手動選色 / 系統桌布（Android 12+）/ 播放封面三種主題色來源切換，以及全域「介面莫奈染色」開關（HCT 柔和背景與卡片染色）。",
-      "效能最佳化：單路 10 檔量化過渡動畫、64×64 步進封面抽樣、HCT 色板 LRU 快取與切歌防抖取消，大幅降低切歌重組與模糊重錄開銷。",
-      "播放與介面：新增 Cirro 風格音訊輸出切換面板與一起聽房間控制、播放頁歌詞版面風格、本機資料庫自訂排序顯隱、非線性快取上限滑桿及搜尋列聽歌識曲入口。",
-      "問題修復：修復網路緩衝期假播導致歌詞抽搐、小工具同步、伴唱切歌關閉與分享歌詞閃退等問題。"
+      "Glasmio 0.1.6 液態玻璃全面遷移：全域主題、控制項、彈窗、級聯下拉選單、頂欄/底欄、播放頁、搜尋、畫廊、詳情頁與 MV 播放器全部切換至 Glasmio 原生管線（最低支援 Android 12 / API 31）。",
+      "三模導覽與平板適配：新增直向/橫向底欄、平板頂部 TabBar 與可摺疊側邊欄變形宿主，以及底欄「獨立搜尋按鈕」開關。",
+      "體積與效能雙最佳化：裁剪未使用的 SF Symbols 圖示分片，安裝包由 ~105.6 MB 縮減至 ~34.9 MB；啟用無損 120Hz 單遍背景錄製管線。",
+      "問題修復：修復平板分欄圓角、TabBar 標題重疊、側邊欄暗閃與選單偏移、迷你播放器表面及封面漸層遮罩洩漏。"
     ],
     "ja": [
-      "モネ動的テーマカラー：手動・壁紙（Android 12+）・再生中アートワークの3ソース切替と、背景やカードを柔らかく染める「モネ背景カラー」スイッチを追加。",
-      "パフォーマンス改善：単一量子化トランジション、64×64 ステップ抽出、HCT パレット LRU キャッシュ、曲送りデバウンスにより再コンポーズ負荷を大幅に軽減。",
-      "再生・UI：Cirro 風オーディオ出力切替パネル＆一緒に聴くルーム操作、再生画面の歌詞レイアウト切替、ライブラリの並び替え・表示設定、キャッシュ上限スライダーを追加。",
-      "不具合修正：バッファリング中の歌詞ガタつき、ウィジェット同期、ボーカルカット切替、歌詞共有クラッシュ等を修正。"
+      "Glasmio 0.1.6 リキッドグラス全面移行：テーマ・コントロール・ダイアログ・カスケードメニュー・バー・再生画面・検索・ギャラリー等を Glasmio ネイティブパイプラインへ移行（minSdk は Android 12 / API 31）。",
+      "3モードナビ＆タブレット対応：縦/横ボトムバー、タブレット上部 TabBar と変形サイドバー、独立検索ボタントグルを追加。",
+      "サイズ・性能最適化：未使用の SF Symbols シャードを削減し APK を約 105.6 MB から約 34.9 MB へ軽量化。ロスレス 120Hz シングルパス描画を有効化。",
+      "不具合修正：タブレット分割角丸、TabBar タイトル重なり、サイドバー暗転・位置ずれ、ミニプレイヤー描画やカバーグラデーション漏れを修正。"
     ]
   }
 }
