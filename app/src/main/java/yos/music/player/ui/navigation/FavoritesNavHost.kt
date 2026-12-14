@@ -26,7 +26,8 @@ fun FavoritesNavHost(
             // 继续用各自的提取色。entryId + cirroScrimTransition 让底栏换色与页面过渡同帧同曲线。
             PageGradientRoot(
                 entryId = entry.id,
-                scrimTransition = cirroScrimTransition()
+                scrimTransition = cirroScrimTransition(),
+                applyTrackGradient = true
             ) {
                 FavoriteSongsPage(
                     navController = navController,

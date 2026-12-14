@@ -77,7 +77,7 @@ import yos.music.player.R
 import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.native.KugouApiService
 import yos.music.player.native.KugouLoginException
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import yos.music.player.ui.theme.HelloFontFamily
 import yos.music.player.ui.theme.HelloTextFeatures
 import yos.music.player.ui.widgets.basic.LiquidTopBarButton
@@ -604,9 +604,7 @@ private fun TopBar(
             label = "brandAlpha"
         )
 
-        val backBackdrop = rememberCanvasBackdrop(
-            remember(colors.bgTop) { { drawRect(colors.bgTop) } }
-        )
+        val backBackdrop = rememberCanvasBackdrop(colors.bgTop)
         Box(
             Modifier.height(Ob.TopBarHeight),
             contentAlignment = Alignment.CenterStart,

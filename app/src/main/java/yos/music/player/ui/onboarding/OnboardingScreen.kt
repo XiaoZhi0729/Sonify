@@ -415,7 +415,6 @@ internal fun ThemeScreen(colors: OnboardingColors) {
                             else if (systemDark) "Dark" else "Light"
                     },
                     checkedState = { SettingsLibrary.CustomTheme == "Auto" },
-                    contentBackdrop = null,
                 )
             }
         }
@@ -506,8 +505,6 @@ internal fun SettingsScreen(colors: OnboardingColors) {
                             SettingsLibrary.NowplayingBackgroundEffect = on
                         },
                         checkedState = { SettingsLibrary.NowplayingBackgroundEffect },
-                        // 引导页里开关身后是纯底色，给一个平面采样源兜底。
-                        contentBackdrop = null,
                     )
                 }
             }

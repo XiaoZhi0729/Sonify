@@ -833,6 +833,8 @@
     <string name="settings_performance_ui_glass_material_liquid">液態玻璃</string>
     <string name="onboarding_phone_format_error">手機號碼格式不正確，請檢查後重試</string>
     <string name="settings_performance_ui_glass_material_frosted">混色模糊</string>
+    <string name="settings_performance_ui_glass_diffusion">玻璃擴散度</string>
+    <string name="settings_performance_ui_glass_diffusion_reset">重設為預設（50%）</string>
 
     <!-- 桌面小工具 -->
     <string name="widget_4x2_name">Sonify 播放器 (4×2)</string>
@@ -921,6 +923,8 @@
     <string name="bottom_bar_setting_behavior_header">互動</string>
     <string name="bottom_bar_setting_auto_collapse_title">滑動時自動收合</string>
     <string name="bottom_bar_setting_auto_collapse_desc">向下瀏覽頁面時自動收合底欄並精簡顯示播放控制項</string>
+    <string name="bottom_bar_setting_detach_search_title">獨立搜尋按鈕</string>
+    <string name="bottom_bar_setting_detach_search_desc">靜止時將搜尋標籤拆分為右側獨立玻璃圓鈕（iOS 27 樣式）</string>
 
     <!-- 自訂主題色 -->
     <string name="settings_performance_ui_accent_color_title">主題色</string>

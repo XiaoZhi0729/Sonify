@@ -233,8 +233,10 @@ fun LiquidDropdownRow(
     destructive: Boolean = false,
 ) {
     // 文字统一单色：深色模式白、浅色模式黑，不随选中态换 primary（选中只靠尾部的勾表达）。
+    val isDarkDropdown = yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme()
     val contentColor = if (destructive) DropdownDestructiveColor
-    else if (yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme()) Color.White else Color.Black
+    else if (isDarkDropdown) Color.White else Color.Black
+    val fallbackPressColor = (if (isDarkDropdown) Color.White else Color(0xFF767680)).copy(alpha = 0.12f)
     val selectedColor = MaterialTheme.colorScheme.primary
     val interactionSource = remember { MutableInteractionSource() }
     // 按下遮罩：M3 涟漪在这层玻璃上会画出方形色斑所以 indication 关掉，但行内补一块
@@ -243,17 +245,24 @@ fun LiquidDropdownRow(
     // 跟手滑选：面板下发状态时，行不再挂 clickable（两个手势状态互相抢事件正是
     // 「先按住再滑动会跳状态」的根因），改由面板手势层统一命中 + 执行 + 画高亮
     val dragSelect = LocalDropdownPanelDragSelect.current
+    val inCascadingChild = yos.music.player.ui.widgets.dropdown.LocalCascadingSubmenuChild.current
     // 行高可能小于 2.0125×17dp（歌曲菜单收紧行距时），未钳制的 squircle 角曲线会在
     // 左右两侧中点自相交出倒三角，必须走钳制版
     val rowShape = squircle(17.dp)
 
     Row(
         modifier = modifier
-            .padding(
-                start = 8.dp,
-                end = 8.dp,
-                top = if (isFirst) 8.dp else 0.dp,
-                bottom = if (isLast) 8.dp else 0.dp,
+            .then(
+                if (inCascadingChild) {
+                    Modifier
+                } else {
+                    Modifier.padding(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = if (isFirst) 8.dp else 0.dp,
+                        bottom = if (isLast) 8.dp else 0.dp,
+                    )
+                }
             )
             .clip(rowShape)
             .then(
@@ -270,7 +279,7 @@ fun LiquidDropdownRow(
                             drawContent()
                             if (pressed) {
                                 drawRoundRect(
-                                    color = contentColor.copy(alpha = 0.10f),
+                                    color = fallbackPressColor,
                                     cornerRadius = CornerRadius(17.dp.toPx()),
                                 )
                             }
@@ -283,7 +292,10 @@ fun LiquidDropdownRow(
                         )
                 }
             )
-            .padding(horizontal = 14.dp, vertical = verticalPadding)
+            .padding(
+                horizontal = if (inCascadingChild) 12.dp else 14.dp,
+                vertical = verticalPadding,
+            )
             .alpha(if (enabled) 1f else 0.4f),
         verticalAlignment = Alignment.CenterVertically,
     ) {

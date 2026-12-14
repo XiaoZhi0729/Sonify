@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import yos.music.player.liquidmenu.ToolbarMenuPortal
+import io.github.neoruaa.glasmio.glass.ToolbarMenuPortal
 
 @Stable
 class DropdownTriggerState internal constructor(

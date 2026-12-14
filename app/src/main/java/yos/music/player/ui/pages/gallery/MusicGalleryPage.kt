@@ -1,7 +1,6 @@
 package yos.music.player.ui.pages.gallery
 
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
@@ -35,8 +34,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -89,14 +90,17 @@ import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.BackdropEffectScope
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.defaultGlassColors
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.applyGlassDragScale
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,10 +128,7 @@ import yos.music.player.ui.widgets.effects.YosFloatingLight
 import yos.music.player.ui.widgets.effects.overlayEffect
 import yos.music.player.ui.widgets.effects.pearmesh.isPearMeshSupported
 import yos.music.player.ui.widgets.effects.warmUpMeshArtwork
-import yos.music.player.ui.widgets.liquid.InteractiveHighlight
 import yos.music.player.ui.widgets.liquid.claimDragGestures
-import yos.music.player.ui.widgets.liquid.classyabaWhiteEdge
-import yos.music.player.ui.widgets.liquid.glassBlurScale
 import yos.music.player.ui.widgets.mochi.rememberMochiSheetState
 import java.util.Locale
 import kotlin.math.abs
@@ -242,137 +243,22 @@ private val GalleryPillHeight = 46.dp
 private val GalleryCounterBottomFromScreen = 112.dp
 
 // =====================================================================================
-// 按钮的液态玻璃材质
-//
-// 配方与 App 内既有玻璃控件**逐项同源**，改动时三处要一起改：
-//   · LiquidTopBarButton（顶栏圆钮 / 返回键 / 艺人页圆钮）
-//   · GlassEffectSetting 的 DemoGlassButton / DemoGlassCapsule（设置页实时预览）
-//   · 本文件（音乐画廊的 3 个圆钮 + 播放药丸）
-// 之所以复制配方而不是抽公共组件：三个场景的形状、尺寸、按压行为、内容色策略都不同，
-// 强行归一会把 LiquidTopBarButton 变成一堆开关（它服务 3 个在用的界面，不宜冒险重构）。
+// 按钮的液态玻璃材质与拖动防穿透（Glasmio 0.1.6 原生 GlassSurface(NavigationGlassMaterial.Clear)）
 // =====================================================================================
 
 /**
- * 玻璃表面纱：叠在采样层之上的那层半透明白。
- *
- * 画廊是**恒为深色**的全屏页（背景是 `bakeDarkOverlay = true` 的封面糊图，且强制
- * 状态栏/导航栏白图标），因此无条件走深色玻璃分支 —— 取值对齐 GlassPreviewCard 的
- * dark 分支（0.10）与 LiquidTopBarButton 的自适应亮度分支（0.10）。
- *
- * **不能**套 LiquidTopBarButton 的浅色主题分支（面 0.76 + 黑图标）：深色照片上
- * 会出现「白芯片 + 白图标」的错配。
+ * 按钮外层拖动防穿透：消费越过 touchSlop 后的拖动，防止从按钮起手拖拽误触画廊根节点的圆弧翻页手势；
+ * 挂在外层热区 Box 上（Main 阶段晚于内层 GlassSurface 执行），因此不干扰内层按压高光、弹性拉伸与点击。
  */
-private val GalleryGlassSurface = Color.White.copy(alpha = 0.10f)
-
-/** 玻璃基准模糊半径：与顶栏圆钮同值，再乘全局「玻璃模糊强度」倍率。 */
-private val GalleryGlassBaseBlur = 4.dp
-
-/**
- * 画廊按钮的按压反馈：**弥散高光跟手 + 朝手指方向微倾 + 按压放大**。
- *
- * 三层接线（每层只用被实证可靠的机制）：
- *  - 点击：标准 `clickable`，`onClick` 直接调业务逻辑——每次重组捕获新闭包，
- *    无 remember 定格问题；焦点卡/播放状态读到的永远是当前值。
- *  - 按压视觉 + 拖动认领：[galleryPressGesture]（`claimDragGestures` +
- *    `InteractiveHighlight` 的 external 驱动接口）。**不使用
- *    `pressOnlyModifier`**：它的 `awaitFirstDown()` 要求"未消费"的 DOWN，
- *    在本页实机两种链序下都拿不到事件（clickable 正常触发而按压层饿死，
- *    诊断日志 GALLERY_PLAY 实证），而 `claimDragGestures` 的
- *    `awaitFirstDown(requireUnconsumed = false)` 消费免疫——同一节点上
- *    LiquidTopBarButton draggable 分支正是用 external 接口驱动视觉的。
- *  - 拖动认领：越过 touchSlop 后消费指针，从按钮起手的拖动**不再穿透**到
- *    页面根节点的翻页手势（恢复最初设计：按住按钮拖只让按钮倾斜跟手）。
- */
-@Composable
-private fun rememberGalleryHighlight(scope: kotlinx.coroutines.CoroutineScope): InteractiveHighlight =
-    remember(scope) {
-        InteractiveHighlight(
-            animationScope = scope,
-            // 画廊恒为深色底：光晕峰值走 InteractiveHighlight 的深色档（0.15）
-            isDarkMode = true
-        )
-    }
-
-/**
- * 按压手势层：DOWN 即驱动高光（点击也有按压反馈），拖动跟手微倾；
- * 越过 touchSlop 后消费指针＝认领拖动，页面翻页手势不再接管。
- */
-private fun Modifier.galleryPressGesture(highlight: InteractiveHighlight): Modifier =
-    pointerInput(highlight) {
-        var pos = Offset.Zero
+private fun Modifier.galleryButtonClaimDrag(enabled: Boolean): Modifier =
+    if (!enabled) this else pointerInput(Unit) {
         claimDragGestures(
-            onStart = { down ->
-                pos = down.position
-                highlight.externalDragStart(down.position)
-            },
-            onEnd = { highlight.externalDragEnd() },
-            onCancel = { highlight.externalDragEnd() },
-            onDrag = { delta ->
-                pos += delta
-                highlight.externalDragMove(pos)
-            }
+            onStart = {},
+            onEnd = {},
+            onCancel = {},
+            onDrag = {},
         )
     }
-
-/** 按压时的变换（放大 + 朝手指方向倾斜）。绘制期直读，不触发重组。 */
-private fun Modifier.galleryPressTransform(
-    highlight: InteractiveHighlight,
-    pressLift: Dp
-): Modifier = graphicsLayer {
-    val progress = highlight.pressProgress
-    val scale = 1f + pressLift.toPx() / size.height * progress
-    scaleX = scale
-    scaleY = scale
-    // 朝手指方向微倾（≤5%），与 LiquidTopBarButton 同一公式与上限
-    val pressOffset = highlight.offset
-    translationX = size.minDimension * 0.05f * pressOffset.x / size.maxDimension
-    translationY = size.minDimension * 0.05f * pressOffset.y / size.maxDimension
-}
-
-/** 按压时的轻微压暗（高光是加色，需要一点减色来体现"按下去"）。 */
-private fun Modifier.galleryPressDim(highlight: InteractiveHighlight): Modifier =
-    drawWithContent {
-        drawContent()
-        val progress = highlight.pressProgress
-        if (progress > 0f) {
-            drawRect(Color.Black.copy(alpha = 0.03f * progress))
-        }
-    }
-
-/**
- * 按钮的玻璃底 + ClassYaba 同款双层边框（两边黑、上下白高光）。
- *
- * `highlight = classyabaBlackRim` 走库内自带缓存的 `HighlightNode`（形状未变不重录），
- * `.classyabaWhiteEdge(shape)` 挂在 `emptyBackdrop` 上叠加纯描边不额外采样玻璃；
- * `shadow` 传 null 避免多余离屏投影开销。
- * `effects` / `onDrawSurface` 必须由调用方用 remember 产出**稳定实例** ——
- * `DrawBackdropElement.equals` 逐项按引用比较，内联 lambda 每次重组都判「参数变了」，
- * 会触发 invalidateDrawCache 风暴（LiquidBottomTabs 记过同款教训）。
- */
-private fun Modifier.galleryGlass(
-    backdrop: Backdrop,
-    shapeProvider: () -> Shape,
-    effects: BackdropEffectScope.() -> Unit,
-    surface: DrawScope.() -> Unit
-): Modifier = drawBackdrop(
-    backdrop = backdrop,
-    shape = shapeProvider,
-    effects = effects,
-    highlight = null,
-    shadow = null,
-    onDrawSurface = surface
-).classyabaWhiteEdge(shape = shapeProvider)
-
-/** 玻璃效果链：vibrancy + blur(4dp × 倍率) + 折射（API 33+）。 */
-private fun glassEffectsOf(glassScale: Float): BackdropEffectScope.() -> Unit = {
-    vibrancy()
-    blur(GalleryGlassBaseBlur.toPx() * glassScale)
-    // lens 走 RuntimeShader，API 33 以下没有；与项目其余玻璃控件同一道门禁
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        lens(8.dp.toPx(), 24.dp.toPx())
-    }
-}
-
 
 /** 以 [song] 为起点、当前 FM 队列为上下文开始播放。 */
 private fun playGallerySong(scope: CoroutineScope, song: KugouNewSong) {
@@ -764,23 +650,25 @@ fun MusicGalleryPage(navController: NavController) {
             warmUpMeshArtwork(context, focusedUri)
         }
 
-        // ---------- 按钮玻璃的采样源（页内 LayerBackdrop） ----------
-        // 录制范围 = 背景 + 顶部 scrim + 4 张封面卡，见 [galleryBackdropTarget] 与文件头
-        // 「按钮玻璃的采样边界」注释。开关关闭时不挂录制节点：没人采样就没有全屏重录。
+        // ---------- 按钮玻璃的采样源（页内 Glasmio LayerBackdrop） ----------
+        // 录制范围 = 背景 + 顶部 scrim + 4 张封面卡；开关关闭时 captureEnabled=false 零录制开销。
+        // reuseContent=true 录制一次并直接复用到屏幕，避免每帧把网格背景和 4 张封面画两遍。
         val glassOn = SettingsLibrary.BarBlurEffect
-        val glassScale = glassBlurScale
         val pageBackdrop = rememberLayerBackdrop()
-        val glassEffects = remember(glassScale) { glassEffectsOf(glassScale) }
-        // 显式声明 receiver 类型：`remember { { drawRect(..) } }` 的嵌套 lambda
-        // Kotlin 推不出接收者，会报 CANNOT_INFER_PARAMETER_TYPE。
-        val glassSurface: DrawScope.() -> Unit = remember {
-            { drawRect(GalleryGlassSurface) }
+        val accentColor = MaterialTheme.colorScheme.primary
+        val galleryGlassColors = remember(accentColor) {
+            defaultGlassColors(isDark = true, accent = accentColor)
         }
 
         Box(
             Modifier
                 .fillMaxSize()
-                .then(if (glassOn) Modifier.layerBackdrop(pageBackdrop) else Modifier)
+                .conditionalLayerBackdrop(
+                    backdrop = pageBackdrop,
+                    captureEnabled = glassOn,
+                    reuseContent = true,
+                )
+                .trackBackdropPosition(pageBackdrop)
         ) {
             if (useMeshBg && songCount > 0) {
                 YosFloatingLight(
@@ -870,87 +758,87 @@ fun MusicGalleryPage(navController: NavController) {
             }
         }
 
-        // ---------- 顶栏（独立重组作用域，收藏状态变化不波及背景/卡片） ----------
-        GalleryTopBar(
-            songs = songs,
-            songCount = songCount,
-            scroll = { scrollIndex },
-            pageBackdrop = pageBackdrop,
-            glassOn = glassOn,
-            glassEffects = glassEffects,
-            glassSurface = glassSurface,
-            onBack = { navController.popBackStackSafely() },
-            onOpenSettings = {
-                Vibrator.click(context)
-                settingsSheetState.show()
-            },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                // start 16dp / top 5dp：与其余页面 54dp 顶栏的返回键同一落点
-                .padding(start = 16.dp, end = 24.dp, top = 5.dp)
-        )
+        // ---------- 顶栏与底部控件位于录制层之外，安全下发深色玻璃配色与 GlasmioBackdropProvider ----------
+        GlasmioBackdropProvider(pageBackdrop) {
+            CompositionLocalProvider(LocalGlassColors provides galleryGlassColors) {
+                GalleryTopBar(
+                    songs = songs,
+                    songCount = songCount,
+                    scroll = { scrollIndex },
+                    pageBackdrop = pageBackdrop,
+                    glassOn = glassOn,
+                    onBack = { navController.popBackStackSafely() },
+                    onOpenSettings = {
+                        Vibrator.click(context)
+                        settingsSheetState.show()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        // start 16dp / top 5dp：与其余页面 54dp 顶栏的返回键同一落点
+                        .padding(start = 16.dp, end = 24.dp, top = 5.dp)
+                )
 
-        // ---------- 文字区：当前歌 ↔ 下一首 的交叉淡化（Draw 阶段淡出，零每帧重组） ----------
-        GalleryTitleCrossfade(
-            songs = songs,
-            songCount = songCount,
-            scroll = { scrollIndex },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                // 横屏时文字只占左栏，避免压到右侧的卡片环
-                .fillMaxWidth(if (isLandscape) 0.44f else 1f)
-                .statusBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 88.dp)
-        )
+                // ---------- 文字区：当前歌 ↔ 下一首 的交叉淡化（Draw 阶段淡出，零每帧重组） ----------
+                GalleryTitleCrossfade(
+                    songs = songs,
+                    songCount = songCount,
+                    scroll = { scrollIndex },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        // 横屏时文字只占左栏，避免压到右侧的卡片环
+                        .fillMaxWidth(if (isLandscape) 0.44f else 1f)
+                        .statusBarsPadding()
+                        .padding(start = 24.dp, end = 24.dp, top = 88.dp)
+                )
 
-        // ---------- 计数器：当前聚焦位在队列中的位置 ----------
-        if (songCount > 0) {
-            GalleryCounter(
-                songCount = songCount,
-                scroll = { scrollIndex },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    // 药丸右上方：右侧 28dp、距**屏幕底边** 96dp。
-                    // navigationBarsPadding() 已先让出手势栏，故内边距要扣掉这一份。
-                    .navigationBarsPadding()
-                    .padding(
-                        end = 28.dp,
-                        bottom = (GalleryCounterBottomFromScreen - navigationBarInset)
-                            .coerceAtLeast(0.dp)
+                // ---------- 计数器：当前聚焦位在队列中的位置 ----------
+                if (songCount > 0) {
+                    GalleryCounter(
+                        songCount = songCount,
+                        scroll = { scrollIndex },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            // 药丸右上方：右侧 28dp、距**屏幕底边** 96dp。
+                            // navigationBarsPadding() 已先让出手势栏，故内边距要扣掉这一份。
+                            .navigationBarsPadding()
+                            .padding(
+                                end = 28.dp,
+                                bottom = (GalleryCounterBottomFromScreen - navigationBarInset)
+                                    .coerceAtLeast(0.dp)
+                            )
                     )
-            )
-        }
+                }
 
-        // ---------- 底部播放控件：上一首 + 播放药丸 + 下一首 ----------
-        if (songCount > 0) {
-            GalleryBottomControls(
-                songs = songs,
-                songCount = songCount,
-                scroll = { scrollIndex },
-                settleTarget = { settleTarget },
-                pageBackdrop = pageBackdrop,
-                glassOn = glassOn,
-                glassEffects = glassEffects,
-                glassSurface = glassSurface,
-                onStepSong = ::stepSong,
-                onCancelButtonFollow = {
-                    buttonFollowJob?.cancel()
-                    buttonFollowJob = null
-                },
-                modifier = Modifier
-                    // 横屏时控件贴左栏底部，避开右侧卡片环
-                    .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
-                    // 距**屏幕底边**（含手势栏）44dp：navigationBarsPadding 已让出 inset，
-                    // 这里扣掉它，实机量出来才是设计值而不是 设计值 + inset。
-                    .navigationBarsPadding()
-                    .padding(
-                        start = if (isLandscape) 24.dp else 0.dp,
-                        bottom = (GalleryPillBottomFromScreen - navigationBarInset)
-                            .coerceAtLeast(0.dp)
+                // ---------- 底部播放控件：上一首 + 播放药丸 + 下一首 ----------
+                if (songCount > 0) {
+                    GalleryBottomControls(
+                        songs = songs,
+                        songCount = songCount,
+                        scroll = { scrollIndex },
+                        settleTarget = { settleTarget },
+                        pageBackdrop = pageBackdrop,
+                        glassOn = glassOn,
+                        onStepSong = ::stepSong,
+                        onCancelButtonFollow = {
+                            buttonFollowJob?.cancel()
+                            buttonFollowJob = null
+                        },
+                        modifier = Modifier
+                            // 横屏时控件贴左栏底部，避开右侧卡片环
+                            .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
+                            // 距**屏幕底边**（含手势栏）44dp：navigationBarsPadding 已让出 inset，
+                            // 这里扣掉它，实机量出来才是设计值而不是 设计值 + inset。
+                            .navigationBarsPadding()
+                            .padding(
+                                start = if (isLandscape) 24.dp else 0.dp,
+                                bottom = (GalleryPillBottomFromScreen - navigationBarInset)
+                                    .coerceAtLeast(0.dp)
+                            )
                     )
-            )
+                }
+            }
         }
 
         // ---------- 加载 / 空态 ----------
@@ -1009,8 +897,6 @@ private fun GalleryTopBar(
     scroll: () -> Float,
     pageBackdrop: Backdrop,
     glassOn: Boolean,
-    glassEffects: BackdropEffectScope.() -> Unit,
-    glassSurface: DrawScope.() -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -1035,8 +921,6 @@ private fun GalleryTopBar(
             iconRes = R.drawable.ic_back,
             backdrop = pageBackdrop,
             glassOn = glassOn,
-            glassEffects = glassEffects,
-            glassSurface = glassSurface,
             contentDescription = stringResource(R.string.page_music_gallery_back),
             iconSize = 18.dp,
             // 与顶栏返回键同一套光学参数：ic_back 18dp、x -2dp
@@ -1068,8 +952,6 @@ private fun GalleryTopBar(
             else R.drawable.ic_artist_star,
             backdrop = pageBackdrop,
             glassOn = glassOn,
-            glassEffects = glassEffects,
-            glassSurface = glassSurface,
             contentDescription = stringResource(
                 if (focusedFavorite) R.string.song_menu_unfavorite
                 else R.string.song_menu_favorite
@@ -1097,8 +979,6 @@ private fun GalleryTopBar(
             iconRes = R.drawable.ic_gallery_settings,
             backdrop = pageBackdrop,
             glassOn = glassOn,
-            glassEffects = glassEffects,
-            glassSurface = glassSurface,
             contentDescription = stringResource(R.string.page_music_gallery_settings_title),
             onClick = onOpenSettings
         )
@@ -1229,8 +1109,6 @@ private fun GalleryBottomControls(
     settleTarget: () -> Int?,
     pageBackdrop: Backdrop,
     glassOn: Boolean,
-    glassEffects: BackdropEffectScope.() -> Unit,
-    glassSurface: DrawScope.() -> Unit,
     onStepSong: (Int) -> Unit,
     onCancelButtonFollow: () -> Unit,
     modifier: Modifier = Modifier
@@ -1269,7 +1147,6 @@ private fun GalleryBottomControls(
         }
     }
 
-    val pillHighlight = rememberGalleryHighlight(scope)
     val playLabel = stringResource(
         if (isFocusedPlaying) R.string.fm_button_pause else R.string.normal_button_play
     )
@@ -1282,8 +1159,6 @@ private fun GalleryBottomControls(
             iconRes = R.drawable.ic_nowplaying_rewind,
             backdrop = pageBackdrop,
             glassOn = glassOn,
-            glassEffects = glassEffects,
-            glassSurface = glassSurface,
             contentDescription = stringResource(R.string.page_music_gallery_prev),
             iconTint = Color.White.copy(alpha = if (canGoPrevious) 1f else 0.35f),
             buttonSize = GalleryPillHeight,
@@ -1292,61 +1167,80 @@ private fun GalleryBottomControls(
             enabled = canGoPrevious,
             onClick = { onStepSong(-1) }
         )
-        // 开关翻转必须换 key 强制重建节点：库内 DrawBackdropElement 会被 Compose 原地
-        // update（不重建录制管线），模糊层从此不出图、只剩半透明表面色。
         key(glassOn) {
             Box(
-                Modifier
-                    .galleryPressTransform(pillHighlight, GalleryPillPressLift)
-                    .width(GalleryPillWidth)
-                    .height(GalleryPillHeight)
-                    .then(
-                        if (glassOn) {
-                            Modifier
-                                .galleryGlass(
-                                    backdrop = pageBackdrop,
-                                    shapeProvider = GalleryPillShapeProvider,
-                                    effects = glassEffects,
-                                    surface = glassSurface
-                                )
-                                .galleryPressDim(pillHighlight)
-                        } else {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f))
-                                .galleryPressDim(pillHighlight)
-                        }
-                    )
-                    .then(pillHighlight.modifier)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { playFocused() }
-                    .galleryPressGesture(pillHighlight)
+                modifier = Modifier
+                    .galleryButtonClaimDrag(enabled = true)
                     .semantics {
                         role = Role.Button
                         contentDescription = playLabel
                     },
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = if (isFocusedPlaying) {
-                        painterResource(R.drawable.ic_nowplaying_pause)
-                    } else {
-                        painterResource(R.drawable.button_icon_play)
-                    },
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(if (isFocusedPlaying) 17.dp else 27.dp)
-                )
+                if (glassOn) {
+                    GlassSurface(
+                        backdrop = pageBackdrop,
+                        shape = GalleryPillGlassShape,
+                        material = NavigationGlassMaterial.Clear,
+                        nativeNavigationFlex = true,
+                        onClick = { playFocused() },
+                        modifier = Modifier
+                            .width(GalleryPillWidth)
+                            .height(GalleryPillHeight),
+                    ) {
+                        Icon(
+                            painter = if (isFocusedPlaying) {
+                                painterResource(R.drawable.ic_nowplaying_pause)
+                            } else {
+                                painterResource(R.drawable.button_icon_play)
+                            },
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(if (isFocusedPlaying) 17.dp else 27.dp)
+                        )
+                    }
+                } else {
+                    val fallbackHighlight = remember(scope) { InteractiveHighlight(scope) }
+                    Box(
+                        Modifier
+                            .graphicsLayer {
+                                applyGlassDragScale(
+                                    pressProgress = fallbackHighlight.pressProgress,
+                                    offset = fallbackHighlight.offset,
+                                    nativeButtonLift = true,
+                                    allowPressOvershoot = true,
+                                )
+                            }
+                            .width(GalleryPillWidth)
+                            .height(GalleryPillHeight)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .then(fallbackHighlight.modifier)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { playFocused() }
+                            .then(fallbackHighlight.gestureModifier),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = if (isFocusedPlaying) {
+                                painterResource(R.drawable.ic_nowplaying_pause)
+                            } else {
+                                painterResource(R.drawable.button_icon_play)
+                            },
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(if (isFocusedPlaying) 17.dp else 27.dp)
+                        )
+                    }
+                }
             }
         }
         GalleryCircleButton(
             iconRes = R.drawable.ic_nowplaying_fforward,
             backdrop = pageBackdrop,
             glassOn = glassOn,
-            glassEffects = glassEffects,
-            glassSurface = glassSurface,
             contentDescription = stringResource(R.string.page_music_gallery_next),
             iconTint = Color.White,
             buttonSize = GalleryPillHeight,
@@ -1547,23 +1441,18 @@ private fun rememberGalleryCardShadow(nodeSize: Dp): ImageBitmap? {
 }
 
 /**
- * 圆形玻璃按钮（顶栏收藏 / 设置，以及底部上一首 / 下一首）。
+ * 圆形玻璃按钮（顶栏返回 / 收藏 / 设置，以及底部上一首 / 下一首）。
  *
  * 两种外观按「工具栏液态玻璃」开关切换：
- *  - 开：液态玻璃圆钮 —— 采样页内 [pageBackdrop]（背景糊图 + 4 张封面卡），
- *    vibrancy + blur + 折射 + ClassYaba 双层描边（左右黑、上下白高光）+ 表面纱，
- *    按压有弥散高光与轻微放大。
- *  - 关：退回半透明白圆（白 [fallbackSurfaceAlpha]）。
- *
- * [glassEffects] / [glassSurface] 由调用方 remember 后传入，理由见 [galleryGlass]。
+ *  - 开：Glasmio 原生 `GlassSurface(NavigationGlassMaterial.Clear, nativeNavigationFlex = true)`，
+ *    实时采样深色封面背景 + 4 张封面卡；外层 48dp 热区挂载 [galleryButtonClaimDrag] 防止拖动穿透至圆弧翻页。
+ *  - 关：退回半透明白圆（白 [fallbackSurfaceAlpha]）+ Glasmio 原生按压弹性反馈。
  */
 @Composable
 private fun GalleryCircleButton(
     iconRes: Int,
     backdrop: Backdrop,
     glassOn: Boolean,
-    glassEffects: BackdropEffectScope.() -> Unit,
-    glassSurface: DrawScope.() -> Unit,
     contentDescription: String? = null,
     iconTint: Color = Color.White,
     buttonSize: Dp = 42.dp,
@@ -1574,17 +1463,9 @@ private fun GalleryCircleButton(
     onClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
-    val highlight = rememberGalleryHighlight(scope)
     val painter = painterResource(iconRes)
-    LaunchedEffect(enabled) {
-        if (!enabled) highlight.externalDragEnd()
-    }
-    // 开关翻转必须换 key 强制重建节点，否则库内 DrawBackdropElement 会被原地 update、
-    // 模糊层不出图（同 LiquidBottomTabs 记过的坑）。key 是组合级 API，包住整个 Box。
     val touchSize = if (buttonSize < GalleryMinTouchTarget) GalleryMinTouchTarget else buttonSize
     key(glassOn) {
-        // 外层为热区，内层为视觉与玻璃，热区不小于 48dp
         Box(
             modifier
                 .size(touchSize)
@@ -1593,74 +1474,85 @@ private fun GalleryCircleButton(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) { onClick() }
-                // 按压视觉 + 拖动认领（消费免疫，见 galleryPressGesture 注释）
-                .then(if (enabled) Modifier.galleryPressGesture(highlight) else Modifier)
+                .galleryButtonClaimDrag(enabled = enabled)
                 .semantics {
                     role = Role.Button
                     if (!enabled) disabled()
                 },
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                Modifier
-                    .size(buttonSize)
-                    // 放大 + 朝手指方向微倾作用在整个按钮（玻璃/边框/图标同一图层），
-                    // 而不是 drawBackdrop 的采样层：采样层内动会让磨砂内容在固定圆形窗口里
-                    // 滑动（看着像被圆罩圈住），图标也不会跟玻璃一起动。
-                    .galleryPressTransform(highlight, GalleryCirclePressLift)
-                    .then(
-                        if (glassOn) {
-                            Modifier
-                                .galleryGlass(
-                                    backdrop = backdrop,
-                                    shapeProvider = GalleryCircleShapeProvider,
-                                    effects = glassEffects,
-                                    surface = glassSurface
-                                )
-                                // 玻璃之上的轻微压暗，让"按下去"有减色依据
-                                .galleryPressDim(highlight)
-                        } else {
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = fallbackSurfaceAlpha))
-                                .galleryPressDim(highlight)
-                        }
+            if (glassOn) {
+                GlassSurface(
+                    backdrop = backdrop,
+                    shape = CircleShape,
+                    material = NavigationGlassMaterial.Clear,
+                    nativeNavigationFlex = true,
+                    enabled = enabled,
+                    onClick = onClick,
+                    modifier = Modifier.size(buttonSize),
+                ) {
+                    Icon(
+                        painter = painter,
+                        contentDescription = contentDescription,
+                        tint = iconTint,
+                        modifier = Modifier
+                            .size(iconSize)
+                            .offset(x = iconOffset.x, y = iconOffset.y)
                     )
-                    // 弥散高光：夹在材质与图标之间，盖在玻璃上、图标之下
-                    .then(highlight.modifier),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painter,
-                    contentDescription = contentDescription,
-                    tint = iconTint,
-                    modifier = Modifier
-                        .size(iconSize)
-                        .offset(x = iconOffset.x, y = iconOffset.y)
-                )
+                }
+            } else {
+                val scope = rememberCoroutineScope()
+                val highlight = remember(scope) { InteractiveHighlight(scope) }
+                LaunchedEffect(enabled) {
+                    if (!enabled) highlight.cancelPress()
+                }
+                Box(
+                    Modifier
+                        .size(buttonSize)
+                        .graphicsLayer {
+                            applyGlassDragScale(
+                                pressProgress = highlight.pressProgress,
+                                offset = highlight.offset,
+                                nativeButtonLift = true,
+                                allowPressOvershoot = true,
+                            )
+                        }
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = fallbackSurfaceAlpha))
+                        .then(if (enabled) highlight.modifier else Modifier)
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClick,
+                        )
+                        .then(if (enabled) highlight.gestureModifier else Modifier),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painter,
+                        contentDescription = contentDescription,
+                        tint = iconTint,
+                        modifier = Modifier
+                            .size(iconSize)
+                            .offset(x = iconOffset.x, y = iconOffset.y)
+                    )
+                }
             }
         }
     }
 }
 
-/** 圆钮按压放大当量：42dp 圆上 +6dp ≈ 14%（与主页「更多」圆钮同规格）。 */
-private val GalleryCirclePressLift = 6.dp
-
 /** 圆钮最小触控热区（视觉尺寸更小时热区取该值）。 */
 private val GalleryMinTouchTarget = 48.dp
 
-/**
- * 播放药丸按压放大当量：46dp 高上 +6dp ≈ 13%。
- * 与圆钮取同一当量而不是同一比例——两个按钮相邻，放大"幅度"一致比"比例"一致更像一套控件。
- */
-private val GalleryPillPressLift = 6.dp
+/** 播放药丸的玻璃形状（惰性构造，避免 JVM 单测在 JDK 17 下 `<clinit>` 触发加载 Java 21 `Capsule`）。 */
+private object GalleryShapes {
+    val pill: Shape by lazy(LazyThreadSafetyMode.NONE) { Capsule() }
+}
 
-/** 播放药丸的玻璃形状：真胶囊（非玻璃分支仍用 CircleShape，保持历史像素）。 */
-private val GalleryPillGlassShape = Capsule()
-
-/** 稳定形状 Provider：避免 DrawBackdropElement 每次重组因新 lambda 触发 invalidateDrawCache。 */
-private val GalleryCircleShapeProvider: () -> Shape = { CircleShape }
-private val GalleryPillShapeProvider: () -> Shape = { GalleryPillGlassShape }
+private val GalleryPillGlassShape: Shape
+    get() = GalleryShapes.pill
 
 /** 顶部 scrim 渐变画刷：覆盖标题区与歌手名。 */
 private val GalleryTopScrimBrush = Brush.verticalGradient(

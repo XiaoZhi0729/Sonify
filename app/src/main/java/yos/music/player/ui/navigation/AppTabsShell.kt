@@ -15,8 +15,10 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -47,6 +49,12 @@ fun AppTabsShell(
     // 封面取色渐变源：由外壳算好传入，四个 Tab 根页各自 opt-in（见 PageGradientRoot）。
     // 只在根页生效，二级页（艺人页/专辑页/歌单页）继续用各自的提取色。
     trackGradient: TrackBackdropGradient? = null,
+    // 平板侧栏展开/收起变形动画期间为 true：延迟隐藏 Tab（alpha == 0）的宽度重测，
+    // 避免其余 3 个不可见房子随 paneWidth 每帧触发 BoxWithConstraints / LazyVerticalGrid 子组合。
+    sidebarMorphing: () -> Boolean = { false },
+    // 汇报是否正处于 200ms Tab 交叉淡化期（任一房子 alpha 严格位于 (0, 1)），
+    // 供宿主在交叉淡化期临时回退到外层 navBackdrop 以保持双页融合采样无损。
+    houseTransitioningState: androidx.compose.runtime.MutableState<Boolean>? = null,
 ) {
     val homeAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Home) 1f else 0f,
@@ -68,6 +76,30 @@ fun AppTabsShell(
         animationSpec = tween(200),
         label = "favorites-house-alpha"
     )
+    if (houseTransitioningState != null) {
+        val targetHome = rememberUpdatedState(if (selectedHouse == HouseId.Home) 1f else 0f)
+        val targetLib = rememberUpdatedState(if (selectedHouse == HouseId.Library) 1f else 0f)
+        val targetSearch = rememberUpdatedState(if (selectedHouse == HouseId.Search) 1f else 0f)
+        val targetFav = rememberUpdatedState(if (selectedHouse == HouseId.Favorites) 1f else 0f)
+        val anyTransitioning by remember(
+            homeAlphaState,
+            libraryAlphaState,
+            searchAlphaState,
+            favoritesAlphaState,
+        ) {
+            derivedStateOf {
+                homeAlphaState.value != targetHome.value ||
+                    libraryAlphaState.value != targetLib.value ||
+                    searchAlphaState.value != targetSearch.value ||
+                    favoritesAlphaState.value != targetFav.value
+            }
+        }
+        androidx.compose.runtime.SideEffect {
+            if (houseTransitioningState.value != anyTransitioning) {
+                houseTransitioningState.value = anyTransitioning
+            }
+        }
+    }
 
     // ---------- 系统返回隔离（侧滑串栈 bug 的修复，详见 HouseBackDispatcherOwner） ----------
     // 三个 house 各持一个私有 NavigationEventDispatcher；house 内所有 BackHandler（含
@@ -126,6 +158,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = homeBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(homeController)
@@ -139,6 +172,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = libraryBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(libraryController)
@@ -152,6 +186,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = searchBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(searchController)
@@ -165,6 +200,7 @@ fun AppTabsShell(
                 drawWhenHidden = probe.houseLayersDrawWhenHidden,
                 modulateAlpha = probe.houseModulateAlpha,
                 backOwner = favoritesBackOwner,
+                sidebarMorphing = sidebarMorphing,
             ) {
                 CompositionLocalProvider(
                     LocalArtistNavigator provides rememberArtistNavigator(favoritesController)
@@ -183,6 +219,7 @@ private fun HouseLayer(
     drawWhenHidden: Boolean,
     modulateAlpha: Boolean,
     backOwner: HouseBackDispatcherOwner,
+    sidebarMorphing: () -> Boolean,
     content: @Composable () -> Unit
 ) {
     // 驱动底栏遮罩与页内页面同帧同步：必须共享同一个 animateFloatAsState 状态，
@@ -195,10 +232,31 @@ private fun HouseLayer(
     val houseScrimTransition = remember(alphaState, houseTransitioning) {
         PageScrimTransition(progress = alphaState, transitioning = houseTransitioning)
     }
+    val activeState = rememberUpdatedState(active)
+    val frozenConstraints = remember { arrayOfNulls<Constraints>(1) }
+    val deferredHiddenMeasure = remember(alphaState, activeState, frozenConstraints) {
+        Modifier.layout { measurable, constraints ->
+            // 不可见房子（!active && alpha == 0f）始终复用冻结约束，不再于平板侧栏形变结束的同一帧
+            // 把 3 个隐藏房子（主页/搜索/喜爱）与当前页同时唤醒重测重绘（消除 74ms 末帧尖峰）；
+            // 一旦切到该房子或开始淡入，立刻以最新窗格约束一次性测量到位。
+            val hidden = !activeState.value && alphaState.value == 0f
+            val measureConstraints = if (hidden) {
+                frozenConstraints[0] ?: constraints.also { frozenConstraints[0] = it }
+            } else {
+                frozenConstraints[0] = constraints
+                constraints
+            }
+            val placeable = measurable.measure(measureConstraints)
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeable.place(0, 0)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(deferredHiddenMeasure)
             .zIndex(if (active) 1f else 0f)
             .graphicsLayer {
                 this.alpha = alphaState.value

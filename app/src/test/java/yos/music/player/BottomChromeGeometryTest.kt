@@ -81,4 +81,93 @@ class BottomChromeGeometryTest {
         }
         assertTrue(rect(false, 1f, 70f).width >= 1f)
     }
+
+    @Test
+    fun portraitDemoBottomBarAlignsCompactMiniWithCenteredCircles() {
+        val edgeInset = (58f - 43f) / 2f // 7.5
+        val expanded = bottomChromeMiniRect(
+            width = 400f,
+            height = 800f,
+            expandedNavigationWidth = 372f,
+            expandedNavigationHeight = 58f,
+            navigationInset = 24f,
+            miniHeight = 43f,
+            split = false,
+            gap = 5f,
+            compactGap = 8f,
+            progress = 0f,
+            compactEdgeInset = edgeInset,
+        )
+        assertEquals(14f, expanded.left, .001f)
+        assertEquals(386f, expanded.right, .001f)
+        assertEquals(713f, expanded.bottom, .001f)
+
+        val compact = bottomChromeMiniRect(
+            width = 400f,
+            height = 800f,
+            expandedNavigationWidth = 372f,
+            expandedNavigationHeight = 58f,
+            navigationInset = 24f,
+            miniHeight = 43f,
+            split = false,
+            gap = 5f,
+            compactGap = 8f,
+            progress = 1f,
+            compactEdgeInset = edgeInset,
+        )
+        // Left circle [21.5, 64.5], gap 8 -> mini left 72.5; right mirror -> 327.5
+        assertEquals(72.5f, compact.left, .001f)
+        assertEquals(327.5f, compact.right, .001f)
+        assertEquals(768.5f, compact.bottom, .001f)
+        assertEquals(43f, compact.height, .001f)
+    }
+
+    @Test
+    fun phoneLandscapeStacksCenteredMiniAboveHorizontalBar() {
+        val expanded = bottomChromeMiniRect(
+            width = 850f,
+            height = 393f,
+            expandedNavigationWidth = 520f,
+            expandedNavigationHeight = 46f,
+            navigationInset = 24f,
+            miniHeight = 43f,
+            split = false,
+            gap = 5f,
+            compactGap = 8f,
+            progress = 0f,
+            compactHeight = 43f,
+        )
+        assertEquals(165f, expanded.left, .001f)
+        assertEquals(685f, expanded.right, .001f)
+        assertEquals(318f, expanded.bottom, .001f)
+        assertEquals(43f, expanded.height, .001f)
+    }
+
+    @Test
+    fun tabletSidebarPushShiftsAndCentersMiniWithinRightPane() {
+        assertTrue(isTabletNavigationMode(600))
+        assertTrue(isTabletNavigationMode(800))
+        assertFalse(isTabletNavigationMode(411))
+
+        val shifted = bottomChromeMiniRect(
+            width = 1200f,
+            height = 800f,
+            expandedNavigationWidth = 0f,
+            expandedNavigationHeight = 0f,
+            navigationInset = 24f,
+            miniHeight = 62f,
+            split = false,
+            gap = 5f,
+            compactGap = 8f,
+            progress = 0f,
+            bottomBarVisibility = 0f,
+            contentStartInset = 320f,
+            miniMaxWidth = 680f,
+        )
+        // Right pane [320, 1200] (width 880), centered 680 -> [420, 1100]
+        assertEquals(420f, shifted.left, .001f)
+        assertEquals(1100f, shifted.right, .001f)
+        assertEquals(776f, shifted.bottom, .001f)
+        assertEquals(62f, shifted.height, .001f)
+    }
 }

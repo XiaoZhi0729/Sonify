@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -183,7 +183,7 @@ fun ListPopupLayout(
     onDismissFinished: (() -> Unit)? = null,
     maxHeight: Dp? = null,
     minWidth: Dp = ListPopupDefaults.MinWidth,
-    liquidGlassBackdrop: Backdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     onFractionProgress: ((Float) -> Unit)? = null,
     collapseSize: IntSize? = null,
     collapseExtra: DpSize = DpSize.Zero,
@@ -194,7 +194,7 @@ fun ListPopupLayout(
     surfaceAlpha: Float? = null,
     zIndex: Float = 0f,
     forceWindowHost: Boolean = false,
-    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
+    sourcePortal: io.github.neoruaa.glasmio.glass.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     var parentBounds by remember { mutableStateOf(IntRect.Zero) }
@@ -220,7 +220,7 @@ fun ListPopupLayout(
         show = show,
         onDismissRequest = { onDismissRequest?.invoke() },
         onDismissFinished = { onDismissFinished?.invoke() },
-        backdrop = liquidGlassBackdrop,
+        glasmioBackdrop = glasmioBackdrop,
         anchorBoundsInWindow = parentBounds,
         positionProvider = popupPositionProvider,
         alignment = alignment,

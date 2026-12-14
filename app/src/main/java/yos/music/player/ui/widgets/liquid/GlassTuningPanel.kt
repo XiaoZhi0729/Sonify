@@ -1,6 +1,5 @@
 package yos.music.player.ui.widgets.liquid
 
-import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,10 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -30,11 +31,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,72 +42,55 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
 import kotlin.math.roundToInt
 import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.mochi.MochiSlider
+import yos.music.player.ui.widgets.mochi.MochiSliderColors
+import yos.music.player.ui.widgets.mochi.MochiSliderDefaults
 
 /**
- * ══ 玻璃调试面板（**唯一实现**）════════════════════════════════════════════
+ * ══ 玻璃调试面板（**唯一实现**，已迁移至 Glasmio）══════════════════════════════
  *
  * 设置 › 外观 › 玻璃效果调节，与引导页第 4 屏，共用这一个组件。
  *
- * ── 为什么必须共用 ────────────────────────────────────────────────
- * 之前引导页写了一套自己的"玻璃预览舞台"（自绘渐变底 + 自绘迷你条/标签栏 + 自绘模糊），
- * 而设置页另有一套（banner 图 + 真 `drawBackdrop`）。两份实现的结果是：
- * 引导里调出来的观感和设置里调出来的**不是同一个东西**，而用户会以为它是。
- *
- * 现在预览卡（banner + 玻璃兄弟节点）与滑块都是同一份代码，
- * 于是"引导里能看到的"就是"设置里能调的"。
- *
- * ── 红线 ──────────────────────────────────────────────────────────
- * 玻璃控件必须是录制层 `.layerBackdrop(previewBackdrop)` 的**兄弟节点**。
- * 放进录制子树会让消费者采样到含自身的图层 —— RenderThread 自引用递归，秒崩。
+ * - **背景采样隔离**：通过 [GlasmioBackdropHost]（`sampledContentClipped = true`）将横幅图
+ *   与悬浮示例玻璃控件严格隔离在 `sampledContent` / `overlayContent` 两个兄弟层，
+ *   彻底杜绝 RenderNode 自引用递归。
+ * - **材质口径（D5）**：
+ *   - 液态玻璃：使用 Glasmio 原生 [GlassSurface]（`NavigationGlassMaterial.RegularSmall`），
+ *     实时覆盖 `LocalGlassAppearance.glassDiffusion`（`0f..1f`，`0.5f` = 默认）。
+ *   - 混色模糊：使用 Glasmio `drawBackdrop` + `blur(14dp * frostedScale)` + 磨砂面色与细描边。
  */
 
 /** 预览卡圆角 */
 private val PreviewCorner = 20.dp
 
-/** 演示控件的基准模糊半径：与顶栏圆钮同值（4dp），倍率在此之上生效 */
-private val DemoBaseBlur = 4.dp
-
 private val demoCapsuleShape = Capsule()
-
-/**
- * 录制层的 onDraw：**必须调 drawContent()**。
- *
- * `rememberLayerBackdrop(onDraw = ...)` 的 onDraw 是"录制进该图层的绘制内容"，
- * 不是种子底色 —— 只 drawRect 不 drawContent 会把子内容整段丢掉，
- * 图层里只剩一个透明矩形，消费者（drawBackdrop）采样到空白 → 玻璃面在、
- * 但永远没有模糊。且必须是稳定实例：它是 rememberLayerBackdrop 的 remember key，
- * 每次重组传新 lambda 会重建 LayerBackdrop，让采样层反复失效。
- */
-private val PreviewBackdropOnDraw: ContentDrawScope.() -> Unit = {
-    drawContent()
-}
 
 /**
  * 玻璃调试面板。
  *
- * @param scale 模糊强度倍率 0f..2f（1f = 100%）
- * @param onScaleChange 拖动/点击时回调；**不要在调用点再包一层 setter**，直接写设置项
+ * @param scale 当前材质调节值：液态玻璃为扩散度 `0f..1f`（默认 `0.5f`），混色模糊为模糊倍率 `0f..2f`（默认 `1.0f`）
+ * @param onScaleChange 拖动/点击时回调；直接写入对应设置项
  * @param liquid true = 液态玻璃（`BarBlurEffect` 开），false = 混色模糊（磨砂）
  * @param onLiquidChange 材质切换
  * @param showPreview 是否显示上方 banner 预览卡
  * @param showMaterialChooser 是否显示材质二选一（设置页有自己的 SelectItem，传 false）
- * @param showReset 是否显示「重置为 100%」
+ * @param showReset 是否显示重置按钮
+ * @param liquidScale 液态玻璃扩散度（`0f..1f`）
+ * @param frostedScale 混色模糊倍率（`0f..2f`）
  */
 @Composable
 fun GlassTuningPanel(
@@ -147,9 +128,6 @@ fun GlassTuningPanel(
         }
 
         GlassBlurSliderItem(
-            // ★必须读取 Snapshot State（rememberUpdatedState），不能直接闭包普通 Float 参数 `scale`：
-            //   否则 LiquidSlider 内永不重启的 LaunchedEffect(snapshotFlow) 观测不到重组后的新值，
-            //   导致 targetValue 始终卡在初始值、滑块拖不动。
             value = { currentScaleState.value },
             onValueChange = { currentOnScaleChange.value(it) },
             glassOn = liquid,
@@ -216,10 +194,8 @@ private fun MaterialChooser(
 }
 
 /**
- * 预览卡：横幅图铺满，按 [liquid] 呈现「液态玻璃（折射+边缘光）」或「混色模糊（高斯模糊+着底色）」。
- *
- * **红线**：玻璃控件必须是录制层（`.layerBackdrop(previewBackdrop)`）的**兄弟节点**。
- * 放进录制子树会让消费者采样到含自身的图层 —— RenderThread 自引用递归，秒崩。
+ * 预览卡：横幅图铺满，按 [liquid] 呈现 Glasmio 原生液态玻璃（[GlassSurface] + 实时
+ * `glassDiffusion`）或混色模糊（高斯模糊 + 着底色）。
  */
 @Composable
 fun GlassPreviewCard(
@@ -229,26 +205,20 @@ fun GlassPreviewCard(
     liquidScale: Float = scale,
     frostedScale: Float = scale,
 ) {
-    val previewBackdrop = rememberLayerBackdrop(onDraw = PreviewBackdropOnDraw)
     val isDark = isFlamingoInDarkMode()
     // 横幅浅色偏亮、深色偏暗：玻璃面与前景色跟着主题走，否则白字白面在浅色横幅上糊成一片
     val contentColor = if (isDark) Color.White else Color(0xFF1B1B1D)
-    val liquidScaleState = rememberUpdatedState(liquidScale.coerceIn(0f, 2f))
+    val previewDiffusion = normalizeGlassDiffusion(liquidScale)
     val frostedScaleState = rememberUpdatedState(frostedScale.coerceIn(0f, 2f))
     val isDarkState = rememberUpdatedState(isDark)
 
-    Box(
-        modifier
+    GlasmioBackdropHost(
+        sampledContentClipped = true,
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2.6f)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(PreviewCorner))
-    ) {
-        // 子①：只录图片
-        Box(
-            Modifier
-                .matchParentSize()
-                .layerBackdrop(previewBackdrop)
-        ) {
+            .clip(RoundedCornerShape(PreviewCorner)),
+        sampledContent = {
             Image(
                 painter = painterResource(
                     id = if (isDark) R.drawable.sonify_banner_dark
@@ -256,166 +226,192 @@ fun GlassPreviewCard(
                 ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        // 子②：不用 Crossfade 包裹 drawBackdrop（Crossfade 的 alpha 离屏层会干扰 Backdrop 采样）；
-        // 直接用 key(liquid) 为两种材质建独立固定结构的子树，切换时立即整棵重建 RenderEffect 链。
-        key(liquid) {
-            val activeScaleState = if (liquid) liquidScaleState else frostedScaleState
-            Row(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DemoGlassButton(
-                    backdrop = previewBackdrop,
-                    isLiquid = liquid,
-                    scaleState = activeScaleState,
-                    isDarkState = isDarkState,
-                    contentColor = contentColor,
-                )
-                DemoGlassCapsule(
-                    backdrop = previewBackdrop,
-                    isLiquid = liquid,
-                    scaleState = activeScaleState,
-                    isDarkState = isDarkState,
-                    contentColor = contentColor,
-                )
-            }
-        }
-    }
-}
-
-private fun Modifier.demoMaterialBackdrop(
-    backdrop: Backdrop,
-    shape: Shape,
-    isLiquid: Boolean,
-    scaleState: State<Float>,
-    isDarkState: State<Boolean>,
-): Modifier = if (isLiquid) {
-    drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
-            ios27LiquidGlassEffects(
-                isDark = isDarkState.value,
-                blurScale = scaleState.value,
-                refractionHeightPx = 12.dp.toPx(),
-                refractionAmountPx = 28.dp.toPx(),
-                chromaticAberration = true,
+                modifier = Modifier.fillMaxSize(),
             )
         },
-        highlight = classyabaBlackRim,
-        shadow = { Shadow.Default },
-        onDrawSurface = {
-            drawRect(Ios27GlassMaterial.defaultTint(isDarkState.value))
-        },
-    ).classyabaWhiteEdge(shape)
-} else {
-    drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
-            blur((14f * scaleState.value).dp.toPx())
-        },
-        highlight = { null },
-        shadow = { null },
-        onDrawSurface = {
-            val surface = if (isDarkState.value) {
-                Color(0xFF1E1E24).copy(alpha = 0.66f)
-            } else {
-                Color.White.copy(alpha = 0.72f)
+        overlayContent = { previewBackdrop ->
+            // 不用 Crossfade 包裹 drawBackdrop（Crossfade 的 alpha 离屏层会干扰 Backdrop 采样）；
+            // 直接用 key(liquid) 为两种材质建独立固定结构的子树。
+            key(liquid) {
+                if (liquid) {
+                    val baseAppearance = LocalGlassAppearance.current
+                    val previewAppearance = remember(baseAppearance, previewDiffusion) {
+                        baseAppearance.copy(
+                            liquidGlassEnabled = true,
+                            reduceTransparency = false,
+                            glassDiffusion = previewDiffusion,
+                        )
+                    }
+                    CompositionLocalProvider(LocalGlassAppearance provides previewAppearance) {
+                        Row(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DemoLiquidGlassButton(
+                                backdrop = previewBackdrop,
+                                contentColor = contentColor,
+                            )
+                            DemoLiquidGlassCapsule(
+                                backdrop = previewBackdrop,
+                                contentColor = contentColor,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DemoFrostedButton(
+                            backdrop = previewBackdrop,
+                            scaleState = frostedScaleState,
+                            isDarkState = isDarkState,
+                            contentColor = contentColor,
+                        )
+                        DemoFrostedCapsule(
+                            backdrop = previewBackdrop,
+                            scaleState = frostedScaleState,
+                            isDarkState = isDarkState,
+                            contentColor = contentColor,
+                        )
+                    }
+                }
             }
-            drawRect(surface)
         },
     )
 }
 
 @Composable
-private fun DemoGlassButton(
+private fun DemoLiquidGlassButton(
     backdrop: Backdrop,
-    isLiquid: Boolean,
-    scaleState: State<Float>,
-    isDarkState: State<Boolean>,
     contentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
-    val isDark = isDarkState.value
-    val frostedBorderColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
-    Box(
-        modifier
-            .size(42.dp)
-            .demoMaterialBackdrop(
-                backdrop = backdrop,
-                shape = CircleShape,
-                isLiquid = isLiquid,
-                scaleState = scaleState,
-                isDarkState = isDarkState,
-            )
-            .then(
-                if (!isLiquid) Modifier.border(0.75.dp, frostedBorderColor, CircleShape)
-                else Modifier
-            ),
-        contentAlignment = Alignment.Center
+    GlassSurface(
+        modifier = modifier.size(42.dp),
+        backdrop = backdrop,
+        shape = CircleShape,
+        material = NavigationGlassMaterial.RegularSmall,
     ) {
         Icon(
             painter = painterResource(id = R.drawable.ic_cube_dotted),
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(20.dp),
         )
     }
 }
 
-/** 演示胶囊：液态玻璃 vs 混色模糊 */
 @Composable
-private fun DemoGlassCapsule(
+private fun DemoLiquidGlassCapsule(
     backdrop: Backdrop,
-    isLiquid: Boolean,
-    scaleState: State<Float>,
-    isDarkState: State<Boolean>,
     contentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
-    val isDark = isDarkState.value
-    val frostedBorderColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
-    Box(
-        modifier
-            .height(44.dp)
-            .demoMaterialBackdrop(
-                backdrop = backdrop,
-                shape = demoCapsuleShape,
-                isLiquid = isLiquid,
-                scaleState = scaleState,
-                isDarkState = isDarkState,
-            )
-            .then(
-                if (!isLiquid) Modifier.border(0.75.dp, frostedBorderColor, demoCapsuleShape)
-                else Modifier
-            )
-            .padding(horizontal = 22.dp),
-        contentAlignment = Alignment.Center
+    GlassSurface(
+        modifier = modifier.height(44.dp),
+        backdrop = backdrop,
+        shape = demoCapsuleShape,
+        material = NavigationGlassMaterial.RegularSmall,
     ) {
         Text(
             text = stringResource(id = R.string.app_name),
             color = contentColor,
             fontSize = 15.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 22.dp),
+        )
+    }
+}
+
+private fun Modifier.demoFrostedBackdrop(
+    backdrop: Backdrop,
+    shape: Shape,
+    scaleState: State<Float>,
+    isDarkState: State<Boolean>,
+): Modifier = drawBackdrop(
+    backdrop = backdrop,
+    shape = { shape },
+    effects = {
+        val radiusPx = (TitleBarFrostedBlurDp.value * scaleState.value).dp.toPx()
+        if (radiusPx > 0.01f) {
+            blur(radiusPx)
+        }
+    },
+    highlight = { null },
+    shadow = { null },
+    onDrawSurface = {
+        drawRect(frostedTopBarSurfaceColor(isLightTheme = !isDarkState.value))
+    },
+)
+
+@Composable
+private fun DemoFrostedButton(
+    backdrop: Backdrop,
+    scaleState: State<Float>,
+    isDarkState: State<Boolean>,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val frostedBorderColor = frostedTopBarBorderColor(isLightTheme = !isDarkState.value)
+    Box(
+        modifier
+            .size(42.dp)
+            .demoFrostedBackdrop(
+                backdrop = backdrop,
+                shape = CircleShape,
+                scaleState = scaleState,
+                isDarkState = isDarkState,
+            )
+            .border(TitleBarFrostedBorderWidth, frostedBorderColor, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_cube_dotted),
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun DemoFrostedCapsule(
+    backdrop: Backdrop,
+    scaleState: State<Float>,
+    isDarkState: State<Boolean>,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val frostedBorderColor = frostedTopBarBorderColor(isLightTheme = !isDarkState.value)
+    Box(
+        modifier
+            .height(44.dp)
+            .demoFrostedBackdrop(
+                backdrop = backdrop,
+                shape = demoCapsuleShape,
+                scaleState = scaleState,
+                isDarkState = isDarkState,
+            )
+            .border(TitleBarFrostedBorderWidth, frostedBorderColor, demoCapsuleShape)
+            .padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(id = R.string.app_name),
+            color = contentColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
 
 /**
- * 模糊强度滑块：0%–200%。
- *
- * 两种形态，按材质切换：
- * - 混色模糊：MochiSlider（源自 mochi-compose 的 38×24 胶囊拇指 + 6dp 细轨）
- * - 液态玻璃：LiquidSlider（AndroidLiquidGlass catalog 的玻璃滑条），拇指是 40×24dp 玻璃胶囊
- *
- * 玻璃条的采样源用本行卡片底色的画布 backdrop 兜底：调用点在 `Title` 的录制子树内时，
- * 采页面 backdrop 会自引用递归（LiquidSwitch 同款处理）。
+ * 材质调节滑块：
+ * - 液态玻璃：Glasmio `glassDiffusion` 扩散度（0%–100%，默认 50%），使用 [LiquidSlider]（底层 `GlasmioSlider`）
+ * - 混色模糊：模糊强度倍率（0%–200%，默认 100%），使用 [MochiSlider]
  */
 @Composable
 private fun GlassBlurSliderItem(
@@ -424,26 +420,27 @@ private fun GlassBlurSliderItem(
     glassOn: Boolean,
     showReset: Boolean,
 ) {
-    val current = value()
-    val interactionSource = remember("GlassTuningPanel_sliderInteraction") {
-        MutableInteractionSource()
-    }
+    val valueRange = activeGlassControlRange(glassOn)
+    val current = value().coerceIn(valueRange)
 
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(id = R.string.settings_performance_ui_glass_blur_strength),
+                text = stringResource(
+                    id = if (glassOn) R.string.settings_performance_ui_glass_diffusion
+                    else R.string.settings_performance_ui_glass_blur_strength,
+                ),
                 fontSize = 16.sp,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
             )
             Text(
                 text = "${(current * 100f).roundToInt()}%",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
             )
         }
 
@@ -451,12 +448,16 @@ private fun GlassBlurSliderItem(
             value = value,
             onValueChange = onValueChange,
             glassOn = glassOn,
+            valueRange = valueRange,
         )
 
         if (showReset) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = stringResource(id = R.string.settings_performance_ui_glass_blur_reset),
+                text = stringResource(
+                    id = if (glassOn) R.string.settings_performance_ui_glass_diffusion_reset
+                    else R.string.settings_performance_ui_glass_blur_reset,
+                ),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
@@ -465,8 +466,8 @@ private fun GlassBlurSliderItem(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { onValueChange(1f) }
-                    .padding(vertical = 6.dp, horizontal = 2.dp)
+                    ) { onValueChange(defaultGlassControlValue(glassOn)) }
+                    .padding(vertical = 6.dp, horizontal = 2.dp),
             )
         }
     }
@@ -478,8 +479,8 @@ fun GlassBlurSliderControl(
     value: () -> Float,
     onValueChange: (Float) -> Unit,
     glassOn: Boolean,
-    mochiColors: yos.music.player.ui.widgets.mochi.MochiSliderColors =
-        yos.music.player.ui.widgets.mochi.MochiSliderDefaults.colors(),
+    valueRange: ClosedFloatingPointRange<Float> = activeGlassControlRange(glassOn),
+    mochiColors: MochiSliderColors = MochiSliderDefaults.colors(),
 ) {
     Box(
         Modifier
@@ -489,21 +490,21 @@ fun GlassBlurSliderControl(
     ) {
         if (glassOn) {
             val cardColor = MaterialTheme.colorScheme.onSecondary
-            val sliderBackdrop = rememberCanvasBackdrop { drawRect(cardColor.copy(alpha = 0.08f)) }
+            val sliderBackdrop = rememberCanvasBackdrop(cardColor)
             LiquidSlider(
                 value = value,
                 onValueChange = onValueChange,
-                valueRange = 0f..2f,
+                valueRange = valueRange,
                 backdrop = sliderBackdrop,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             )
         } else {
             MochiSlider(
-                value = value(),
+                value = value().coerceIn(valueRange),
                 onValueChange = onValueChange,
-                valueRange = 0f..2f,
+                valueRange = valueRange,
                 colors = mochiColors,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

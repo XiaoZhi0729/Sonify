@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.kyant.backdrop.Backdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.ui.widgets.basic.LiquidDropdownColumn
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
@@ -283,7 +283,7 @@ fun LiquidDropdownLayout(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit = {},
-    backdrop: Backdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     alignment: PopupPositionProvider.Align = PopupPositionProvider.Align.End,
     positionProvider: PopupPositionProvider = liquidDropdownPositionProvider(),
     maxHeight: Dp? = null,
@@ -296,7 +296,7 @@ fun LiquidDropdownLayout(
     recedeFraction: (() -> Float)? = null,
     surfaceAlpha: Float? = null,
     onFractionProgress: ((Float) -> Unit)? = null,
-    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
+    sourcePortal: io.github.neoruaa.glasmio.glass.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     ListPopupLayout(
@@ -316,7 +316,7 @@ fun LiquidDropdownLayout(
         onDismissFinished = onDismissFinished,
         maxHeight = maxHeight,
         minWidth = ListPopupDefaults.MinWidth,
-        liquidGlassBackdrop = backdrop,
+        glasmioBackdrop = glasmioBackdrop,
         onFractionProgress = onFractionProgress,
         collapseSize = collapseSize,
         collapseExtra = collapseExtra,
@@ -364,7 +364,7 @@ fun LiquidOverlayDropdownPopup(
     show: Boolean,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
-    backdrop: Backdrop? = null,
+    glasmioBackdrop: GlasmioBackdrop? = null,
     collapseSize: IntSize? = null,
     collapseExtra: DpSize = DpSize(14.dp, 10.dp),
     collapseContent: (@Composable () -> Unit)? = null,
@@ -378,7 +378,7 @@ fun LiquidOverlayDropdownPopup(
     recedeFraction: (() -> Float)? = null,
     dragSelectEnabled: Boolean = true,
     dragSelectState: DropdownPanelDragSelectState? = null,
-    sourcePortal: yos.music.player.liquidmenu.ToolbarMenuPortal? = null,
+    sourcePortal: io.github.neoruaa.glasmio.glass.ToolbarMenuPortal? = null,
     content: @Composable () -> Unit,
 ) {
     // 跟手滑选状态必须由调用方持有：弹窗在独立窗口/宿主任意一侧，菜单项要靠它跨层回传选中。
@@ -391,7 +391,7 @@ fun LiquidOverlayDropdownPopup(
         expanded = show,
         onDismissRequest = onDismissRequest,
         onDismissFinished = onDismissFinished,
-        backdrop = backdrop,
+        glasmioBackdrop = glasmioBackdrop,
         alignment = alignment,
         positionProvider = positionProvider,
         maxHeight = maxHeight,

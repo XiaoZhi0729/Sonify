@@ -3,6 +3,7 @@ package yos.music.player.ui.widgets.basic
 import android.net.Uri
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
@@ -12,6 +13,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,6 +31,8 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Precision
 import yos.music.player.R
+import yos.music.player.ui.navigation.cirro.CirroCornerSpec
+import yos.music.player.ui.navigation.cirro.cirroCornerMaskClipInLayer
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.widgets.effects.ShadowType
@@ -150,6 +154,18 @@ internal suspend fun warmUpPlaybackCover(context: android.content.Context, data:
     )
 }
 
+private fun resolveShadowImageShape(cornerRadius: Dp): Shape =
+    YosRoundedCornerShape(cornerRadius)
+
+/**
+ * 将按显示尺寸取图的像素边长向上量化至 128px 档位，避免平板侧栏分栏动画等连续缩放期间
+ * 每帧 1px 宽度变动反复重建 Coil ImageRequest、闪现 VectorDrawable 占位并重复上传纹理。
+ */
+internal fun bucketShadowImageDisplayPx(widthPx: Int): Int {
+    if (widthPx <= 0) return 0
+    return ((widthPx + 127) / 128) * 128
+}
+
 @Composable
 fun ShadowImage(
     dataLambda: () -> Any?,
@@ -195,16 +211,23 @@ fun ShadowImage(
      * 跳过 `onSizeChanged` 在 Layout 阶段的回写与第二帧重建请求。
      */
     targetSizePx: Int = 0,
+    /**
+     * 是否由 `ShadowImage` 自身创建 `Offscreen` 图层并裁切 G3 圆角。
+     * 当外层已被 `Modifier.navigationCaller` 包裹（同圆角 `Offscreen` + `cirroCornerMaskClipInLayer`）时
+     * 传 `false`，避免每张封面嵌套两层重复的 `418×418` 离屏 FBO（视觉逐像素一致）。
+     */
+    clipCorners: Boolean = true,
     onImageLoaded: (() -> Unit)? = null
 ) = YosWrapper {
-    val shape = remember(cornerRadius) { YosRoundedCornerShape(cornerRadius) }
+    val shape = remember(cornerRadius) { resolveShadowImageShape(cornerRadius) }
+    val morphClipShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val sidebarMorphing = LocalSonifySidebarMorphing.current
     val density = LocalDensity.current
     val url = dataLambda()
     // matchDisplaySize 走高清档 URL（源图侧要有 1080 可拿），再按自身像素宽解码；
     // hiresCover 是它的固定档位版本（源图只按 1080 请求、解码也按 1080 全解）。
     val loadUrl = if (hiresCover || matchDisplaySize) hiresCoverUrl(url) else url
-    // 测量到的实际显示边长（px）。0 = 尚未测量，此时先用 1080 占位请求，
-    // 测完立刻按真实尺寸重建请求（Compose 会在同一帧内完成，用户看不到中间态）。
+    // 测量到的实际显示边长（px，按 128px 向上量化且只升不降）。0 = 尚未测量，此时先用 1080 占位请求。
     var displayPx by remember(loadUrl) { mutableIntStateOf(0) }
     val resolvedSizePx = if (targetSizePx > 0) targetSizePx else displayPx
     val imgContext = LocalContext.current
@@ -261,37 +284,67 @@ fun ShadowImage(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            // 实测显示边长：决定"要多大一张图才算清楚"。只在需要时挂，
-            // 其余调用点保持原样（多一层布局回调没有收益）。
+            // 实测显示边长：按 128px 向上量化且只升不降，保证清晰度不降档同时杜绝缩放期重建请求。
             .then(
                 if (matchDisplaySize && targetSizePx <= 0) {
-                    Modifier.onSizeChanged { displayPx = it.width.coerceAtLeast(0) }
+                    Modifier.onSizeChanged { size ->
+                        val bucket = bucketShadowImageDisplayPx(size.width)
+                        if (bucket > displayPx) displayPx = bucket
+                    }
                 } else Modifier
             )
             .then(
-                if (drawShadow) {
+                if (drawShadow && shadowAlpha > 0f) {
                     Modifier.dropShadow(shape, shadowAlpha, shadowType, shadowOverlay)
                 } else Modifier
             )
-            .graphicsLayer {
-                // 仅用硬件裁切，无需 CompositingStrategy.Offscreen：Overlay 描边早已移除，
-                // 留着 Offscreen 会迫使列表每张封面分配独立 GPU FBO 纹理并切换渲染目标。
-                clip = true
-                this.shape = shape
-            }
+            .then(
+                if (clipCorners && cornerRadius > 0.dp) {
+                    Modifier
+                        .graphicsLayer {
+                            // 稳态/滚动：Offscreen + 预烘焙 G3 Alpha8 四角遮罩（0 SW Mask 阻塞）；
+                            // 侧栏形变跟手缩放期：切到 Auto + 硬件 Outline.setRoundRect（0 每帧离屏 FBO 分配）。
+                            if (sidebarMorphing()) {
+                                compositingStrategy = CompositingStrategy.Auto
+                                clip = true
+                                this.shape = morphClipShape
+                            } else {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                clip = false
+                                this.shape = androidx.compose.ui.graphics.RectangleShape
+                            }
+                        }
+                        .cirroCornerMaskClipInLayer(
+                            corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) },
+                            enabled = { !sidebarMorphing() },
+                        )
+                } else Modifier
+            )
             .drawWithCache {
-                val outline = shape.createOutline(
-                    Size(size.width, size.height),
-                    LayoutDirection.Ltr,
-                    density
-                )
+                val rPx = cornerRadius.toPx().coerceAtLeast(0f)
+                val borderStroke = Stroke(width = 12f)
+                val borderColor = Color.Gray.copy(alpha = 0.2f)
+                var cachedOutline: androidx.compose.ui.graphics.Outline? = null
                 onDrawWithContent {
                     drawContent()
-                    drawOutline(
-                        outline = outline,
-                        color = Color.Gray.copy(alpha = 0.2f),
-                        style = Stroke(width = 12f)
-                    )
+                    if (sidebarMorphing()) {
+                        drawRoundRect(
+                            color = borderColor,
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rPx, rPx),
+                            style = borderStroke,
+                        )
+                    } else {
+                        val outline = cachedOutline ?: shape.createOutline(
+                            Size(size.width, size.height),
+                            LayoutDirection.Ltr,
+                            this
+                        ).also { cachedOutline = it }
+                        drawOutline(
+                            outline = outline,
+                            color = borderColor,
+                            style = borderStroke
+                        )
+                    }
                 }
             }
 
@@ -333,7 +386,7 @@ fun ShadowImageWithCache(
      */
     targetSizePx: Int = 0
 ) = YosWrapper {
-    val shape = remember(cornerRadius) { YosRoundedCornerShape(cornerRadius) }
+    val shape = remember(cornerRadius) { resolveShadowImageShape(cornerRadius) }
     val url = dataLambda()
     val loadUrl = if (hiresCover || matchDisplaySize) hiresCoverUrl(url) else url
     var displayPx by remember(loadUrl) { mutableIntStateOf(0) }
@@ -378,20 +431,31 @@ fun ShadowImageWithCache(
             .aspectRatio(1f)
             .then(
                 if (matchDisplaySize && targetSizePx <= 0) {
-                    Modifier.onSizeChanged { displayPx = it.width.coerceAtLeast(0) }
+                    Modifier.onSizeChanged { size ->
+                        val bucket = bucketShadowImageDisplayPx(size.width)
+                        if (bucket > displayPx) displayPx = bucket
+                    }
                 } else Modifier
             )
             .then(
-                if (drawShadow) {
+                if (drawShadow && shadowAlpha > 0f) {
                     Modifier.dropShadow(shape, shadowAlpha, shadowType, shadowOverlay)
                 } else Modifier
             )
             .graphicsLayer {
-                // 仅用硬件裁切，无需 CompositingStrategy.Offscreen：Overlay 描边早已移除，
-                // 留着 Offscreen 会迫使列表每张封面分配独立 GPU FBO 纹理并切换渲染目标。
-                clip = true
-                this.shape = shape
+                compositingStrategy = if (cornerRadius > 0.dp) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
             }
+            .then(
+                if (cornerRadius > 0.dp) {
+                    Modifier.cirroCornerMaskClipInLayer(
+                        corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
+                    )
+                } else Modifier
+            )
             .drawWithCache {
                 val outline = shape.createOutline(
                     Size(size.width, size.height),

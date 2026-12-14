@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -129,6 +128,7 @@ import yos.music.player.ui.widgets.basic.SkeletonShimmer
 import yos.music.player.ui.widgets.basic.prefetchCover
 import yos.music.player.ui.widgets.basic.preloadRawCover
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmer
+import yos.music.player.ui.widgets.basic.AdaptiveWidthContainer
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
@@ -481,9 +481,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.RecommendPlaylistsDetail) }
                     )
 
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -572,9 +572,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.NewAlbumsDetail) }
                     )
 
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -630,9 +630,9 @@ fun Discovery(
                         onClick = { navController.toUI(UI.RankListDetail) }
                     )
 
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
                         val railLayout = calculateAdaptiveImageLayout(
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             startPadding = 20.dp,
                             endPadding = 20.dp
                         )
@@ -678,6 +678,7 @@ fun Discovery(
         // 启动浮现第 0 块：大标题最先上浮。
         revealIndex = 0,
         onBack = null,
+        stableWidthDuringSidebarMorph = true,
         rightBarIcon = {
             AnimatedVisibility(
                 visible = showSearchShortcut,
@@ -727,9 +728,8 @@ fun Discovery(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 16.dp)
-                    .alpha(0.2f)
                     .height(0.5.dp)
-                    .background(Color.Black withNight Color.White)
+                    .background((Color.Black withNight Color.White).copy(alpha = 0.2f))
             )
         }
 
@@ -913,9 +913,9 @@ private fun DiscoveryPagedSongColumns(
     val startInset = 20.dp
     val endInset = 39.dp
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
         val layout = calculateDiscoverySongColumnsLayout(
-            containerWidth = maxWidth,
+            containerWidth = containerWidth,
             startInset = startInset,
             endInset = endInset
         )
@@ -1013,7 +1013,8 @@ internal fun RankCardItem(
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true
+                matchDisplaySize = true,
+                clipCorners = false
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -1125,7 +1126,8 @@ internal fun NewAlbumCard(
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true
+                matchDisplaySize = true,
+                clipCorners = false
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -1230,7 +1232,8 @@ internal fun RecommendPlaylistCard(
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true
+                matchDisplaySize = true,
+                clipCorners = false
             )
         }
         Spacer(Modifier.height(5.dp))

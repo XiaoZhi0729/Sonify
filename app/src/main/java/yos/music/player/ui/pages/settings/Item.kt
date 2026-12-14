@@ -49,7 +49,7 @@ import yos.music.player.R
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.LiquidDropdownRow
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.YosWrapper
 import yos.music.player.ui.widgets.liquid.YosSwitch
 import yos.music.player.ui.widgets.mochi.MochiSegmentedControl
@@ -79,7 +79,7 @@ fun SelectItem(
     val resolvedValue = value()
     val expanded = remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
-    val pageBackdrop = LocalTitlePageBackdrop.current
+    val pageBackdrop = LocalTitlePageGlasmioBackdrop.current
     val show = expanded.value && resolvedEnabled
     // 触发区（选中值 + 箭头）：弹窗从这块内容原位长成面板，展开后硬切隐藏（原版同款）
     val trigger = rememberDropdownTriggerState(show)
@@ -156,7 +156,7 @@ fun SelectItem(
                     show = show,
                     onDismissRequest = { expanded.value = false },
                     onDismissFinished = trigger::onDismissFinished,
-                    backdrop = pageBackdrop,
+                    glasmioBackdrop = pageBackdrop,
                     collapseSize = trigger.size,
                     dragSelectState = dragSelect,
                     sourcePortal = trigger.portal,

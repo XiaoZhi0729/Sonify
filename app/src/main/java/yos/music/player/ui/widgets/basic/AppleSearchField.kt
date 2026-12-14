@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.capsule.ContinuousCapsule
 import yos.music.player.R
 import yos.music.player.ui.theme.withNight
 import kotlin.math.roundToInt
@@ -191,7 +190,9 @@ fun AppleSearchField(
     )
 
     // 宽度**不在这里算**：由外层 SearchFieldRow 统一分配（见该组件注释）。
-    val searchCapsuleShape = remember { ContinuousCapsule() }
+    // 44dp 全胶囊几何上与 CircleShape 100% 等价（两端为完整半圆），走 Skia 硬件解析 GrRRectEffect，
+    // 彻底消除 ContinuousCapsule 路径裁切在搜索页滚动/转场期间每帧 1881x110 CPU SW Mask 上传。
+    val searchCapsuleShape = CircleShape
     val isDark = yos.music.player.ui.theme.isFlamingoInDarkMode()
     val containerSurface = if (yos.music.player.ui.theme.LocalMonetThemeStatus.current?.isSurfaceTintEnabled == true) {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.22f else 0.14f)

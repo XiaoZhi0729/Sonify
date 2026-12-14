@@ -43,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import yos.music.player.ui.widgets.basic.recordTitleTopBand
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -85,7 +87,9 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
-import com.kyant.backdrop.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -121,16 +125,15 @@ import yos.music.player.ui.pages.library.artists.createHeroReflectionRenderEffec
 import yos.music.player.ui.pages.library.artists.drawHeroPhotoAndReflection
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.basic.ImageQuality
-import yos.music.player.ui.widgets.basic.LocalTitleBarAccentTint
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
-import yos.music.player.ui.widgets.basic.LocalTitlePageBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.coverCacheKey
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
-import yos.music.player.ui.widgets.basic.rememberTitleBackdrop
 import yos.music.player.ui.widgets.mochi.MochiRefreshIndicator
 import yos.music.player.ui.widgets.mochi.MochiRefreshState
 import yos.music.player.ui.widgets.mochi.mochiRefreshHold
@@ -295,10 +298,9 @@ internal fun FullScreenDetailScaffold(
         heroRevealed.value = true
     }
 
-    val titleBackdrop = rememberTitleBackdrop(
-        pageColorOverride = if (useTrackGradient) themeBackground else effectiveColors.bgColor,
-        gradient = if (useTrackGradient) pageGradient else null,
-    )
+    // 使用默认 DefaultOnDraw + reuseContent = true：将整页底色 DetailPageBackdropFill 放入录制子树内，
+    // 让专辑/歌单详情页滚动时单遍录制直绘上屏，省去 2x 整页重绘开销。
+    val titleBackdrop = rememberLayerBackdrop()
     val overlayHost = remember { TitleOverlayHost() }
     val secondaryTextSource = rememberBackdropSecondaryTextSource(
         metaProvider = { effectiveColors.secondaryMetaStyle() },
@@ -308,10 +310,9 @@ internal fun FullScreenDetailScaffold(
     CompositionLocalProvider(
         LocalContentColor provides contentColor,
         // 提供稳定的目标底色，避免 550ms 底色渐变动画每帧穿透 CompositionLocal 引发整页重组；
-        // TitleBar 顶栏背景仅在滚过 55% Hero 后才出现，rememberTitleBackdrop 已通过绘制期 State 跟随过渡。
+        // TitleBar 顶栏背景仅在滚过 55% Hero 后才出现，rememberGlasmioTitleBackdrop 已通过绘制期 State 跟随过渡。
         LocalTitlePageColor provides if (useTrackGradient) themeBackground else effectiveColors.bgColor,
-        LocalTitlePageBackdrop provides titleBackdrop,
-        LocalTitleBarAccentTint provides if (useTrackGradient) null else effectiveColors.topBarAccentTint,
+        LocalTitlePageGlasmioBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
         LocalBackdropSecondaryText provides if (useTrackGradient) null else secondaryTextSource,
     ) {
@@ -622,19 +623,11 @@ internal fun FullScreenDetailScaffold(
                 darkIcons = statusBarDarkIcons,
             )
 
-            // 整页底色层（叶子绘制期读取动画色与透明度，避免 360~550ms 过渡期触发整页重组）
-            DetailPageBackdropFill(
-                useTrackGradient = useTrackGradient,
-                pageGradient = pageGradient,
-                themeBackground = themeBackground,
-                bgColorState = bgColorState,
-                placeholderBg = placeholderBg,
-                alphaState = backdropAlphaState,
-            )
-
             val heroOverscrollY = remember { mutableFloatStateOf(0f) }
-            val topBarBackdropBandPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx() +
-                with(density) { 140.dp.toPx() }
+            val statusBarTopPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx()
+            val topBandCaptureHeight = remember(statusBarTopPx, density) {
+                with(density) { statusBarTopPx.toDp() + 140.dp }
+            }
             var asyncHeroLoaded by remember(coverCacheKeyStr) { mutableStateOf(false) }
             val heroBackdropSync = remember(titleBackdrop) {
                 object {
@@ -646,6 +639,7 @@ internal fun FullScreenDetailScaffold(
                     var lastExtendSides = false
                 }
             }
+            val recordedContentVersion = remember(titleBackdrop) { mutableIntStateOf(0) }
             val minContentVersionForHero = remember(titleBackdrop) { mutableIntStateOf(1) }
             SideEffect {
                 if (!heroBackdropSync.initialized) {
@@ -667,52 +661,79 @@ internal fun FullScreenDetailScaffold(
                     heroBackdropSync.lastLiveBitmap = liveHeroBitmap
                     heroBackdropSync.lastAsyncLoaded = asyncHeroLoaded
                     heroBackdropSync.lastExtendSides = extendSides
-                    val nextRequired = titleBackdrop.contentVersion + 1
+                    val nextRequired = recordedContentVersion.intValue + 1
                     if (minContentVersionForHero.intValue < nextRequired) {
                         minContentVersionForHero.intValue = nextRequired
                     }
                 }
             }
-            val titleBackdropEnabled = remember(pageTransition, titleBackdrop, overlayHost, minContentVersionForHero) {
-                {
+            val pageFrozen = yos.music.player.ui.navigation.cirro.LocalCirroPageFrozen.current
+            val titleBackdropCaptureEnabled by remember(
+                pageTransition,
+                pageFrozen,
+                overlayHost,
+                recordedContentVersion,
+                minContentVersionForHero,
+            ) {
+                derivedStateOf {
                     shouldEnableDetailTitleBackdrop(
                         needsFullBackdrop = overlayHost.needsFullBackdrop,
-                        isTransitioning = pageTransition?.isTransitioning?.value == true,
-                        backdropContentVersion = titleBackdrop.contentVersion,
+                        isTransitioning = pageTransition?.isTransitioning?.value == true || pageFrozen(),
+                        backdropContentVersion = recordedContentVersion.intValue,
                         minRequiredContentVersion = minContentVersionForHero.intValue,
                     )
                 }
             }
-            val titleBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Rect?>(
-                topBarBackdropBandPx,
-                overlayHost,
-            ) {
-                {
-                    // 有展开中的下拉菜单（顶栏更多菜单 / 歌曲行操作菜单）时放开顶部裁剪，
-                    // 录制整屏供菜单面板采样，否则顶栏 140dp 以下区域为空白透明。
-                    if (overlayHost.needsFullBackdrop) {
-                        null
-                    } else {
-                        Rect(
-                            0f,
-                            0f,
-                            size.width,
-                            topBarBackdropBandPx.coerceAtMost(size.height),
-                        )
-                    }
+            val registeredCleanBackdrop = yos.music.player.ui.widgets.basic.rememberRegisteredActiveContentBackdrop(
+                backdrop = titleBackdrop,
+            )
+            val topBandSource = yos.music.player.ui.widgets.basic.rememberSonifyTitleTopBandSource(backdrop = titleBackdrop)
+            val titleBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
+                derivedStateOf {
+                    // 注册为纯净页面源或有展开下拉菜单时保持 Dp.Unspecified，走 LayerBackdropNode 单层 reuseContent 快路径
+                    // 并覆盖底部 240dp 供底栏/迷你播放器切片采样。
+                    if (registeredCleanBackdrop || overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
                 }
             }
 
             Box(
                 Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { topBandSource.rootCoordinates[0] = it }
                     .clipToBounds()
-                    .layerBackdrop(
+                    .drawWithContent {
+                        drawContent()
+                        if (titleBackdropCaptureEnabled &&
+                            recordedContentVersion.intValue < minContentVersionForHero.intValue
+                        ) {
+                            recordedContentVersion.intValue = minContentVersionForHero.intValue
+                        }
+                    }
+                    .recordTitleTopBand(
+                        source = topBandSource,
                         backdrop = titleBackdrop,
-                        enabled = titleBackdropEnabled,
-                        clipRect = titleBackdropClipRect,
+                        maxHeight = topBandCaptureHeight,
+                        active = { titleBackdropCaptureEnabled },
                     )
+                    .conditionalLayerBackdrop(
+                        backdrop = titleBackdrop,
+                        captureEnabled = titleBackdropCaptureEnabled,
+                        maxCaptureHeight = titleBackdropMaxCaptureHeight,
+                        reuseContent = true,
+                    )
+                    .trackBackdropPosition(titleBackdrop)
             ) {
+                // 整页底色层（放入录制子树内以启用 DefaultOnDraw + reuseContent=true 单遍录制，
+                // 仍由叶子绘制期读取动画色与透明度，避免 360~550ms 过渡期触发整页重组）
+                DetailPageBackdropFill(
+                    useTrackGradient = useTrackGradient,
+                    pageGradient = pageGradient,
+                    themeBackground = themeBackground,
+                    bgColorState = bgColorState,
+                    placeholderBg = placeholderBg,
+                    alphaState = backdropAlphaState,
+                )
+
                 // 全屏 Hero 背景层（照片 + 烘焙倒影 / 无封面柔和渐变）
                 if (!heroScrolledOut.value) {
                     if (noUsableCover) {
@@ -1003,27 +1024,36 @@ internal fun FullScreenDetailScaffold(
                 }
             }
 
-            // 顶部液态玻璃栏：未滚动时按钮玻璃底常驻确保任意封面可读；滚过 Hero 后背板与小标题平滑浮现
-            Box(Modifier.fillMaxWidth().zIndex(1f)) {
-                TitleBar(
-                    title = title,
-                    onBack = onBack,
-                    showSmallTitle = showSmallTitle,
-                    backdrop = titleBackdrop,
-                    barBackgroundVisible = barBackgroundVisible,
-                    backIconTint = contentColor,
-                    alwaysShowButtonGlass = true,
-                    backdropContentEpoch = { minContentVersionForHero.intValue },
-                    rightBarIcon = rightBarIcon,
-                )
-            }
+            // 覆盖层（顶栏、附加浮层、下拉菜单宿主）位于录制子树之外，安全下发 GlasmioBackdropProvider。
+            // 通过 topBandSource（内置 PositionIndependentSource CanvasBackdrop）向顶栏渐进模糊与返回圆钮供源，
+            // 转场/冻结/侧栏形变期实现真正 0 失效与 0 图层重绘，避免详情页 1925×2000 Offscreen 纹理逐帧失效。
+            GlasmioBackdropProvider(titleBackdrop) {
+                // 顶部液态玻璃栏：未滚动时按钮玻璃底常驻确保任意封面可读；滚过 Hero 后背板与小标题平滑浮现
+                CompositionLocalProvider(
+                    yos.music.player.ui.widgets.basic.LocalTitleTopBandSource provides topBandSource,
+                ) {
+                    Box(Modifier.fillMaxWidth().zIndex(1f)) {
+                        TitleBar(
+                            title = title,
+                            onBack = onBack,
+                            showSmallTitle = showSmallTitle,
+                            backdrop = titleBackdrop,
+                            barBackgroundVisible = barBackgroundVisible,
+                            backIconTint = contentColor,
+                            alwaysShowButtonGlass = true,
+                            backdropContentEpoch = { minContentVersionForHero.intValue },
+                            rightBarIcon = rightBarIcon,
+                        )
+                    }
+                }
 
-            // 页面附加浮层（如右侧 MochiIndexBar）
-            overlayContent?.invoke(this)
+                // 页面附加浮层（如右侧 MochiIndexBar）
+                overlayContent?.invoke(this)
 
-            // 玻璃下拉菜单弹层宿主（必须在 pageBackdrop 录制层之外避免自引用）
-            Box(Modifier.fillMaxSize().zIndex(2f)) {
-                TitleOverlayHostSlot(overlayHost)
+                // 玻璃下拉菜单弹层宿主（必须在 titleBackdrop 录制层之外避免自引用）
+                Box(Modifier.fillMaxSize().zIndex(2f)) {
+                    TitleOverlayHostSlot(overlayHost)
+                }
             }
         }
     }

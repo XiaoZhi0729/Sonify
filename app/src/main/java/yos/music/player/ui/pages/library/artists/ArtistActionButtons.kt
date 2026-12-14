@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import yos.music.player.R
 import yos.music.player.ui.navigation.artworkContentColor
 import yos.music.player.ui.theme.isFlamingoInDarkMode
-import yos.music.player.ui.widgets.basic.circleEdgeLight
 
 /**
  * 动作区半透明圆钮（不消费 backdrop）：处于 pageBackdrop 录制层内部，
@@ -350,8 +349,13 @@ internal fun ArtistPlayButton(
                     addPath(path)
                 }
                 drawPath(button, color = contentColor)
+                // 原生细内缘高亮，替代已移除的旧 circleEdgeLight 辅助函数
+                drawCircle(
+                    color = contentColor.copy(alpha = 0.35f),
+                    radius = (size.minDimension / 2f - 0.5.dp.toPx()).coerceAtLeast(0f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.5.dp.toPx()),
+                )
             }
-            .circleEdgeLight(contentColor.copy(alpha = 0.8f), 0.15.dp, 0.5.dp)
             .semantics { contentDescription = context.getString(R.string.normal_button_play) }
             .alpha(if (enabled) 1f else 0.45f)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)

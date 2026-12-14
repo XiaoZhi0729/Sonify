@@ -471,6 +471,8 @@
     <string name="settings_performance_ui_glass_effect_title">模糊效果调节</string>
     <string name="settings_performance_ui_glass_blur_strength">模糊强度</string>
     <string name="settings_performance_ui_glass_blur_reset">重置为 100%</string>
+    <string name="settings_performance_ui_glass_diffusion">玻璃扩散度</string>
+    <string name="settings_performance_ui_glass_diffusion_reset">重置为默认（50%）</string>
     <string name="settings_performance_ui_glass_effect_desc">只影响玻璃控件的模糊半径：工具栏按钮、底部标签栏、迷你播放器、下拉面板与对话框。顶部渐进模糊等背景类效果不受影响。</string>
     <string name="settings_performance_ui_glass_effect_unsupported">当前系统版本不支持实时玻璃模糊（需 Android 12 及以上）。</string>
     <string name="playlist_shuffle_desc">当前正处于随机播放模式。</string>
@@ -1027,6 +1029,8 @@
     <string name="bottom_bar_setting_behavior_header">交互</string>
     <string name="bottom_bar_setting_auto_collapse_title">滑动时自动收缩</string>
     <string name="bottom_bar_setting_auto_collapse_desc">向下浏览页面时自动收起底栏并紧凑显示播放控件</string>
+    <string name="bottom_bar_setting_detach_search_title">独立搜索按钮</string>
+    <string name="bottom_bar_setting_detach_search_desc">静止时将搜索标签拆分为右侧独立玻璃圆钮（iOS 27 样式）</string>
 
     <!-- 自定义主题色 -->
     <string name="settings_performance_ui_accent_color_title">主题色</string>

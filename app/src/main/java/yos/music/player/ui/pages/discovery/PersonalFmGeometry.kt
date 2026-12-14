@@ -82,21 +82,14 @@ internal val FmGlassHeight: Dp = FmStageHeight - FmGlassInsetY * 2
 internal val FmPageSize: Dp = FmCircleDiameter + FmCircleGap
 
 /**
- * 玻璃基础模糊半径（再乘 `glassBlurScale`）。
- *
- * ★**标称值不是实际视觉半径**：`com.kyant.backdrop.effects.blur` 内部会再乘一次
- * `DOWNSAMPLE_SCALE = 0.42`，所以全 App 的标称值都比肉眼看到的大一档
- * （下拉 24dp≈10dp、顶栏 14dp≈6dp）。这里 12dp ≈ 实际 5dp，与顶栏/底栏同一档。
- * 不要调到 20dp 以上：半径一大结构就被抹平，看起来是"一块白雾"而不是玻璃。
+ * 玻璃参考基础模糊档位（保留供几何回归单测校验；液态态由 Glasmio `NavigationGlassMaterial.RegularSmall` 与 `glassDiffusion` 接管）。
  */
 internal val FmGlassBaseBlur: Dp = 12.dp
 
 /**
- * 关闭「液态玻璃效果」后的磨砂模糊半径（不经 `glassBlurScale`）。
+ * 关闭「液态玻璃效果」后的磨砂基础模糊半径（乘 `frostedBlurScale` 后交由 Glasmio `render.effects.blur`）。
  *
  * 口径与底栏「磨砂胶囊」分支一致：**关玻璃不等于关模糊**。
- * 玻璃态 = 模糊 + vibrancy + 折射 + 边缘高光；磨砂态 = 只剩模糊 + 更实的表面色。
- * 库内仍会再乘 `DOWNSAMPLE_SCALE`，所以标称 16dp ≈ 实际 6.7dp。
  */
 internal val FmFrostedBlur: Dp = 16.dp
 

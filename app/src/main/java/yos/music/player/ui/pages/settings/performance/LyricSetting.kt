@@ -134,8 +134,8 @@ internal fun snapToMagneticAnchor(
 /**
  * 计算与 [YosSlider]（[LiquidSlider] / [MochiSlider]）拇指中心完全同源的 X 坐标（px）。
  * - `MochiSlider`：拇指宽 38dp，中心行程为 `[19dp, width - 19dp]`。
- * - `LiquidSlider`：拇指宽 40dp，`translationX = (-20dp + width * f).coerceIn(-10dp, width - 30dp)`，
- *   对应中心坐标 `(width * f).coerceIn(10dp, width - 10dp)`。
+ * - `LiquidSlider`（底层 `GlasmioSlider`）：拇指宽 37dp，`translationX = (width - 37dp) * f`，
+ *   对应中心行程为 `[18.5dp, width - 18.5dp]`。
  */
 internal fun sliderAnchorCenterX(
     widthPx: Float,
@@ -145,14 +145,9 @@ internal fun sliderAnchorCenterX(
 ): Float {
     if (widthPx <= 0f) return 0f
     val f = fraction.coerceIn(0f, 1f)
-    return if (isLiquidGlass) {
-        val edgeInset = (10f * density).coerceAtMost(widthPx / 2f)
-        (widthPx * f).coerceIn(edgeInset, (widthPx - edgeInset).coerceAtLeast(edgeInset))
-    } else {
-        val halfThumb = 19f * density
-        val travel = (widthPx - halfThumb * 2f).coerceAtLeast(1f)
-        halfThumb + travel * f
-    }
+    val halfThumb = (if (isLiquidGlass) 18.5f else 19f) * density
+    val travel = (widthPx - halfThumb * 2f).coerceAtLeast(1f)
+    return halfThumb + travel * f
 }
 
 @Composable

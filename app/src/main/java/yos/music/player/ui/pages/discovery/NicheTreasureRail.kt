@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import yos.music.player.ui.navigation.cirro.cirroCornerMaskClipInLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -47,9 +49,10 @@ import me.tatarka.google.material.palettes.TonalPalette
 import yos.music.player.R
 import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.ui.lazyItemKeys
-import yos.music.player.ui.theme.YosRoundedCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.placeholderMusicArtworkRes
+import yos.music.player.ui.widgets.basic.AdaptiveWidthContainer
 import yos.music.player.ui.widgets.mochi.mochiHorizontalOverscroll
 import yos.music.player.ui.widgets.mochi.rememberMochiSnapFlingBehavior
 
@@ -76,10 +79,10 @@ fun NicheTreasureRail(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val keys = remember(songs) { lazyItemKeys(songs) { it.hash } }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cardWidth = calculateMusicStoryCardWidth(maxWidth)
+    AdaptiveWidthContainer(Modifier.fillMaxWidth()) { containerWidth ->
+        val cardWidth = calculateMusicStoryCardWidth(containerWidth)
         val endPadding = calculateStartAlignedRailEndPadding(
-            containerWidth = maxWidth,
+            containerWidth = containerWidth,
             cardWidth = cardWidth,
             startPadding = 20.dp
         )
@@ -131,7 +134,8 @@ private fun MusicStoryCard(
         animationSpec = tween(260),
         label = "musicStoryAccent"
     )
-    val coverShape = remember { YosRoundedCornerShape(MusicStoryCoverCornerRadius) }
+    val coverCorners = remember { yos.music.player.ui.navigation.cirro.CirroCornerSpec(MusicStoryCoverCornerRadius) }
+    val coverShape = remember { yos.music.player.ui.theme.YosRoundedCornerShape(MusicStoryCoverCornerRadius) }
 
     val storyQuote = remember(song) {
         song.recommendInfo?.takeIf { it.isNotBlank() }
@@ -171,7 +175,10 @@ private fun MusicStoryCard(
             modifier = Modifier
                 .width(MusicStoryCoverWidth)
                 .fillMaxHeight()
-                .clip(coverShape)
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .cirroCornerMaskClipInLayer(corners = coverCorners)
                 .border(
                     width = 0.5.dp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),

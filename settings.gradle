@@ -25,4 +25,3 @@ dependencyResolutionManagement {
 rootProject.name = "Flamingo"
 include ':app'
 include ':overscroll_core'
-include ':liquid_menu_core'

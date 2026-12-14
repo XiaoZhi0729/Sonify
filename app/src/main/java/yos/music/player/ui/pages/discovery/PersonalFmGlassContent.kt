@@ -408,7 +408,12 @@ private fun Waveform(color: Color, playing: Boolean, modifier: Modifier = Modifi
         label = "fmWavePhase"
     )
 
-    Canvas(modifier) {
+    Canvas(
+        modifier.graphicsLayer {
+            // 静态态把 14 根圆角细条合并缓存为单张极小纹理，消除 OpenGL 滚动期每帧 14 次 Texture upload/release。
+            compositingStrategy = if (!playing) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        }
+    ) {
         // 不播放时不读 phaseState：不读就不推帧，静止态零开销
         val phase = if (playing) phaseState.value else 0f
         val gap = 1.5.dp.toPx()

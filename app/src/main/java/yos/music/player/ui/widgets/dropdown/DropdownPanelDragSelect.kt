@@ -1,49 +1,76 @@
 package yos.music.player.ui.widgets.dropdown
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastFirstOrNull
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangularShape
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tanh
-import yos.music.player.ui.theme.isFlamingoInDarkMode
 
 // ── 跟手滑选 ────────────────────────────────────────────────────────
 // 两处弹窗共用（LiquidGlassDropdownMenu 与 miuix 的 DropdownImpl + ListPopup），
@@ -70,14 +97,96 @@ private const val VerticalDragRefScale = 0.6f
 /** 长宽比惩罚下限：以 1:1 为界、偏离时才罚。coerceAtMost(1f) 在扁长面板上会砍掉三成 */
 private const val AspectPenaltyFloor = 0.97f
 
-/** 跟手滑选生效的最小展开进度：面板接近满尺寸后菜单项位置不再变动 */
-private const val DragSelectReadyFraction = 0.98f
+/** 跟手滑选生效的最小展开进度：1:1 对齐 Glasmio `IosMenus.kt` 的 `MenuDragReadyProgress = 0.5f`。 */
+private const val DragSelectReadyFraction = 0.5f
 
 /**
- * 可滚动时判定「这是滚动、不是点选」的位移门槛。
- * 与系统 touchSlop 同量级，略微放宽 —— 手指轻抖不该把点选判没。
+ * 可滚动时判定「这是滚动、不是点选」的位移门槛（对齐 Glasmio `MenuDragTargets.kt:341` 的 10dp 迟滞）。
  */
-private val ScrollTapSlop = 12.dp
+private val ScrollTapSlop = 10.dp
+
+// 1:1 复刻 Glasmio `MenuDragTargets.kt:64-85` 的滑动矩形弹簧与配色参数。
+private val MenuSelectionGeometryStiffness = (2f * PI.toFloat() / 0.12f).let { it * it }
+private val MenuSelectionFadeStiffness = (2f * PI.toFloat() / 0.30f).let { it * it }
+
+private val SelectionBoundsSpring = spring<Rect>(
+    dampingRatio = 1f,
+    stiffness = MenuSelectionGeometryStiffness,
+    visibilityThreshold = Rect(0.25f, 0.25f, 0.25f, 0.25f),
+)
+private val SelectionRadiusSpring = spring<Float>(
+    dampingRatio = 1f,
+    stiffness = MenuSelectionGeometryStiffness,
+    visibilityThreshold = 0.25f,
+)
+private val SelectionFadeSpring = spring<Float>(
+    dampingRatio = 1f,
+    stiffness = MenuSelectionFadeStiffness,
+    visibilityThreshold = 0.001f,
+)
+
+private fun glasmioMenuSelectionColor(isDark: Boolean): Color =
+    (if (isDark) Color.White else Color(0xFF767680)).copy(alpha = 0.12f)
+
+private fun Shape.selectionRadius(size: Size, density: Density, layoutDirection: LayoutDirection): Float =
+    when (this) {
+        is Capsule -> size.minDimension / 2f
+        is RoundedRectangularShape -> corners(size, layoutDirection, density).topLeft.coerceIn(0f, size.minDimension / 2f)
+        is CornerBasedShape -> topStart.toPx(size, density).coerceIn(0f, size.minDimension / 2f)
+        else -> 0f
+    }
+
+internal data class MenuDragHighlightGeometry(
+    val bounds: Rect,
+    val clipping: Rect?,
+    val radius: Float,
+)
+
+/**
+ * 1:1 复刻 Glasmio `MenuDragTargets.kt` 的单一平滑滑动选中矩形（位置、尺寸、圆角、淡入淡出各自走临界阻尼弹簧）。
+ */
+internal class SonifyMenuDragHighlight {
+    var clipping: Rect? by mutableStateOf(null)
+        private set
+    val bounds = Animatable(Rect.Zero, Rect.VectorConverter)
+    val radius = Animatable(0f)
+    val alpha = Animatable(0f)
+
+    suspend fun retarget(geometry: MenuDragHighlightGeometry?, scope: CoroutineScope) {
+        if (geometry == null) {
+            if (alpha.targetValue != 0f) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    alpha.animateTo(0f, SelectionFadeSpring)
+                }
+            }
+            return
+        }
+        if (alpha.value < 0.05f && alpha.targetValue == 0f) {
+            alpha.snapTo(0f)
+            bounds.snapTo(geometry.bounds)
+            radius.snapTo(geometry.radius)
+        }
+        clipping = geometry.clipping
+        if (bounds.targetValue != geometry.bounds) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                bounds.animateTo(geometry.bounds, SelectionBoundsSpring)
+            }
+        }
+        if (radius.targetValue != geometry.radius) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                radius.animateTo(geometry.radius, SelectionRadiusSpring)
+            }
+        }
+        if (alpha.targetValue != 1f) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                alpha.animateTo(1f, SelectionFadeSpring)
+            }
+        }
+    }
+}
+
+/** 二级入口行悬停自动展开延迟（毫秒）；1:1 对齐 Glasmio `IosCascadingMenu.kt:537` 的 500ms。 */
+val LocalMenuEntryAutoNavigateDelayMillis = compositionLocalOf<Long?> { null }
 
 data class DragTransform(
     val scaleX: Float,
@@ -165,7 +274,7 @@ fun computeDragTransform(
  */
 enum class DragSelectAxis { Vertical, Horizontal }
 
-/** 菜单项登记信息：面板局部坐标下**沿滑选轴**的区间 + 点击动作 */
+/** 菜单项登记信息：面板局部坐标下**沿滑选轴**的区间 + 精确节点坐标 + 点击动作 */
 class DropdownPanelEntry internal constructor() {
     /**
      * 沿滑选轴的起止（不含 graphicsLayer 变换的 root 坐标减面板原点）。
@@ -178,6 +287,53 @@ class DropdownPanelEntry internal constructor() {
     internal var crossEnd = Float.POSITIVE_INFINITY
     internal var action: (() -> Unit)? = null
     internal var enabled = true
+    internal var coordinates: LayoutCoordinates? = null
+    internal var highlightPadding: PaddingValues = PaddingValues(0.dp)
+    internal var highlightShape: Shape = RectangleShape
+    internal var autoNavigateDelayMillis: Long? = null
+
+    internal fun containsInContainer(container: LayoutCoordinates?, localPos: Offset): Boolean {
+        if (!enabled) return false
+        val parent = container?.takeIf { it.isAttached } ?: return false
+        val row = coordinates?.takeIf { it.isAttached } ?: return false
+        val visible = parent.localBoundingBoxOf(row, clipBounds = true)
+        return !visible.isEmpty && visible.contains(localPos)
+    }
+
+    internal fun geometry(
+        container: LayoutCoordinates?,
+        density: Density,
+        layoutDirection: LayoutDirection,
+    ): MenuDragHighlightGeometry? {
+        val parent = container?.takeIf { it.isAttached } ?: return null
+        val row = coordinates?.takeIf { it.isAttached } ?: return null
+        val rawBounds = parent.localBoundingBoxOf(row, clipBounds = false)
+        val rawVisible = parent.localBoundingBoxOf(row, clipBounds = true)
+        if (rawBounds.isEmpty || rawVisible.isEmpty || !rawBounds.topLeft.isFinite || !rawBounds.bottomRight.isFinite) {
+            return null
+        }
+        val padL = with(density) { highlightPadding.calculateLeftPadding(layoutDirection).toPx() }
+        val padT = with(density) { highlightPadding.calculateTopPadding().toPx() }
+        val padR = with(density) { highlightPadding.calculateRightPadding(layoutDirection).toPx() }
+        val padB = with(density) { highlightPadding.calculateBottomPadding().toPx() }
+        val bounds = Rect(
+            left = rawBounds.left + padL,
+            top = rawBounds.top + padT,
+            right = (rawBounds.right - padR).coerceAtLeast(rawBounds.left + padL),
+            bottom = (rawBounds.bottom - padB).coerceAtLeast(rawBounds.top + padT),
+        )
+        if (bounds.isEmpty) return null
+        val clip = if (rawVisible != rawBounds) {
+            Rect(
+                left = if (rawVisible.left > rawBounds.left) rawVisible.left else 0f,
+                top = if (rawVisible.top > rawBounds.top) rawVisible.top else 0f,
+                right = if (rawVisible.right < rawBounds.right) rawVisible.right else parent.size.width.toFloat(),
+                bottom = if (rawVisible.bottom < rawBounds.bottom) rawVisible.bottom else parent.size.height.toFloat(),
+            )
+        } else null
+        val r = highlightShape.selectionRadius(bounds.size, density, layoutDirection)
+        return MenuDragHighlightGeometry(bounds, clip, r)
+    }
 }
 
 /**
@@ -231,6 +387,19 @@ class DropdownPanelDragSelectState(
 
     var activeDragPositionInScreen by mutableStateOf<Offset?>(null)
         internal set
+
+    /** 面板级单矩形滑动高亮层容器坐标（与菜单项同在内容子树，天然免疫 graphicsLayer 缩放/形变漂移） */
+    internal var containerCoords: LayoutCoordinates? = null
+    internal var layoutRevision by mutableIntStateOf(0)
+        private set
+    internal var hasSlidingHighlightLayer by mutableStateOf(false)
+    internal val highlight = SonifyMenuDragHighlight()
+
+    internal fun onLayoutChanged() {
+        if (Snapshot.withoutReadObservation { selected != null }) {
+            layoutRevision++
+        }
+    }
 
     internal fun updateScreenDrag(origin: Offset?, position: Offset?) {
         activeDragOriginInScreen = origin
@@ -295,6 +464,15 @@ class DropdownPanelDragSelectState(
      * 返回第一个登记项。
      */
     internal fun hitTest2D(x: Float, y: Float): DropdownPanelEntry? {
+        val container = containerCoords?.takeIf { it.isAttached }
+        if (container != null) {
+            val local = Offset(x, y)
+            val hitByLayout = entries.asReversed().firstOrNull { it.containsInContainer(container, local) }
+            if (hitByLayout != null || entries.any { it.coordinates?.isAttached == true }) {
+                selected = hitByLayout
+                return hitByLayout
+            }
+        }
         val axisValue = if (axis == DragSelectAxis.Horizontal) x else y
         val crossValue = if (axis == DragSelectAxis.Horizontal) y else x
         val hit = entries.firstOrNull {
@@ -398,8 +576,8 @@ fun Modifier.dropdownPanelDragSelect(
             if (!change.pressed) break
             val hit = state.hitTest2D(change.position.x, change.position.y)
             if (hit != null && hit !== lastHit) {
-                // 仅「换了一项」才震，按下即命中的那一下不震
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                // 1:1 对齐 Glasmio `MenuDragTargets.kt:263` 的 SegmentFrequentTick 触觉反馈
+                hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
             }
             lastHit = hit
             onPointerMove?.invoke(change.position)
@@ -439,36 +617,89 @@ fun Modifier.dropdownPanelDragTransform(
     }
 }
 
-/** 命中项的遮罩底色（浅色压黑、深色提白），全项目统一取这里 */
-private fun dropdownPanelEntryHighlightColor(isDark: Boolean): Color =
-    if (isDark) Color.White.copy(0.1f) else Color.Black.copy(0.06f)
-
 /**
- * 菜单项侧：登记沿滑选轴的区间（竖排上下缘 / 横排左右缘）+ 绘制命中高亮。
- * 供 `DropdownImpl` 等菜单项组件调用；轴向由 [DropdownPanelDragSelectState.axis] 定，
- * 调用方只管把项排在面板里。
- *
- * 用 drawBehind 而非 background：`DropdownImpl` 的项自带一层 alpha=1 的不透明白底
- * （`.drawBehind { drawRect(surfaceContainer) }`）。Modifier 链越靠后越晚绘制，调用方
- * 必须把本修饰符放在那行 drawBehind 之后，否则高亮被白底吞掉。
- *
- * 登记与绘制合在一个修饰符里：两者共用同一个 [DropdownPanelEntry]，拆开会各自
- * remember 出不同实例，选中态永远匹配不上。
- *
- * @param enabled false 的项不参与命中测试（滑过去不高亮、松手也不执行）
- * @param state 显式指定状态；null = 取 [LocalDropdownPanelDragSelect]。与
- *   `dropdownPanelDragSelect(state, ...)` 的入参形式对齐，侧栏这类自持状态、
- *   不想为下发再包一层 CompositionLocalProvider 的调用方直接传。**必须排在 action 之前**：
- *   `Dropdown.kt` 用尾随 lambda 传 action，挤到后面会把尾随 lambda 绑到 state 上
- *   （编译报 No value passed for parameter 'action'）。
- * @param highlightPadding 命中高光的四周内缩。默认 0 = 满幅，两处弹窗行为不变；
- *   侧栏传与条目选中遮罩相同的值，两个遮罩才对得齐。
- * @param highlightShape 命中高光的裁剪形状。默认 [RectangleShape] = 不裁
- * @param selected **静止态**（手指没命中任何项）是否显示本项遮罩。
- *   用来替代调用方原先那份静态选中遮罩 —— 遮罩只画这一层，不然同一项叠两层。
- *   手指一旦命中某项，就只亮命中项，这里传什么都会被盖掉。必须排在 action 之前，理由同 state。
- * @param action 命中并松手时执行。每次重组都会更新，可直接传 lambda
+ * 面板级单一平滑滑动高亮层（1:1 复刻 Glasmio `MenuDragTargets.kt`）：
+ * - 在面板背景与菜单项之间绘制唯一一块 `ContinuousRoundedRectangle` 高亮矩形；
+ * - 位置/宽高/圆角以 `0.12s` 临界阻尼弹簧平滑跟滑变形，淡入淡出以 `0.30s` 弹簧过渡；
+ * - 悬停在带二级菜单的入口行上超过 `500ms` 自动触发级联展开。
  */
+@Composable
+fun Modifier.dropdownPanelSlidingHighlight(
+    state: DropdownPanelDragSelectState?,
+): Modifier {
+    if (state == null) return this
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val appDark = isDropdownDarkTheme()
+    val highlightColor = rememberUpdatedState(glasmioMenuSelectionColor(appDark))
+    val highlight = state.highlight
+
+    DisposableEffect(state) {
+        state.hasSlidingHighlightLayer = true
+        onDispose { state.hasSlidingHighlightLayer = false }
+    }
+
+    LaunchedEffect(state, density, layoutDirection) {
+        snapshotFlow {
+            state.selected?.let { entry ->
+                state.layoutRevision
+                entry.geometry(state.containerCoords, density, layoutDirection)
+            }
+        }.collect { geometry ->
+            highlight.retarget(geometry, this)
+        }
+    }
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.selected }.collectLatest { entry ->
+            val delayMs = entry?.autoNavigateDelayMillis
+            if (entry != null && delayMs != null && delayMs > 0L) {
+                delay(delayMs)
+                if (state.selected === entry && entry.enabled) {
+                    state.clear()
+                    state.clearScreenDrag()
+                    entry.action?.invoke()
+                }
+            }
+        }
+    }
+
+    val outlineGeometry = remember(highlight) {
+        derivedStateOf {
+            highlight.bounds.value.size to highlight.radius.value
+        }
+    }
+
+    return this
+        .onGloballyPositioned { coords ->
+            state.containerCoords = coords
+            state.onLayoutChanged()
+        }
+        .drawWithCache {
+            val (rectSize, cornerRadius) = outlineGeometry.value
+            val outline = if (rectSize.isEmpty()) null
+            else ContinuousRoundedRectangle(cornerRadius.coerceIn(0f, rectSize.minDimension / 2f))
+                .createOutline(rectSize, layoutDirection, this)
+            onDrawBehind {
+                if (outline == null) return@onDrawBehind
+                val tint = highlightColor.value
+                val alpha = highlight.alpha.value * tint.alpha
+                if (alpha <= 0.001f) return@onDrawBehind
+                val offset = highlight.bounds.value.topLeft
+                val clip = highlight.clipping ?: Rect(Offset.Zero, size)
+                clipRect(clip.left, clip.top, clip.right, clip.bottom) {
+                    translate(offset.x, offset.y) {
+                        drawOutline(outline, tint.copy(alpha = alpha))
+                    }
+                }
+            }
+        }
+}
+
+/** 命中项的遮罩底色（1:1 对齐 Glasmio `MenuDragTargets.kt:65-66`） */
+private fun dropdownPanelEntryHighlightColor(isDark: Boolean): Color =
+    glasmioMenuSelectionColor(isDark)
+
 @Composable
 fun Modifier.dropdownPanelEntry(
     enabled: Boolean,
@@ -476,6 +707,7 @@ fun Modifier.dropdownPanelEntry(
     highlightPadding: PaddingValues = PaddingValues(0.dp),
     highlightShape: Shape = RectangleShape,
     selected: Boolean = false,
+    autoNavigateDelayMillis: Long? = LocalMenuEntryAutoNavigateDelayMillis.current,
     action: () -> Unit,
 ): Modifier = composed {
     val dragSelect = state ?: LocalDropdownPanelDragSelect.current
@@ -487,28 +719,31 @@ fun Modifier.dropdownPanelEntry(
     SideEffect {
         entry.action = action
         entry.enabled = enabled
+        entry.highlightPadding = highlightPadding
+        entry.highlightShape = highlightShape
+        entry.autoNavigateDelayMillis = autoNavigateDelayMillis
     }
-    // 遮罩只有一层：手指命中某项时只亮命中项，没命中时亮 selected 那项。
-    // 松手后 dragSelected 归 null，遮罩在 150ms 内淡变到 selected 那项 —— 滑到新项后
-    // 由调用方的选中态接手，所以视觉上是「移过去就不再消失」，而不是跳回旧项。
+    val delegatedToSlidingLayer = dragSelect?.hasSlidingHighlightLayer == true
     val dragSelected = dragSelect?.selected
-    val visible = if (dragSelected != null) dragSelected === entry else selected
-    // 进/退各 150ms 淡变，切 tab 不再硬切。代价是快速滑过时前后两项会短暂半透明并存
-    // （交叉淡变的固有现象），已确认可接受。
+    val visible = if (delegatedToSlidingLayer) {
+        dragSelected == null && selected
+    } else if (dragSelected != null) {
+        dragSelected === entry
+    } else {
+        selected
+    }
     val maskAlpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(150),
+        animationSpec = SelectionFadeSpring,
         label = "dropdownPanelEntryAlpha",
     )
-    // drawBehind 的 lambda 不是 @Composable，主题色必须在这里取好再传进去。
-    // 必须读 **App 主题**（theme_mode 偏好 + 壁纸强制），不能读系统深浅色：
-    // 两者不一致时遮罩颜色会反（深色面板盖黑遮罩、浅色面板盖白遮罩，看起来就像遮罩消失了）。
     val appDark = isDropdownDarkTheme()
     val highlightColor = dropdownPanelEntryHighlightColor(appDark)
     this
         .onGloballyPositioned {
-            // boundsInRoot 不含 graphicsLayer 变换，面板与项都取 root 坐标再作差
+            entry.coordinates = it
             val dragState = dragSelect ?: return@onGloballyPositioned
+            dragState.onLayoutChanged()
             val bounds = it.boundsInRoot()
             if (dragState.axis == DragSelectAxis.Horizontal) {
                 val left = bounds.left - dragState.panelLeftInRoot
@@ -527,15 +762,12 @@ fun Modifier.dropdownPanelEntry(
             val maskColor = highlightColor.copy(
                 alpha = highlightColor.alpha * maskAlpha
             )
-            // 命中高光按调用方给的内缩 + 形状画，而不是满幅方块
             val padLeft = highlightPadding.calculateLeftPadding(layoutDirection).toPx()
             val padTop = highlightPadding.calculateTopPadding().toPx()
             val padRight = highlightPadding.calculateRightPadding(layoutDirection).toPx()
             val padBottom = highlightPadding.calculateBottomPadding().toPx()
             val boxW = (size.width - padLeft - padRight).coerceAtLeast(0f)
             val boxH = (size.height - padTop - padBottom).coerceAtLeast(0f)
-            // 形状按**内缩后**的尺寸在原点造，再整体平移到内缩左上角，
-            // 不必依赖 Path 的位移 API，clip 与绘制也落在同一坐标系
             val outline = highlightShape.createOutline(Size(boxW, boxH), layoutDirection, this)
             withTransform({ translate(padLeft, padTop) }) {
                 when (outline) {

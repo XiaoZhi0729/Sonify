@@ -63,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -139,10 +140,14 @@ import coil.size.Precision
 import com.cormor.overscroll.core.overScrollVertical
 import yos.music.player.observeBottomChromePageScroll
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
@@ -195,7 +200,10 @@ import yos.music.player.ui.widgets.basic.AppleSearchFieldIconButton
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer
+import yos.music.player.ui.widgets.basic.LocalSonifyTopTabBarActive
+import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
+import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.SearchCancelButton
 import yos.music.player.ui.widgets.basic.SearchFieldHeight
 import yos.music.player.ui.widgets.basic.SearchFieldRow
@@ -205,6 +213,8 @@ import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
+import yos.music.player.ui.widgets.basic.TitleOverlayHost
+import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
 import yos.music.player.ui.widgets.basic.preloadRawCover
@@ -215,7 +225,6 @@ import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
 import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
-import yos.music.player.ui.widgets.basic.rememberTitleBackdrop
 import yos.music.player.ui.widgets.basic.titleBarProgressiveBlur
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -345,9 +354,11 @@ fun SearchPage(
     val statusBarsTopDp = rawStatusBarsTopDp()
     val navBarsBottomPx = rawNavigationBarsBottomPx()
     val navBarsBottomDp = rawNavigationBarsBottomDp()
+    val topTabBarActive = LocalSonifyTopTabBarActive.current
+    val resultsPinnedOffsetDp = if (topTabBarActive) 65.dp else 10.dp
     val fieldHeightPx = with(density) { SearchFieldHeight.toPx() }
-    val resultsPinnedTopDp = statusBarsTopDp + 10.dp
-    val resultsPinnedTopPx = statusBarsTopPx + with(density) { 10.dp.toPx() }
+    val resultsPinnedTopDp = statusBarsTopDp + resultsPinnedOffsetDp
+    val resultsPinnedTopPx = statusBarsTopPx + with(density) { resultsPinnedOffsetDp.toPx() }
     val inputDockGapPx = with(density) { 10.dp.toPx() }
     val defaultBrowseTopPx = statusBarsTopPx + with(density) { (54.dp + 37.dp + 60.dp + 5.dp).toPx() }
     var containerHeightPx by remember("SearchPage_containerH") { mutableIntStateOf(0) }
@@ -1257,6 +1268,9 @@ fun SearchPage(
 
     val pageGradient = LocalPageGradient.current
     val fallbackPageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
+    // 默认 DefaultOnDraw + reuseContent = true：结果列表单遍录制直绘上屏，省掉滚动双遍绘制。
+    val resultsBackdrop = rememberLayerBackdrop()
+    val resultsOverlayHost = remember { TitleOverlayHost() }
 
     // 单一可迁移搜索栏：在浏览列表内与浮层定位（贴键盘 / 吸顶）之间迁移时保持同一组合节点，
     // 确保焦点、光标与输入法会话零中断、零闪烁。
@@ -1449,6 +1463,8 @@ fun SearchPage(
                 navBarsBottomDp = navBarsBottomDp,
                 pageGradient = pageGradient,
                 fallbackPageColor = fallbackPageColor,
+                resultsBackdrop = resultsBackdrop,
+                resultsOverlayHost = resultsOverlayHost,
                 busyState = busy,
                 mvPressDeformSuppressed = mvPressDeformSuppressed,
                 sharedTransitionScope = sharedTransitionScope,
@@ -1504,6 +1520,19 @@ fun SearchPage(
                     }
             ) {
                 searchFieldSlot()
+            }
+        }
+
+        // ---------- Layer 4: 结果页弹层宿主（位于录制源 LazyColumn 外、悬浮搜索栏上，防自引用并保证玻璃实时采样） ----------
+        if (showResultsLayer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(4f)
+            ) {
+                GlasmioBackdropProvider(resultsBackdrop) {
+                    TitleOverlayHostSlot(resultsOverlayHost)
+                }
             }
         }
     }
@@ -1807,7 +1836,7 @@ private fun SearchInputLayer(
                 .overScrollVertical(),
             flingBehavior = rememberOverscrollFlingBehavior { inputListState },
             contentPadding = PaddingValues(
-                top = statusBarsTopDp + 8.dp,
+                top = statusBarsTopDp + if (LocalSonifyTopTabBarActive.current) 65.dp else 8.dp,
                 bottom = inputBottomClearanceDp
             )
         ) {
@@ -1991,6 +2020,8 @@ private fun SearchResultsLayer(
     navBarsBottomDp: Dp,
     pageGradient: PageGradient?,
     fallbackPageColor: Color,
+    resultsBackdrop: LayerBackdrop,
+    resultsOverlayHost: TitleOverlayHost,
     busyState: State<Boolean>,
     mvPressDeformSuppressed: () -> Boolean,
     sharedTransitionScope: androidx.compose.animation.SharedTransitionScope?,
@@ -2012,35 +2043,34 @@ private fun SearchResultsLayer(
     var pinnedHeaderHeightPx by remember("SearchResultsLayer_pinnedHeaderH") {
         mutableIntStateOf((resultsPinnedTopPx + fieldHeightPx + with(density) { 54.dp.toPx() }).roundToInt())
     }
-    val resultsBackdrop = rememberTitleBackdrop(blit = true, gradient = pageGradient)
     val resultsScrolled by remember(resultsListState) {
         derivedStateOf {
             resultsListState.firstVisibleItemIndex > 0 ||
                 resultsListState.firstVisibleItemScrollOffset > 0
         }
     }
-    val resultsBackdropEnabled = remember(resultsListState, resultsAlphaProvider, resultsBackdrop) {
-        {
+    // 使用纯引用数组替代 MutableState，避免在 drawWithContent 写入 State 触发首帧反向重组。
+    val hasRecordedBackdrop = remember(resultsBackdrop) { BooleanArray(1) }
+    val resultsBackdropCaptureEnabled by remember(resultsListState, resultsAlphaProvider, hasRecordedBackdrop, resultsOverlayHost) {
+        derivedStateOf {
+            val hasOverlay = resultsOverlayHost.slots.isNotEmpty()
             val frozenForCallerTransition =
-                yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                    resultsBackdrop.contentVersion > 0 &&
+                !hasOverlay &&
+                    yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                    hasRecordedBackdrop[0] &&
                     !resultsListState.isScrollInProgress
             !frozenForCallerTransition &&
                 resultsAlphaProvider() > 0.005f && (
-                    resultsListState.firstVisibleItemIndex > 0 ||
+                    hasOverlay ||
+                        resultsListState.firstVisibleItemIndex > 0 ||
                         resultsListState.firstVisibleItemScrollOffset > 0
                     )
         }
     }
-    val backdropExtraPx = with(density) { 48.dp.toPx() }
-    val resultsBackdropClipRect = remember<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Rect?>(backdropExtraPx) {
-        {
-            Rect(
-                0f,
-                0f,
-                size.width,
-                (pinnedHeaderHeightPx + backdropExtraPx).coerceAtMost(size.height)
-            )
+    val resultsBackdropMaxCaptureHeight by remember(resultsOverlayHost, pinnedHeaderHeightPx, density) {
+        derivedStateOf {
+            if (resultsOverlayHost.needsFullBackdrop) Dp.Unspecified
+            else with(density) { pinnedHeaderHeightPx.toDp() + 48.dp }
         }
     }
 
@@ -2098,6 +2128,10 @@ private fun SearchResultsLayer(
     val albumRows = remember(albumItems, gridColumns) { albumItems.chunked(gridColumns) }
     val playlistRows = remember(playlistItems, gridColumns) { playlistItems.chunked(gridColumns) }
 
+    CompositionLocalProvider(
+        LocalTitlePageGlasmioBackdrop provides resultsBackdrop,
+        LocalTitleOverlayHost provides resultsOverlayHost,
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2148,11 +2182,27 @@ private fun SearchResultsLayer(
             userScrollEnabled = isResultsActive,
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(
-                    resultsBackdrop,
-                    enabled = resultsBackdropEnabled,
-                    clipRect = resultsBackdropClipRect
+                .drawWithContent {
+                    drawContent()
+                    if (resultsBackdropCaptureEnabled && !hasRecordedBackdrop[0]) {
+                        hasRecordedBackdrop[0] = true
+                    }
+                }
+                .conditionalLayerBackdrop(
+                    backdrop = resultsBackdrop,
+                    captureEnabled = resultsBackdropCaptureEnabled,
+                    maxCaptureHeight = resultsBackdropMaxCaptureHeight,
+                    reuseContent = true,
                 )
+                .trackBackdropPosition(resultsBackdrop)
+                .drawBehind {
+                    val active = pageGradient?.current()
+                    if (active != null) {
+                        drawRect(brush = active.brush)
+                    } else {
+                        drawRect(color = fallbackPageColor)
+                    }
+                }
                 .overScrollVertical()
                 .observeBottomChromePageScroll(resultsListState),
             flingBehavior = rememberOverscrollFlingBehavior { resultsListState },
@@ -2462,6 +2512,7 @@ private fun SearchResultsLayer(
             }
         }
     }
+    }
 }
 
 /** 热搜榜单行：1–3 名序号用主题色，直接作为 LazyColumn 独立项以支持可视区虚拟化。 */
@@ -2523,12 +2574,6 @@ private fun ResultsHeaderBackdrop(
     fallbackPageColor: Color
 ) {
     val pageSurfaceColor = pageGradient?.averageColor(fallbackPageColor) ?: fallbackPageColor
-    val freezeSample = remember(resultsBackdrop) {
-        {
-            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                resultsBackdrop.contentVersion > 0
-        }
-    }
     Spacer(
         modifier = Modifier
             .then(
@@ -2539,13 +2584,15 @@ private fun ResultsHeaderBackdrop(
                         tintMaxAlpha = 0.92f,
                         tintFadeStartFraction = 0.35f,
                         tintCurveExponent = 1.15f,
-                        freezeSample = freezeSample,
                     )
                 } else {
                     val rectShape = remember { { RectangleShape } }
                     val frostedScale = frostedBlurScale
-                    val frostedEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(frostedScale) {
-                        { blur(TitleBarFrostedBlurDp.toPx() * frostedScale) }
+                    val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
+                        {
+                            val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale
+                            if (radiusPx > 0.01f) blur(radiusPx)
+                        }
                     }
                     val frostedSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
                         remember(pageSurfaceColor) {
@@ -2556,7 +2603,6 @@ private fun ResultsHeaderBackdrop(
                         shape = rectShape,
                         effects = frostedEffects,
                         onDrawSurface = frostedSurface,
-                        freezeSample = freezeSample,
                     )
                 }
             )
@@ -2614,7 +2660,13 @@ private val ZONE_FALLBACK_PALETTES = listOf(
 )
 
 internal val ZoneCardCornerRadius = 18.dp
-internal val ZoneCardShape = ContinuousRoundedRectangle(ZoneCardCornerRadius)
+private object ZoneCardShapes {
+    val shape: androidx.compose.ui.graphics.Shape by lazy(LazyThreadSafetyMode.NONE) {
+        ContinuousRoundedRectangle(ZoneCardCornerRadius)
+    }
+}
+internal val ZoneCardShape: androidx.compose.ui.graphics.Shape
+    get() = ZoneCardShapes.shape
 
 private fun zoneFallbackColor(zoneId: Long): Color {
     val index = ((zoneId % ZONE_FALLBACK_PALETTES.size) + ZONE_FALLBACK_PALETTES.size) % ZONE_FALLBACK_PALETTES.size
@@ -2704,19 +2756,20 @@ internal fun IpZoneCardArtwork(
                     .align(Alignment.CenterEnd)
             )
         }
+        val leftGradient = remember(tintColor) {
+            Brush.horizontalGradient(
+                0.00f to tintColor,
+                0.32f to tintColor,
+                0.48f to tintColor.copy(alpha = 0.82f),
+                0.66f to tintColor.copy(alpha = 0.34f),
+                0.84f to Color.Transparent,
+                1.00f to Color.Transparent
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.00f to tintColor,
-                        0.32f to tintColor,
-                        0.48f to tintColor.copy(alpha = 0.82f),
-                        0.66f to tintColor.copy(alpha = 0.34f),
-                        0.84f to Color.Transparent,
-                        1.00f to Color.Transparent
-                    )
-                )
+                .background(leftGradient)
         )
         Text(
             text = displayName,

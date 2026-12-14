@@ -34,9 +34,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import yos.music.player.ui.navigation.cirro.cirroCornerMaskClipInLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -211,6 +213,7 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
         }
 
         val shape = remember { YosRoundedCornerShape(RecommendCardCornerRadius) }
+        val cardCorners = remember { yos.music.player.ui.navigation.cirro.CirroCornerSpec(RecommendCardCornerRadius) }
         val borderColor = Color.Black.copy(alpha = 0.08f) withNight Color.White.copy(alpha = 0.14f)
 
         Box(
@@ -219,9 +222,9 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
                 .padding(top = if (subTitle.isNotEmpty()) 14.dp else 0.dp)
                 .height(RecommendCardHeight)
                 .graphicsLayer {
-                    clip = true
-                    this.shape = shape
+                    compositingStrategy = CompositingStrategy.Offscreen
                 }
+                .cirroCornerMaskClipInLayer(corners = cardCorners)
                 .clickable(onClick = onClick)
         ) {
             val placeholderRes = placeholderMusicArtworkRes()

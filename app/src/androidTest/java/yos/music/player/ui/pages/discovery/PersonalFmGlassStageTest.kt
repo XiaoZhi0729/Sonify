@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -18,9 +17,10 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.BackdropEffectScope
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.effects.blur
+import com.kyant.capsule.ContinuousRoundedRectangle
+import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -45,10 +45,8 @@ class PersonalFmGlassStageTest {
             PersonalFmGlassStage(
                 backdrop = backdrop,
                 glassOn = true,
-                shape = RoundedCornerShape(14.dp),
-                glassEffects = effects,
+                shape = ContinuousRoundedRectangle(14.dp),
                 frostedEffects = effects,
-                glassSurface = surface,
                 frostedSurface = surface,
                 modifier = Modifier.size(134.dp),
                 glassModifier = Modifier.fillMaxSize().testTag("glass"),

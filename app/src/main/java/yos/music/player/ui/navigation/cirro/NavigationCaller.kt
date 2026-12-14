@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +83,15 @@ class NavigationCaller internal constructor(
     internal val backgroundColor: Color,
     internal val visibility: NavigationCallerVisibility,
     internal val enabled: Boolean,
+    internal val sidebarMorphing: () -> Boolean = { false },
 ) {
+    internal val morphClipShape: Shape = corners.shapeOverride
+        ?: androidx.compose.foundation.shape.RoundedCornerShape(
+            topStart = corners.topStart,
+            topEnd = corners.topEnd,
+            bottomEnd = corners.bottomEnd,
+            bottomStart = corners.bottomStart,
+        )
     internal var coordinates: LayoutCoordinates? = null
     internal var isCapturing by mutableStateOf(false)
 
@@ -114,6 +123,10 @@ class NavigationCaller internal constructor(
             ?: rawBounds.size
         val bounds = normalizeCallerCaptureBounds(rawBounds, unscaledSize)
         val recording = graphicsContext.createGraphicsLayer()
+        // 卡片展开期间会把 sourceLayer 从小方卡等比放大至全屏（平板可达 2800x2800）。
+        // 显式使用 Offscreen 在原生卡片尺寸一次性光栅化到 GPU 纹理，避免 Auto 模式下每帧
+        // 放大重放 ShadowImage 路径与描边，消除转场期数十次巨型 CPU SW Mask 光栅化与上传。
+        recording.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
         recording.record(density, direction, layer.size) {
             drawLayer(layer)
         }
@@ -175,14 +188,15 @@ internal fun rememberNavigationCaller(
     val layer = rememberGraphicsLayer()
     val enabled = LocalContinuousTransitionsEnabled.current
     val callers = LocalNavigationCallers.current
+    val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
     // 父页被盖住离屏后重建时，必须继承原 key 对应的接管状态，否则返回期间原卡会闪现重影。
     val visibility = if (callers != null) {
         callers.getOrPut(key) { NavigationCallerVisibility() }
     } else {
         remember(key) { NavigationCallerVisibility() }
     }
-    return remember(layer, corners, backgroundColor, visibility, enabled) {
-        NavigationCaller(layer, corners, backgroundColor, visibility, enabled)
+    return remember(layer, corners, backgroundColor, visibility, enabled, sidebarMorphing) {
+        NavigationCaller(layer, corners, backgroundColor, visibility, enabled, sidebarMorphing)
     }
 }
 
@@ -233,25 +247,34 @@ private class NavigationCallerCoordinatesNode(var caller: NavigationCaller) :
 fun Modifier.navigationCaller(caller: NavigationCaller): Modifier =
     then(NavigationCallerCoordinatesElement(caller))
         .graphicsLayer {
-            compositingStrategy = if (caller.visibility.owner == null) {
-                CompositingStrategy.Offscreen
+            // 1. 稳态/滚动/转场期：Offscreen + 预烘焙 G3 Alpha8 四角遮罩（cirroCornerMaskClipInLayer），
+            //    保持 100% 真实 Apple G3 连续曲率平滑圆角且零 SW Path Mask 阻塞；
+            // 2. 平板侧栏形变期（卡片逐帧跟手缩放）：临时切到 Auto + 硬件 Outline.setRoundRect，
+            //    彻底避免 18~24 张卡片随 1px 尺寸变化每帧重建离屏 FBO 与重录 caller.layer，
+            //    形变落定首帧无缝恢复 G3 连续圆角 Offscreen 缓存。
+            val morphing = caller.visibility.owner == null && caller.sidebarMorphing()
+            if (morphing) {
+                compositingStrategy = CompositingStrategy.Auto
+                clip = true
+                shape = caller.morphClipShape
+            } else if (caller.visibility.owner == null) {
+                compositingStrategy = CompositingStrategy.Offscreen
+                clip = false
+                shape = RectangleShape
             } else {
-                CompositingStrategy.Auto
+                compositingStrategy = CompositingStrategy.Auto
+                clip = false
+                shape = RectangleShape
             }
         }
-        // 将 G3 圆角擦除（BlendMode.DstOut）放在 caller.layer.record 之外：
-        // 1. 静止态仍在同一 Offscreen 图层内精确裁出 G3 连续曲率圆角；
-        // 2. caller.layer 仅录制纯净的矩形卡片内容，不含 DstOut 指令，
-        //    展开/打断返回期间在静态位图未固化前叠加绘制到 backgroundColor 上时，
-        //    绝不会把圆角遮罩的 DstOut 漏出打穿底部纯色背景产生缺口和 1px 细线。
         .cirroCornerMaskClipInLayer(
             corners = caller.corners,
-            enabled = { caller.visibility.owner == null },
+            enabled = { caller.visibility.owner == null && !caller.sidebarMorphing() },
         )
         .drawWithContent {
             val owner = caller.visibility.owner
             if (owner == null) {
-                if (!caller.enabled) {
+                if (!caller.enabled || caller.sidebarMorphing()) {
                     drawContent()
                     return@drawWithContent
                 }
@@ -597,6 +620,7 @@ internal class NavigationCallerSnapshot(
             return
         }
         if (disposed || image.width <= 0 || image.height <= 0) return
+        layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
         layer.record(
             density,
             direction,
@@ -793,6 +817,7 @@ internal data class CirroRectClipShape(
     val height: Float,
     val bleedPx: Float = 0f,
     val corners: CirroCornerRadii = CirroCornerRadii.Zero,
+    val left: Float = 0f,
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -805,9 +830,9 @@ internal data class CirroRectClipShape(
         if (!corners.isZero) {
             return Outline.Rounded(
                 RoundRect(
-                    left = 0f,
+                    left = left,
                     top = 0f,
-                    right = w,
+                    right = left + w,
                     bottom = h,
                     topLeftCornerRadius = CornerRadius(corners.topLeft),
                     topRightCornerRadius = CornerRadius(corners.topRight),
@@ -818,11 +843,55 @@ internal data class CirroRectClipShape(
         }
         val b = bleedPx.coerceAtLeast(0f)
         return if (b > 0f) {
-            Outline.Rectangle(Rect(-b, -b, w + b, h + b))
+            Outline.Rectangle(Rect(left - b, -b, left + w + b, h + b))
         } else {
-            Outline.Rectangle(Rect(0f, 0f, w, h))
+            Outline.Rectangle(Rect(left, 0f, left + w, h))
         }
     }
+}
+
+/**
+ * 将「左右对称但不等角」（平板侧栏展开态 `topLeft == bottomLeft != topRight == bottomRight`）
+ * 拆分为两层等角硬件 `Outline.setRoundRect` 的几何交集：
+ * - LTR (`rL < rR`): `RoundRect(0, 0, W, H, rL) ∩ RoundRect(-rR, 0, W, H, rR)`
+ * - RTL (`rR < rL`): `RoundRect(0, 0, W, H, rR) ∩ RoundRect(0, 0, W + rL, H, rL)`
+ * 四个角曲率 100% 精确一致，同时每层均为 Android 硬件等角 RoundRect（0 CPU Path Mask 上传、0 SW Clip Mask）。
+ */
+internal fun splitSymmetricSideHardwareClip(
+    width: Float,
+    height: Float,
+    corners: CirroCornerRadii,
+): Pair<CirroRectClipShape, CirroRectClipShape?> {
+    val eps = 0.25f
+    val uniform = abs(corners.topLeft - corners.topRight) <= eps &&
+        abs(corners.topLeft - corners.bottomRight) <= eps &&
+        abs(corners.topLeft - corners.bottomLeft) <= eps
+    if (uniform) {
+        val r = corners.topLeft
+        val uniformCorners = if (r <= 0.5f) CirroCornerRadii.Zero else CirroCornerRadii(r, r, r, r)
+        return CirroRectClipShape(width = width, height = height, corners = uniformCorners) to null
+    }
+    val symmetricSides = abs(corners.topLeft - corners.bottomLeft) <= eps &&
+        abs(corners.topRight - corners.bottomRight) <= eps
+    if (symmetricSides) {
+        val rL = corners.topLeft
+        val rR = corners.topRight
+        val rMax = maxOf(rL, rR)
+        if (rL + rR <= width + eps && rMax * 2f <= height + eps) {
+            return if (rL < rR) {
+                val outerCorners = if (rL <= 0.5f) CirroCornerRadii.Zero else CirroCornerRadii(rL, rL, rL, rL)
+                val innerCorners = CirroCornerRadii(rR, rR, rR, rR)
+                CirroRectClipShape(width = width, height = height, corners = outerCorners) to
+                    CirroRectClipShape(width = width + rR, height = height, corners = innerCorners, left = -rR)
+            } else {
+                val outerCorners = if (rR <= 0.5f) CirroCornerRadii.Zero else CirroCornerRadii(rR, rR, rR, rR)
+                val innerCorners = CirroCornerRadii(rL, rL, rL, rL)
+                CirroRectClipShape(width = width, height = height, corners = outerCorners) to
+                    CirroRectClipShape(width = width + rL, height = height, corners = innerCorners, left = 0f)
+            }
+        }
+    }
+    return CirroRectClipShape(width = width, height = height, corners = corners) to null
 }
 
 /**
@@ -903,6 +972,13 @@ internal fun rememberNavigationCallerTransition(
         )
     }
 
+    val useContentOffscreenState = remember(isTransitioning, progress) {
+        derivedStateOf {
+            val contentAlpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+            shouldUseCallerContentOffscreen(isTransitioning.value, contentAlpha)
+        }
+    }
+
     return Modifier
         .onSizeChanged { newSize ->
             if (newSize != IntSize.Zero && newSize != measuredPageSize) {
@@ -936,14 +1012,31 @@ internal fun rememberNavigationCallerTransition(
             val shouldClip = active
             clip = shouldClip
             shape = if (shouldClip) {
-                CirroRectClipShape(
+                splitSymmetricSideHardwareClip(
                     width = frame.width,
                     height = frame.height,
                     corners = revealCorners(frame.size),
-                )
+                ).first
             } else {
                 RectangleShape
             }
+        }
+        .graphicsLayer {
+            val active = isTransitioning.value || progress.value < 1f
+            if (!active) {
+                clip = false
+                shape = RectangleShape
+                return@graphicsLayer
+            }
+            underlayDriverProgress?.value
+            val frame = revealFrame(size)
+            val innerClip = splitSymmetricSideHardwareClip(
+                width = frame.width,
+                height = frame.height,
+                corners = revealCorners(frame.size),
+            ).second
+            clip = innerClip != null
+            shape = innerClip ?: RectangleShape
         }
         .drawWithContent {
             val fraction = progress.value.coerceIn(0f, 1f)
@@ -986,12 +1079,14 @@ internal fun rememberNavigationCallerTransition(
             translationY = 0f
         }
         .graphicsLayer {
-            val contentAlpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
-            compositingStrategy = if (shouldUseCallerContentOffscreen(isTransitioning.value, contentAlpha)) {
+            alpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+        }
+        .graphicsLayer {
+            // 将离屏缓存策略与逐帧变化的 alpha 分离，避免每帧 progress 读写触发 Offscreen 层属性块重执行。
+            compositingStrategy = if (useContentOffscreenState.value) {
                 CompositingStrategy.Offscreen
             } else {
                 CompositingStrategy.Auto
             }
-            alpha = contentAlpha
         }
 }

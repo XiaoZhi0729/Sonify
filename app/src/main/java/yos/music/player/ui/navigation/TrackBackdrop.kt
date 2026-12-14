@@ -293,18 +293,22 @@ class PageGradient internal constructor(
 fun PageGradientRoot(
     entryId: String? = null,
     scrimTransition: PageScrimTransition? = null,
+    applyTrackGradient: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val gradient = LocalTrackGradientSource.current
-    val enabled = SettingsLibrary.TrackBackdropGradient
+    val enabled = applyTrackGradient && SettingsLibrary.TrackBackdropGradient
     val isDark = isFlamingoInDarkMode()
     // 四大主页面（主页 / 喜爱 / 资料库 / 搜索）与设置页统一使用分组底色（#F2F1F6 / #000002），
     // 同步注入 LocalTitlePageColor 与底栏遮罩注册表，确保顶栏模糊种子、页面画布和底栏渐隐无缝同色。
+    // 仅显式声明 applyTrackGradient = true 且开启「封面取色背景」的页面（目前为喜爱页）启用封面渐变；
+    // 主页 / 资料库 / 搜索保持自身 pageBaseColor，顶栏模糊与底部渐隐遮罩亦严格同色，不渗入封面色。
     val pageBaseColor = MaterialTheme.colorScheme.secondary
 
     // holder 只创建一次，引用恒定；写 value 不换 CompositionLocal 的值
-    val holder = remember { mutableStateOf<TrackBackdropGradient?>(gradient) }
-    holder.value = gradient
+    val effectiveGradient = if (enabled) gradient else null
+    val holder = remember { mutableStateOf<TrackBackdropGradient?>(effectiveGradient) }
+    holder.value = effectiveGradient
     val page = remember { PageGradient(holder) }
 
     // 卡片展开时本根页缩放到 0.92f，向 CirroNavHost 上报本页底色以消除外缘漏缝

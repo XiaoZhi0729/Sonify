@@ -1,6 +1,5 @@
 package yos.music.player.ui.pages.settings.performance.userinterface
 
-import android.os.Build
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -22,14 +21,17 @@ import yos.music.player.ui.pages.settings.SettingBackground
 import yos.music.player.ui.widgets.basic.RoundColumn
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.liquid.GlassTuningPanel
-import yos.music.player.ui.widgets.liquid.activeBlurScale
-import yos.music.player.ui.widgets.liquid.setActiveBlurScale
+import yos.music.player.ui.widgets.liquid.activeGlassTuningValue
+import yos.music.player.ui.widgets.liquid.defaultGlassControlValue
+import yos.music.player.ui.widgets.liquid.frostedBlurScale
+import yos.music.player.ui.widgets.liquid.glassDiffusion
+import yos.music.player.ui.widgets.liquid.setActiveGlassTuningValue
 
 /**
- * 玻璃效果调节：一张横幅图 + 图上的玻璃控件（实时预览）+ 模糊强度滑块。
+ * 玻璃效果调节：一张横幅图 + 图上的 Glasmio 玻璃控件（实时预览）+ 扩散度/模糊强度滑块。
  *
- * 滑块值 [SettingsLibrary.GlassBlurScale] / [SettingsLibrary.FrostedBlurScale] 是**倍率**，
- * 各自独立保存，互不覆盖。
+ * - 液态玻璃模式按 D5 对齐 Glasmio 原生 `GlassAppearance.glassDiffusion`（0f..1f，默认 0.5f）。
+ * - 混色模糊模式保留独立的 `FrostedBlurScale`（0f..2f，默认 1.0f），与液态玻璃互不覆盖。
  */
 @Composable
 fun GlassEffectSetting(navController: NavController) {
@@ -56,9 +58,9 @@ fun GlassEffectSetting(navController: NavController) {
 @Composable
 private fun GlassEffectSettingContent() {
     val liquid = SettingsLibrary.BarBlurEffect
-    val liquidScale = SettingsLibrary.GlassBlurScale.coerceIn(0f, 2f)
-    val frostedScale = SettingsLibrary.FrostedBlurScale.coerceIn(0f, 2f)
-    val activeScale = activeBlurScale(liquid)
+    val liquidDiffusion = glassDiffusion
+    val frostedScale = frostedBlurScale.coerceIn(0f, 2f)
+    val activeValue = activeGlassTuningValue(liquid)
 
     Column(Modifier.fillMaxSize()) {
         GroupSpacerMedium()
@@ -66,15 +68,15 @@ private fun GlassEffectSettingContent() {
         // ★预览卡 + 滑块来自共享的 GlassTuningPanel（引导页第 5 屏共用同一实现）。
         GlassTuningPanel(
             modifier = Modifier.padding(horizontal = 20.dp),
-            scale = activeScale,
-            onScaleChange = { newScale ->
-                setActiveBlurScale(SettingsLibrary.BarBlurEffect, newScale)
+            scale = activeValue,
+            onScaleChange = { newValue ->
+                setActiveGlassTuningValue(SettingsLibrary.BarBlurEffect, newValue)
             },
             liquid = liquid,
             onLiquidChange = { SettingsLibrary.BarBlurEffect = it },
             showMaterialChooser = false,
             showReset = false,
-            liquidScale = liquidScale,
+            liquidScale = liquidDiffusion,
             frostedScale = frostedScale,
         )
 
@@ -96,18 +98,18 @@ private fun GlassEffectSettingContent() {
             )
             Divider()
             LabelItem(
-                title = stringResource(id = R.string.settings_performance_ui_glass_blur_reset),
+                title = stringResource(
+                    id = if (liquid) R.string.settings_performance_ui_glass_diffusion_reset
+                    else R.string.settings_performance_ui_glass_blur_reset
+                ),
                 superLink = true
             ) {
-                setActiveBlurScale(SettingsLibrary.BarBlurEffect, 1f)
+                val currentLiquid = SettingsLibrary.BarBlurEffect
+                setActiveGlassTuningValue(currentLiquid, defaultGlassControlValue(currentLiquid))
             }
         }
 
         ListFooter(content = stringResource(id = R.string.settings_performance_ui_glass_effect_desc))
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            ListFooter(content = stringResource(id = R.string.settings_performance_ui_glass_effect_unsupported))
-        }
 
         GroupSpacer()
     }

@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -55,25 +56,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.shadow.Shadow
+import io.github.neoruaa.glasmio.core.LocalGlassContentColor
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import yos.music.player.bottomChromeFade
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.liquid.LiquidBottomTab
 import yos.music.player.ui.widgets.liquid.LiquidBottomTabs
 import yos.music.player.ui.widgets.liquid.LiquidCompactNavigationButton
+import yos.music.player.ui.widgets.liquid.LiquidHorizontalBottomTab
 import yos.music.player.ui.widgets.liquid.LocalLiquidBottomTabDirectAccent
-import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 @Stable
 data class NavItem(val label: String, val iconResId: Int)
 
-private val NavigationShadowOutset = Shadow.Default.let { shadow ->
-    shadow.radius * 2f + max(abs(shadow.offset.x.value), abs(shadow.offset.y.value)).dp
-}
+// 覆盖 Glasmio 原生 navigationGlassDropShadow 外投影与抬升形变的离屏留边
+private val NavigationShadowOutset = 52.dp
+private val VerticalBottomBarHeight = 58.dp
+internal val HorizontalBottomBarHeight = 46.dp
 
 /** Give the group-alpha layer room for out-of-bounds ink while preserving the tab layout. */
 private fun Modifier.bottomNavigationLayerOutset(outset: Dp): Modifier = layout { measurable, constraints ->
@@ -156,7 +157,7 @@ fun BottomNavigator(
     onTabReselected: (Int) -> Unit = {},
     items: List<NavItem>,
     modifier: Modifier,
-    backdrop: Backdrop,
+    backdrop: GlasmioBackdrop,
     enableInteractiveHighlight: Boolean = true,
     /** 底栏玻璃的三个子项，逐一对应消融位 navcontainer / navhidden / navtab。 */
     containerGlassEnabled: Boolean = true,
@@ -171,7 +172,9 @@ fun BottomNavigator(
     /** Final compact mini-player bounds, in window coordinates. */
     compactTargetBounds: () -> Rect? = { null },
     /** Full, untransformed navigation bounds; never reports the compact controls. */
-    onExpandedNavigationBounds: (Rect) -> Unit = {}
+    onExpandedNavigationBounds: (Rect) -> Unit = {},
+    /** 手机横屏紧凑横排模式（图标在左、文字在右，46dp 胶囊高度）。 */
+    horizontalTabLayout: Boolean = false,
 ) {
     if (items.isEmpty()) return
 
@@ -318,6 +321,7 @@ fun BottomNavigator(
                     backdrop = backdrop,
                     tabsCount = items.size,
                     modifier = Modifier.fillMaxWidth(),
+                    barHeight = if (horizontalTabLayout) HorizontalBottomBarHeight else VerticalBottomBarHeight,
                     enableInteractiveHighlight = enableInteractiveHighlight,
                     solidCapsule = solidCapsule,
                     containerGlassEnabled = containerGlassEnabled,
@@ -327,25 +331,48 @@ fun BottomNavigator(
                     freezeSample = freezeSample
                 ) {
                     items.forEachIndexed { index, item ->
-                        LiquidBottomTab(onClick = { selectTab(index) }) {
-                            val selected = index == selectedIndex
-                            // 纯色胶囊或玻璃静止态（未按压/拖动/切 Tab 动画）直接用强调色绘制当前选中图标/文字。
-                            val useDirectAccent = solidCapsule || LocalLiquidBottomTabDirectAccent.current()
-                            val tint = if (useDirectAccent && selected) accentColor else contentColor
-                            Icon(
-                                painter = painterResource(item.iconResId),
-                                contentDescription = item.label,
-                                tint = tint,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text(
-                                item.label,
-                                color = tint,
-                                fontSize = 12.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = labelFadeModifier
-                            )
+                        val selected = index == selectedIndex
+                        // 纯色胶囊或玻璃静止态（未按压/拖动/切 Tab 动画）直接用强调色绘制当前选中图标/文字。
+                        val useDirectAccent = solidCapsule || LocalLiquidBottomTabDirectAccent.current()
+                        val tint = if (useDirectAccent && selected) accentColor else contentColor
+                        if (horizontalTabLayout) {
+                            LiquidHorizontalBottomTab(onClick = { selectTab(index) }) {
+                                Icon(
+                                    painter = painterResource(item.iconResId),
+                                    contentDescription = item.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    item.label,
+                                    color = tint,
+                                    fontSize = 13.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = labelFadeModifier,
+                                )
+                            }
+                        } else {
+                            LiquidBottomTab(onClick = { selectTab(index) }) {
+                                Icon(
+                                    painter = painterResource(item.iconResId),
+                                    contentDescription = item.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                                Text(
+                                    item.label,
+                                    color = tint,
+                                    fontSize = 12.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = labelFadeModifier,
+                                )
+                            }
                         }
                     }
                 }
@@ -361,7 +388,7 @@ fun BottomNavigator(
 @Composable
 fun CompactBottomNavigation(
     items: List<NavItem>,
-    backdrop: Backdrop,
+    backdrop: GlasmioBackdrop,
     chromeProgress: () -> Float,
     compactOriginIndex: () -> Int,
     onCompactSelected: (Int) -> Unit,
