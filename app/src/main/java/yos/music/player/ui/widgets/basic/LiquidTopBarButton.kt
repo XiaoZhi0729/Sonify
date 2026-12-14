@@ -76,13 +76,24 @@ fun LiquidTopBarButton(
         LocalGlassSurfaceStyle provides GlassSurfaceStyle.Navigation,
     ) {
         if (idleIconTint == null) {
-            // 1:1 Glasmio 原生导航圆钮（GlasmioIconButton + nativeNavigationFlex）
+            // 1:1 Glasmio 原生导航圆钮（GlasmioIconButton + nativeNavigationFlex）：
+            // 优先经 LocalTitleTopBandSource（PositionIndependentSource 0.5x 顶带缓存）供源，
+            // 使 CirroNavHost 缩放转场期顶栏圆钮及其所属页面 Offscreen 图层 0 失效、0 重绘。
+            val topBandSource = LocalTitleTopBandSource.current
+            val selfCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+            val effectiveButtonBackdrop = if (topBandSource != null) {
+                rememberTitleTopBandCanvasBackdrop(topBandSource) { selfCoordsHolder[0] }
+            } else {
+                backdrop
+            }
             GlasmioIconButton(
                 onClick = clickAction,
-                modifier = modifier.graphicsLayer {
-                    alpha = backdropAlpha().coerceIn(0f, 1f)
-                },
-                backdrop = backdrop,
+                modifier = modifier
+                    .onGloballyPositioned { selfCoordsHolder[0] = it }
+                    .graphicsLayer {
+                        alpha = backdropAlpha().coerceIn(0f, 1f)
+                    },
+                backdrop = effectiveButtonBackdrop,
                 navigationSurfaceColor = containerColor.takeIf { it != Color.Unspecified },
                 nativeNavigationFlex = true,
                 size = buttonHeight,

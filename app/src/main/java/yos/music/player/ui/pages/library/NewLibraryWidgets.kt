@@ -2132,7 +2132,8 @@ private fun LibraryGridCard(
                     cornerRadius = 7.dp,
                     imageQuality = ImageQuality.HIGH,
                     matchDisplaySize = true,
-                    targetSizePx = coverSizePx
+                    targetSizePx = coverSizePx,
+                    clipCorners = caller == null
                 )
             }
             if (caller == null || !caller.isTakenOver) {

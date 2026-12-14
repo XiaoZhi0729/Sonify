@@ -239,9 +239,9 @@ fun Title(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
-    // 平板侧栏形变期保持内部 LazyColumn 测量宽度恒定为完整视口宽度并按实时窗格宽度裁切（顶栏按钮仍实时贴齐右缘），
-    // 消除主页多轨道 LazyColumn 在 120Hz 侧栏动画期间每帧 30~53ms 全树重测与私人电台玻璃重建。
-    stableWidthDuringSidebarMorph: Boolean = false,
+    // 平板侧栏形变期保持内部列表/网格测量宽度恒定为完整视口宽度并按实时窗格宽度裁切（顶栏按钮仍实时贴齐右缘），
+    // 消除主页/资料库/搜索/详情页在 120Hz 侧栏动画期间每帧 20~68ms 全树重测、封面阴影重建与纹理重复上传。
+    stableWidthDuringSidebarMorph: Boolean = true,
     content: LazyListScope.() -> Unit
 ) =
     BaseTitle(
@@ -289,6 +289,7 @@ fun TitleWithLazyVerticalGrid(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
+    stableWidthDuringSidebarMorph: Boolean = true,
     content: LazyGridScope.() -> Unit
 ) =
     BaseTitle(
@@ -309,6 +310,7 @@ fun TitleWithLazyVerticalGrid(
         refreshing = refreshing,
         indexBarLabels = indexBarLabels,
         onIndexSelect = onIndexSelect,
+        stableWidthDuringSidebarMorph = stableWidthDuringSidebarMorph,
         content = content
     )
 
@@ -338,7 +340,7 @@ private fun BaseTitle(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
-    stableWidthDuringSidebarMorph: Boolean = false,
+    stableWidthDuringSidebarMorph: Boolean = true,
     content: Any
 ) {
     if (grid) {
@@ -359,6 +361,7 @@ private fun BaseTitle(
             refreshing = refreshing,
             indexBarLabels = indexBarLabels,
             onIndexSelect = onIndexSelect,
+            stableWidthDuringSidebarMorph = stableWidthDuringSidebarMorph,
             content = content as LazyGridScope.() -> Unit
         )
     } else {
@@ -483,6 +486,7 @@ private fun BaseTitleGrid(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
+    stableWidthDuringSidebarMorph: Boolean = true,
     content: LazyGridScope.() -> Unit
 ) {
     val state = gridState
@@ -490,6 +494,7 @@ private fun BaseTitleGrid(
     // 平板顶部居中 GlasmioTabBar 激活时，为二级页大标题补足 14dp 顶距（总计 statusBars + 76dp），
     // 对齐 Glasmio Demo 的 72dp 顶部留白，避免与顶部胶囊和下拉刷新指示器视觉紧贴或重叠。
     val topTabBarActive = LocalSonifyTopTabBarActive.current
+    val fullPaneWidthPx = LocalSonifyFullPaneWidthPx.current
     val effectiveExtraTopPadding =
         if (topTabBarActive && extraTopPadding < 14.dp) 14.dp else extraTopPadding
     // Nexio 式二态折叠：大标题触及栏缘前不透明、没入后小标题才出现、松手吸附到两端
@@ -552,63 +557,93 @@ private fun BaseTitleGrid(
                 .fillMaxSize()
                 .onGloballyPositioned { topBandSource.rootCoordinates[0] = it }
         ) {
-            LazyVerticalGrid(
-                state = state,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .titleCollapseTouchTracker(collapse)
-                    .recordTitleTopBand(
-                        source = topBandSource,
-                        backdrop = titleBackdrop,
-                        maxHeight = topBandCaptureHeight,
-                        active = { captureEnabled },
-                    )
-                    .conditionalLayerBackdrop(
-                        backdrop = titleBackdrop,
-                        captureEnabled = captureEnabled,
-                        maxCaptureHeight = maxCaptureHeight,
-                        reuseContent = true,
-                    )
-                    .trackBackdropPosition(titleBackdrop)
-                    .drawBehind {
-                        val active = pageGradient?.current()
-                        if (active != null) {
-                            drawRect(brush = active.brush)
+            val sidebarMorphing = LocalSonifySidebarMorphing.current
+            val morphWidthModifier = if (stableWidthDuringSidebarMorph && fullPaneWidthPx > 0) {
+                Modifier
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val measureWidth = if (sidebarMorphing()) {
+                            maxOf(constraints.maxWidth, fullPaneWidthPx)
                         } else {
-                            drawRect(color = pageColorState.value)
+                            constraints.maxWidth
                         }
-                        if (captureEnabled) {
-                            hasRecordedBackdrop[0] = true
-                        }
-                    }
-                    .overScrollVertical(offsetObserver = refresh.offsetObserver)
-                    .observeBottomChromePageScroll(state),
-                flingBehavior = rememberOverscrollFlingBehavior { state },
-                columns = GridCells.Adaptive(minSize = minItemSize),
-                horizontalArrangement = Arrangement.spacedBy(15.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 54.dp + effectiveExtraTopPadding
-                )
-            ) {
-                item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.mochiRefreshHold(refresh)) {
-                        Spacer(modifier = Modifier.statusBarsHeight())
-                        TitleItem(
-                            title,
-                            subTitle,
-                            rightIcon,
-                            onRightIcon,
-                            collapse.largeTitleAlpha,
-                            true
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = measureWidth,
+                                maxWidth = measureWidth,
+                            )
                         )
+                        layout(constraints.maxWidth, placeable.height) {
+                            placeable.placeRelative(0, 0)
+                        }
                     }
-                }
-                content()
-                item("navbar", span = { GridItemSpan(maxLineSpan) }) {
-                    Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
+            } else {
+                Modifier
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(morphWidthModifier)
+            ) {
+                LazyVerticalGrid(
+                    state = state,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer()
+                        .titleCollapseTouchTracker(collapse)
+                        .recordTitleTopBand(
+                            source = topBandSource,
+                            backdrop = titleBackdrop,
+                            maxHeight = topBandCaptureHeight,
+                            active = { captureEnabled },
+                        )
+                        .conditionalLayerBackdrop(
+                            backdrop = titleBackdrop,
+                            captureEnabled = captureEnabled,
+                            maxCaptureHeight = maxCaptureHeight,
+                            reuseContent = true,
+                        )
+                        .trackBackdropPosition(titleBackdrop)
+                        .drawBehind {
+                            val active = pageGradient?.current()
+                            if (active != null) {
+                                drawRect(brush = active.brush)
+                            } else {
+                                drawRect(color = pageColorState.value)
+                            }
+                            if (captureEnabled) {
+                                hasRecordedBackdrop[0] = true
+                            }
+                        }
+                        .overScrollVertical(offsetObserver = refresh.offsetObserver)
+                        .observeBottomChromePageScroll(state),
+                    flingBehavior = rememberOverscrollFlingBehavior { state },
+                    columns = GridCells.Adaptive(minSize = minItemSize),
+                    horizontalArrangement = Arrangement.spacedBy(15.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = 54.dp + effectiveExtraTopPadding
+                    )
+                ) {
+                    item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.mochiRefreshHold(refresh)) {
+                            Spacer(modifier = Modifier.statusBarsHeight())
+                            TitleItem(
+                                title,
+                                subTitle,
+                                rightIcon,
+                                onRightIcon,
+                                collapse.largeTitleAlpha,
+                                true
+                            )
+                        }
+                    }
+                    content()
+                    item("navbar", span = { GridItemSpan(maxLineSpan) }) {
+                        Spacer(modifier = Modifier.navigationBarsHeight(134.dp))
+                    }
                 }
             }
 
@@ -688,7 +723,7 @@ private fun BaseTitleList(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
-    stableWidthDuringSidebarMorph: Boolean = false,
+    stableWidthDuringSidebarMorph: Boolean = true,
     content: LazyListScope.() -> Unit
 ) {
     val state = listState
@@ -794,6 +829,7 @@ private fun BaseTitleList(
                     userScrollEnabled = userScrollEnabled,
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer()
                         .titleCollapseTouchTracker(collapse)
                         .recordTitleTopBand(
                             source = topBandSource,

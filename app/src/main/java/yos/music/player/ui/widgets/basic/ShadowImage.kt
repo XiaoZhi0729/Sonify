@@ -211,6 +211,12 @@ fun ShadowImage(
      * 跳过 `onSizeChanged` 在 Layout 阶段的回写与第二帧重建请求。
      */
     targetSizePx: Int = 0,
+    /**
+     * 是否由 `ShadowImage` 自身创建 `Offscreen` 图层并裁切 G3 圆角。
+     * 当外层已被 `Modifier.navigationCaller` 包裹（同圆角 `Offscreen` + `cirroCornerMaskClipInLayer`）时
+     * 传 `false`，避免每张封面嵌套两层重复的 `418×418` 离屏 FBO（视觉逐像素一致）。
+     */
+    clipCorners: Boolean = true,
     onImageLoaded: (() -> Unit)? = null
 ) = YosWrapper {
     val shape = remember(cornerRadius) { resolveShadowImageShape(cornerRadius) }
@@ -290,21 +296,18 @@ fun ShadowImage(
                     Modifier.dropShadow(shape, shadowAlpha, shadowType, shadowOverlay)
                 } else Modifier
             )
-            .graphicsLayer {
-                // 使用 Offscreen + 预烘焙 G3 Alpha8 四角遮罩：
-                // 保持 100% 连续曲率圆角与描边，同时将整张封面在局部 (0,0) 一次性缓存进 GPU 纹理，
-                // 彻底消除 Skia OpenGL 下每帧 60+ 次 Threaded SW Clip/Stroke Mask CPU 光栅化与 skip_bindtex 阻塞！
-                compositingStrategy = if (cornerRadius > 0.dp) {
-                    CompositingStrategy.Offscreen
-                } else {
-                    CompositingStrategy.Auto
-                }
-            }
             .then(
-                if (cornerRadius > 0.dp) {
-                    Modifier.cirroCornerMaskClipInLayer(
-                        corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
-                    )
+                if (clipCorners && cornerRadius > 0.dp) {
+                    Modifier
+                        .graphicsLayer {
+                            // 使用 Offscreen + 预烘焙 G3 Alpha8 四角遮罩：
+                            // 保持 100% 连续曲率圆角与描边，同时将整张封面在局部 (0,0) 一次性缓存进 GPU 纹理，
+                            // 彻底消除 Skia OpenGL 下每帧 60+ 次 Threaded SW Clip/Stroke Mask CPU 光栅化与 skip_bindtex 阻塞！
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }
+                        .cirroCornerMaskClipInLayer(
+                            corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
+                        )
                 } else Modifier
             )
             .drawWithCache {

@@ -331,6 +331,7 @@ private class SonifyExtensionSourceBackdrop(
     private val contentInsetPx: () -> Int = { 0 },
     private val isLtr: Boolean = true,
     private val freezeBackdrop: () -> Boolean = { false },
+    private val isMorphing: () -> Boolean = { false },
     private val renderScale: Float = 0.18f,
 ) : Backdrop {
     private var activeClean: LayerBackdrop? = null
@@ -346,6 +347,7 @@ private class SonifyExtensionSourceBackdrop(
     private var recordedOffsetX = Float.NaN
     private var recordedOffsetY = Float.NaN
     private var recordedClipInset = -1
+    private var recordedClipLimit = -1
     private var lastFrozen = false
     private val observers = LinkedHashSet<() -> Unit>()
     private var observerSnapshot = emptyList<() -> Unit>()
@@ -455,10 +457,14 @@ private class SonifyExtensionSourceBackdrop(
             val bgColor = pageBackground()
             val offX = sourceToHost.values[Matrix.TranslateX]
             val offY = sourceToHost.values[Matrix.TranslateY]
-            val clipInset = if (source === fallback) {
-                contentInsetPx().coerceIn(0, hostSize.width)
+            val inset = contentInsetPx().coerceIn(0, hostSize.width)
+            val clipInset = if (source === fallback) inset else 0
+            // 侧栏展开稳态滚动（!isMorphing()）时，SidebarBackgroundExtensionBackdrop 仅镜像贴边 130dp + 30dp 高斯半径；
+            // 将 0.18x 栅格绘制裁切到贴边 200dp 窄带，让 Skia 直接剔除右侧 4~5 列封面与文本（100% 像素一致）。
+            val clipLimit = if (!isMorphing() && inset > 0) {
+                (inset + with(density) { 200.dp.roundToPx() }).coerceAtMost(hostSize.width)
             } else {
-                0
+                hostSize.width
             }
             if (rasterized.size != bufferSize ||
                 recordedBufferSize != bufferSize ||
@@ -467,7 +473,8 @@ private class SonifyExtensionSourceBackdrop(
                 recordedBgColor != bgColor ||
                 recordedOffsetX != offX ||
                 recordedOffsetY != offY ||
-                recordedClipInset != clipInset
+                recordedClipInset != clipInset ||
+                recordedClipLimit != clipLimit
             ) {
                 rasterized.clip = true
                 rasterized.compositingStrategy = CompositingStrategy.Offscreen
@@ -481,26 +488,26 @@ private class SonifyExtensionSourceBackdrop(
                             drawLayer(source.graphicsLayer)
                         }
                     }
-                    if (clipInset > 0) {
-                        val scaledInset = clipInset * renderScale
-                        if (isLtr) {
-                            clipRect(
-                                left = scaledInset,
-                                top = 0f,
-                                right = bufferSize.width.toFloat(),
-                                bottom = bufferSize.height.toFloat(),
-                            ) {
-                                drawSource()
-                            }
-                        } else {
-                            clipRect(
-                                left = 0f,
-                                top = 0f,
-                                right = (bufferSize.width.toFloat() - scaledInset).coerceAtLeast(0f),
-                                bottom = bufferSize.height.toFloat(),
-                            ) {
-                                drawSource()
-                            }
+                    val bufW = bufferSize.width.toFloat()
+                    val bufH = bufferSize.height.toFloat()
+                    val clipLeft = if (isLtr) {
+                        if (clipInset > 0) (clipInset * renderScale).coerceIn(0f, bufW) else 0f
+                    } else {
+                        ((hostSize.width - clipLimit).coerceAtLeast(0) * renderScale).coerceIn(0f, bufW)
+                    }
+                    val clipRight = if (isLtr) {
+                        (clipLimit * renderScale).coerceIn(clipLeft, bufW)
+                    } else {
+                        if (clipInset > 0) (bufW - clipInset * renderScale).coerceIn(clipLeft, bufW) else bufW
+                    }
+                    if (clipLeft > 0f || clipRight < bufW) {
+                        clipRect(
+                            left = clipLeft,
+                            top = 0f,
+                            right = clipRight,
+                            bottom = bufH,
+                        ) {
+                            drawSource()
                         }
                     } else {
                         drawSource()
@@ -513,6 +520,7 @@ private class SonifyExtensionSourceBackdrop(
                 recordedOffsetX = offX
                 recordedOffsetY = offY
                 recordedClipInset = clipInset
+                recordedClipLimit = clipLimit
             }
         }
 
@@ -546,9 +554,11 @@ private fun rememberSonifyExtensionSourceBackdrop(
     contentInsetPx: () -> Int,
     isLtr: Boolean,
     freezeBackdrop: () -> Boolean,
+    isMorphing: () -> Boolean,
 ): SonifyExtensionSourceBackdrop {
     val rasterized = rememberGraphicsLayer()
     val freezeState = androidx.compose.runtime.rememberUpdatedState(freezeBackdrop)
+    val morphingState = androidx.compose.runtime.rememberUpdatedState(isMorphing)
     val backdrop = remember(
         fallback,
         rasterized,
@@ -567,6 +577,7 @@ private fun rememberSonifyExtensionSourceBackdrop(
             contentInsetPx = contentInsetPx,
             isLtr = isLtr,
             freezeBackdrop = { freezeState.value() },
+            isMorphing = { morphingState.value() },
         )
     }
     androidx.compose.runtime.SideEffect {
@@ -1390,6 +1401,7 @@ fun SonifyAdaptiveSidebarHost(
             contentInsetPx = insetProvider,
             isLtr = direction == LayoutDirection.Ltr,
             freezeBackdrop = freezeExtensionBackdrop,
+            isMorphing = morphingProvider,
         )
     } else {
         tabsBackdrop

@@ -7,7 +7,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -47,9 +46,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -123,9 +124,20 @@ class PageTransitionState internal constructor(
     val progress: State<Float>,
     val underlayProgress: State<Float>,
     val isTransitioning: State<Boolean>,
-    val slideDistancePx: Float,
+    private val slideDistanceProvider: () -> Float,
     val isReopen: Boolean = false,
 ) {
+    internal constructor(
+        progress: State<Float>,
+        underlayProgress: State<Float>,
+        isTransitioning: State<Boolean>,
+        slideDistancePx: Float,
+        isReopen: Boolean = false,
+    ) : this(progress, underlayProgress, isTransitioning, { slideDistancePx }, isReopen)
+
+    val slideDistancePx: Float
+        get() = slideDistanceProvider()
+
     suspend fun awaitSettled() {
         snapshotFlow { isTransitioning.value }.first { !it }
     }
@@ -340,7 +352,9 @@ fun CirroNavHost(
     }
     val defaultPageBg = MaterialTheme.colorScheme.background
 
-    var hostCoordinates by remember(navController) { mutableStateOf<LayoutCoordinates?>(null) }
+    val hostCoordinatesHolder = remember(navController) { arrayOfNulls<LayoutCoordinates>(1) }
+    val hostSizeHolder = remember(navController) { IntArray(2) }
+    val windowContainerSize = LocalWindowInfo.current.containerSize
     val pendingLaunchHolder = remember(navController) { PendingLaunchHolder() }
     var retainedSlots by remember(navController) { mutableStateOf<List<PageSlot>>(emptyList()) }
     val slotsById = remember(navController) { mutableMapOf<String, PageSlot>() }
@@ -399,7 +413,7 @@ fun CirroNavHost(
             candidate.slotId != exitingSlot.slotId &&
                 candidate.transition.parentSlotId == parentSlotId
         }
-        val hostSize = hostCoordinates?.takeIf { it.isAttached }?.size?.toSize() ?: Size.Zero
+        val hostSize = hostCoordinatesHolder[0]?.takeIf { it.isAttached }?.size?.toSize() ?: Size.Zero
         snapshot.resumeOpen(
             progress = t.progress.value,
             scaleProgress = t.callerScaleProgress?.value ?: t.progress.value,
@@ -510,7 +524,7 @@ fun CirroNavHost(
                     val t = slot.transition
                     // 在栈条目绝不应处于退出态：若因极端时序被压回 targetProgress=0f，立刻原地恢复展开。
                     if (t.targetProgress != 1f) {
-                        val hostSize = hostCoordinates?.takeIf { it.isAttached }?.size?.toSize() ?: Size.Zero
+                        val hostSize = hostCoordinatesHolder[0]?.takeIf { it.isAttached }?.size?.toSize() ?: Size.Zero
                         t.caller?.resumeOpen(
                             progress = t.progress.value,
                             scaleProgress = t.callerScaleProgress?.value ?: t.progress.value,
@@ -625,7 +639,7 @@ fun CirroNavHost(
             // 让「卡片 A 返回半途点击卡片 B」立刻进入 A 缩回 + B 展开的流畅并行动画。
             caller.isCapturing = true
             val snapshot = try {
-                caller.captureImmediate(hostCoordinates, graphicsContext, density, direction)
+                caller.captureImmediate(hostCoordinatesHolder[0], graphicsContext, density, direction)
             } finally {
                 caller.isCapturing = false
             }
@@ -660,47 +674,66 @@ fun CirroNavHost(
         navController.popBackStack()
     }
 
-    BoxWithConstraints(
+    // 使用普通 Box + 非状态尺寸/坐标持有者替代 BoxWithConstraints：
+    // 平板侧栏形变期窗格宽度每帧变化（2800→1925）时彻底避免 CirroNavHost 逐帧子组合与
+    // LocalPageTransitionState 重建导致的整页重组和全屏 418x418 封面重录风暴。
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { hostCoordinates = it },
+            .onSizeChanged {
+                hostSizeHolder[0] = it.width
+                hostSizeHolder[1] = it.height
+            }
+            .onGloballyPositioned { hostCoordinatesHolder[0] = it },
     ) {
-        val hostWidthPx = constraints.maxWidth.takeIf { it in 1 until Int.MAX_VALUE } ?: 0
-        val hostHeightPx = constraints.maxHeight.takeIf { it in 1 until Int.MAX_VALUE } ?: 0
+        val thresholdWidthPx = windowContainerSize.width.coerceAtLeast(1080)
+        val thresholdMaxDimPx = maxOf(windowContainerSize.width, windowContainerSize.height, 1080)
 
         // Cirro 精确三弹簧参数
-        val resolvedAnimationSpec: AnimationSpec<Float> = CirroSprings.smooth(
-            durationMillis = 350,
-            extraBounce = 0.0,
-            visibilityThreshold = if (hostWidthPx > 0) 1f / hostWidthPx else 1f,
-        )
-        val callerEnterTranslationSpec: AnimationSpec<Float> = CirroSprings.smooth(
-            durationMillis = 375,
-            extraBounce = 0.0,
-            visibilityThreshold = if (hostWidthPx > 0) 1f / hostWidthPx else 1f,
-        )
-        val callerEnterScaleSpec: AnimationSpec<Float> = CirroSprings.smooth(
-            durationMillis = 350,
-            extraBounce = 0.0,
-            visibilityThreshold = if (hostWidthPx > 0) 1f / hostWidthPx else 1f,
-        )
-        val callerReturnVisibilityThreshold = 0.05f / maxOf(hostWidthPx, hostHeightPx, 1)
-        val callerReturnTranslationSpec: AnimationSpec<Float> = CirroSprings.smooth(
-            durationMillis = 350,
-            extraBounce = 0.1,
-            visibilityThreshold = callerReturnVisibilityThreshold,
-        )
-        val callerReturnScaleSpec: AnimationSpec<Float> = CirroSprings.smooth(
-            durationMillis = 350,
-            extraBounce = 0.1,
-            visibilityThreshold = callerReturnVisibilityThreshold,
-        )
+        val resolvedAnimationSpec: AnimationSpec<Float> = remember(thresholdWidthPx) {
+            CirroSprings.smooth(
+                durationMillis = 350,
+                extraBounce = 0.0,
+                visibilityThreshold = 1f / thresholdWidthPx,
+            )
+        }
+        val callerEnterTranslationSpec: AnimationSpec<Float> = remember(thresholdWidthPx) {
+            CirroSprings.smooth(
+                durationMillis = 375,
+                extraBounce = 0.0,
+                visibilityThreshold = 1f / thresholdWidthPx,
+            )
+        }
+        val callerEnterScaleSpec: AnimationSpec<Float> = remember(thresholdWidthPx) {
+            CirroSprings.smooth(
+                durationMillis = 350,
+                extraBounce = 0.0,
+                visibilityThreshold = 1f / thresholdWidthPx,
+            )
+        }
+        val callerReturnVisibilityThreshold = 0.05f / thresholdMaxDimPx
+        val callerReturnTranslationSpec: AnimationSpec<Float> = remember(callerReturnVisibilityThreshold) {
+            CirroSprings.smooth(
+                durationMillis = 350,
+                extraBounce = 0.1,
+                visibilityThreshold = callerReturnVisibilityThreshold,
+            )
+        }
+        val callerReturnScaleSpec: AnimationSpec<Float> = remember(callerReturnVisibilityThreshold) {
+            CirroSprings.smooth(
+                durationMillis = 350,
+                extraBounce = 0.1,
+                visibilityThreshold = callerReturnVisibilityThreshold,
+            )
+        }
         // 返回阶段底边裁剪与底页回弹使用同精度阈值，避免底边/圆角提前停住产生尾段跳变
-        val callerReturnClipSpec: AnimationSpec<Float> = CirroSprings.smooth(
-            durationMillis = 350,
-            extraBounce = 0.0,
-            visibilityThreshold = callerReturnVisibilityThreshold,
-        )
+        val callerReturnClipSpec: AnimationSpec<Float> = remember(callerReturnVisibilityThreshold) {
+            CirroSprings.smooth(
+                durationMillis = 350,
+                extraBounce = 0.0,
+                visibilityThreshold = callerReturnVisibilityThreshold,
+            )
+        }
         // 普通非卡片页保持 Sonify 原有淡入淡出曲线（与 Jetpack NavHost fadeIn/fadeOut 一致）
         val plainFadeSpec: AnimationSpec<Float> = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -915,7 +948,7 @@ fun CirroNavHost(
                                     progress = transition.progress.value,
                                     scaleProgress = transition.callerScaleProgress?.value ?: transition.progress.value,
                                     clipProgress = transition.callerClipProgress?.value ?: transition.progress.value,
-                                    pageSize = Size(hostWidthPx.toFloat(), hostHeightPx.toFloat()),
+                                    pageSize = Size(hostSizeHolder[0].toFloat(), hostSizeHolder[1].toFloat()),
                                 )
                                 transition.callerReturnStarted = true
                             }
@@ -1318,7 +1351,7 @@ fun CirroNavHost(
                                         returning = transition.targetProgress == 0f && callerSideExit == null,
                                         gestureActive = transition.callerGestureActive,
                                         followDistance = callerFollowDistance,
-                                        initialPageSize = IntSize(hostWidthPx, hostHeightPx),
+                                        initialPageSize = IntSize(hostSizeHolder[0], hostSizeHolder[1]),
                                         underlayDriverProgress = parentUnderlayDriver?.underlayProgress?.asState(),
                                     )
                                 } ?: Modifier,
@@ -1365,12 +1398,12 @@ fun CirroNavHost(
 
                         if (slot.hostEntry.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
                             slot.hostEntry.LocalOwnersProvider(saveableStateHolder) {
-                                val pageTransitionState = remember(transition, hostWidthPx) {
+                                val pageTransitionState = remember(transition, hostSizeHolder) {
                                     PageTransitionState(
                                         progress = transition.progress.asState(),
                                         underlayProgress = transition.underlayProgress.asState(),
                                         isTransitioning = transition.isTransitioning,
-                                        slideDistancePx = hostWidthPx.toFloat(),
+                                        slideDistanceProvider = { hostSizeHolder[0].toFloat() },
                                         isReopen = false,
                                     )
                                 }

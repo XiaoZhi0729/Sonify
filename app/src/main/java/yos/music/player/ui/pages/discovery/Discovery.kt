@@ -1013,7 +1013,8 @@ internal fun RankCardItem(
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true
+                matchDisplaySize = true,
+                clipCorners = false
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -1125,7 +1126,8 @@ internal fun NewAlbumCard(
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true
+                matchDisplaySize = true,
+                clipCorners = false
             )
         }
         Spacer(Modifier.height(5.dp))
@@ -1230,7 +1232,8 @@ internal fun RecommendPlaylistCard(
                 shadowAlpha = 0f,
                 cornerRadius = 7.dp,
                 imageQuality = ImageQuality.HIGH,
-                matchDisplaySize = true
+                matchDisplaySize = true,
+                clipCorners = false
             )
         }
         Spacer(Modifier.height(5.dp))

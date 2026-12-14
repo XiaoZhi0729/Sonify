@@ -234,12 +234,13 @@ private fun HouseLayer(
     }
     val activeState = rememberUpdatedState(active)
     val frozenConstraints = remember { arrayOfNulls<Constraints>(1) }
-    val deferredHiddenMeasure = remember(alphaState, activeState, sidebarMorphing, frozenConstraints) {
+    val deferredHiddenMeasure = remember(alphaState, activeState, frozenConstraints) {
         Modifier.layout { measurable, constraints ->
-            val hiddenDuringMorph = !activeState.value &&
-                alphaState.value == 0f &&
-                sidebarMorphing()
-            val measureConstraints = if (hiddenDuringMorph) {
+            // 不可见房子（!active && alpha == 0f）始终复用冻结约束，不再于平板侧栏形变结束的同一帧
+            // 把 3 个隐藏房子（主页/搜索/喜爱）与当前页同时唤醒重测重绘（消除 74ms 末帧尖峰）；
+            // 一旦切到该房子或开始淡入，立刻以最新窗格约束一次性测量到位。
+            val hidden = !activeState.value && alphaState.value == 0f
+            val measureConstraints = if (hidden) {
                 frozenConstraints[0] ?: constraints.also { frozenConstraints[0] = it }
             } else {
                 frozenConstraints[0] = constraints

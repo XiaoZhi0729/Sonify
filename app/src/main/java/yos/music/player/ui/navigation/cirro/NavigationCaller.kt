@@ -798,6 +798,7 @@ internal data class CirroRectClipShape(
     val height: Float,
     val bleedPx: Float = 0f,
     val corners: CirroCornerRadii = CirroCornerRadii.Zero,
+    val left: Float = 0f,
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -810,9 +811,9 @@ internal data class CirroRectClipShape(
         if (!corners.isZero) {
             return Outline.Rounded(
                 RoundRect(
-                    left = 0f,
+                    left = left,
                     top = 0f,
-                    right = w,
+                    right = left + w,
                     bottom = h,
                     topLeftCornerRadius = CornerRadius(corners.topLeft),
                     topRightCornerRadius = CornerRadius(corners.topRight),
@@ -823,11 +824,55 @@ internal data class CirroRectClipShape(
         }
         val b = bleedPx.coerceAtLeast(0f)
         return if (b > 0f) {
-            Outline.Rectangle(Rect(-b, -b, w + b, h + b))
+            Outline.Rectangle(Rect(left - b, -b, left + w + b, h + b))
         } else {
-            Outline.Rectangle(Rect(0f, 0f, w, h))
+            Outline.Rectangle(Rect(left, 0f, left + w, h))
         }
     }
+}
+
+/**
+ * 将「左右对称但不等角」（平板侧栏展开态 `topLeft == bottomLeft != topRight == bottomRight`）
+ * 拆分为两层等角硬件 `Outline.setRoundRect` 的几何交集：
+ * - LTR (`rL < rR`): `RoundRect(0, 0, W, H, rL) ∩ RoundRect(-rR, 0, W, H, rR)`
+ * - RTL (`rR < rL`): `RoundRect(0, 0, W, H, rR) ∩ RoundRect(0, 0, W + rL, H, rL)`
+ * 四个角曲率 100% 精确一致，同时每层均为 Android 硬件等角 RoundRect（0 CPU Path Mask 上传、0 SW Clip Mask）。
+ */
+internal fun splitSymmetricSideHardwareClip(
+    width: Float,
+    height: Float,
+    corners: CirroCornerRadii,
+): Pair<CirroRectClipShape, CirroRectClipShape?> {
+    val eps = 0.25f
+    val uniform = abs(corners.topLeft - corners.topRight) <= eps &&
+        abs(corners.topLeft - corners.bottomRight) <= eps &&
+        abs(corners.topLeft - corners.bottomLeft) <= eps
+    if (uniform) {
+        val r = corners.topLeft
+        val uniformCorners = if (r <= 0.5f) CirroCornerRadii.Zero else CirroCornerRadii(r, r, r, r)
+        return CirroRectClipShape(width = width, height = height, corners = uniformCorners) to null
+    }
+    val symmetricSides = abs(corners.topLeft - corners.bottomLeft) <= eps &&
+        abs(corners.topRight - corners.bottomRight) <= eps
+    if (symmetricSides) {
+        val rL = corners.topLeft
+        val rR = corners.topRight
+        val rMax = maxOf(rL, rR)
+        if (rL + rR <= width + eps && rMax * 2f <= height + eps) {
+            return if (rL < rR) {
+                val outerCorners = if (rL <= 0.5f) CirroCornerRadii.Zero else CirroCornerRadii(rL, rL, rL, rL)
+                val innerCorners = CirroCornerRadii(rR, rR, rR, rR)
+                CirroRectClipShape(width = width, height = height, corners = outerCorners) to
+                    CirroRectClipShape(width = width + rR, height = height, corners = innerCorners, left = -rR)
+            } else {
+                val outerCorners = if (rR <= 0.5f) CirroCornerRadii.Zero else CirroCornerRadii(rR, rR, rR, rR)
+                val innerCorners = CirroCornerRadii(rL, rL, rL, rL)
+                CirroRectClipShape(width = width, height = height, corners = outerCorners) to
+                    CirroRectClipShape(width = width + rL, height = height, corners = innerCorners, left = 0f)
+            }
+        }
+    }
+    return CirroRectClipShape(width = width, height = height, corners = corners) to null
 }
 
 /**
@@ -948,14 +993,31 @@ internal fun rememberNavigationCallerTransition(
             val shouldClip = active
             clip = shouldClip
             shape = if (shouldClip) {
-                CirroRectClipShape(
+                splitSymmetricSideHardwareClip(
                     width = frame.width,
                     height = frame.height,
                     corners = revealCorners(frame.size),
-                )
+                ).first
             } else {
                 RectangleShape
             }
+        }
+        .graphicsLayer {
+            val active = isTransitioning.value || progress.value < 1f
+            if (!active) {
+                clip = false
+                shape = RectangleShape
+                return@graphicsLayer
+            }
+            underlayDriverProgress?.value
+            val frame = revealFrame(size)
+            val innerClip = splitSymmetricSideHardwareClip(
+                width = frame.width,
+                height = frame.height,
+                corners = revealCorners(frame.size),
+            ).second
+            clip = innerClip != null
+            shape = innerClip ?: RectangleShape
         }
         .drawWithContent {
             val fraction = progress.value.coerceIn(0f, 1f)

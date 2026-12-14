@@ -1975,7 +1975,8 @@ class MainActivity : BaseActivity() {
                                     fallbackRecordEpoch = navBackdropRecordEpoch,
                                     freezeExtensionBackdrop = {
                                         bottomSheetConfigState.value.progress > 0.001f ||
-                                            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning
+                                            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning ||
+                                            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isAnyTransitioning
                                     },
                                     showTopBar = !hideAppChrome && !hideChromeForSearchInput && !hideBottomBarOnly,
                                     hideSidebar = hideAppChrome,
