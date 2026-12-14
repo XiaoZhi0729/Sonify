@@ -21,11 +21,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.IosTypography
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioSidebarRow
@@ -123,70 +127,88 @@ fun SonifyTabletSidebarContent(
                 )
             },
             trailing = {
+                // 折叠圆钮位于静态纯色/柔雾侧栏顶角，采样侧栏底色即可 100% 保持视觉一致，
+                // 避免右栏每次滚动触发 6 层 230×230 玻璃 Mip 重建。
+                val staticButtonBackdrop = rememberCanvasBackdrop(LocalGlassColors.current.elevatedBackground)
                 GlasmioIconButton(
                     onClick = { state.sidebarExpanded = false },
+                    backdrop = staticButtonBackdrop,
                     modifier = Modifier.semantics { contentDescription = "Hide Sidebar" },
                 ) {
                     GlasmioSidebarToggleIcon()
                 }
             },
         )
-        GlasmioSidebarSearchField(
-            query = query,
-            onQueryChange = { query = it },
-            onSearch = onOpenSearch,
-            placeholder = searchPlaceholder,
-        )
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 16.dp),
+        // 将静止态侧栏搜索框与导航列表缓存在单张 Offscreen GPU 纹理内：
+        // 彻底消除右栏滚动期每帧 20 次 CPU 字形/图标/Capsule 路径 Texture upload（~1.3ms/帧）。
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .graphicsLayer {
+                    compositingStrategy = if (!state.isMorphing) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                },
         ) {
-            items(filteredTabs, key = { "house_${it.key.name}" }) { tab ->
-                val isRootOfHouse = selectedHouse == tab.key &&
-                    (activeRoute == null || activeRoute == tab.key.rootRoute)
-                GlasmioSidebarRow(
-                    title = tab.label,
-                    symbol = tab.symbol,
-                    selected = isRootOfHouse,
-                    onClick = {
-                        if (selectedHouse == tab.key) {
-                            onReselectHouse(tab.key)
-                        } else {
-                            onSelectHouse(tab.key)
-                        }
-                    },
-                )
-            }
-            if (filteredShortcuts.isNotEmpty()) {
-                item(key = "header_library") {
-                    GlasmioSidebarSectionHeader(
-                        title = libraryTitle,
-                        expanded = libraryExpanded,
-                        onExpandedChange = { libraryExpanded = it },
+            GlasmioSidebarSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                onSearch = onOpenSearch,
+                placeholder = searchPlaceholder,
+            )
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
+                items(filteredTabs, key = { "house_${it.key.name}" }) { tab ->
+                    val isRootOfHouse = selectedHouse == tab.key &&
+                        (activeRoute == null || activeRoute == tab.key.rootRoute)
+                    GlasmioSidebarRow(
+                        title = tab.label,
+                        symbol = tab.symbol,
+                        selected = isRootOfHouse,
+                        onClick = {
+                            if (selectedHouse == tab.key) {
+                                onReselectHouse(tab.key)
+                            } else {
+                                onSelectHouse(tab.key)
+                            }
+                        },
                     )
                 }
-                if (libraryExpanded) {
-                    items(filteredShortcuts, key = { "lib_${it.route}" }) { item ->
-                        GlasmioSidebarRow(
-                            title = item.title,
-                            symbol = item.symbol,
-                            selected = selectedHouse == HouseId.Library && activeRoute == item.route,
-                            onClick = { onOpenLibraryRoute(item.route) },
+                if (filteredShortcuts.isNotEmpty()) {
+                    item(key = "header_library") {
+                        GlasmioSidebarSectionHeader(
+                            title = libraryTitle,
+                            expanded = libraryExpanded,
+                            onExpandedChange = { libraryExpanded = it },
                         )
                     }
+                    if (libraryExpanded) {
+                        items(filteredShortcuts, key = { "lib_${it.route}" }) { item ->
+                            GlasmioSidebarRow(
+                                title = item.title,
+                                symbol = item.symbol,
+                                selected = selectedHouse == HouseId.Library && activeRoute == item.route,
+                                onClick = { onOpenLibraryRoute(item.route) },
+                            )
+                        }
+                    }
                 }
-            }
-            if (showSettings) {
-                item(key = "header_other") {
-                    GlasmioSidebarSectionHeader(title = settingsTitle)
-                }
-                item(key = "row_settings") {
-                    GlasmioSidebarRow(
-                        title = settingsTitle,
-                        symbol = SfSymbol.Gearshape,
-                        selected = activeRoute == UI.Settings.Main,
-                        onClick = onOpenSettings,
-                    )
+                if (showSettings) {
+                    item(key = "header_other") {
+                        GlasmioSidebarSectionHeader(title = settingsTitle)
+                    }
+                    item(key = "row_settings") {
+                        GlasmioSidebarRow(
+                            title = settingsTitle,
+                            symbol = SfSymbol.Gearshape,
+                            selected = activeRoute == UI.Settings.Main,
+                            onClick = onOpenSettings,
+                        )
+                    }
                 }
             }
         }

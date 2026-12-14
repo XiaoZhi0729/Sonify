@@ -1973,6 +1973,10 @@ class MainActivity : BaseActivity() {
                                     activeCleanBackdrop = activeCleanBackdrop,
                                     pageBackground = pageBackgroundProvider,
                                     fallbackRecordEpoch = navBackdropRecordEpoch,
+                                    freezeExtensionBackdrop = {
+                                        bottomSheetConfigState.value.progress > 0.001f ||
+                                            yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning
+                                    },
                                     showTopBar = !hideAppChrome && !hideChromeForSearchInput && !hideBottomBarOnly,
                                     hideSidebar = hideAppChrome,
                                     occluded = playerFullyCoversScreen,
@@ -1996,7 +2000,7 @@ class MainActivity : BaseActivity() {
                                                 )
                                             }
                                         }
-                                        GlasmioTabBar(
+                                        yos.music.player.ui.widgets.basic.SonifyGlasmioTabBar(
                                             items = topBarItems,
                                             selectedKey = selectedHouse.value,
                                             onSelected = { house ->
@@ -2733,46 +2737,8 @@ class MainActivity : BaseActivity() {
                                             // 并随退场位移移出画面，避免在底部死区误拦截搜索框触控。
                                             .appChromePointerGate(hideAppChrome || searchHidingMiniPlayer)
                                             .then(
-                                                // 落位静止（radius==0，RectangleShape）或动画期不挂
-                                                // Glasmio 玻璃节点：运动期由下方中性不透明过渡底衬接管以保持
-                                                // 120Hz 零离屏模糊开销；静止圆角态 1:1 使用 Glasmio
-                                                // navigationGlassBackground，与底栏/紧凑圆钮共享同源 iOS 27 光学与内缘。
-                                                when {
-                                                    shellGlassLive && SettingsLibrary.BarBlurEffect && glassProbe.shellGlass -> {
-                                                        Modifier.navigationGlassBackground(
-                                                            backdrop = sharedNavBackdrop,
-                                                            shape = shellShapeProvider,
-                                                            containerColor = shellMaterialContext.colors.container,
-                                                            navigationMaterial = shellGlassAppearance.usesBackdrop,
-                                                            innerShadows = shellInnerShadows,
-                                                            isDark = shellMaterialContext.isDark,
-                                                            materialContext = shellMaterialContext,
-                                                            appearance = shellGlassAppearance,
-                                                            // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 0 避免遮挡底栏。
-                                                            shadowAlpha = 0f,
-                                                            sampleBackdrop = glassProbe.shellBackdropDraw,
-                                                            glassFractionProvider = shellGlassFractionProvider,
-                                                            overlayColorProvider = shellOverlayColorProvider,
-                                                        )
-                                                    }
-                                                    shellGlassLive && !SettingsLibrary.BarBlurEffect -> {
-                                                        Modifier.drawBackdrop(
-                                                            backdrop = sharedNavBackdrop,
-                                                            shape = shellShapeProvider,
-                                                            effects = {
-                                                                blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
-                                                            },
-                                                            highlight = null,
-                                                            shadow = null,
-                                                            innerShadow = null,
-                                                            onDrawSurface = {
-                                                                drawRect(shellColorForDraw.copy(alpha = shellSurfaceAlphaForDraw))
-                                                            },
-                                                        )
-                                                    }
-                                                    !shellHasRadius.value -> Modifier.background(color, RectangleShape)
-                                                    else -> Modifier
-                                                }
+                                                if (!shellHasRadius.value) Modifier.background(color, RectangleShape)
+                                                else Modifier
                                             )
                                             // 动画期中性过渡底衬（无专辑色闪烁、无 65% 半透穿底、无旧版未裁切廉价白边）：
                                             // - 展开/收起运动期使用与静止玻璃及全屏底色同源的 shellColorForDraw：
@@ -2807,12 +2773,6 @@ class MainActivity : BaseActivity() {
                                                     }
                                                 } else Modifier
                                             )
-                                            // 外形裁剪放在 drawBackdrop 之后（与底栏 .clip(Capsule()) 一致）：
-                                            // 此处负责裁剪壳内子内容与全屏态（RectangleShape）的 Ken Burns 缩放光效。
-                                            .graphicsLayer {
-                                                shape = shellShapeProvider()
-                                                clip = true
-                                            }
                                             // 外壳内容坐标系：迷你封面与全屏封面都相对它换算。
                                             .onGloballyPositioned {
                                                 coverGeometry.shell = it
@@ -2891,12 +2851,68 @@ class MainActivity : BaseActivity() {
                                                 }
                                             )
                                     ) {
+                                        // 独立兄弟玻璃底板（空内容）：与前景文字/图标彻底解耦，避免 DrawBackdropNode
+                                        // 的 withForegroundClip(G2 Capsule Path) 包裹迷你播放器文本/图标，
+                                        // 消除滚动期每帧 11 次 CPU 字形/图标 Texture upload（~1.0ms/帧）。
+                                        if (shellGlassLive && (
+                                                (SettingsLibrary.BarBlurEffect && glassProbe.shellGlass) ||
+                                                    !SettingsLibrary.BarBlurEffect
+                                                )
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .then(
+                                                        if (SettingsLibrary.BarBlurEffect && glassProbe.shellGlass) {
+                                                            Modifier.navigationGlassBackground(
+                                                                backdrop = sharedNavBackdrop,
+                                                                shape = shellShapeProvider,
+                                                                containerColor = shellMaterialContext.colors.container,
+                                                                navigationMaterial = shellGlassAppearance.usesBackdrop,
+                                                                innerShadows = shellInnerShadows,
+                                                                isDark = shellMaterialContext.isDark,
+                                                                materialContext = shellMaterialContext,
+                                                                appearance = shellGlassAppearance,
+                                                                // 外投影已独立抽至底栏之下的 PlayerShellShadow，此处置 0 避免遮挡底栏。
+                                                                shadowAlpha = 0f,
+                                                                sampleBackdrop = glassProbe.shellBackdropDraw,
+                                                                glassFractionProvider = shellGlassFractionProvider,
+                                                                overlayColorProvider = shellOverlayColorProvider,
+                                                            )
+                                                        } else {
+                                                            Modifier.drawBackdrop(
+                                                                backdrop = sharedNavBackdrop,
+                                                                shape = shellShapeProvider,
+                                                                effects = {
+                                                                    blur(12.dp.toPx() * yos.music.player.ui.widgets.liquid.frostedBlurScale)
+                                                                },
+                                                                highlight = null,
+                                                                shadow = null,
+                                                                innerShadow = null,
+                                                                onDrawSurface = {
+                                                                    drawRect(shellColorForDraw.copy(alpha = shellSurfaceAlphaForDraw))
+                                                                },
+                                                            )
+                                                        }
+                                                    )
+                                            )
+                                        }
                                         // 壳内"背景光效+全屏播放页"公共采样层：音质下拉的玻璃采样它——
                                         // 只采内容层会缺背景光效、配上固定黑种子就成了"黑色板"；
-                                        // 种子色用壳面颜色（随深浅色），玻璃观感与设置页同源
+                                        // 种子色用壳面颜色（随深浅色），玻璃观感与设置页同源；
+                                        // 静止迷你条态（progress <= 0.001f）改用硬件解析 CircleShape 裁切（与半圆胶囊等价），
+                                        // 展开形变期仍走 shellShapeProvider() 连续超椭圆圆角。
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
+                                                .graphicsLayer {
+                                                    shape = if (bottomSheetConfigState.value.progress <= 0.001f) {
+                                                        CircleShape
+                                                    } else {
+                                                        shellShapeProvider()
+                                                    }
+                                                    clip = true
+                                                }
                                                 .then(
                                                     // 库内 LayerBackdropNode.draw() 每帧无条件 recordLayer
                                                     // 整个全屏内容，既不查脏也不管有没有人在采样。
@@ -3544,10 +3560,28 @@ class MainActivity : BaseActivity() {
                     .drawBehind {
                         // 在录制内容内读取 scrimColorProvider 建立绘制期状态依赖（保持页面切色时自动刷新）；
                         // 1:1 对齐 Glasmio Demo（GlasmioAdaptiveNavigationScaffold）：
-                        // 常规浏览与平板侧栏展开/形变期（pageProgress == 0）全视口铺当前页面底色 pageBackground()，
-                        // 彻底消除侧栏下方露黑边与浅色模式侧栏灰蒙蒙；仅在全屏播放器上拉缩放页（pageProgress > 0）时铺黑底衬。
+                        // - 常规浏览与平板侧栏展开/形变期（pageProgress == 0）全视口铺当前页面底色 pageBackground()；
+                        // - 全屏播放器展开（pageProgress > 0）时，若平板侧栏已展开（inset > 0），左侧 [0..inset] 仍保持
+                        //   pageBackground()，仅右侧内容窗格 [inset..W] 铺黑底衬，彻底杜绝打开迷你播放器时侧栏采样变黑闪烁。
                         scrimColorProvider()
-                        drawRect(if (pageProgress() > 0.001f) Color.Black else pageBackground())
+                        val bg = pageBackground()
+                        if (pageProgress() > 0.001f) {
+                            val inset = contentStartInsetPx().coerceIn(0, size.width.toInt())
+                            if (inset > 0) {
+                                drawRect(bg)
+                                val paneLeft = if (isLtr) inset.toFloat() else 0f
+                                val paneWidth = (size.width - inset).coerceAtLeast(0f)
+                                drawRect(
+                                    color = Color.Black,
+                                    topLeft = androidx.compose.ui.geometry.Offset(paneLeft, 0f),
+                                    size = androidx.compose.ui.geometry.Size(paneWidth, size.height),
+                                )
+                            } else {
+                                drawRect(Color.Black)
+                            }
+                        } else {
+                            drawRect(bg)
+                        }
                         if (navBackdropCaptureEnabled) {
                             onNavBackdropRecorded()
                         }

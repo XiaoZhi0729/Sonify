@@ -29,6 +29,7 @@ import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
@@ -93,6 +94,10 @@ internal fun PersonalFmGlassStage(
         }
     }
     val innerShadows = rememberNavigationInnerShadows(enabled = glassOn)
+    val staticMaterialContext = rememberGlassMaterialContext(
+        sampleBackdrop = false,
+        inheritLuminance = false,
+    )
 
     // 静态相对偏移采样路径：
     // 玻璃与采样源在 PersonalFmGlassStage 内部的相对偏移 (FmRailStart, FmGlassInsetY) 恒定不变。
@@ -111,6 +116,7 @@ internal fun PersonalFmGlassStage(
     val staticOnDrawState = rememberUpdatedState(staticBackdropOnDraw)
     val staticActiveState = rememberUpdatedState(staticCaptureActive)
     val staticKeyState = rememberUpdatedState(staticCaptureKey)
+    val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
     val staticBackdrop = rememberCanvasBackdrop {
         val rev = sampleRevision.intValue
         if (rev > 0 && sampleLayer.size.width > 0 && sampleLayer.size.height > 0) {
@@ -152,11 +158,15 @@ internal fun PersonalFmGlassStage(
                             val keyNow = staticKeyState.value()
                             val live = staticActiveState.value()
                             val needsRecord = !captureTracker.hasCaptured ||
-                                captureTracker.lastSize != captureSize ||
-                                captureTracker.lastKey != keyNow ||
-                                live
+                                (!sidebarMorphing() && (
+                                    captureTracker.lastSize != captureSize ||
+                                        captureTracker.lastKey != keyNow ||
+                                        live
+                                    ))
                             if (needsRecord) {
                                 sampleLayer.clip = true
+                                sampleLayer.compositingStrategy =
+                                    androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                                 sampleLayer.record(size = captureSize) {
                                     drawBlock(this@drawWithContent)
                                 }
@@ -191,6 +201,7 @@ internal fun PersonalFmGlassStage(
                                 navigationMaterial = true,
                                 innerShadows = innerShadows,
                                 isDark = glassColors.isDark,
+                                materialContext = staticMaterialContext,
                                 appearance = resolvedAppearance,
                                 shadowAlpha = 0f,
                                 material = NavigationGlassMaterial.RegularSmall,

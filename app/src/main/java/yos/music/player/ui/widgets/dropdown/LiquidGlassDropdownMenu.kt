@@ -240,6 +240,17 @@ fun LiquidGlassDropdownMenu(
         }
     }
 
+    val topBandSource = yos.music.player.ui.widgets.basic.LocalTitleTopBandSource.current
+    val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
+    val buttonCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val triggerButtonBackdrop = if (topBandSource != null) {
+        yos.music.player.ui.widgets.basic.rememberTitleTopBandCanvasBackdrop(topBandSource) {
+            buttonCoordsHolder[0]
+        }
+    } else {
+        resolvedGlasmioBackdrop
+    }
+
     CompositionLocalProvider(
         LocalGlassSurfaceBrightness provides 1f,
         LocalGlassSurfaceStyle provides GlassSurfaceStyle.Navigation,
@@ -258,15 +269,18 @@ fun LiquidGlassDropdownMenu(
                 }
                 .size(ButtonDiameter)
                 .onGloballyPositioned { coords ->
-                    val pos = coords.positionInWindow()
-                    val bounds = IntRect(
-                        left = pos.x.toInt(),
-                        top = pos.y.toInt(),
-                        right = pos.x.toInt() + coords.size.width,
-                        bottom = pos.y.toInt() + coords.size.height,
-                    )
-                    if (bounds.width > 0 && bounds.height > 0 && bounds != buttonBoundsInWindow) {
-                        buttonBoundsInWindow = bounds
+                    buttonCoordsHolder[0] = coords
+                    if (!sidebarMorphing() || !collapsedVisible) {
+                        val pos = coords.positionInWindow()
+                        val bounds = IntRect(
+                            left = pos.x.toInt(),
+                            top = pos.y.toInt(),
+                            right = pos.x.toInt() + coords.size.width,
+                            bottom = pos.y.toInt() + coords.size.height,
+                        )
+                        if (bounds.width > 0 && bounds.height > 0 && bounds != buttonBoundsInWindow) {
+                            buttonBoundsInWindow = bounds
+                        }
                     }
                 }
                 .then(if (collapsedVisible && glassOn) buttonHighlight.gestureModifier else Modifier),
@@ -279,7 +293,7 @@ fun LiquidGlassDropdownMenu(
                             .matchParentSize()
                             .graphicsLayer { alpha = materialVisible }
                             .navigationGlassBackground(
-                                backdrop = resolvedGlasmioBackdrop,
+                                backdrop = triggerButtonBackdrop,
                                 shape = buttonShapeProvider,
                                 containerColor = glassColors.container,
                                 navigationMaterial = true,

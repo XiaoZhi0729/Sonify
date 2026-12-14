@@ -90,6 +90,8 @@ internal class SonifyNavigationTabMotion(
         private set
     var isDragging = false
         private set
+    var isLensActive by mutableStateOf(false)
+        private set
     val isMoving: Boolean get() = !center.isSettled || !width.isSettled
 
     private var inputCoordinates: LayoutCoordinates? = null
@@ -201,31 +203,53 @@ internal class SonifyNavigationTabMotion(
         requestFrames()
     }
 
+    fun cancelPress() {
+        isDragging = false
+        releasePending = false
+        liftRequested = false
+        liftedFor = MinimumLiftSeconds
+        lift.reset(0f)
+        resetFlex()
+        publish()
+    }
+
     private val needsFrame: Boolean
         get() = isMoving || !lift.isSettled || releasePending ||
             (liftRequested && liftedFor < MinimumLiftSeconds) ||
             movementPending || !horizontalFlex.isSettled || !verticalFlex.isSettled || !flexDrift.isSettled
 
+    private fun updateLensActive() {
+        val active = isDragging || liftRequested || releasePending || needsFrame || lift.value > 0.001f
+        if (isLensActive != active) {
+            isLensActive = active
+        }
+    }
+
     private fun requestFrames() {
+        updateLensActive()
         if (renderJob?.isActive == true || !needsFrame) return
         renderJob = animationScope.launch {
-            var previousFrame = 0L
-            val motion = coroutineContext[MotionDurationScale]
-            while (needsFrame) withFrameNanos { now ->
-                val scale = motion?.scaleFactor ?: 1f
-                if (scale <= 0f) {
-                    center.finish()
-                    width.finish()
-                    if (releasePending) liftRequested = false
-                    releasePending = false
-                    liftedFor = MinimumLiftSeconds
-                    lift.reset(if (liftRequested) 1f else 0f)
-                    resetFlex()
-                    publish()
-                } else if (previousFrame != 0L) {
-                    advance((now - previousFrame) / 1_000_000_000f / scale)
+            try {
+                var previousFrame = 0L
+                val motion = coroutineContext[MotionDurationScale]
+                while (needsFrame) withFrameNanos { now ->
+                    val scale = motion?.scaleFactor ?: 1f
+                    if (scale <= 0f) {
+                        center.finish()
+                        width.finish()
+                        if (releasePending) liftRequested = false
+                        releasePending = false
+                        liftedFor = MinimumLiftSeconds
+                        lift.reset(if (liftRequested) 1f else 0f)
+                        resetFlex()
+                        publish()
+                    } else if (previousFrame != 0L) {
+                        advance((now - previousFrame) / 1_000_000_000f / scale)
+                    }
+                    previousFrame = now
                 }
-                previousFrame = now
+            } finally {
+                publish()
             }
         }
     }
@@ -311,6 +335,7 @@ internal class SonifyNavigationTabMotion(
         liftProgress.floatValue = lift.value
         flexScale = Offset(horizontalFlex.value, verticalFlex.value)
         flexOffsetPx = flexDrift.value
+        updateLensActive()
     }
 
     private companion object {

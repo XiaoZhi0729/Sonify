@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -237,21 +238,22 @@ private class NavigationCallerCoordinatesNode(var caller: NavigationCaller) :
 fun Modifier.navigationCaller(caller: NavigationCaller): Modifier =
     then(NavigationCallerCoordinatesElement(caller))
         .graphicsLayer {
-            compositingStrategy = if (caller.visibility.owner == null) {
-                CompositingStrategy.Offscreen
+            // 静止态直接走硬件解析 RoundedCornerShape 裁切（Auto 合成，零离屏 FBO 分配），
+            // 彻底消除主页/资料库 14 张 429×429 歌单/榜单卡每帧离屏重绘（~2ms）；
+            // 展开/返回接管期（owner != null）由 CirroNavHost 连续圆角动画层无缝承接。
+            if (caller.visibility.owner == null) {
+                val c = caller.corners
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                    topStart = c.topStart,
+                    topEnd = c.topEnd,
+                    bottomEnd = c.bottomEnd,
+                    bottomStart = c.bottomStart,
+                )
+                clip = true
             } else {
-                CompositingStrategy.Auto
+                clip = false
             }
         }
-        // 将 G3 圆角擦除（BlendMode.DstOut）放在 caller.layer.record 之外：
-        // 1. 静止态仍在同一 Offscreen 图层内精确裁出 G3 连续曲率圆角；
-        // 2. caller.layer 仅录制纯净的矩形卡片内容，不含 DstOut 指令，
-        //    展开/打断返回期间在静态位图未固化前叠加绘制到 backgroundColor 上时，
-        //    绝不会把圆角遮罩的 DstOut 漏出打穿底部纯色背景产生缺口和 1px 细线。
-        .cirroCornerMaskClipInLayer(
-            corners = caller.corners,
-            enabled = { caller.visibility.owner == null },
-        )
         .drawWithContent {
             val owner = caller.visibility.owner
             if (owner == null) {
@@ -908,6 +910,13 @@ internal fun rememberNavigationCallerTransition(
         )
     }
 
+    val useContentOffscreenState = remember(isTransitioning, progress) {
+        derivedStateOf {
+            val contentAlpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+            shouldUseCallerContentOffscreen(isTransitioning.value, contentAlpha)
+        }
+    }
+
     return Modifier
         .onSizeChanged { newSize ->
             if (newSize != IntSize.Zero && newSize != measuredPageSize) {
@@ -991,12 +1000,14 @@ internal fun rememberNavigationCallerTransition(
             translationY = 0f
         }
         .graphicsLayer {
-            val contentAlpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
-            compositingStrategy = if (shouldUseCallerContentOffscreen(isTransitioning.value, contentAlpha)) {
+            alpha = (progress.value / PageContentRevealFraction).coerceIn(0f, 1f)
+        }
+        .graphicsLayer {
+            // 将离屏缓存策略与逐帧变化的 alpha 分离，避免每帧 progress 读写触发 Offscreen 层属性块重执行。
+            compositingStrategy = if (useContentOffscreenState.value) {
                 CompositingStrategy.Offscreen
             } else {
                 CompositingStrategy.Auto
             }
-            alpha = contentAlpha
         }
 }

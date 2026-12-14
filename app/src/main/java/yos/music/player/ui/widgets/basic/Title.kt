@@ -71,6 +71,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -512,14 +513,19 @@ private fun BaseTitleGrid(
     val registeredCleanBackdrop = rememberRegisteredActiveContentBackdrop(titleBackdrop)
     val overlayHost = remember { TitleOverlayHost() }
     val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop) {
+    val pageFrozen = yos.music.player.ui.navigation.cirro.LocalCirroPageFrozen.current
+    val sidebarMorphing = LocalSonifySidebarMorphing.current
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop, pageFrozen, sidebarMorphing) {
         derivedStateOf {
             val needed = registeredCleanBackdrop ||
                 collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
                 (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
-            needed && !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0])
+            needed &&
+                !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0]) &&
+                !(pageFrozen() && hasRecordedBackdrop[0]) &&
+                !(sidebarMorphing() && hasRecordedBackdrop[0])
         }
     }
     val statusBarTopPx = rawStatusBarsTopPx()
@@ -538,16 +544,27 @@ private fun BaseTitleGrid(
 
     // 录制子树（LazyVerticalGrid）外只提供页面级引用与弹层宿主，严禁把 GlasmioBackdropProvider
     // 套在录制源自身子树上，避免列表内控件误采 titleBackdrop 触发 RenderNode 自引用循环。
+    val topBandSource = rememberSonifyTitleTopBandSource(backdrop = titleBackdrop)
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { topBandSource.rootCoordinates[0] = it }
+        ) {
             LazyVerticalGrid(
                 state = state,
                 modifier = Modifier
                     .fillMaxSize()
                     .titleCollapseTouchTracker(collapse)
+                    .recordTitleTopBand(
+                        source = topBandSource,
+                        backdrop = titleBackdrop,
+                        maxHeight = topBandCaptureHeight,
+                        active = { captureEnabled && !sidebarMorphing() },
+                    )
                     .conditionalLayerBackdrop(
                         backdrop = titleBackdrop,
                         captureEnabled = captureEnabled,
@@ -611,17 +628,21 @@ private fun BaseTitleGrid(
                 )
             }
 
-            // 覆盖层（顶栏与弹层宿主）位于录制子树之外，安全下发 GlasmioBackdropProvider
+            // 覆盖层（顶栏与弹层宿主）位于录制子树之外，安全下发 GlasmioBackdropProvider。
+            // 通过 topBandSource（内置 PositionIndependentSource CanvasBackdrop）向顶栏渐进模糊与圆钮供源，
+            // 转场与侧栏形变期实现真正 0 失效与 0 图层重绘，同时下拉菜单仍通过 titleBackdrop 采样全页。
             GlasmioBackdropProvider(titleBackdrop) {
-                TitleBar(
-                    title = title,
-                    onBack = onBack,
-                    showSmallTitle = collapse.showSmallTitle,
-                    backdrop = titleBackdrop,
-                    barBackgroundVisible = collapse.showBarBackground,
-                    rightBarIcon = effectiveRightBarIcon,
-                    leftBarIcon = leftBarIcon
-                )
+                CompositionLocalProvider(LocalTitleTopBandSource provides topBandSource) {
+                    TitleBar(
+                        title = title,
+                        onBack = onBack,
+                        showSmallTitle = collapse.showSmallTitle,
+                        backdrop = titleBackdrop,
+                        barBackgroundVisible = collapse.showBarBackground,
+                        rightBarIcon = effectiveRightBarIcon,
+                        leftBarIcon = leftBarIcon
+                    )
+                }
 
                 val indexSelect = onIndexSelect
                 if (indexBarLabels.isNotEmpty() && indexSelect != null) {
@@ -677,7 +698,6 @@ private fun BaseTitleList(
     // 平板顶部居中 GlasmioTabBar 激活时，为二级页大标题补足 14dp 顶距（总计 statusBars + 76dp），
     // 对齐 Glasmio Demo 的 72dp 顶部留白，避免与顶部胶囊和下拉刷新指示器视觉紧贴或重叠。
     val topTabBarActive = LocalSonifyTopTabBarActive.current
-    val sidebarMorphing = LocalSonifySidebarMorphing.current
     val fullPaneWidthPx = LocalSonifyFullPaneWidthPx.current
     val effectiveExtraTopPadding =
         if (topTabBarActive && extraTopPadding < 14.dp) 14.dp else extraTopPadding
@@ -702,14 +722,19 @@ private fun BaseTitleList(
     val registeredCleanBackdrop = rememberRegisteredActiveContentBackdrop(titleBackdrop)
     val overlayHost = remember { TitleOverlayHost() }
     val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop) {
+    val pageFrozen = yos.music.player.ui.navigation.cirro.LocalCirroPageFrozen.current
+    val sidebarMorphing = LocalSonifySidebarMorphing.current
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop, pageFrozen, sidebarMorphing) {
         derivedStateOf {
             val needed = registeredCleanBackdrop ||
                 collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
                 (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
-            needed && !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0])
+            needed &&
+                !(yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning && hasRecordedBackdrop[0]) &&
+                !(pageFrozen() && hasRecordedBackdrop[0]) &&
+                !(sidebarMorphing() && hasRecordedBackdrop[0])
         }
     }
     val statusBarTopPx = rawStatusBarsTopPx()
@@ -726,11 +751,16 @@ private fun BaseTitleList(
         }
     }
 
+    val topBandSource = rememberSonifyTitleTopBandSource(backdrop = titleBackdrop)
     CompositionLocalProvider(
         LocalTitlePageGlasmioBackdrop provides titleBackdrop,
         LocalTitleOverlayHost provides overlayHost,
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { topBandSource.rootCoordinates[0] = it }
+        ) {
             val morphWidthModifier = if (stableWidthDuringSidebarMorph && fullPaneWidthPx > 0) {
                 Modifier
                     .clipToBounds()
@@ -768,6 +798,12 @@ private fun BaseTitleList(
                     modifier = Modifier
                         .fillMaxSize()
                         .titleCollapseTouchTracker(collapse)
+                        .recordTitleTopBand(
+                            source = topBandSource,
+                            backdrop = titleBackdrop,
+                            maxHeight = topBandCaptureHeight,
+                            active = { captureEnabled && !sidebarMorphing() },
+                        )
                         .conditionalLayerBackdrop(
                             backdrop = titleBackdrop,
                             captureEnabled = captureEnabled,
@@ -832,15 +868,17 @@ private fun BaseTitleList(
             }
 
             GlasmioBackdropProvider(titleBackdrop) {
-                TitleBar(
-                    title = title,
-                    onBack = onBack,
-                    showSmallTitle = collapse.showSmallTitle,
-                    backdrop = titleBackdrop,
-                    barBackgroundVisible = collapse.showBarBackground,
-                    rightBarIcon = effectiveRightBarIcon,
-                    leftBarIcon = leftBarIcon
-                )
+                CompositionLocalProvider(LocalTitleTopBandSource provides topBandSource) {
+                    TitleBar(
+                        title = title,
+                        onBack = onBack,
+                        showSmallTitle = collapse.showSmallTitle,
+                        backdrop = titleBackdrop,
+                        barBackgroundVisible = collapse.showBarBackground,
+                        rightBarIcon = effectiveRightBarIcon,
+                        leftBarIcon = leftBarIcon
+                    )
+                }
 
                 val indexSelect = onIndexSelect
                 if (indexBarLabels.isNotEmpty() && indexSelect != null) {
@@ -1336,13 +1374,19 @@ fun TitleBar(
             enter = fadeIn(animationSpec = tween(120)),
             exit = fadeOut(animationSpec = tween(120))
         ) {
+            val topBandSource = LocalTitleTopBandSource.current
+            val barBlurBackdrop = if (topBandSource != null) {
+                rememberTitleTopBandCanvasBackdrop(topBandSource, selfCoords = null)
+            } else {
+                backdrop
+            }
             Spacer(
                 modifier = Modifier
                     .then(
                         if (SettingsLibrary.BarBlurEffect) {
                             val pageColor = titleBarPageColor()
                             titleBarProgressiveBlur(
-                                backdrop = backdrop,
+                                backdrop = barBlurBackdrop,
                                 tintColor = pageColor,
                                 exportedBackdrop = null,
                             )
@@ -1362,7 +1406,7 @@ fun TitleBar(
                                     { drawRect(pageColor.copy(alpha = 0.7f)) }
                                 }
                             Modifier.glasmioDrawPlainBackdrop(
-                                backdrop = backdrop,
+                                backdrop = barBlurBackdrop,
                                 shape = rectShape,
                                 effects = frostedEffects,
                                 exportedBackdrop = null,

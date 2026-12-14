@@ -533,7 +533,7 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
         }
     }
     val stageBackdrop = rememberLayerBackdrop(onDraw = stageOnDraw)
-    val staticCaptureActive = remember<() -> Boolean>(pagerState, pageGradient) {
+    val staticCaptureActive = remember<() -> Boolean>(pagerState) {
         {
             val scrolling = pagerState.isScrollInProgress
             if (scrolling) {
@@ -545,15 +545,13 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                 // 订阅唱盘旋转相位，确保播放旋转期玻璃内封面实时同步
                 rotationPhases[spinning]
             }
-            val activeGrad = pageGradient?.current()
-            if (activeGrad != null) {
-                gradientYVersion.floatValue
-            }
-            scrolling || spinning != null || activeGrad != null
+            scrolling || spinning != null
         }
     }
     val staticCaptureKey = remember<() -> Any?>(pagerState, pageGradient) {
         {
+            val activeGrad = pageGradient?.current()
+            val gradBucket = if (activeGrad != null) (gradientYVersion.floatValue / 96f).toInt() else 0
             listOf(
                 pagerState.currentPage,
                 currentSongs.size,
@@ -561,7 +559,8 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                 smearBrushState.value,
                 isDarkState.value,
                 pageColorState.value,
-                pageGradient?.current(),
+                activeGrad,
+                gradBucket,
                 coverLoadVersion.intValue,
             )
         }
@@ -666,7 +665,10 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
             backdropModifier = Modifier.onGloballyPositioned { coords ->
                 stageCoordinatesRef[0] = coords
                 if (pageGradient?.current() != null && coords.isAttached) {
-                    gradientYVersion.floatValue = coords.positionInWindow().y
+                    val y = coords.positionInWindow().y
+                    if (kotlin.math.abs(y - gradientYVersion.floatValue) >= 96f) {
+                        gradientYVersion.floatValue = y
+                    }
                 }
             },
             staticBackdropOnDraw = stageOnDraw,

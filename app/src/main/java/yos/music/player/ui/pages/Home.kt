@@ -210,7 +210,9 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
             Text(text = subTitle, fontSize = 15.sp, lineHeight = 15.sp, modifier = Modifier.alpha(0.6f))
         }
 
-        val shape = remember { YosRoundedCornerShape(RecommendCardCornerRadius) }
+        // 16dp 卡片圆角使用硬件解析 RoundedCornerShape（Outline.Rounded），与连续曲率圆角视觉几乎无差，
+        // 彻底消除 Skia OpenGL 下每张 VIP 卡片逐帧触发的 550×740 + 550×300 CPU SW Mask 纹理上传（~1.1ms/帧）。
+        val shape = remember { androidx.compose.foundation.shape.RoundedCornerShape(RecommendCardCornerRadius) }
         val borderColor = Color.Black.copy(alpha = 0.08f) withNight Color.White.copy(alpha = 0.14f)
 
         Box(

@@ -83,7 +83,7 @@ fun <T> SonifyDemoBottomBar(
     ProvideSonifyNavigationIcons {
         if (trailingItem == null || items.isEmpty()) {
             val singleItems = if (items.isNotEmpty()) items else listOf(trailingItem!!)
-            GlasmioNavigationBar(
+            SonifyDemoNavigationBar(
                 items = singleItems,
                 selectedKey = selectedKey,
                 onSelected = onSelected,
@@ -126,7 +126,7 @@ fun <T> SonifyDemoBottomBar(
                     .weight(1f)
                     .onGloballyPositioned { hostOrigin = it.positionInWindow() },
                 content = {
-                    GlasmioNavigationBar(
+                    SonifyDemoNavigationBar(
                         items = mainItems,
                         selectedKey = selectedKey,
                         onSelected = onSelected,

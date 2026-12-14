@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -124,10 +125,18 @@ fun LiquidTopBarButton(
                 glassColors.container
             }
             val baseIconTint = if (iconTint != Color.Unspecified) iconTint else glassColors.content
+            val topBandSource = LocalTitleTopBandSource.current
+            val selfCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+            val effectiveButtonBackdrop = if (topBandSource != null) {
+                rememberTitleTopBandCanvasBackdrop(topBandSource) { selfCoordsHolder[0] }
+            } else {
+                backdrop
+            }
 
             Box(
                 modifier = modifier
                     .size(buttonHeight)
+                    .onGloballyPositioned { selfCoordsHolder[0] = it }
                     .graphicsLayer {
                         applyGlassDragScale(
                             pressProgress = interactiveHighlight.pressProgress,
@@ -152,7 +161,7 @@ fun LiquidTopBarButton(
                             alpha = backdropAlpha().coerceIn(0f, 1f)
                         }
                         .navigationGlassBackground(
-                            backdrop = backdrop,
+                            backdrop = effectiveButtonBackdrop,
                             shape = buttonShape,
                             containerColor = resolvedContainerColor,
                             navigationMaterial = true,

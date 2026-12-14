@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -31,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import io.github.neoruaa.glasmio.glass.ViewportBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import yos.music.player.ui.navigation.LocalHouseActive
 import yos.music.player.ui.navigation.cirro.LocalPageTransitionState
@@ -136,7 +138,13 @@ val LocalSonifyActiveContentBackdropHost =
  * 与 `captureEnabled = true`，让 `LayerBackdropNode` 走单层 `reuseContent = true` 快路径并覆盖底部区域）。
  */
 @Composable
-fun rememberRegisteredActiveContentBackdrop(backdrop: LayerBackdrop): Boolean {
+fun rememberRegisteredActiveContentBackdrop(
+    backdrop: LayerBackdrop,
+    hasHeroEdgeBleed: Boolean = false,
+): Boolean {
+    SideEffect {
+        SonifyTitleTopBandRegistry.setHeroEdgeBleed(backdrop, hasHeroEdgeBleed)
+    }
     val host = LocalSonifyActiveContentBackdropHost.current ?: return false
     val inRootNav = LocalInRootSharedNav.current
     val houseActive = LocalHouseActive.current.value
@@ -413,4 +421,217 @@ fun rememberSonifyDynamicSharedBackdrop(
         backdrop.setActiveCleanSource(activeCleanSource)
     }
     return backdrop
+}
+
+/**
+ * 可冻结的 Backdrop 包装层：
+ * - 当 [frozen] 为 `true`（如 Cirro 卡片缩放转场或平板侧栏形变期间）时，屏蔽底层 `LayerBackdropNode.onGloballyPositioned`
+ *   无条件派发的 `notifySourceRecorded()` 通知，并将 `isCoordinatesDependent` 置为 `false`，
+ *   使 `TitleBarProgressiveBlur` / `TitleBarIcon` / 详情页返回圆钮在转场期不触发任何重绘，
+ *   从而让外层 `1925×2000` / `1280×2772` `Offscreen` 页面图层 100% 保持 GPU 缓存命中（零 `prepareTree` 整树重走与零重光栅化）；
+ * - 一旦 [frozen] 由 `true` 切回 `false`，立即单次补发 `onSourceChanged()` 无缝恢复实时采样。
+ */
+private class SonifyFreezableBackdrop(
+    private val delegate: Backdrop,
+    private val frozen: () -> Boolean,
+) : Backdrop {
+    private val observers = LinkedHashSet<() -> Unit>()
+    private var observerSnapshot = emptyList<() -> Unit>()
+    private var delegateUnsubscribe: (() -> Unit)? = null
+    private var lastFrozen = false
+
+    override val isCoordinatesDependent: Boolean
+        get() = !frozen() && delegate.isCoordinatesDependent
+
+    override fun observeSourceChanges(observer: () -> Unit): () -> Unit {
+        if (observers.add(observer)) {
+            observerSnapshot = observers.toList()
+            if (delegateUnsubscribe == null) {
+                delegateUnsubscribe = delegate.observeSourceChanges {
+                    if (!frozen()) {
+                        observerSnapshot.forEach { it() }
+                    }
+                }
+            }
+        }
+        return {
+            if (observers.remove(observer)) {
+                observerSnapshot = observers.toList()
+                if (observers.isEmpty()) {
+                    delegateUnsubscribe?.invoke()
+                    delegateUnsubscribe = null
+                }
+            }
+        }
+    }
+
+    fun syncFrozenState(isFrozen: Boolean) {
+        val wasFrozen = lastFrozen
+        lastFrozen = isFrozen
+        if (wasFrozen && !isFrozen && observerSnapshot.isNotEmpty()) {
+            observerSnapshot.forEach { it() }
+        }
+    }
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) {
+        with(delegate) {
+            drawBackdrop(density, coordinates, layerBlock)
+        }
+    }
+}
+
+@Composable
+fun rememberFreezableBackdrop(
+    delegate: Backdrop,
+    frozen: () -> Boolean,
+): Backdrop {
+    val frozenState = androidx.compose.runtime.rememberUpdatedState(frozen)
+    val wrapper = remember(delegate) {
+        SonifyFreezableBackdrop(
+            delegate = delegate,
+            frozen = { frozenState.value() },
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(wrapper) {
+        androidx.compose.runtime.snapshotFlow { frozenState.value() }
+            .collect { isFrozen -> wrapper.syncFrozenState(isFrozen) }
+    }
+    return wrapper
+}
+
+/**
+ * 页面顶部条带 0.5x 共享光栅源（由 `BaseTitleList` / `BaseTitleGrid` / `FullScreenDetailHero` 单次录制）：
+ * - 供 `TitleBarProgressiveBlur`、`LiquidTopBarButton`、`LiquidGlassDropdownMenu` 圆钮通过 Glasmio 原生
+ *   `rememberCanvasBackdrop`（内置 `PositionIndependentSource` 签名）零重播共享采样；
+ * - 滚动期把原本 2~3 次全页 LazyColumn DisplayList 重播合并为 1 次顶部条带光栅 + 单四边形贴图；
+ * - Cirro 卡片缩放与平板侧栏形变期停止递增 [revision]，结合 `PositionIndependentSource` 彻底杜绝
+ *   `DrawBackdropNode.onGloballyPositioned` 失效外层 `1925×2000` / `1280×2772` `Offscreen` 页面缓存。
+ */
+@Stable
+class SonifyTitleTopBandSource(
+    val raster: GraphicsLayer,
+    val renderScale: Float = 0.5f,
+) {
+    val revision = mutableIntStateOf(0)
+    val rootCoordinates = arrayOfNulls<LayoutCoordinates>(1)
+    var recordedSize: IntSize = IntSize.Zero
+    var recordedSource: LayerBackdrop? = null
+}
+
+/**
+ * 关联 `titleBackdrop -> SonifyTitleTopBandSource` 的轻量弱引用表，
+ * 使平板顶栏 `SonifyTopBandBackdrop` 可零复制复用页面已光栅化的 0.5x 顶部条带，
+ * 省去 `1400×225` 独立 GPU 图层与整棵 LazyColumn 二次重播。
+ */
+internal object SonifyTitleTopBandRegistry {
+    private val map = java.util.WeakHashMap<LayerBackdrop, SonifyTitleTopBandSource>()
+    private val heroEdgeBleedSet = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<LayerBackdrop, Boolean>(),
+    )
+
+    fun bind(backdrop: LayerBackdrop, source: SonifyTitleTopBandSource) {
+        map[backdrop] = source
+    }
+
+    fun get(backdrop: LayerBackdrop): SonifyTitleTopBandSource? = map[backdrop]
+
+    fun setHeroEdgeBleed(backdrop: LayerBackdrop, enabled: Boolean) {
+        if (enabled) heroEdgeBleedSet.add(backdrop) else heroEdgeBleedSet.remove(backdrop)
+    }
+
+    fun hasHeroEdgeBleed(backdrop: LayerBackdrop): Boolean = heroEdgeBleedSet.contains(backdrop)
+}
+
+val LocalTitleTopBandSource = staticCompositionLocalOf<SonifyTitleTopBandSource?> { null }
+
+@Composable
+fun rememberSonifyTitleTopBandSource(
+    backdrop: LayerBackdrop? = null,
+    renderScale: Float = 0.5f,
+): SonifyTitleTopBandSource {
+    val raster = rememberGraphicsLayer()
+    val source = remember(raster, renderScale) { SonifyTitleTopBandSource(raster, renderScale) }
+    if (backdrop != null) {
+        SideEffect { SonifyTitleTopBandRegistry.bind(backdrop, source) }
+    }
+    return source
+}
+
+/**
+ * 挂在 `.conditionalLayerBackdrop(titleBackdrop, ...)` **之前**（外侧）：
+ * 先执行 `drawContent()` 让内侧 `LayerBackdropNode` 完成当帧 `titleBackdrop.graphicsLayer` 录制，
+ * 再仅于 [active] 为真时按 `0.5x` 录制顶部 [maxHeight] 条带并递增 `revision`。
+ * 转场/冻结/侧栏形变期 [active] 为假，停止递增 `revision` 且不触碰 `raster`，
+ * 配合 Glasmio `rememberCanvasBackdrop`（`PositionIndependentSource`）使顶栏 0 层零失效。
+ */
+fun androidx.compose.ui.Modifier.recordTitleTopBand(
+    source: SonifyTitleTopBandSource,
+    backdrop: LayerBackdrop,
+    maxHeight: Dp,
+    active: () -> Boolean,
+): androidx.compose.ui.Modifier = this.drawWithContent {
+    drawContent()
+    if (!active()) return@drawWithContent
+    val w = size.width
+    val h = kotlin.math.min(size.height, maxHeight.toPx())
+    if (w <= 0f || h <= 0f) return@drawWithContent
+    val bufSize = IntSize(
+        ceil(w * source.renderScale).toInt().coerceAtLeast(1),
+        ceil(h * source.renderScale).toInt().coerceAtLeast(1),
+    )
+    if (source.recordedSize != bufSize ||
+        source.recordedSource !== backdrop ||
+        source.raster.size != bufSize
+    ) {
+        source.raster.clip = true
+        source.raster.compositingStrategy = CompositingStrategy.Offscreen
+        source.raster.record(bufSize) {
+            withTransform({
+                scale(source.renderScale, source.renderScale, Offset.Zero)
+            }) {
+                drawLayer(backdrop.graphicsLayer)
+            }
+        }
+        source.recordedSize = bufSize
+        source.recordedSource = backdrop
+        source.revision.intValue = source.revision.intValue + 1
+    } else if (source.revision.intValue == 0) {
+        source.revision.intValue = 1
+    }
+}
+
+/**
+ * 基于 Glasmio 内置 `rememberCanvasBackdrop`（`PositionIndependentSource`）的顶部条带采样适配：
+ * [selfCoords] 为空时按 `(0, 0)` 对齐（用于 `TitleBarProgressiveBlur`）；非空时按页面根局部坐标对齐
+ * （对 Cirro 外层页面缩放 100% 不变，转场期零重绘、零 `Offscreen` 失效）。
+ */
+@Composable
+fun rememberTitleTopBandCanvasBackdrop(
+    source: SonifyTitleTopBandSource,
+    selfCoords: (() -> LayoutCoordinates?)? = null,
+): Backdrop {
+    val selfCoordsState = androidx.compose.runtime.rememberUpdatedState(selfCoords)
+    return io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop {
+        val rev = source.revision.intValue
+        if (rev > 0 && source.raster.size.width > 0 && source.raster.size.height > 0) {
+            val offset = selfCoordsState.value?.invoke()?.let { self ->
+                val root = source.rootCoordinates[0]
+                if (root != null && root.isAttached && self.isAttached) {
+                    runCatching { root.localPositionOf(self, Offset.Zero) }.getOrNull()
+                } else null
+            } ?: Offset.Zero
+            withTransform({
+                if (offset.x != 0f || offset.y != 0f) {
+                    translate(-offset.x, -offset.y)
+                }
+                scale(1f / source.renderScale, 1f / source.renderScale, Offset.Zero)
+            }) {
+                drawLayer(source.raster)
+            }
+        }
+    }
 }

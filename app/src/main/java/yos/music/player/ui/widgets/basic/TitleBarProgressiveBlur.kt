@@ -4,13 +4,17 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
@@ -224,6 +228,111 @@ private fun titleBarProgressiveBlurImpl(
     }
 
     val rectShapeProvider = remember { { RectangleShape } }
+    val topBandSource = LocalTitleTopBandSource.current
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && exportedBackdrop == null && topBandSource != null) {
+        // 零冗余 0.5x 直通管线（API 33+）：直接复用页面已光栅化的 0.5x topBandSource.raster，
+        // 在单张 0.5x blurLayer 上运行 12-tap AGSL 渐进散焦并用硬件双线性上采样直绘主帧缓冲，
+        // 省去 DrawBackdropNode 额外的 1436×166 复制层与全分辨率 2800×259 / 1280×406 离屏层（-1 层 & -75% 片元）。
+        val blurLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+        val blurState = remember {
+            object {
+                var lastBufSize = androidx.compose.ui.unit.IntSize.Zero
+                var lastRasterSize = androidx.compose.ui.unit.IntSize.Zero
+                var lastSource: io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop? = null
+                var lastTintColor = Color.Unspecified
+                var lastMaxRadius = Float.NaN
+                var lastFadeStart = Float.NaN
+                var lastTintMax = Float.NaN
+                var lastTintStart = Float.NaN
+                var lastTintExp = Float.NaN
+                var shader: android.graphics.RuntimeShader? = null
+            }
+        }
+        return Modifier
+            .layout { measurable, constraints ->
+                val tail = BlurTail.roundToPx()
+                if (!constraints.hasBoundedHeight || tail <= 0) {
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                } else {
+                    val barHeight = constraints.maxHeight
+                    val placeable = measurable.measure(
+                        constraints.copy(maxHeight = barHeight + tail)
+                    )
+                    layout(placeable.width, barHeight) { placeable.place(0, 0) }
+                }
+            }
+            .drawBehind {
+                val rev = topBandSource.revision.intValue
+                val rasterSize = topBandSource.raster.size
+                if (rev <= 0 || rasterSize.width <= 0 || rasterSize.height <= 0) {
+                    return@drawBehind
+                }
+                val s = topBandSource.renderScale
+                val bufW = kotlin.math.ceil(size.width * s).toInt().coerceAtLeast(1)
+                val bufH = kotlin.math.ceil(size.height * s).toInt().coerceAtLeast(1)
+                val bufSize = androidx.compose.ui.unit.IntSize(bufW, bufH)
+                val maxRadiusPx = MaxBlurRadius.toPx() * s
+                val fadeStartPx = (size.height - FadeLength.toPx()).coerceAtLeast(0f) * s
+                val effectDirty = blurState.shader == null ||
+                    blurState.lastBufSize != bufSize ||
+                    blurState.lastRasterSize != rasterSize ||
+                    blurState.lastTintColor != tintColor ||
+                    blurState.lastMaxRadius != maxRadiusPx ||
+                    blurState.lastFadeStart != fadeStartPx ||
+                    blurState.lastTintMax != safeTintMax ||
+                    blurState.lastTintStart != safeTintStart ||
+                    blurState.lastTintExp != safeTintExp
+                if (effectDirty) {
+                    val shader = blurState.shader
+                        ?: android.graphics.RuntimeShader(PROGRESSIVE_BLUR_SHADER).also { blurState.shader = it }
+                    shader.setFloatUniform("contentOrigin", 0f, 0f)
+                    shader.setFloatUniform("contentSize", bufW.toFloat(), bufH.toFloat())
+                    shader.setFloatUniform("bufferSize", rasterSize.width.toFloat(), rasterSize.height.toFloat())
+                    shader.setFloatUniform("maxRadius", maxRadiusPx)
+                    shader.setFloatUniform("fadeStart", fadeStartPx)
+                    shader.setColorUniform(
+                        "tint",
+                        android.graphics.Color.valueOf(
+                            tintColor.red,
+                            tintColor.green,
+                            tintColor.blue,
+                            tintColor.alpha,
+                        ),
+                    )
+                    shader.setFloatUniform("tintMax", safeTintMax)
+                    shader.setFloatUniform("tintFadeStart", safeTintStart)
+                    shader.setFloatUniform("tintCurveExp", safeTintExp)
+                    blurLayer.renderEffect = android.graphics.RenderEffect
+                        .createRuntimeShaderEffect(shader, "content")
+                        .asComposeRenderEffect()
+                    blurState.lastRasterSize = rasterSize
+                    blurState.lastTintColor = tintColor
+                    blurState.lastMaxRadius = maxRadiusPx
+                    blurState.lastFadeStart = fadeStartPx
+                    blurState.lastTintMax = safeTintMax
+                    blurState.lastTintStart = safeTintStart
+                    blurState.lastTintExp = safeTintExp
+                }
+                if (blurState.lastBufSize != bufSize ||
+                    blurState.lastSource !== topBandSource.recordedSource ||
+                    blurLayer.size != bufSize
+                ) {
+                    blurLayer.clip = true
+                    blurLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    blurLayer.record(bufSize) {
+                        drawLayer(topBandSource.raster)
+                    }
+                    blurState.lastBufSize = bufSize
+                    blurState.lastSource = topBandSource.recordedSource
+                }
+                withTransform({
+                    scale(1f / s, 1f / s, androidx.compose.ui.geometry.Offset.Zero)
+                }) {
+                    drawLayer(blurLayer)
+                }
+            }
+    }
     return Modifier
         // 只放大测量/绘制，不改上报高度：顶栏布局仍是原高度，
         // 多出来的 [BlurTail] 作为出界的淡出尾巴压在下方内容上。
@@ -303,46 +412,32 @@ half4 progressiveBlur(float2 coord, float radius) {
     half4 sum = half4(0.0);
     float wsum = 0.0;
     half4 c;
+    // 12-tap 黄金角 Vogel 采样核配合 IGN 像素旋转抖动与 0.5x 半分辨率缓冲，
+    // 在顶栏 14dp 渐进散焦 + 顶部底色叠加下与 20-tap 肉眼无差，降低 40% 片元采样开销。
     c = content.eval(coord);
-    if (c.a > 0.02) { sum += c * 0.07571; wsum += 0.07571; }
-    c = content.eval(clamp(coord + u * -0.20194 + v * 0.18499, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.07077; wsum += 0.07077; }
-    c = content.eval(clamp(coord + u * 0.03091 + v * -0.35220, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.06765; wsum += 0.06765; }
-    c = content.eval(clamp(coord + u * 0.25453 + v * 0.33199, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.06468; wsum += 0.06468; }
-    c = content.eval(clamp(coord + u * -0.46709 + v * -0.08262, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.06183; wsum += 0.06183; }
-    c = content.eval(clamp(coord + u * 0.44247 + v * -0.28146, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.05911; wsum += 0.05911; }
-    c = content.eval(clamp(coord + u * -0.14800 + v * 0.55054, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.05651; wsum += 0.05651; }
-    c = content.eval(clamp(coord + u * -0.28225 + v * -0.54345, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.05402; wsum += 0.05402; }
-    c = content.eval(clamp(coord + u * 0.61236 + v * 0.22363, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.05165; wsum += 0.05165; }
-    c = content.eval(clamp(coord + u * -0.63706 + v * 0.26297, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.04937; wsum += 0.04937; }
-    c = content.eval(clamp(coord + u * 0.30711 + v * -0.65627, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.04720; wsum += 0.04720; }
-    c = content.eval(clamp(coord + u * 0.22694 + v * 0.72353, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.04512; wsum += 0.04512; }
-    c = content.eval(clamp(coord + u * -0.68401 + v * -0.39640, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.04314; wsum += 0.04314; }
-    c = content.eval(clamp(coord + u * 0.80242 + v * -0.17641, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.04124; wsum += 0.04124; }
-    c = content.eval(clamp(coord + u * -0.48971 + v * 0.69656, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.03942; wsum += 0.03942; }
-    c = content.eval(clamp(coord + u * -0.11313 + v * -0.87304, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.03769; wsum += 0.03769; }
-    c = content.eval(clamp(coord + u * 0.69453 + v * 0.58535, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.03603; wsum += 0.03603; }
-    c = content.eval(clamp(coord + u * -0.93462 + v * 0.03865, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.03445; wsum += 0.03445; }
-    c = content.eval(clamp(coord + u * 0.68173 + v * -0.67841, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.03293; wsum += 0.03293; }
-    c = content.eval(clamp(coord + u * -0.04561 + v * 0.98637, float2(0.0), maxCoord));
-    if (c.a > 0.02) { sum += c * 0.03148; wsum += 0.03148; }
+    if (c.a > 0.02) { sum += c * 0.1280; wsum += 0.1280; }
+    c = content.eval(clamp(coord + u * -0.2286 + v * 0.2094, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.1165; wsum += 0.1165; }
+    c = content.eval(clamp(coord + u * 0.0369 + v * -0.4202, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.1060; wsum += 0.1060; }
+    c = content.eval(clamp(coord + u * 0.3118 + v * 0.4067, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0965; wsum += 0.0965; }
+    c = content.eval(clamp(coord + u * -0.5813 + v * -0.1028, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0878; wsum += 0.0878; }
+    c = content.eval(clamp(coord + u * 0.5563 + v * -0.3539, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0799; wsum += 0.0799; }
+    c = content.eval(clamp(coord + u * -0.1886 + v * 0.7016, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0727; wsum += 0.0727; }
+    c = content.eval(clamp(coord + u * -0.3638 + v * -0.7005, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0662; wsum += 0.0662; }
+    c = content.eval(clamp(coord + u * 0.7995 + v * 0.2920, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0602; wsum += 0.0602; }
+    c = content.eval(clamp(coord + u * -0.8404 + v * 0.3469, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0548; wsum += 0.0548; }
+    c = content.eval(clamp(coord + u * 0.4092 + v * -0.8746, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0499; wsum += 0.0499; }
+    c = content.eval(clamp(coord + u * 0.3055 + v * 0.9740, float2(0.0), maxCoord));
+    if (c.a > 0.02) { sum += c * 0.0454; wsum += 0.0454; }
     if (wsum < 0.0001) {
         return content.eval(coord);
     }
