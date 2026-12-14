@@ -138,6 +138,16 @@ Android Studio（SDK 37）。Windows PowerShell 下把 `./gradlew` 换成 `.\gra
 
 欢迎 Issue 与 PR。提交前请先运行 `./gradlew test` 确认单测通过。
 
+## Star 趋势
+
+<a href="https://www.star-history.com/#XiaoZhi0729/Sonify&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=XiaoZhi0729/Sonify&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=XiaoZhi0729/Sonify&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=XiaoZhi0729/Sonify&type=Date" />
+ </picture>
+</a>
+
 ## License 与免责声明
 
 本项目基于 [GPL-3.0](LICENSE) 协议开源。
