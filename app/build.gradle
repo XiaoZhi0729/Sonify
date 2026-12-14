@@ -201,3 +201,17 @@ dependencies {
     implementation "org.tensorflow:tensorflow-lite-gpu:2.16.1"
     implementation "org.tensorflow:tensorflow-lite-gpu-api:2.16.1"
 }
+
+// 裁剪 glasmio-icons 未使用的 SF Symbols 分片（仅保留 app/src/main/assets/glasmio/sfcompose/{index,0}.sfc）
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    doLast {
+        def sfcDir = new File(outputDir.get().asFile, "glasmio/sfcompose")
+        if (sfcDir.isDirectory()) {
+            sfcDir.listFiles()?.each { f ->
+                if (f.name != "index.sfc" && f.name != "0.sfc") {
+                    f.delete()
+                }
+            }
+        }
+    }
+}
