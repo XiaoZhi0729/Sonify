@@ -243,8 +243,13 @@ fun LiquidGlassDropdownMenu(
     val topBandSource = yos.music.player.ui.widgets.basic.LocalTitleTopBandSource.current
     val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
     val buttonCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val localOffsetRev = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val lastLocalPos = remember { IntArray(2) { Int.MIN_VALUE } }
     val triggerButtonBackdrop = if (topBandSource != null) {
-        yos.music.player.ui.widgets.basic.rememberTitleTopBandCanvasBackdrop(topBandSource) {
+        yos.music.player.ui.widgets.basic.rememberTitleTopBandCanvasBackdrop(
+            source = topBandSource,
+            offsetRevision = { localOffsetRev.intValue },
+        ) {
             buttonCoordsHolder[0]
         }
     } else {
@@ -270,6 +275,21 @@ fun LiquidGlassDropdownMenu(
                 .size(ButtonDiameter)
                 .onGloballyPositioned { coords ->
                     buttonCoordsHolder[0] = coords
+                    val root = topBandSource?.rootCoordinates?.get(0)
+                    if (root != null && root.isAttached && coords.isAttached) {
+                        val local = runCatching {
+                            root.localPositionOf(coords, Offset.Zero)
+                        }.getOrNull()
+                        if (local != null) {
+                            val lx = kotlin.math.round(local.x).toInt()
+                            val ly = kotlin.math.round(local.y).toInt()
+                            if (lx != lastLocalPos[0] || ly != lastLocalPos[1]) {
+                                lastLocalPos[0] = lx
+                                lastLocalPos[1] = ly
+                                localOffsetRev.intValue++
+                            }
+                        }
+                    }
                     if (!sidebarMorphing() || !collapsedVisible) {
                         val pos = coords.positionInWindow()
                         val bounds = IntRect(

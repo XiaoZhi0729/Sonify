@@ -201,6 +201,7 @@ internal fun SonifyLiquidMorphMenu(
     var measuredContentSize by remember { mutableStateOf<IntSize?>(null) }
     var hostOriginInWindow by remember { mutableStateOf(Offset.Zero) }
     var hostOriginInScreen by remember { mutableStateOf(Offset.Zero) }
+    var hostPositioned by remember { mutableStateOf(false) }
     var windowToScreenOffset by remember { mutableStateOf(Offset.Zero) }
     var lastSafeViewport by remember { mutableStateOf(IntRect.Zero) }
     var initializedSession by remember { mutableStateOf(false) }
@@ -269,6 +270,7 @@ internal fun SonifyLiquidMorphMenu(
             initializedSession = false
             resolvedLayout = null
             measuredContentSize = null
+            hostPositioned = false
             popupAlive = false
             currentOnMorphActiveChanged?.invoke(false)
             currentOnDismissFinished()
@@ -413,6 +415,7 @@ internal fun SonifyLiquidMorphMenu(
                     hostOriginInWindow = coords.positionInWindow()
                     hostOriginInScreen = coords.localToScreen(Offset.Zero)
                     windowToScreenOffset = hostOriginInScreen - hostOriginInWindow
+                    if (!hostPositioned) hostPositioned = true
                 }
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { dismissRequest() })
@@ -622,14 +625,25 @@ internal fun SonifyLiquidMorphMenu(
                 },
             ) { measurables, constraints ->
                 val hostWindowSize = IntSize(constraints.maxWidth, constraints.maxHeight)
-                val safeViewport = computeSonifyMenuSafeViewport(
+                // 平板侧栏展开时，页面级 OverlayHost 位于右侧窗格 [hostOriginX .. hostOriginX + paneW]，
+                // 而 anchorBoundsInWindow 属于完整窗口坐标系；必须把安全视口平移回窗口坐标系
+                // （同时扣掉落在左侧栏里的 safeLeft），否则右侧「更多」菜单会被错误钳制到窗格中线附近。
+                val hostOriginX = hostOriginInWindow.x.roundToInt()
+                val hostOriginY = hostOriginInWindow.y.roundToInt()
+                val localSafeViewport = computeSonifyMenuSafeViewport(
                     windowSize = hostWindowSize,
-                    safeLeft = safeDrawingInsets.getLeft(this, layoutDirection),
-                    safeTop = safeDrawingInsets.getTop(this),
+                    safeLeft = (safeDrawingInsets.getLeft(this, layoutDirection) - hostOriginX).coerceAtLeast(0),
+                    safeTop = (safeDrawingInsets.getTop(this) - hostOriginY).coerceAtLeast(0),
                     safeRight = safeDrawingInsets.getRight(this, layoutDirection),
                     safeBottom = safeDrawingInsets.getBottom(this),
                     bottomOverlayPx = bottomInsetPx,
                     edgeInsetPx = edgeInsetPx,
+                )
+                val safeViewport = IntRect(
+                    left = localSafeViewport.left + hostOriginX,
+                    top = localSafeViewport.top + hostOriginY,
+                    right = localSafeViewport.right + hostOriginX,
+                    bottom = localSafeViewport.bottom + hostOriginY,
                 )
                 if (lastSafeViewport != safeViewport) {
                     lastSafeViewport = safeViewport
@@ -716,13 +730,13 @@ internal fun SonifyLiquidMorphMenu(
                     isCentered = alignCenterHorizontally || (!layoutPos.isRightAligned && transformOrigin.pivotFractionX in 0.45f..0.55f),
                     transformOrigin = transformOrigin,
                 )
-                if (resolvedLayout != nextLayout) {
+                if (hostPositioned && resolvedLayout != nextLayout) {
                     resolvedLayout = nextLayout
                     currentOnLayoutResolved?.invoke(nextLayout)
                 }
 
-                val placeX = (clampedOffset.x - hostOriginInWindow.x.roundToInt())
-                val placeY = (clampedOffset.y - hostOriginInWindow.y.roundToInt())
+                val placeX = (clampedOffset.x - hostOriginX)
+                val placeY = (clampedOffset.y - hostOriginY)
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     surfacePlaceable.place(placeX, placeY)
                 }

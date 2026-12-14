@@ -239,9 +239,9 @@ fun Title(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
-    // 平板侧栏形变期保持内部列表/网格测量宽度恒定为完整视口宽度并按实时窗格宽度裁切（顶栏按钮仍实时贴齐右缘），
-    // 消除主页/资料库/搜索/详情页在 120Hz 侧栏动画期间每帧 20~68ms 全树重测、封面阴影重建与纹理重复上传。
-    stableWidthDuringSidebarMorph: Boolean = true,
+    // 仅横向轨道/含实时玻璃卡片的页面（如主页 Discovery）显式传 true 保持定宽裁切；
+    // 资料库、搜索与网格页默认 false，使卡片与搜索框随侧栏形变逐帧丝滑缩放（配合硬件圆角快路径保持 120Hz）。
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: LazyListScope.() -> Unit
 ) =
     BaseTitle(
@@ -289,7 +289,7 @@ fun TitleWithLazyVerticalGrid(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
-    stableWidthDuringSidebarMorph: Boolean = true,
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: LazyGridScope.() -> Unit
 ) =
     BaseTitle(
@@ -340,7 +340,7 @@ private fun BaseTitle(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
-    stableWidthDuringSidebarMorph: Boolean = true,
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: Any
 ) {
     if (grid) {
@@ -486,7 +486,7 @@ private fun BaseTitleGrid(
     refreshing: Boolean = false,
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
-    stableWidthDuringSidebarMorph: Boolean = true,
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: LazyGridScope.() -> Unit
 ) {
     val state = gridState
@@ -596,6 +596,7 @@ private fun BaseTitleGrid(
                             backdrop = titleBackdrop,
                             maxHeight = topBandCaptureHeight,
                             active = { captureEnabled },
+                            fullPaneWidthPx = fullPaneWidthPx,
                         )
                         .conditionalLayerBackdrop(
                             backdrop = titleBackdrop,
@@ -723,7 +724,7 @@ private fun BaseTitleList(
     indexBarLabels: List<String> = emptyList(),
     onIndexSelect: ((Int) -> Unit)? = null,
     userScrollEnabled: Boolean = true,
-    stableWidthDuringSidebarMorph: Boolean = true,
+    stableWidthDuringSidebarMorph: Boolean = false,
     content: LazyListScope.() -> Unit
 ) {
     val state = listState
@@ -836,6 +837,7 @@ private fun BaseTitleList(
                             backdrop = titleBackdrop,
                             maxHeight = topBandCaptureHeight,
                             active = { captureEnabled },
+                            fullPaneWidthPx = fullPaneWidthPx,
                         )
                         .conditionalLayerBackdrop(
                             backdrop = titleBackdrop,

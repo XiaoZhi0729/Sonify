@@ -220,6 +220,8 @@ fun ShadowImage(
     onImageLoaded: (() -> Unit)? = null
 ) = YosWrapper {
     val shape = remember(cornerRadius) { resolveShadowImageShape(cornerRadius) }
+    val morphClipShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val sidebarMorphing = LocalSonifySidebarMorphing.current
     val density = LocalDensity.current
     val url = dataLambda()
     // matchDisplaySize 走高清档 URL（源图侧要有 1080 可拿），再按自身像素宽解码；
@@ -300,29 +302,49 @@ fun ShadowImage(
                 if (clipCorners && cornerRadius > 0.dp) {
                     Modifier
                         .graphicsLayer {
-                            // 使用 Offscreen + 预烘焙 G3 Alpha8 四角遮罩：
-                            // 保持 100% 连续曲率圆角与描边，同时将整张封面在局部 (0,0) 一次性缓存进 GPU 纹理，
-                            // 彻底消除 Skia OpenGL 下每帧 60+ 次 Threaded SW Clip/Stroke Mask CPU 光栅化与 skip_bindtex 阻塞！
-                            compositingStrategy = CompositingStrategy.Offscreen
+                            // 稳态/滚动：Offscreen + 预烘焙 G3 Alpha8 四角遮罩（0 SW Mask 阻塞）；
+                            // 侧栏形变跟手缩放期：切到 Auto + 硬件 Outline.setRoundRect（0 每帧离屏 FBO 分配）。
+                            if (sidebarMorphing()) {
+                                compositingStrategy = CompositingStrategy.Auto
+                                clip = true
+                                this.shape = morphClipShape
+                            } else {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                                clip = false
+                                this.shape = androidx.compose.ui.graphics.RectangleShape
+                            }
                         }
                         .cirroCornerMaskClipInLayer(
-                            corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) }
+                            corners = remember(cornerRadius) { CirroCornerSpec(cornerRadius) },
+                            enabled = { !sidebarMorphing() },
                         )
                 } else Modifier
             )
             .drawWithCache {
-                val outline = shape.createOutline(
-                    Size(size.width, size.height),
-                    LayoutDirection.Ltr,
-                    this
-                )
+                val rPx = cornerRadius.toPx().coerceAtLeast(0f)
+                val borderStroke = Stroke(width = 12f)
+                val borderColor = Color.Gray.copy(alpha = 0.2f)
+                var cachedOutline: androidx.compose.ui.graphics.Outline? = null
                 onDrawWithContent {
                     drawContent()
-                    drawOutline(
-                        outline = outline,
-                        color = Color.Gray.copy(alpha = 0.2f),
-                        style = Stroke(width = 12f)
-                    )
+                    if (sidebarMorphing()) {
+                        drawRoundRect(
+                            color = borderColor,
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rPx, rPx),
+                            style = borderStroke,
+                        )
+                    } else {
+                        val outline = cachedOutline ?: shape.createOutline(
+                            Size(size.width, size.height),
+                            LayoutDirection.Ltr,
+                            this
+                        ).also { cachedOutline = it }
+                        drawOutline(
+                            outline = outline,
+                            color = borderColor,
+                            style = borderStroke
+                        )
+                    }
                 }
             }
 

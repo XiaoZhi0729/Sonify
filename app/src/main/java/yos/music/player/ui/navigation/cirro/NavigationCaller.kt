@@ -83,7 +83,15 @@ class NavigationCaller internal constructor(
     internal val backgroundColor: Color,
     internal val visibility: NavigationCallerVisibility,
     internal val enabled: Boolean,
+    internal val sidebarMorphing: () -> Boolean = { false },
 ) {
+    internal val morphClipShape: Shape = corners.shapeOverride
+        ?: androidx.compose.foundation.shape.RoundedCornerShape(
+            topStart = corners.topStart,
+            topEnd = corners.topEnd,
+            bottomEnd = corners.bottomEnd,
+            bottomStart = corners.bottomStart,
+        )
     internal var coordinates: LayoutCoordinates? = null
     internal var isCapturing by mutableStateOf(false)
 
@@ -180,14 +188,15 @@ internal fun rememberNavigationCaller(
     val layer = rememberGraphicsLayer()
     val enabled = LocalContinuousTransitionsEnabled.current
     val callers = LocalNavigationCallers.current
+    val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
     // 父页被盖住离屏后重建时，必须继承原 key 对应的接管状态，否则返回期间原卡会闪现重影。
     val visibility = if (callers != null) {
         callers.getOrPut(key) { NavigationCallerVisibility() }
     } else {
         remember(key) { NavigationCallerVisibility() }
     }
-    return remember(layer, corners, backgroundColor, visibility, enabled) {
-        NavigationCaller(layer, corners, backgroundColor, visibility, enabled)
+    return remember(layer, corners, backgroundColor, visibility, enabled, sidebarMorphing) {
+        NavigationCaller(layer, corners, backgroundColor, visibility, enabled, sidebarMorphing)
     }
 }
 
@@ -238,24 +247,34 @@ private class NavigationCallerCoordinatesNode(var caller: NavigationCaller) :
 fun Modifier.navigationCaller(caller: NavigationCaller): Modifier =
     then(NavigationCallerCoordinatesElement(caller))
         .graphicsLayer {
-            // 使用 Offscreen + 预烘焙 G3 Alpha8 四角遮罩（cirroCornerMaskClipInLayer）：
-            // 1. 保持 100% 真实 Apple G3 连续曲率平滑圆角；
-            // 2. HWUI 将卡片在局部 (0,0) 一次性缓存进 GPU 纹理，滚动与缩放期零重绘、零 Threaded SW Clip Mask Render
-            //    （彻底消除直接 clip(Outline.Generic) 每帧 64 次 CPU 路径光栅化与 6.7ms skip_bindtex 阻塞）！
-            compositingStrategy = if (caller.visibility.owner == null) {
-                CompositingStrategy.Offscreen
+            // 1. 稳态/滚动/转场期：Offscreen + 预烘焙 G3 Alpha8 四角遮罩（cirroCornerMaskClipInLayer），
+            //    保持 100% 真实 Apple G3 连续曲率平滑圆角且零 SW Path Mask 阻塞；
+            // 2. 平板侧栏形变期（卡片逐帧跟手缩放）：临时切到 Auto + 硬件 Outline.setRoundRect，
+            //    彻底避免 18~24 张卡片随 1px 尺寸变化每帧重建离屏 FBO 与重录 caller.layer，
+            //    形变落定首帧无缝恢复 G3 连续圆角 Offscreen 缓存。
+            val morphing = caller.visibility.owner == null && caller.sidebarMorphing()
+            if (morphing) {
+                compositingStrategy = CompositingStrategy.Auto
+                clip = true
+                shape = caller.morphClipShape
+            } else if (caller.visibility.owner == null) {
+                compositingStrategy = CompositingStrategy.Offscreen
+                clip = false
+                shape = RectangleShape
             } else {
-                CompositingStrategy.Auto
+                compositingStrategy = CompositingStrategy.Auto
+                clip = false
+                shape = RectangleShape
             }
         }
         .cirroCornerMaskClipInLayer(
             corners = caller.corners,
-            enabled = { caller.visibility.owner == null },
+            enabled = { caller.visibility.owner == null && !caller.sidebarMorphing() },
         )
         .drawWithContent {
             val owner = caller.visibility.owner
             if (owner == null) {
-                if (!caller.enabled) {
+                if (!caller.enabled || caller.sidebarMorphing()) {
                     drawContent()
                     return@drawWithContent
                 }

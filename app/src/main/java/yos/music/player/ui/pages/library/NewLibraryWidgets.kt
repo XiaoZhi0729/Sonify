@@ -820,6 +820,8 @@ private fun DailyRecommendWidgetCard(
     }
     val hairline = libraryHairlineColor()
     val cardShape = remember { ContinuousRoundedRectangle(18.dp) }
+    val morphCardShape = remember { RoundedCornerShape(18.dp) }
+    val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
     val context = LocalContext.current
     val density = LocalDensity.current
 
@@ -855,9 +857,30 @@ private fun DailyRecommendWidgetCard(
     Row(
         modifier = modifier
             .height(176.dp)
-            .clip(cardShape)
+            .graphicsLayer {
+                clip = true
+                shape = if (sidebarMorphing()) morphCardShape else cardShape
+            }
             .background(surfaceColor)
-            .border(0.5.dp, hairline, cardShape)
+            .drawWithCache {
+                val rPx = 18.dp.toPx()
+                val stroke = Stroke(width = 0.5.dp.toPx())
+                var cachedOutline: androidx.compose.ui.graphics.Outline? = null
+                onDrawWithContent {
+                    drawContent()
+                    if (sidebarMorphing()) {
+                        drawRoundRect(
+                            color = hairline,
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rPx, rPx),
+                            style = stroke,
+                        )
+                    } else {
+                        val outline = cachedOutline ?: cardShape.createOutline(size, layoutDirection, this)
+                            .also { cachedOutline = it }
+                        drawOutline(outline = outline, color = hairline, style = stroke)
+                    }
+                }
+            }
             .clickable(onClick = onOpenDetail)
             .padding(start = 14.dp, end = 10.dp)
     ) {
@@ -1354,16 +1377,22 @@ private fun PersonalFmGalleryWidgetCard(
     }
 
     val cardShape = remember { ContinuousRoundedRectangle(18.dp) }
+    val morphCardShape = remember { RoundedCornerShape(18.dp) }
+    val sidebarMorphing = yos.music.player.ui.widgets.basic.LocalSonifySidebarMorphing.current
 
     Box(
         modifier = modifier
             .height(176.dp)
-            .clip(cardShape)
+            .graphicsLayer {
+                clip = true
+                shape = if (sidebarMorphing()) morphCardShape else cardShape
+            }
             .drawWithCache {
-                val outline = cardShape.createOutline(size, layoutDirection, this)
+                val rPx = 18.dp.toPx()
                 val borderStroke = Stroke(width = 0.5.dp.toPx())
                 val glowCenter = Offset(size.width * 0.78f, size.height * 0.48f)
                 val glowRadius = size.width * 0.54f
+                var cachedOutline: androidx.compose.ui.graphics.Outline? = null
                 onDrawWithContent {
                     drawRect(
                         brush = Brush.linearGradient(
@@ -1382,11 +1411,21 @@ private fun PersonalFmGalleryWidgetCard(
                         radius = glowRadius
                     )
                     drawContent()
-                    drawOutline(
-                        outline = outline,
-                        color = borderState.value,
-                        style = borderStroke
-                    )
+                    if (sidebarMorphing()) {
+                        drawRoundRect(
+                            color = borderState.value,
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rPx, rPx),
+                            style = borderStroke,
+                        )
+                    } else {
+                        val outline = cachedOutline ?: cardShape.createOutline(size, layoutDirection, this)
+                            .also { cachedOutline = it }
+                        drawOutline(
+                            outline = outline,
+                            color = borderState.value,
+                            style = borderStroke
+                        )
+                    }
                 }
             }
             .clickable(onClick = onOpenGallery)
@@ -2013,7 +2052,7 @@ fun LibraryFollowedArtistsRail(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.alpha(0.9f)
+                    color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.9f)
                 )
             }
         }
@@ -2165,7 +2204,7 @@ private fun LibraryGridCard(
                 fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.alpha(0.9f)
+                color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.9f)
             )
         }
         if (item.subtitle.isNotBlank()) {

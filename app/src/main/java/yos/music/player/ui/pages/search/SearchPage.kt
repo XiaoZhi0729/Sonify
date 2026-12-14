@@ -2756,19 +2756,20 @@ internal fun IpZoneCardArtwork(
                     .align(Alignment.CenterEnd)
             )
         }
+        val leftGradient = remember(tintColor) {
+            Brush.horizontalGradient(
+                0.00f to tintColor,
+                0.32f to tintColor,
+                0.48f to tintColor.copy(alpha = 0.82f),
+                0.66f to tintColor.copy(alpha = 0.34f),
+                0.84f to Color.Transparent,
+                1.00f to Color.Transparent
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.00f to tintColor,
-                        0.32f to tintColor,
-                        0.48f to tintColor.copy(alpha = 0.82f),
-                        0.66f to tintColor.copy(alpha = 0.34f),
-                        0.84f to Color.Transparent,
-                        1.00f to Color.Transparent
-                    )
-                )
+                .background(leftGradient)
         )
         Text(
             text = displayName,

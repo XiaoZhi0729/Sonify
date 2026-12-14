@@ -332,20 +332,25 @@ class SonifyDynamicSharedBackdrop(
         } else {
             0
         }
-        val bufferSize = IntSize(
-            ceil(sourceSize.width * renderScale).toInt().coerceAtLeast(1),
-            ceil((sourceSize.height - captureTop) * renderScale).toInt().coerceAtLeast(1),
-        )
+        val rawBufW = ceil(sourceSize.width * renderScale).toInt().coerceAtLeast(1)
+        val rawBufH = ceil((sourceSize.height - captureTop) * renderScale).toInt().coerceAtLeast(1)
+        // 平板侧栏形变跟手缩放期，内容宽从 2800↔1925 逐帧变化：复用已有更大宽度的 Offscreen FBO，
+        // 避免每帧重新分配 GPU 纹理（仅在切源或宽度超过当前缓冲时扩建）。
+        val prevBuf = if (isBottom) bottomRecordedBufferSize else fullRecordedBufferSize
+        val prevSrc = if (isBottom) bottomRecordedSource else fullRecordedSource
+        val bufferSize = if (prevSrc === source && prevBuf.height == rawBufH && prevBuf.width >= rawBufW) {
+            prevBuf
+        } else {
+            IntSize(rawBufW, rawBufH)
+        }
         val cached = if (isBottom) bottomRaster else fullRaster
         val needsRecord = if (isBottom) {
             cached.size != bufferSize ||
                 bottomRecordedBufferSize != bufferSize ||
-                bottomRecordedSourceSize != sourceSize ||
                 bottomRecordedSource !== source
         } else {
             cached.size != bufferSize ||
                 fullRecordedBufferSize != bufferSize ||
-                fullRecordedSourceSize != sourceSize ||
                 fullRecordedSource !== source
         }
         if (needsRecord) {
@@ -560,14 +565,18 @@ fun androidx.compose.ui.Modifier.recordTitleTopBand(
     backdrop: LayerBackdrop,
     maxHeight: Dp,
     active: () -> Boolean,
+    fullPaneWidthPx: Int = 0,
 ): androidx.compose.ui.Modifier = this.drawWithContent {
     drawContent()
     if (!active()) return@drawWithContent
     val w = size.width
     val h = kotlin.math.min(size.height, maxHeight.toPx())
     if (w <= 0f || h <= 0f) return@drawWithContent
+    // 按完整视口宽分配顶带 0.5x 缓冲（平板恒定 1400×180）：侧栏形变跟手缩放期零 FBO 重建、
+    // 零 revision 递增风暴，同时顶栏渐进模糊与圆钮始终实时读取最新内容。
+    val targetW = maxOf(w, fullPaneWidthPx.toFloat())
     val bufSize = IntSize(
-        ceil(w * source.renderScale).toInt().coerceAtLeast(1),
+        ceil(targetW * source.renderScale).toInt().coerceAtLeast(1),
         ceil(h * source.renderScale).toInt().coerceAtLeast(1),
     )
     if (source.recordedSize != bufSize ||
@@ -599,11 +608,14 @@ fun androidx.compose.ui.Modifier.recordTitleTopBand(
 @Composable
 fun rememberTitleTopBandCanvasBackdrop(
     source: SonifyTitleTopBandSource,
+    offsetRevision: (() -> Int)? = null,
     selfCoords: (() -> LayoutCoordinates?)? = null,
 ): Backdrop {
     val selfCoordsState = androidx.compose.runtime.rememberUpdatedState(selfCoords)
+    val offsetRevisionState = androidx.compose.runtime.rememberUpdatedState(offsetRevision)
     return io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop {
         val rev = source.revision.intValue
+        offsetRevisionState.value?.invoke()
         if (rev > 0 && source.raster.size.width > 0 && source.raster.size.height > 0) {
             val offset = selfCoordsState.value?.invoke()?.let { self ->
                 val root = source.rootCoordinates[0]

@@ -78,18 +78,42 @@ fun LiquidTopBarButton(
         if (idleIconTint == null) {
             // 1:1 Glasmio 原生导航圆钮（GlasmioIconButton + nativeNavigationFlex）：
             // 优先经 LocalTitleTopBandSource（PositionIndependentSource 0.5x 顶带缓存）供源，
-            // 使 CirroNavHost 缩放转场期顶栏圆钮及其所属页面 Offscreen 图层 0 失效、0 重绘。
+            // CirroNavHost 缩放转场期局部坐标恒定（0 失效、0 重绘），平板侧栏形变期按钮相对页根
+            // 局部横坐标变化时按需刷新偏移，避免采到缓冲右外侧透明黑底。
             val topBandSource = LocalTitleTopBandSource.current
             val selfCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+            val localOffsetRev = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val lastLocalPos = remember { IntArray(2) { Int.MIN_VALUE } }
             val effectiveButtonBackdrop = if (topBandSource != null) {
-                rememberTitleTopBandCanvasBackdrop(topBandSource) { selfCoordsHolder[0] }
+                rememberTitleTopBandCanvasBackdrop(
+                    source = topBandSource,
+                    selfCoords = { selfCoordsHolder[0] },
+                    offsetRevision = { localOffsetRev.intValue },
+                )
             } else {
                 backdrop
             }
             GlasmioIconButton(
                 onClick = clickAction,
                 modifier = modifier
-                    .onGloballyPositioned { selfCoordsHolder[0] = it }
+                    .onGloballyPositioned { coords ->
+                        selfCoordsHolder[0] = coords
+                        val root = topBandSource?.rootCoordinates?.get(0)
+                        if (root != null && root.isAttached && coords.isAttached) {
+                            val local = runCatching {
+                                root.localPositionOf(coords, androidx.compose.ui.geometry.Offset.Zero)
+                            }.getOrNull()
+                            if (local != null) {
+                                val lx = kotlin.math.round(local.x).toInt()
+                                val ly = kotlin.math.round(local.y).toInt()
+                                if (lx != lastLocalPos[0] || ly != lastLocalPos[1]) {
+                                    lastLocalPos[0] = lx
+                                    lastLocalPos[1] = ly
+                                    localOffsetRev.intValue++
+                                }
+                            }
+                        }
+                    }
                     .graphicsLayer {
                         alpha = backdropAlpha().coerceIn(0f, 1f)
                     },
@@ -138,8 +162,14 @@ fun LiquidTopBarButton(
             val baseIconTint = if (iconTint != Color.Unspecified) iconTint else glassColors.content
             val topBandSource = LocalTitleTopBandSource.current
             val selfCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+            val localOffsetRev = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val lastLocalPos = remember { IntArray(2) { Int.MIN_VALUE } }
             val effectiveButtonBackdrop = if (topBandSource != null) {
-                rememberTitleTopBandCanvasBackdrop(topBandSource) { selfCoordsHolder[0] }
+                rememberTitleTopBandCanvasBackdrop(
+                    source = topBandSource,
+                    selfCoords = { selfCoordsHolder[0] },
+                    offsetRevision = { localOffsetRev.intValue },
+                )
             } else {
                 backdrop
             }
@@ -147,7 +177,24 @@ fun LiquidTopBarButton(
             Box(
                 modifier = modifier
                     .size(buttonHeight)
-                    .onGloballyPositioned { selfCoordsHolder[0] = it }
+                    .onGloballyPositioned { coords ->
+                        selfCoordsHolder[0] = coords
+                        val root = topBandSource?.rootCoordinates?.get(0)
+                        if (root != null && root.isAttached && coords.isAttached) {
+                            val local = runCatching {
+                                root.localPositionOf(coords, androidx.compose.ui.geometry.Offset.Zero)
+                            }.getOrNull()
+                            if (local != null) {
+                                val lx = kotlin.math.round(local.x).toInt()
+                                val ly = kotlin.math.round(local.y).toInt()
+                                if (lx != lastLocalPos[0] || ly != lastLocalPos[1]) {
+                                    lastLocalPos[0] = lx
+                                    lastLocalPos[1] = ly
+                                    localOffsetRev.intValue++
+                                }
+                            }
+                        }
+                    }
                     .graphicsLayer {
                         applyGlassDragScale(
                             pressProgress = interactiveHighlight.pressProgress,
