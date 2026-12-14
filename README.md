@@ -8,18 +8,18 @@
 支持酷狗在线曲库与本地资料库，深度适配手机与平板两种形态。
 
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
-![Platform](https://img.shields.io/badge/Platform-Android%206.0%2B-green)
+![Platform](https://img.shields.io/badge/Platform-Android%2012%2B-green)
 ![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-red)
 
 ## 特性
 
-- **液态玻璃 UI 与主题定制** — 基于 Backdrop 与 Haze 的实时背景采样与模糊，统一应用 iOS 27 双层立体玻璃描边；支持自定义主题色（11 种预设与网格 / 色谱 / 滑块取色器）、全局玻璃模糊强度调节及底栏自定义排序与显隐。
-- **播放页与视觉动效** — 支持 Pear Wall 流体网格、专辑动态封面、静态 / 漂移背景与封面取色渐变，支持播放页自动隐藏状态栏，带来沉浸式全屏观感。
-- **在线曲库与探索** — 酷狗音源搜索（最佳结果 + 歌曲 / 艺人 / 专辑分区）、精选歌单、每日推荐、音乐画廊（四槽位环形轮转）、听歌识曲与歌曲评论区；支持手机号验证码与二维码扫码登录，以及在线艺人详情与个人歌单管理。
-- **专业音频与智能播放** — 标准到超高音质自由切换（带探测与失败自动回退）、智能过渡（Crossfade 节拍与能量分析融合）、ExoPlayer 解码策略切换（Auto / FFmpeg / System）、实时人声分离（TFLite 推理，比例可调）、外部音频直接打开、倍速播放与睡眠定时器。
-- **歌词体验** — 整页卡拉 OK 逐字高亮、翻译、HDR 高光调节、自定义字体与高潮起点标记，支持状态栏歌词（Hook 方案）及车载蓝牙歌词。
-- **多端适配与桌面小组件** — 深度适配手机与平板横屏分栏布局；提供 4×2、4×1、2×2 三种桌面小组件；资料库支持 MochiIndexBar 多语言字母索引与全场景排序。
-- **后台播放与云端更新** — 基于 Media3 / MediaSession 的稳定后台播放与线控支持；在「设置 → 关于」检查更新（Gitee 主源加速 + GitHub 兜底，支持正式版与预览版通道），下载后核对大小、SHA-256、包名、版本与签名身份。
+- **液态玻璃 UI 与主题定制** — 全面基于 `Glasmio` (`glasmio-ui 0.1.6`) 原生液态玻璃管线（可分离高斯模糊、GPU 缓存 G3 连续圆角与无损 120Hz 背景录制），支持玻璃扩散度调节、级联下拉菜单与 iOS 27 风格弹窗；支持自定义主题色（11 种预设与网格 / 色谱 / 滑块取色器）、界面莫奈染色、18 款自定义桌面图标即时切换，以及「自定义布局」（底栏、主页与资料库板块排序显隐、底栏滑动收缩与独立搜索按钮）。
+- **播放页与视觉动效** — 支持 Pear Wall 流体网格、黑胶唱片 / 居中卡片 / 全屏铺满三种封面样式、专辑动态封面、静态 / 漂移背景与封面取色渐变，支持歌名/歌手跑马灯与播放页自动隐藏状态栏，带来沉浸式全屏观感。
+- **在线曲库、MV 与一起听** — 酷狗音源搜索（最佳结果 + 歌曲 / 艺人 / 专辑 / 音乐视频分区）、编辑精选专区、精选歌单、每日推荐、VIP 专属与小众宝藏、音乐画廊（四槽位环形轮转）、听歌识曲与歌曲评论区；内置全屏液态玻璃 MV 播放器（270P–1080P 清晰度、手势调节与倍速）与「一起听」房间；支持手机号验证码与二维码扫码登录、在线艺人详情、个人歌单管理及本地漫游 / 本地每日推荐。
+- **专业音频与智能播放** — 标准到超高音质自由切换（带探测与失败自动回退）、智能过渡（Crossfade 节拍与能量分析融合）、ExoPlayer 解码策略切换（Auto / FFmpeg / System，支持 ALAC 软解）、实时人声分离（TFLite 推理 + GPU / NNAPI 硬件加速与崩溃熔断保护）、应用内独立软件音量、连接蓝牙/冷启动自动播放、外部音频直接打开、倍速播放与睡眠定时器。
+- **歌词体验** — 整页卡拉 OK 逐字高亮、翻译与音译/罗马音同显、对唱分栏、两种歌词页排版（「经典顶部」与「底部信息」）、歌词动画风格切换（柔和 / 迅捷）、HDR 高光调节、可变字体无极字重、高潮起点标记与 1080p/2K 歌词分享卡片，支持状态栏歌词（Hook 方案）及车载蓝牙歌词。
+- **多端适配与桌面小组件** — 深度适配手机竖屏、横屏与平板三模导航（顶部 TabBar / 可折叠侧边栏变形与横屏分栏播放）；提供 4×2、4×1、2×2 三种桌面小组件；资料库支持全部 / 仅在线 / 仅本地显示模式、歌曲行左右滑动快捷操作、MochiIndexBar 多语言字母索引与全场景排序。
+- **后台播放、缓存管理与云端更新** — 基于 Media3 / MediaSession 的稳定后台播放与线控支持；支持音频与歌词缓存明细查看、筛选、多选清理及非线性上限调节；在「设置 → 关于」检查更新（Gitee 主源加速 + GitHub 兜底，支持正式版与预览版通道），下载后核对大小、SHA-256、包名、版本与签名身份。
 
 ## 截图
 
@@ -42,11 +42,11 @@
 
 前往 [**GitHub Releases**](https://github.com/XiaoZhi0729/Sonify/releases) 或国内镜像 [**Gitee Releases**](https://gitee.com/XiaoZhi114514/Sonify/releases) 下载最新 APK 安装包。
 
-> 当前发布版本：**[Sonify v0.2.6](https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.6)（测试版）**。新增自定义主题色、自定义底栏、iOS 27 双层玻璃描边、智能过渡（Crossfade）、ExoPlayer 解码策略切换、外部音频打开、画廊独立设置与横屏重构，并大幅优化 120Hz 滚动与播放页性能。完整更新记录见 [v0.2.6 更新日志](docs/CHANGELOG_v0.2.6.md)（历史版本见 [v0.2.5](docs/CHANGELOG_v0.2.5.md)、[v0.2.4](docs/CHANGELOG_v0.2.4.md)）。项目仍处于测试阶段，遇到问题欢迎提 [Issue](https://github.com/XiaoZhi0729/Sonify/issues) 反馈。
+> 最新正式版：**[Sonify v0.2.9](https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.9)**；最新预览版：**[Sonify v0.3.0-preview2](https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.3.0-preview2)**（全面迁移至 `glasmio-ui 0.1.6` 液态玻璃引擎与三模导航，裁剪未使用图标分片后体积约 ~34.9 MB）。完整更新记录见 [v0.3.0-preview2](docs/CHANGELOG_v0.3.0-preview2.md)、[v0.3.0-preview](docs/CHANGELOG_v0.3.0-preview.md)、[v0.2.9](docs/CHANGELOG_v0.2.9.md)、[v0.2.8](docs/CHANGELOG_v0.2.8.md)、[v0.2.7](docs/CHANGELOG_v0.2.7.md)、[v0.2.6](docs/CHANGELOG_v0.2.6.md) 等更新日志。项目仍处于测试阶段，遇到问题欢迎提 [Issue](https://github.com/XiaoZhi0729/Sonify/issues) 反馈。
 
 > 从 v0.1.0 升级需手动下载并覆盖安装一次；v0.1.1 起可在「设置 → 关于 → 检查更新」获取后续版本（支持开启「接收预览版更新」）。更新仅在用户确认后下载和安装，不会静默安装。
 
-> 需要 Android 6.0（API 23）及以上。小米/Redmi（HyperOS）设备建议在「省电策略」中设为无限制并允许自启动，否则息屏后播放可能被冻结。
+> 当前主分支（`v0.3.0-preview` 及以上）需要 **Android 12（API 31）** 及以上；`v0.2.9` 及更早正式版支持 Android 6.0（API 23）及以上。小米/Redmi（HyperOS）设备建议在「省电策略」中设为无限制并允许自启动，否则息屏后播放可能被冻结。
 
 ## 致谢
 
@@ -81,8 +81,7 @@
 [Coil](https://github.com/coil-kt/coil) ·
 [Accompanist](https://github.com/google/accompanist) ·
 [Accompanist Lyrics](https://github.com/6xingyv/accompanist-lyrics-ui)（歌词渲染，本项目打补丁修改并内置于 `libs/maven`） ·
-[Backdrop](https://github.com/Kyant0/backdrop)（液态玻璃背景模糊，源码定制内置于 `app/src/main/java/com/kyant/`） ·
-[Haze](https://github.com/chrisbanes/haze)（模糊玻璃材质） ·
+Glasmio（`io.github.neoruaa.glasmio:glasmio-ui:0.1.6`，液态玻璃引擎、G3 连续圆角与三模导航组件） ·
 [Shapes](https://github.com/Kyant0/Shapes)（连续曲率圆角） ·
 [Cupertino](https://github.com/alexzhirkevich/cupertino) ·
 [ComposeDataSaver](https://github.com/FunnySaltyFish/ComposeDataSaver) ·
@@ -135,7 +134,7 @@ Android Studio（SDK 37）。Windows PowerShell 下把 `./gradlew` 换成 `.\gra
 | 媒体控制（播放/队列/音质切换的单一事实源） | `object MediaController` | `code/MediaController.kt` |
 | 在线曲库仓库 | `object KugouRepository` | `data/repositories/KugouRepository.kt` |
 | 音质切换策略（纯函数，表格驱动 JVM 单测覆盖） | `object QualitySwitchPolicy` | `data/repositories/QualitySwitchPolicy.kt` |
-| 主要 UI 页面 | `Home`、`NowPlaying`、`NowPlayingLandscape` 及 `discovery` / `gallery` / `library` / `recognition` / `search` / `comments` / `settings` 子目录 | `ui/pages/` |
+| 主要 UI 页面 | `Home`、`NowPlaying`、`NowPlayingLandscape` 及 `discovery` / `gallery` / `library` / `listentogether` / `mv` / `recognition` / `search` / `comments` / `settings` 子目录 | `ui/pages/` |
 
 欢迎 Issue 与 PR。提交前请先运行 `./gradlew test` 确认单测通过。
 
