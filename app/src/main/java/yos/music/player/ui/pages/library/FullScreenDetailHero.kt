@@ -680,11 +680,12 @@ internal fun FullScreenDetailScaffold(
                     )
                 }
             }
-            val titleBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight) {
+            val registeredCleanBackdrop = yos.music.player.ui.widgets.basic.rememberRegisteredActiveContentBackdrop(titleBackdrop)
+            val titleBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
                 derivedStateOf {
-                    // 有展开中的下拉菜单（顶栏更多菜单 / 歌曲行操作菜单）时放开顶部裁剪，
-                    // 录制整屏供菜单面板采样，否则仅录制顶栏 140dp 区域降低开销。
-                    if (overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
+                    // 注册为纯净页面源或有展开下拉菜单时保持 Dp.Unspecified，走 LayerBackdropNode 单层 reuseContent 快路径
+                    // 并覆盖底部 240dp 供底栏/迷你播放器切片采样。
+                    if (registeredCleanBackdrop || overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
                 }
             }
 

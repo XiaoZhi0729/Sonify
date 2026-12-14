@@ -507,14 +507,15 @@ private fun BaseTitleGrid(
     val pageGradient = LocalPageGradient.current
     val pageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
     val pageColorState = rememberUpdatedState(pageColor)
-    // 使用默认 DefaultOnDraw + reuseContent = true：整页仅执行一遍录制并直接复用上屏，
-    // 顶部裁剪条带从同一份缓存显示列表切片，彻底省掉每帧滚动对 LazyVerticalGrid 的双遍绘制。
+    // 使用默认 DefaultOnDraw + reuseContent = true：整页仅执行一遍录制并直接复用上屏。
     val titleBackdrop = rememberGlasmioLayerBackdrop()
+    val registeredCleanBackdrop = rememberRegisteredActiveContentBackdrop(titleBackdrop)
     val overlayHost = remember { TitleOverlayHost() }
     val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop) {
         derivedStateOf {
-            val needed = collapse.showBarBackground.value ||
+            val needed = registeredCleanBackdrop ||
+                collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
                 (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
@@ -527,9 +528,11 @@ private fun BaseTitleGrid(
         // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 24dp 渐进模糊尾 + 14dp 半径 + 20dp 安全裕量
         with(density) { statusBarTopPx.toDp() + 112.dp }
     }
-    val maxCaptureHeight by remember(overlayHost, topBandCaptureHeight) {
+    val maxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
         derivedStateOf {
-            if (overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
+            // 注册为纯净页面源时保持 Dp.Unspecified，走 LayerBackdropNode 单层 reuseContent 快路径
+            // 并同时覆盖底部 240dp 区域供底栏/迷你播放器切片采样。
+            if (registeredCleanBackdrop || overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
         }
     }
 
@@ -694,14 +697,15 @@ private fun BaseTitleList(
     val pageGradient = LocalPageGradient.current
     val pageColor = LocalTitlePageColor.current ?: MaterialTheme.colorScheme.background
     val pageColorState = rememberUpdatedState(pageColor)
-    // 使用默认 DefaultOnDraw + reuseContent = true：整页仅执行一遍录制并直接复用上屏，
-    // 顶部裁剪条带从同一份缓存显示列表切片，彻底省掉每帧滚动对 LazyColumn 的双遍绘制。
+    // 使用默认 DefaultOnDraw + reuseContent = true：整页仅执行一遍录制并直接复用上屏。
     val titleBackdrop = rememberGlasmioLayerBackdrop()
+    val registeredCleanBackdrop = rememberRegisteredActiveContentBackdrop(titleBackdrop)
     val overlayHost = remember { TitleOverlayHost() }
     val hasRecordedBackdrop = remember(titleBackdrop) { BooleanArray(1) }
-    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon) {
+    val captureEnabled by remember(collapse, overlayHost, effectiveRightBarIcon, onBack, leftBarIcon, registeredCleanBackdrop) {
         derivedStateOf {
-            val needed = collapse.showBarBackground.value ||
+            val needed = registeredCleanBackdrop ||
+                collapse.showBarBackground.value ||
                 overlayHost.slots.isNotEmpty() ||
                 (SettingsLibrary.BarBlurEffect && (onBack != null || effectiveRightBarIcon != null || leftBarIcon != null)) ||
                 (!SettingsLibrary.BarBlurEffect && effectiveRightBarIcon != null)
@@ -714,9 +718,11 @@ private fun BaseTitleList(
         // 顶栏最大采样深度 = 状态栏 + 54dp 顶栏 + 24dp 渐进模糊尾 + 14dp 半径 + 20dp 安全裕量
         with(density) { statusBarTopPx.toDp() + 112.dp }
     }
-    val maxCaptureHeight by remember(overlayHost, topBandCaptureHeight) {
+    val maxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
         derivedStateOf {
-            if (overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
+            // 注册为纯净页面源时保持 Dp.Unspecified，走 LayerBackdropNode 单层 reuseContent 快路径
+            // 并同时覆盖底部 240dp 区域供底栏/迷你播放器切片采样。
+            if (registeredCleanBackdrop || overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
         }
     }
 
@@ -1315,11 +1321,9 @@ fun TitleBar(
         launch { glassBackdropAlpha.animateTo(target, tween(150)) }
         launch { glassShadowAlpha.animateTo(target, tween(150)) }
     }
-    // 顶栏玻璃圆钮的采样源 = 页面原始内容 + 顶栏材质表面（Glasmio LayerBackdrop + CombinedBackdrop）。
-    // 两个层都在 AnimatedVisibility 之外创建：材质节点挂载/卸载时，Glasmio DrawBackdropNode.onDetach
-    // 会清空 exportedBackdrop.layerCoordinates，避免残留过期快照。
-    val barSurfaceBackdrop = rememberGlasmioLayerBackdrop()
-    val barGlassBackdrop = rememberGlasmioCombinedBackdrop(backdrop, barSurfaceBackdrop)
+    // 1:1 对齐 Glasmio Demo（GlasmioNavigationHeader）：顶栏圆钮直接采样页面内容层 backdrop，
+    // 不再通过 exportedBackdrop + CombinedBackdrop 二次导出 1280x406/2800x259 顶栏层，
+    // 消除每个顶栏圆钮额外触发的嵌套 RenderNode prepareTree 遍历与整宽 FBO 开销。
     val backIcon = painterResource(id = R.drawable.ic_back)
     Box(
         modifier = Modifier
@@ -1340,7 +1344,7 @@ fun TitleBar(
                             titleBarProgressiveBlur(
                                 backdrop = backdrop,
                                 tintColor = pageColor,
-                                exportedBackdrop = barSurfaceBackdrop,
+                                exportedBackdrop = null,
                             )
                         } else {
                             val pageColor = titleBarPageColor()
@@ -1361,7 +1365,7 @@ fun TitleBar(
                                 backdrop = backdrop,
                                 shape = rectShape,
                                 effects = frostedEffects,
-                                exportedBackdrop = barSurfaceBackdrop,
+                                exportedBackdrop = null,
                                 onDrawSurface = frostedSurface,
                             )
                         }
@@ -1388,7 +1392,7 @@ fun TitleBar(
                             if (SettingsLibrary.BarBlurEffect) {
                                 LiquidTopBarButton(
                                     onClick = onBack,
-                                    backdrop = barGlassBackdrop,
+                                    backdrop = backdrop,
                                     icon = backIcon,
                                     contentDescription = null,
                                     iconSize = 18.dp,
@@ -1477,18 +1481,18 @@ fun TitleBar(
                             if (SettingsLibrary.BarBlurEffect) {
                                 CompositionLocalProvider(
                                     LocalTitleBarGlass provides TitleBarGlassContext(
-                                        backdrop = barGlassBackdrop,
+                                        backdrop = backdrop,
                                         backdropAlpha = { glassBackdropAlpha.value },
                                         shadowAlpha = { glassShadowAlpha.value },
                                     ),
-                                    LocalTitleBarMenuBackdrop provides barGlassBackdrop,
+                                    LocalTitleBarMenuBackdrop provides backdrop,
                                     LocalTitleBackdropContentEpoch provides backdropContentEpoch,
                                 ) {
                                     rightBarIcon()
                                 }
                             } else {
                                 CompositionLocalProvider(
-                                    LocalTitleBarMenuBackdrop provides barGlassBackdrop,
+                                    LocalTitleBarMenuBackdrop provides backdrop,
                                     LocalTitleBackdropContentEpoch provides backdropContentEpoch,
                                 ) {
                                     rightBarIcon()

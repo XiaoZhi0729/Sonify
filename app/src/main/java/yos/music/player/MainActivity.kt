@@ -1718,10 +1718,44 @@ class MainActivity : BaseActivity() {
                         // 配合 NavPageVisual 的 conditionalLayerBackdrop(..., reuseContent = true) 实现全屏单遍录制并直绘上屏，
                         // 避免每帧滚动把整棵 AppTabsShell 与嵌套顶栏 backdrop 重复绘制两遍。
                         val navBackdrop = rememberLayerBackdrop()
-                        // 1:1 对齐 Glasmio Sample：为顶栏/底栏/迷你条/侧栏变形等所有玻璃消费端提供共享 0.5x 扁平化栅格层
-                        // （底部 240dp 区域自动命中独立 bottom 切片），避免每个玻璃滤镜各自重放整棵 AppTabsShell 显示列表
-                        // 引发 HWUI prepareTree 6~10x 重复遍历与海量重复 SW Clip Mask 光栅化。
-                        val sharedNavBackdrop = rememberSharedGlassBackdrop(navBackdrop, navBackdrop)
+                        val cleanBackdropHost = remember("MainActivity_cleanBackdropHost") {
+                            yos.music.player.ui.widgets.basic.SonifyActiveContentBackdropHost()
+                        }
+                        val anyHouseTransitioning = remember("MainActivity_anyHouseTransitioning") {
+                            mutableStateOf(false)
+                        }
+                        val activeCleanBackdrop by remember(
+                            cleanBackdropHost,
+                            anyHouseTransitioning,
+                            rootEntry,
+                            isTabletMode,
+                            sidebarState,
+                        ) {
+                            derivedStateOf {
+                                val steadyState = !hideAppChromeState.value &&
+                                    !hideChromeForSearchInputState.value &&
+                                    !dragActive.value &&
+                                    playerMotionJob.value == null &&
+                                    bottomSheetConfigState.value.progress <= 0.001f &&
+                                    !yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
+                                    !anyHouseTransitioning.value &&
+                                    (!isTabletMode || (!sidebarState.sidebarExpanded && !sidebarState.isMorphing))
+                                if (!steadyState) {
+                                    null
+                                } else {
+                                    val inRootRoute = rootEntry.value?.destination?.route?.let {
+                                        it != "shared_empty"
+                                    } == true
+                                    cleanBackdropHost.resolve(inRootRoute = inRootRoute)
+                                }
+                            }
+                        }
+                        // 稳态滚动期动态从当前可见页的纯净 titleBackdrop（不含 TitleBar/顶栏圆钮）切片 0.5x 栅格，
+                        // 将 HWUI prepareTree 从 20x 笛卡尔积降为 ~7x；转场/侧栏形变/播放器展开时无缝回退 navBackdrop。
+                        val sharedNavBackdrop = yos.music.player.ui.widgets.basic.rememberSonifyDynamicSharedBackdrop(
+                            fallback = navBackdrop,
+                            activeCleanSource = activeCleanBackdrop,
+                        )
                         GlassDiagnostics.state(
                             "nav_backdrop",
                             "instance=${System.identityHashCode(navBackdrop)} producerAlways=${glassProbe.producerAlwaysMounted}"
@@ -1908,6 +1942,7 @@ class MainActivity : BaseActivity() {
                                     enabled = isTabletMode,
                                     contentBackdrop = navBackdrop,
                                     tabsBackdrop = sharedNavBackdrop,
+                                    activeCleanBackdrop = activeCleanBackdrop,
                                     showTopBar = !hideAppChrome && !hideChromeForSearchInput && !hideBottomBarOnly,
                                     hideSidebar = hideAppChrome,
                                     occluded = playerFullyCoversScreen,
@@ -2035,6 +2070,7 @@ class MainActivity : BaseActivity() {
                                     scrimPointerEnabled = !hideChromeForSearchInput,
                                     backdropSuppressed = playerFullyCoversScreen,
                                     backdropRecordFrozen = mvBackdropRecordFrozen,
+                                    backdropBypassed = { activeCleanBackdrop != null },
                                     onNavBackdropRecorded = { navBackdropRecorded.recorded = true },
                                     contentStartInsetPx = if (isTabletMode) {
                                         { sidebarState.contentInsetPx }
@@ -2048,7 +2084,8 @@ class MainActivity : BaseActivity() {
                                     CompositionLocalProvider(
                                         LocalBottomOverlayHeight provides bottomOverlayHeight,
                                         LocalBottomChromeScrollHost provides bottomChromeScrollHost,
-                                        yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
+                                        yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal,
+                                        yos.music.player.ui.widgets.basic.LocalSonifyActiveContentBackdropHost provides cleanBackdropHost,
                                     ) {
                                         Box(Modifier.fillMaxSize()) {
                                             AppTabsShell(
@@ -2066,11 +2103,16 @@ class MainActivity : BaseActivity() {
                                                 } else {
                                                     { false }
                                                 },
+                                                houseTransitioningState = anyHouseTransitioning,
                                             )
-                                            SharedNavHost(
-                                                navController = rootNavController,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
+                                            CompositionLocalProvider(
+                                                yos.music.player.ui.widgets.basic.LocalInRootSharedNav provides true,
+                                            ) {
+                                                SharedNavHost(
+                                                    navController = rootNavController,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2878,6 +2920,13 @@ class MainActivity : BaseActivity() {
                                                         // 避免浅色模式下白色播放控件在前段浮在未显色的浅底上显得发灰发虚。
                                                         alpha = smoothStep(0f, 0.55f, bottomSheetConfigState.value.progress)
                                                     }
+                                                    // 收起态 alpha == 0：跳过子树绘制（同 AppTabsShell.HouseLayer），
+                                                    // 避免 HWUI prepareTree 在浏览/滚动每帧遍历不可见的播放页背景。
+                                                    .drawWithContent {
+                                                        if (bottomSheetConfigState.value.progress > 0f) {
+                                                            drawContent()
+                                                        }
+                                                    }
                                             ) {
                                                 if (SettingsLibrary.NowplayingStaticFullScreenAlbum) {
                                                     ProgressivePlayerShellBackground(
@@ -2930,6 +2979,13 @@ class MainActivity : BaseActivity() {
                                                         // 收藏/更多不再经历半透明发灰。与迷你条用同一
                                                         // 窗口互补（和恒为 1），不引入重叠。
                                                         alpha = smoothStep(0f, 0.45f, bottomSheetConfigState.value.progress)
+                                                    }
+                                                    // 收起态 alpha == 0：跳过全屏 NowPlaying 整树绘制（onGloballyPositioned 在布局阶段照常运行），
+                                                    // 彻底消除浏览/滚动每帧对隐藏播放页数百 RenderNode 的 prepareTree 遍历。
+                                                    .drawWithContent {
+                                                        if (bottomSheetConfigState.value.progress > 0f) {
+                                                            drawContent()
+                                                        }
                                                     }
                                                     // 全屏播放页坐标系：Album 封面相对它换算。
                                                     // 页面内部布局与展开进度无关，所以这个偏移恒定；
@@ -3007,6 +3063,11 @@ class MainActivity : BaseActivity() {
                                                     // 与内容层同一窗口互补：1 - smoothStep(0,0.45,progress)，
                                                     // 保证两者之和恒为 1，交叉淡入淡出在前 45% 完成。
                                                     this.alpha = 1f - smoothStep(0f, 0.45f, bottomSheetConfigState.value.progress)
+                                                }
+                                                .drawWithContent {
+                                                    if (bottomSheetConfigState.value.progress < 0.45f) {
+                                                        drawContent()
+                                                    }
                                                 }
                                                 .then(
                                                     if (miniContentInteractive.value) {
@@ -3365,6 +3426,7 @@ class MainActivity : BaseActivity() {
         scrimPointerEnabled: Boolean = true,
         backdropSuppressed: () -> Boolean = { false },
         backdropRecordFrozen: () -> Boolean = { false },
+        backdropBypassed: () -> Boolean = { false },
         contentStartInsetPx: () -> Int = { 0 },
         pageProgress: () -> Float = { 0f },
         onNavBackdropRecorded: () -> Unit = {},
@@ -3378,11 +3440,13 @@ class MainActivity : BaseActivity() {
             bottomScrimHeight,
             backdropSuppressed,
             backdropRecordFrozen,
+            backdropBypassed,
             searchChromeVisibility
         ) {
             derivedStateOf {
                 !backdropSuppressed() &&
                     !backdropRecordFrozen() &&
+                    !backdropBypassed() &&
                     bottomScrimHeight > 0.dp &&
                     searchChromeVisibility.value > 0.01f
             }

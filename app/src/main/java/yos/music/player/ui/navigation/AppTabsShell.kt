@@ -52,6 +52,9 @@ fun AppTabsShell(
     // 平板侧栏展开/收起变形动画期间为 true：延迟隐藏 Tab（alpha == 0）的宽度重测，
     // 避免其余 3 个不可见房子随 paneWidth 每帧触发 BoxWithConstraints / LazyVerticalGrid 子组合。
     sidebarMorphing: () -> Boolean = { false },
+    // 汇报是否正处于 200ms Tab 交叉淡化期（任一房子 alpha 严格位于 (0, 1)），
+    // 供宿主在交叉淡化期临时回退到外层 navBackdrop 以保持双页融合采样无损。
+    houseTransitioningState: androidx.compose.runtime.MutableState<Boolean>? = null,
 ) {
     val homeAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Home) 1f else 0f,
@@ -73,6 +76,27 @@ fun AppTabsShell(
         animationSpec = tween(200),
         label = "favorites-house-alpha"
     )
+    if (houseTransitioningState != null) {
+        val anyTransitioning by remember(
+            homeAlphaState,
+            libraryAlphaState,
+            searchAlphaState,
+            favoritesAlphaState,
+        ) {
+            derivedStateOf {
+                val h = homeAlphaState.value
+                val l = libraryAlphaState.value
+                val s = searchAlphaState.value
+                val f = favoritesAlphaState.value
+                (h > 0f && h < 1f) || (l > 0f && l < 1f) || (s > 0f && s < 1f) || (f > 0f && f < 1f)
+            }
+        }
+        androidx.compose.runtime.SideEffect {
+            if (houseTransitioningState.value != anyTransitioning) {
+                houseTransitioningState.value = anyTransitioning
+            }
+        }
+    }
 
     // ---------- 系统返回隔离（侧滑串栈 bug 的修复，详见 HouseBackDispatcherOwner） ----------
     // 三个 house 各持一个私有 NavigationEventDispatcher；house 内所有 BackHandler（含

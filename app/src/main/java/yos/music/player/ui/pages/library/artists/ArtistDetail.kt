@@ -390,11 +390,7 @@ fun ArtistDetail(
     // 使用默认 DefaultOnDraw + reuseContent = true：将叶子底色层 ArtistBackdropFill 纳入录制子树，
     // 无论底色渐变期还是稳态滚动期都只执行单遍录制并直绘上屏，零色差且省掉 2x 整页绘制。
     val pageBackdrop = rememberLayerBackdrop()
-    // 顶栏返回钮的采样源 = 页面原始内容 + 顶栏材质表面（与 TitleBar 同一套做法）：
-    // 顶栏材质把自己的绘制结果导出进 barSurfaceBackdrop，圆钮采样组合层，
-    // 钮内画面才是它背后真正的顶栏表面而不是栏下原始内容。
-    val barSurfaceBackdrop = rememberLayerBackdrop()
-    val barGlassBackdrop = rememberCombinedBackdrop(pageBackdrop, barSurfaceBackdrop)
+    val registeredCleanBackdrop = yos.music.player.ui.widgets.basic.rememberRegisteredActiveContentBackdrop(pageBackdrop)
     val listState = rememberLazyListState()
     // Both pager counts and their item keys use the same immutable list snapshot.
     val pagerState = androidx.compose.runtime.key(songsState) {
@@ -983,9 +979,9 @@ fun ArtistDetail(
                 !frozenForCallerTransition
             }
         }
-        val pageBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight) {
+        val pageBackdropMaxCaptureHeight by remember(overlayHost, topBandCaptureHeight, registeredCleanBackdrop) {
             derivedStateOf {
-                if (overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
+                if (registeredCleanBackdrop || overlayHost.needsFullBackdrop) Dp.Unspecified else topBandCaptureHeight
             }
         }
         Box(
@@ -1525,7 +1521,7 @@ fun ArtistDetail(
                                 artistTopBarMaterial(
                                     backdrop = pageBackdrop,
                                     colorState = bgColorState,
-                                    exportedBackdrop = barSurfaceBackdrop
+                                    exportedBackdrop = null
                                 )
                             )
                             .fillMaxSize()
@@ -1544,8 +1540,7 @@ fun ArtistDetail(
                             if (SettingsLibrary.BarBlurEffect) {
                                 LiquidTopBarButton(
                                     onClick = { navController.popBackStackSafely() },
-                                    // 采样"页面内容 + 顶栏材质表面"的组合层，见 barGlassBackdrop 注释
-                                    backdrop = barGlassBackdrop,
+                                    backdrop = pageBackdrop,
                                     icon = painterResource(id = R.drawable.ic_back),
                                     contentDescription = stringResource(R.string.artist_detail_back),
                                     iconSize = 18.dp,
@@ -1789,7 +1784,7 @@ private fun ArtistBackdropFill(
 private fun artistTopBarMaterial(
     backdrop: LayerBackdrop,
     colorState: androidx.compose.runtime.State<Color>,
-    exportedBackdrop: LayerBackdrop
+    exportedBackdrop: LayerBackdrop? = null
 ): Modifier {
     val tint = colorState.value
     return if (SettingsLibrary.BarBlurEffect) {
