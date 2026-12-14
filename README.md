@@ -18,6 +18,7 @@
 [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-red)](https://developer.android.com/jetpack/compose)
 
 <p>
+  <a href="https://sonify.de5.net/">官网</a> ·
   <a href="https://github.com/XiaoZhi0729/Sonify/releases">GitHub Releases</a> ·
   <a href="https://gitee.com/XiaoZhi114514/Sonify/releases">Gitee 国内镜像</a> ·
   <a href="#-功能特性">功能特性</a> ·
@@ -39,7 +40,7 @@
 
 ## 📦 下载与版本说明
 
-前往 [**GitHub Releases**](https://github.com/XiaoZhi0729/Sonify/releases) 或国内镜像 [**Gitee Releases**](https://gitee.com/XiaoZhi114514/Sonify/releases) 下载最新 APK 安装包。
+前往 [**Sonify 官网**](https://sonify.de5.net/)、[**GitHub Releases**](https://github.com/XiaoZhi0729/Sonify/releases) 或国内镜像 [**Gitee Releases**](https://gitee.com/XiaoZhi114514/Sonify/releases) 下载最新 APK 安装包。
 
 - **最新正式版**：[**Sonify v0.2.9**](https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.9)
 - **最新预览版**：[**Sonify v0.3.0-preview2**](https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.3.0-preview2)（全面迁移至 `glasmio-ui 0.1.6` 液态玻璃引擎与三模导航，裁剪未使用图标分片后体积约 ~34.9 MB）
