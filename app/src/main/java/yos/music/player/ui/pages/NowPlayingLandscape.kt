@@ -236,6 +236,7 @@ internal fun NowPlayingLandscape(
         val outerContentWidth = outerCoverVisual + 120.dp
         val outerMediaPaneWidth = outerPaneWidth * 0.45f
         val outerPage = nowPageLambda()
+        val pillMask = remember { LyricPillMask() }
         val outerPanesOpen = outerPage != Album
         // 底部行左缘：
         // - 分栏态（歌词/评论/队列）：与左列控件带的**墨迹左缘**对齐。
@@ -486,6 +487,7 @@ internal fun NowPlayingLandscape(
                     startInset = 16.dp,
                     endInset = 4.dp,
                     modifier = Modifier.fillMaxSize(),
+                    viewModifier = pillMask.lyricsLayer { outerPage == Lyric },
                     active = !showMiniPlayer && outerPage == Lyric,
                     isPlaying = isPlayingStatusLambda
                 )
@@ -545,11 +547,13 @@ internal fun NowPlayingLandscape(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 VocalSeparationPill(
+                    modifier = pillMask.vocalButton,
                     enabled = !showMiniPlayer && outerPage == Lyric,
                     expandDownward = true
                 )
 
                 TranslationToggleButton(
+                    modifier = pillMask.translationButton,
                     translation = translation,
                     enabled = !showMiniPlayer && outerPage == Lyric
                 ) {

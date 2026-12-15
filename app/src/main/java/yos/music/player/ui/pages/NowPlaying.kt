@@ -1093,6 +1093,7 @@ internal fun NowPlaying(
             val portraitMaskSlideDistancePx = with(pageDensity) {
                 PlayerControlMotionTier.Progress.slideDistanceDp.dp.toPx()
             }
+            val pillMask = remember { LyricPillMask() }
             val portraitControlOcclusion = remember { PlayerControlOcclusion() }
             val portraitHiddenTapRegion = remember { PlayerHiddenControlTapRegion() }
             /*
@@ -1588,7 +1589,10 @@ internal fun NowPlaying(
                                             // 歌词块从区域底部滑入/滑出（lyricSlide 驱动，
                                             // 零 alpha）；mask/clip 固定在可视区域上，滑动
                                             // 全程不越过上下渐隐约束。
-                                            viewModifier = Modifier.graphicsLayer {
+                                            viewModifier = pillMask.lyricsLayer {
+                                                page == Lyric && (isBottomHeaderLyricLayout ||
+                                                    portraitLayeredMotion.progressOf(PlayerControlMotionTier.FloatingPills) > 0.5f)
+                                            }.graphicsLayer {
                                                 translationY = size.height * lyricSlide.value
                                             },
                                             contentSlideFraction = { lyricSlide.value },
@@ -2079,7 +2083,10 @@ internal fun NowPlaying(
                                         ),
                                     contentAlignment = Alignment.BottomCenter
                                 ) {
-                                    VocalSeparationPill(enabled = controlVisible && page == Lyric)
+                                    VocalSeparationPill(
+                                        modifier = pillMask.vocalButton,
+                                        enabled = controlVisible && page == Lyric
+                                    )
                                 }
 
                                 Box(
@@ -2095,6 +2102,7 @@ internal fun NowPlaying(
                                 ) {
                                     YosWrapper {
                                         TranslationToggleButton(
+                                            modifier = pillMask.translationButton,
                                             translation = translation,
                                             enabled = translationButtonEnabled.value
                                         ) {
@@ -5183,12 +5191,13 @@ private fun NowPlayingPillBox(
 internal fun TranslationToggleButton(
     translation: MutableState<Boolean>,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     onPress: () -> Unit
 ) {
     NowPlayingPillBox(
         isOn = translation.value,
         iconRes = R.drawable.ic_translate_glyph,
-        modifier = Modifier
+        modifier = modifier
             // overlayEffect 在最外层：它的 saveLayer 包住后面全部绘制（含底衬），
             // 与旧实现把底衬烘在 drawable 里时的加性提亮范围一致。
             .overlayEffect()
