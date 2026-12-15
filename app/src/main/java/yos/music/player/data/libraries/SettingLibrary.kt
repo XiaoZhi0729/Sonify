@@ -1030,12 +1030,35 @@ object SettingsLibrary {
     /**
      * 歌曲过渡模式：
      * - [CROSSFADE_MODE_SMOOTH]：经典等功率平滑过渡（按 [CrossfadeDuration] 固定秒数淡入淡出）
+     * - [CROSSFADE_MODE_AUTOMIX]：BeatNet 节拍混音或自定义曲线定时混音
      * - [CROSSFADE_MODE_SMART]：LiveSort 智能无感过渡（首尾特征分析 + 自适应切入时机 + 呼吸留白 + 动态响度平衡 + 下潜滤波 EQ + 空间混响）
      */
     var CrossfadeMode by mutableDataSaverStateOf(
         dataSaverInterface = SettingsSaver,
         key = "settings_play_crossfade_mode",
         initialValue = CROSSFADE_MODE_SMOOTH
+    )
+
+    var AutoMixSmart by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_smart", initialValue = true
+    )
+    var AutoMixDuration by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_duration", initialValue = 8
+    )
+    var AutoMixCurve by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_curve", initialValue = 0
+    )
+    var AutoMixBars by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_bars", initialValue = 8
+    )
+    var AutoMixTailBars by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_tail_bars", initialValue = 0
+    )
+    var AutoMixTempo by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_tempo", initialValue = true
+    )
+    var AutoMixMaxTempo by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver, key = "settings_play_automix_max_tempo", initialValue = 8
     )
 
     fun isSmartCrossfade(): Boolean = CrossfadeMode == CROSSFADE_MODE_SMART
@@ -1232,6 +1255,13 @@ object SettingsLibrary {
         CrossfadeDuration =
             yos.music.player.code.utils.player.CrossfadePolicy.DEFAULT_DURATION_SEC.toString()
         CrossfadeMode = CROSSFADE_MODE_SMOOTH
+        AutoMixSmart = true
+        AutoMixDuration = 8
+        AutoMixCurve = 0
+        AutoMixBars = 8
+        AutoMixTailBars = 0
+        AutoMixTempo = true
+        AutoMixMaxTempo = 8
         SmartTransitionFxIntensity = 1
         AutoPlayOnColdStart = false
         AutoPlayOnBluetoothConnect = false
@@ -1250,6 +1280,7 @@ object SettingsLibrary {
     const val GALLERY_BG_MESH = 2
 
     const val CROSSFADE_MODE_SMOOTH = "Smooth"
+    const val CROSSFADE_MODE_AUTOMIX = "AutoMix"
     const val CROSSFADE_MODE_SMART = "Smart"
 
     const val SEARCH_CLICK_PLAY_SINGLE = "PlaySingle"

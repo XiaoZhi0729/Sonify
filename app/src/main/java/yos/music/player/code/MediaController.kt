@@ -3641,10 +3641,15 @@ class YosPlaybackService : MediaSessionService() {
         YosDiagnostics.attachPlayback(this, secondary)
         // ④ 会话重绑：从此刻起 controller/通知栏/UI 全部跟随副 player —— 不可回退点
         val session = mediaSession ?: throw IllegalStateException("promote without session")
+        // AutoMix 可能正好遇到旧播放器的曲末暂停。新播放器已经在播放，
+        // 绑定时不会再发一次 isPlaying 回调，需先同步会话外壳读取的目标态。
+        if (CrossfadeExo.isAutoMixing()) {
+            FadeExo.syncFromEngine(secondary.isPlaying, secondary.playbackState)
+        }
         session.setPlayer(newForwarding)
         forwardingPlayer = newForwarding
         currentPlayer = secondary
-        setCustomButtons(newForwarding)
+        runCatching { setCustomButtons(newForwarding) }
         // ④' 人声分离与 LiveSort 智能过渡处理器身份随播放器搬迁（不清引擎状态：正在淡入的
         //     新曲必须保持分离与过渡滤波释放效果，否则接缝处会突变）
         runCatching { VocalSeparationController.promoteSecondaryToPrimary() }

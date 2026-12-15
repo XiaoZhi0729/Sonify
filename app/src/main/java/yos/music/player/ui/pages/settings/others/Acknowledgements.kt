@@ -73,6 +73,16 @@ private val ackProjects = listOf(
         url = null
     ),
     AckEntry(
+        name = "MeiloX",
+        desc = "自动混音、节拍分析与变速算法移植自 MeiloX 2.0.1（GPLv3），源自 Mei 与 MeloX",
+        url = "https://github.com/NEORUAA/MeiloX"
+    ),
+    AckEntry(
+        name = "BeatNet",
+        desc = "节拍与强拍识别模型，由 Mojtaba Heydari 开发，使用 MeiloX 转换的权重（CC BY 4.0）",
+        url = "https://github.com/mjhydri/BeatNet"
+    ),
+    AckEntry(
         name = "LiveSort",
         desc = "智能过渡（Crossfade）音频首尾特征分析（BPM 节拍、RMS 能量与静音尾段识别）的移植来源，由 LuN3cy 开发",
         url = "https://github.com/LuN3cy/LiveSort"

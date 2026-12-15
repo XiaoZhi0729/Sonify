@@ -116,6 +116,11 @@ object FadeExo {
         animatorRunning && playbackState == Player.STATE_READY
 
     fun MediaController.fadePause() {
+        // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
+        if (CrossfadeExo.isAutoMixing()) {
+            pause()
+            return
+        }
         setPlaying(0)
         val fromEnv = currentEnvelope.coerceIn(0f, 1f)
         YosDiagnostics.log("FADE", "op" to "pause", "from" to "%.3f".format(fromEnv))
@@ -125,6 +130,11 @@ object FadeExo {
     }
 
     fun MediaController.fadePlay() {
+        // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
+        if (CrossfadeExo.isAutoMixing()) {
+            play()
+            return
+        }
         val state = runCatching { this.playbackState }.getOrDefault(Player.STATE_IDLE)
         val fromEnv = currentEnvelope.coerceIn(0f, 1f)
         YosDiagnostics.log("FADE", "op" to "play", "from" to "%.3f".format(fromEnv))
@@ -147,6 +157,11 @@ object FadeExo {
     }
 
     fun ExoPlayer.fadePause() {
+        // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
+        if (CrossfadeExo.isAutoMixing()) {
+            pause()
+            return
+        }
         setPlaying(0)
         val fromEnv = currentEnvelope.coerceIn(0f, 1f)
         YosDiagnostics.log("FADE", "op" to "pause", "from" to "%.3f".format(fromEnv))
@@ -156,6 +171,11 @@ object FadeExo {
     }
 
     fun ExoPlayer.fadePlay() {
+        // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
+        if (CrossfadeExo.isAutoMixing()) {
+            play()
+            return
+        }
         val state = runCatching { this.playbackState }.getOrDefault(Player.STATE_IDLE)
         val fromEnv = currentEnvelope.coerceIn(0f, 1f)
         YosDiagnostics.log("FADE", "op" to "play", "from" to "%.3f".format(fromEnv))

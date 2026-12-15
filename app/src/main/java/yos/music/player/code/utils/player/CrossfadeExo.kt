@@ -11,6 +11,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import yos.music.player.code.utils.player.automix.AutoMixEngine
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import yos.music.player.code.MediaController
@@ -24,7 +26,7 @@ import yos.music.player.data.objects.TransitionDisplayMode
  * Automatic crossfade between consecutive tracks.
  *
  * During the ramp the primary player keeps playing the current track (fading out) while the
- * secondary player renders the next track from position zero (fading in). When the ramp ends the
+ * secondary player renders the next track from zero or the AutoMix entry beat. When the ramp ends the
  * audible stream never changes hands: the still-playing secondary is promoted to be the new
  * primary via [onPromote] (MediaSession binding, listeners, audio focus and diagnostics move over
  * to it), and the old primary is released. The secondary carries a clone of the full queue from
@@ -72,12 +74,21 @@ object CrossfadeExo {
     private var lastPrimaryEnvelope: Float = 1f
     private var lastSecondaryEnvelope: Float = 0f
 
-    fun isTransitionVolumeActive(): Boolean = phase == Phase.CROSSFADE || postReleaseAnim != null
+    private var autoMix: AutoMixEngine? = null
+
+    fun isAutoMixing(): Boolean = autoMix?.mixing == true
+
+    fun isTransitionVolumeActive(): Boolean =
+        phase == Phase.CROSSFADE || postReleaseAnim != null || autoMix?.controllingGain == true
 
     /**
      * 软件音量在过渡期间变化时，立即按最新主增益重算主/副播放器音量。
      */
     fun reapplyMasterGain() {
+        autoMix?.takeIf { it.controllingGain }?.let {
+            it.applyGain()
+            return
+        }
         val master = AppVolumeController.currentMasterGain()
         if (phase == Phase.CROSSFADE) {
             runCatching { primary?.volume = AppVolumePolicy.scaleVolume(lastPrimaryEnvelope, master) }
@@ -115,6 +126,8 @@ object CrossfadeExo {
     }
 
     fun release() {
+        autoMix?.release()
+        autoMix = null
         handler.removeCallbacks(tickRunnable)
         rampAnim?.cancel()
         rampAnim = null
@@ -134,12 +147,12 @@ object CrossfadeExo {
     }
 
     fun abort(reason: String) {
-        if (phase == Phase.IDLE && postReleaseAnim == null) return
         if (Looper.myLooper() == Looper.getMainLooper()) abortNow(reason)
         else handler.post { abortNow(reason) }
     }
 
     private fun abortNow(reason: String) {
+        autoMix?.reset()
         if (phase == Phase.IDLE) {
             if (postReleaseAnim != null) {
                 val restoreVol = reason != "paused"
@@ -172,7 +185,7 @@ object CrossfadeExo {
 
     private val tickRunnable = object : Runnable {
         override fun run() {
-            handler.postDelayed(this, TICK_MS)
+            handler.postDelayed(this, autoMix?.intervalMs ?: TICK_MS)
             runCatching { step() }.onSuccess { tickFailures = 0 }.onFailure { error ->
                 if (tickFailures == 0) {
                     YosDiagnostics.log("XFADE_TICK_FAIL", "err" to error.toString())
@@ -188,6 +201,19 @@ object CrossfadeExo {
 
     private fun step() {
         val p = primary ?: return
+        if (SettingsLibrary.CrossfadeEnabled && !armingSuspended &&
+            SettingsLibrary.CrossfadeMode == SettingsLibrary.CROSSFADE_MODE_AUTOMIX
+        ) {
+            if (phase != Phase.IDLE || postReleaseAnim != null) abortNow("mode_changed")
+            val context = MediaController.appContext ?: return
+            val engine = autoMix ?: AutoMixEngine(context, ::ensureSecondary, ::promote) { active ->
+                setTransitionDisplayMode(if (active) TransitionDisplayMode.AUTOMIX else null)
+            }.also { autoMix = it }
+            engine.step(p)
+            return
+        }
+        autoMix?.release()
+        autoMix = null
         if (phase != Phase.IDLE && !SettingsLibrary.CrossfadeEnabled) {
             abort("setting_off")
             return
@@ -522,7 +548,7 @@ object CrossfadeExo {
         promote(p, s)
     }
 
-    private fun promote(p: ExoPlayer, s: ExoPlayer) {
+    private fun promote(p: ExoPlayer, s: ExoPlayer): Boolean {
         val continueRelease = activeSmartMode && smartContinueRelease
         val overlapMs = smartOverlapMs
         val fullMixMs = smartFullMixMs
@@ -535,8 +561,8 @@ object CrossfadeExo {
         runCatching { onPromote?.invoke(s) }.onFailure {
             // 服务事务在会话重绑之前失败：旧主 player 完好，回退硬切。
             p.addListener(primaryListener)
-            abortNow("promote_failed")
-            return
+            if (phase != Phase.IDLE) abortNow("promote_failed")
+            return false
         }
         // The service has swapped everything onto the secondary; it is the primary now.
         secondary = null
@@ -568,6 +594,7 @@ object CrossfadeExo {
             "pos" to s.currentPosition,
             "postRel" to continueRelease,
         )
+        return true
     }
 
     private fun startPostPromoteRelease(
@@ -684,7 +711,22 @@ object CrossfadeExo {
     }
 
     private val primaryListener = object : Player.Listener {
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) autoMix?.reset()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            ) autoMix?.reset()
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            autoMix?.reset()
             if (phase == Phase.IDLE) {
                 if (postReleaseAnim != null) {
                     cancelPostRelease(restoreVolume = true, immediateEffects = true)
@@ -702,6 +744,7 @@ object CrossfadeExo {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            primary?.let { autoMix?.onPlayWhenReadyChanged(it, playWhenReady, reason) }
             if (!playWhenReady) {
                 if (phase != Phase.IDLE) {
                     abort("paused")

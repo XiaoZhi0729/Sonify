@@ -117,7 +117,7 @@ class KugouResolvingDataSource(
         val decision = QualityIntentResolver.resolve(hash, appContext)
         // 流量下本机已有更高档字节时改播它：省流量的初衷是"复用在家缓存的高音质"，
         // 而不是"看到流量就重下 128K"。只对被动偏好生效，用户为本曲显式选的档不覆盖。
-        val upgrade = cachedUpgradeFor(hash, decision)
+        val upgrade = cachedUpgradeFor(appContext, hash, decision)
         // 零网络快路径：整首缓存已在本地，连 /song/url 都不请求。失败（被 LRU 淘汰、
         // 缓存文件损坏等）静默回退到下面的联网解析，用户侧不该感知到这次尝试。
         // 近期失败过的 key 直接跳过：索引说"整首在本地"但字节读不出来时，反复重试只会
@@ -334,42 +334,6 @@ class KugouResolvingDataSource(
     }
 
     private fun viaLabel(): String = if (activeIsCacheOnly) "cache" else if (activeIsDirect) "direct" else "proxy"
-
-    /**
-     * 流量下是否该改用本机已缓存的高音源。
-     *
-     * 三个前置条件，任一不满足就不介入（返回 null，调用方完全走原路径）：
-     * 1. 网络是**计费**形态（Wi-Fi 下本来就在按偏好档拉流，不需要介入）；
-     * 2. 意图来自**被动偏好**——用户为本曲显式选的档（[IntentSource.PER_SONG]）是强意图，
-     *    拿"省流量"去覆盖它会让手选变成摆设；
-     * 3. 择优算法认为高档位确实更省（见 [CachedQualityPreference.choose]）。
-     */
-    private fun cachedUpgradeFor(
-        hash: String,
-        decision: QualityIntentResolver.Decision
-    ): CachedQualityPreference.Choice? {
-        if (decision.source != IntentSource.MOBILE_PREF) return null
-        if (NetworkObserver.kind(appContext) != NetworkKind.METERED) return null
-        return runCatching {
-            // 一次扫描取回四档事实：这是每首歌 open 路径上的成本，不做逐档重复查询
-            val facts = OnlineAudioCache.cacheFactsOf(appContext, hash)
-            val choice = CachedQualityPreference.choose(
-                intentTier = decision.tier,
-                durationMs = CacheSongIndex.durationOf(hash),
-                cachedBytes = { tier -> facts.cachedBytes[tier] ?: 0L },
-                fullyCached = { tier -> tier in facts.fullyCached },
-                estimateTotal = KugouQuality::estimateTotalBytes
-            )
-            if (choice != null) {
-                QualityTrace.log(
-                    "CACHE_UPGRADE", "hash" to hash.lowercase(),
-                    "intent" to decision.tier, "chosen" to choice.tier,
-                    "full" to choice.fullyCached, "remaining" to choice.remainingBytes
-                )
-            }
-            choice
-        }.getOrNull()
-    }
 
     /** 事实档位（服务端实际发放，可能低于请求档）优先；无事实时才落回请求档。 */
     private fun effectiveTierOf(hash: String, requestedTier: String): String =
@@ -846,6 +810,43 @@ object OnlineAudioCache {
         val cache = get(context) ?: return
         runCatching { cache.keys.toList().forEach { cache.removeResource(it) } }
     }
+}
+
+/**
+ * 流量下是否该改用本机已缓存的高音源。
+ *
+ * 三个前置条件，任一不满足就不介入（返回 null，调用方完全走原路径）：
+ * 1. 网络是**计费**形态（Wi-Fi 下本来就在按偏好档拉流，不需要介入）；
+ * 2. 意图来自**被动偏好**——用户为本曲显式选的档（[IntentSource.PER_SONG]）是强意图，
+ *    拿"省流量"去覆盖它会让手选变成摆设；
+ * 3. 择优算法认为高档位确实更省（见 [CachedQualityPreference.choose]）。
+ */
+internal fun cachedUpgradeFor(
+    appContext: Context,
+    hash: String,
+    decision: QualityIntentResolver.Decision
+): CachedQualityPreference.Choice? {
+    if (decision.source != IntentSource.MOBILE_PREF) return null
+    if (NetworkObserver.kind(appContext) != NetworkKind.METERED) return null
+    return runCatching {
+        // 一次扫描取回四档事实：这是每首歌 open 路径上的成本，不做逐档重复查询
+        val facts = OnlineAudioCache.cacheFactsOf(appContext, hash)
+        val choice = CachedQualityPreference.choose(
+            intentTier = decision.tier,
+            durationMs = CacheSongIndex.durationOf(hash),
+            cachedBytes = { tier -> facts.cachedBytes[tier] ?: 0L },
+            fullyCached = { tier -> tier in facts.fullyCached },
+            estimateTotal = KugouQuality::estimateTotalBytes
+        )
+        if (choice != null) {
+            QualityTrace.log(
+                "CACHE_UPGRADE", "hash" to hash.lowercase(),
+                "intent" to decision.tier, "chosen" to choice.tier,
+                "full" to choice.fullyCached, "remaining" to choice.remainingBytes
+            )
+        }
+        choice
+    }.getOrNull()
 }
 
 /** 供 ExoPlayer.Builder 使用的媒体源工厂：默认媒体源 + 惰性解析数据源。 */

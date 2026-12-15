@@ -239,11 +239,17 @@ private fun QueueAndHistorySection() {
 @Composable
 private fun TransitionSection() {
     val crossfadeEnabled = SettingsLibrary.CrossfadeEnabled
-    val isSmart = SettingsLibrary.isSmartCrossfade()
+    val modes = listOf(
+        SettingsLibrary.CROSSFADE_MODE_SMOOTH,
+        SettingsLibrary.CROSSFADE_MODE_SMART,
+        SettingsLibrary.CROSSFADE_MODE_AUTOMIX,
+    )
 
     val smoothModeLabel = stringResource(id = R.string.settings_play_crossfade_mode_smooth)
     val smartModeLabel = stringResource(id = R.string.settings_play_crossfade_mode_smart)
-    val modeOptions = listOf(smoothModeLabel, smartModeLabel)
+    val modeOptions = listOf(
+        smoothModeLabel, smartModeLabel, stringResource(R.string.settings_play_crossfade_mode_automix)
+    )
 
     val fxLabels = listOf(
         stringResource(id = R.string.settings_playback_tier_soft),
@@ -262,6 +268,7 @@ private fun TransitionSection() {
             desc = stringResource(id = R.string.settings_play_crossfade_desc),
             onClick = {
                 SettingsLibrary.CrossfadeEnabled = !SettingsLibrary.CrossfadeEnabled
+                if (!SettingsLibrary.CrossfadeEnabled) CrossfadeExo.abort("setting_off")
             },
             checkedLambda = { SettingsLibrary.CrossfadeEnabled }
         )
@@ -279,14 +286,10 @@ private fun TransitionSection() {
                     desc = stringResource(id = R.string.settings_play_crossfade_mode_desc),
                     items = modeOptions,
                     selectedIndexProvider = {
-                        if (SettingsLibrary.isSmartCrossfade()) 1 else 0
+                        modes.indexOf(SettingsLibrary.CrossfadeMode).coerceAtLeast(0)
                     },
                     onSelectIndex = { index ->
-                        val nextMode = if (index == 1) {
-                            SettingsLibrary.CROSSFADE_MODE_SMART
-                        } else {
-                            SettingsLibrary.CROSSFADE_MODE_SMOOTH
-                        }
+                        val nextMode = modes[index]
                         if (SettingsLibrary.CrossfadeMode != nextMode) {
                             SettingsLibrary.CrossfadeMode = nextMode
                             CrossfadeExo.abort("mode_changed")
@@ -297,10 +300,12 @@ private fun TransitionSection() {
                 Divider()
 
                 AnimatedContent(
-                    targetState = isSmart,
+                    targetState = SettingsLibrary.CrossfadeMode,
                     label = "crossfadeModeDetail"
-                ) { smartMode ->
-                    if (smartMode) {
+                ) { mode ->
+                    if (mode == SettingsLibrary.CROSSFADE_MODE_AUTOMIX) {
+                        AutoMixSettings()
+                    } else if (mode == SettingsLibrary.CROSSFADE_MODE_SMART) {
                         SegmentedItem(
                             title = stringResource(id = R.string.settings_play_smart_fx_intensity),
                             items = fxLabels,

@@ -313,6 +313,8 @@ fun MusicQualityIndicator(onExpandedChanged: (Boolean) -> Unit = {}) {
                 } else if (music.value != null) {
                     // 过渡态只保留无底座纯文字并逐字柔波浮起与扫光辉光；非过渡态恢复标准音质胶囊底框
                     val label = when (transitionMode) {
+                        TransitionDisplayMode.AUTOMIX ->
+                            stringResource(id = R.string.settings_play_crossfade_mode_automix)
                         TransitionDisplayMode.SMART ->
                             stringResource(id = R.string.settings_play_crossfade_mode_smart)
                         TransitionDisplayMode.SMOOTH ->

@@ -13,6 +13,7 @@ import yos.music.player.code.utils.lrc.LyricEntry
 enum class TransitionDisplayMode {
     SMOOTH,
     SMART,
+    AUTOMIX,
 }
 
 @Stable

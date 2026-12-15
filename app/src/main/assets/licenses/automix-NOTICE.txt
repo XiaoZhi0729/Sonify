@@ -1,0 +1,16 @@
+Sonify AutoMix
+
+Adapted from MeiloX 2.0.1 (https://github.com/NEORUAA/MeiloX),
+GPL version 3, see the project LICENSE and https://www.gnu.org/licenses/gpl-3.0.html.
+Includes work from Mei (https://github.com/ljyh223/Mei, Apache License 2.0,
+https://www.apache.org/licenses/LICENSE-2.0) and algorithms based on MeloX
+(https://github.com/youshen2/MeloX, GPL version 3).
+Sonify changes (2026-12-15): Android audio sources, JNI binding, build,
+playback control, user speed and volume handling, and settings.
+
+BeatNet by Mojtaba Heydari, https://github.com/mjhydri/BeatNet
+Model licensed under Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+MeiloX supplies converted weights from the generic model_1_weights.pt for
+native inference on 32-second windows (1 x 1600 x 272). Sonify embeds
+those weights unchanged and runs the feature extraction and decoder locally.
