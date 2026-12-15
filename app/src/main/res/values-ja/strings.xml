@@ -376,6 +376,8 @@
     <string name="settings_performance_lyric_hdr_effect">HDR ハイライト（実験的）</string>
     <string name="settings_performance_lyric_hdr_effect_desc">Android 14 以上と HDR 対応ディスプレイが必要で、それ以外では加算合成の発光に戻ります。強度が高いほどバッテリーを消費します。</string>
     <string name="settings_performance_lyric_hdr_strength">ハイライトの強さ</string>
+    <string name="settings_performance_lyric_idle_60hz">待機時に 60Hz へ切替</string>
+    <string name="settings_performance_lyric_idle_60hz_desc">歌詞画面で 3 秒間操作がないと省電力のため自動的に 60Hz へ下げ、画面に触れると即座に高リフレッシュレートへ戻します。</string>
     <string name="settings_performance_lyric_title">歌詞表示</string>
     <string name="settings_performance_lyric_style">スタイル</string>
     <string name="settings_performance_lyric_style_font_weight">フォントの太さ</string>

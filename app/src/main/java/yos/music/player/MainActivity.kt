@@ -196,8 +196,11 @@ import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.Player.REPEAT_MODE_ONE
 import yos.music.player.code.MediaController
 import yos.music.player.code.MediaController.mediaControl
+import android.view.MotionEvent
 import yos.music.player.code.hdr.LyricHdrWindowGate
+import yos.music.player.code.systemui.LyricIdleRefreshRateWindowGate
 import yos.music.player.code.systemui.StatusBarAutoHideWindowGate
+import yos.music.player.code.systemui.WindowRefreshRateTouchTracker
 import yos.music.player.code.YosPlaybackService
 import yos.music.player.code.utils.others.GlassDiagnostics
 import yos.music.player.code.utils.others.GlassProbe
@@ -318,6 +321,9 @@ class MainActivity : BaseActivity() {
     private val mainViewModel: MainViewModel by viewModels()
 
     private val imageViewModel: ImageViewModel by viewModels()
+
+    /** 歌词页无操作降 60Hz 门禁的窗口级触摸/焦点跟踪器。 */
+    private val lyricIdleTouchTracker = WindowRefreshRateTouchTracker()
 
     /**
      * 开屏交接标志：Compose 的启动幕布已经画出第一帧。
@@ -1619,6 +1625,14 @@ class MainActivity : BaseActivity() {
                             rememberSaveable(key = "MainActivity_nowPageNowPlaying") {
                                 mutableStateOf(Album)
                             }
+                        // 歌词页无操作 3 秒自动降 60Hz（设置项默认开启）。与 HDR / 自动隐藏状态栏
+                        // 同范式的 Activity 级窗口属性门禁，触摸按下时在 dispatchTouchEvent 内同步恢复高刷。
+                        LyricIdleRefreshRateWindowGate(
+                            progress = { yosBottomSheetConfig.progress },
+                            currentPage = { nowPageNowPlaying.value },
+                            shellTransitionActive = { dragActive.value || playerMotionJob.value != null },
+                            touchTracker = lyricIdleTouchTracker,
+                        )
 
                         // 封面单层接管绘制（唯一封面权威）。
                         //
@@ -3426,7 +3440,23 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        lyricIdleTouchTracker.onTouchEvent(window, ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        lyricIdleTouchTracker.onGenericMotionEvent(window, ev)
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        lyricIdleTouchTracker.onWindowFocusChanged(window, hasFocus)
+    }
+
     override fun onPause() {
+        lyricIdleTouchTracker.onPause(window)
         super.onPause()
         if (waitingOnboardingReveal) {
             hasLeftForOnboarding = true

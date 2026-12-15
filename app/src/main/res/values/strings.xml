@@ -463,6 +463,8 @@
     <string name="settings_performance_lyric_hdr_effect">HDR highlight (experimental)</string>
     <string name="settings_performance_lyric_hdr_effect_desc">Needs Android 14 or later and an HDR display; otherwise it falls back to additive blooming. Higher strength drains the battery faster.</string>
     <string name="settings_performance_lyric_hdr_strength">Highlight strength</string>
+    <string name="settings_performance_lyric_idle_60hz">60 Hz when idle</string>
+    <string name="settings_performance_lyric_idle_60hz_desc">Lowers refresh rate to 60 Hz after 3s without touch on the lyrics page to save battery; restores high refresh rate immediately on touch.</string>
     <string name="settings_performance_lyric_title">Lyric Display</string>
     <string name="settings_performance_lyric_style">Style</string>
     <string name="settings_performance_lyric_style_font_weight">Font Weight</string>

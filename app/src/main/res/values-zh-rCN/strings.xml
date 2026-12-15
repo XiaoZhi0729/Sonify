@@ -462,6 +462,8 @@
     <string name="settings_performance_lyric_hdr_effect">HDR 高光（实验性）</string>
     <string name="settings_performance_lyric_hdr_effect_desc">需要 Android 14 以上和支持 HDR 的屏幕，否则自动退回叠加泛光；强度越高越耗电。</string>
     <string name="settings_performance_lyric_hdr_strength">高光强度</string>
+    <string name="settings_performance_lyric_idle_60hz">无操作降 60 帧</string>
+    <string name="settings_performance_lyric_idle_60hz_desc">在歌词页面 3 秒无触摸操作后自动降至 60Hz 省电，触摸屏幕立即恢复高刷。</string>
     <string name="settings_performance_lyric_title">歌词显示</string>
     <string name="settings_performance_lyric_style">样式</string>
     <string name="settings_performance_lyric_style_font_weight">字体字重</string>

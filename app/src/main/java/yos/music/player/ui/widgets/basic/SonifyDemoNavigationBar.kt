@@ -38,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -102,7 +101,6 @@ import io.github.neoruaa.glasmio.glass.rememberBottomControlContactMember
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
-import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
@@ -467,15 +465,6 @@ internal fun <T> SonifyDemoNavigationBar(
             val selectionPressProgressState = remember(selectionMotion, selectionFeedbackEnabled) {
                 derivedStateOf { if (selectionFeedbackEnabled.value) selectionMotion.pressProgress else 0f }
             }
-            // 静止门禁：仅在按压、横向拖动或切 Tab 弹簧运动时挂载 4 层原生水滴透镜，静止滚动期零开销
-            val lensActive by remember(appearance, selectionMotion, offsetAnimation, indicatorSettled, hasSelection) {
-                derivedStateOf {
-                    hasSelection &&
-                        !indicatorSettled &&
-                        appearance.usesRefraction &&
-                        (selectionMotion.isLensActive || abs(offsetAnimation.value) > 0.5f)
-                }
-            }
             val interactiveHighlight = remember(
                 animationScope, isLtr, fullWidthPx, compactWidthPx, paddingPx, selectionMotion,
             ) {
@@ -738,39 +727,6 @@ internal fun <T> SonifyDemoNavigationBar(
             }
             val selectedTabPanelScale: () -> Float = remember(panelPressScale) { { panelPressScale.value } }
 
-            // 静止态选中胶囊（零离屏 FBO，与原生静息亮暗胶囊一致；按压/滑动/切 Tab 时由原生透镜接管）
-            val restingPillModifier = Modifier.drawBehind {
-                if (!hasSelection || indicatorSettled || lensActive) return@drawBehind
-                val progress = compactState.value
-                val visibility = (1f - progress).coerceIn(0f, 1f)
-                if (visibility <= 0.001f) return@drawBehind
-                val inset = 4.dp.toPx()
-                val pillHeight = (size.height - inset * 2f).coerceAtLeast(0f)
-                val pillWidth = lerp(selectionMotion.widthPx, compactInnerWidthPx, progress).coerceAtLeast(0f)
-                val currentWidth = size.width
-                val tabCenter = if (isLtr) {
-                    inset + selectionMotion.centerPx
-                } else {
-                    fullWidthPx - inset - selectionMotion.centerPx
-                }
-                val targetLeft = lerp(tabCenter - pillWidth / 2f, compactWidthPx / 2f - pillWidth / 2f, progress)
-                val left = if (progress == 0f) {
-                    targetLeft.coerceIn(inset, (currentWidth - inset - pillWidth).coerceAtLeast(inset))
-                } else {
-                    targetLeft.coerceIn(inset, (currentWidth - inset - pillWidth).coerceAtLeast(inset))
-                }
-                val baseAlpha = if (isLight) 0.08f else 0.14f
-                val pillColor = if (isLight) Color.Black.copy(alpha = baseAlpha * visibility)
-                else Color.White.copy(alpha = baseAlpha * visibility)
-                val radius = pillHeight / 2f
-                drawRoundRect(
-                    color = pillColor,
-                    topLeft = Offset(left, inset),
-                    size = Size(pillWidth, pillHeight),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-            }
-
             CompositionLocalProvider(
                 LocalSonifyDemoTabScale provides visibleTabContentScale,
                 LocalViewConfiguration provides navigationViewConfiguration,
@@ -791,9 +747,8 @@ internal fun <T> SonifyDemoNavigationBar(
                                 .then(commonTransform)
                                 .then(
                                     if (appearance.usesBackdrop && !sharesContactSurface) {
-                                        Modifier.conditionalLayerBackdrop(
+                                        Modifier.layerBackdrop(
                                             backdrop = ownBarBackdrop,
-                                            captureEnabled = lensActive,
                                             reuseContent = true,
                                         )
                                     } else {
@@ -809,7 +764,6 @@ internal fun <T> SonifyDemoNavigationBar(
                     modifier = Modifier
                         .then(surfaceSizeModifier)
                         .then(commonTransform)
-                        .then(restingPillModifier)
                         .then(if (compactMode) Modifier.clearAndSetSemantics {} else Modifier)
                         .padding(horizontal = 4.dp)
                         .sonifyNavContentPadding { 4.dp }
@@ -883,8 +837,8 @@ internal fun <T> SonifyDemoNavigationBar(
                 }
             }
 
-            // 隐藏选中内容源行 + 原生 TabBarIndicator 透镜：仅在按压/拖动/切 Tab 动画期激活
-            if (lensActive) {
+            // 隐藏选中内容源行 + 原生 TabBarIndicator 透镜（1:1 Glasmio 管线，静止与运动态一致）
+            if (hasSelection && !indicatorSettled && appearance.usesRefraction) {
                 CompositionLocalProvider(
                     LocalSonifyDemoTabScale provides lensSourceTabContentScale,
                     LocalViewConfiguration provides navigationViewConfiguration,
@@ -940,7 +894,9 @@ internal fun <T> SonifyDemoNavigationBar(
                         }
                     }
                 }
+            }
 
+            if (hasSelection && !indicatorSettled) {
                 CompositionLocalProvider(LocalViewConfiguration provides navigationViewConfiguration) {
                     Box(
                         modifier = Modifier
@@ -950,19 +906,40 @@ internal fun <T> SonifyDemoNavigationBar(
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .sonifyTabLensGeometry { selectionPressProgressState.value }
+                                .sonifyTabLensGeometry {
+                                    if (appearance.usesRefraction) selectionPressProgressState.value else 0f
+                                }
                                 .drawPlainBackdrop(
-                                    backdrop = sourceBackdrop,
+                                    backdrop = if (appearance.usesRefraction) sourceBackdrop else emptyBackdrop(),
                                     shape = capsuleShape,
                                     effects = {
-                                        nativeControlLens(
-                                            style = NativeControlLensStyle.TabBarIndicator,
-                                            liftProgress = selectionPressProgressState.value,
-                                            isDark = !isLight,
-                                            liftedContent = tabsBackdrop,
-                                        )
+                                        if (appearance.usesRefraction) {
+                                            nativeControlLens(
+                                                style = NativeControlLensStyle.TabBarIndicator,
+                                                liftProgress = selectionPressProgressState.value,
+                                                isDark = !isLight,
+                                                liftedContent = tabsBackdrop,
+                                            )
+                                        }
                                     },
                                     layerBlock = indicatorBackdropLayerBlock,
+                                    onDrawSurface = {
+                                        if (!appearance.usesRefraction) {
+                                            val indicatorBaseColor = if (isLight) {
+                                                Color.Black.copy(alpha = 0.10f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.10f)
+                                            }
+                                            drawRect(
+                                                androidx.compose.ui.graphics.lerp(
+                                                    indicatorBaseColor,
+                                                    containerColor,
+                                                    compactState.value,
+                                                ),
+                                                alpha = 1f - compactState.value,
+                                            )
+                                        }
+                                    },
                                 ),
                         )
                     }

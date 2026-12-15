@@ -79,6 +79,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -1295,26 +1296,32 @@ private fun CommentsList(
         }.collect { nearBottom -> if (nearBottom) state.loadMore() }
     }
 
+    val configuration = LocalConfiguration.current
+    val isPhoneLandscape = configuration.smallestScreenWidthDp < 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val topPadding = if (isPhoneLandscape) 12.dp else 24.dp
+
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(top = 24.dp, bottom = 24.dp + bottomExtra),
+        contentPadding = PaddingValues(top = topPadding, bottom = 24.dp + bottomExtra),
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
-                // 固定 24dp 渐隐：此前按列表高度 1/15 渐隐，静止时第一个分组标题
-                // 正好落在渐隐区里，文字上半截是半透明的。
-                val fade = 24.dp.toPx()
+                // 固定渐隐：手机横屏收紧到 12dp 与列表顶距一致，竖屏/平板维持 24dp，
+                // 避免静止时首行落在渐隐区里导致上半截发灰。
+                val topFade = topPadding.toPx()
+                val bottomFade = 24.dp.toPx()
                 val top = Brush.verticalGradient(
                     0f to Color.Transparent, 1f to Color.Black,
-                    startY = 0f, endY = fade
+                    startY = 0f, endY = topFade
                 )
                 // 渐隐下沿 = 视口底部 − 输入框抬起量（在 draw 期读 State，
                 // 键盘抬升动画的每一帧都会让本缓存失效重算，渐隐与输入框同步走）
-                val bottomEdge = (size.height - bottomFadeInsetPx()).coerceAtLeast(fade)
+                val bottomEdge = (size.height - bottomFadeInsetPx()).coerceAtLeast(bottomFade)
                 val bottom = Brush.verticalGradient(
                     0f to Color.Black, 1f to Color.Transparent,
-                    startY = bottomEdge - fade, endY = bottomEdge
+                    startY = bottomEdge - bottomFade, endY = bottomEdge
                 )
                 onDrawWithContent {
                     drawContent()
@@ -1375,7 +1382,7 @@ private fun SectionHeader(title: String) {
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
-            .padding(horizontal = 30.dp)
+            .padding(horizontal = yos.music.player.ui.pages.BottomPlayingBarHorizontalPadding)
             .padding(top = 10.dp, bottom = 2.dp)
             .overlayEffect()
             .alpha(0.55f)
@@ -1462,7 +1469,7 @@ private fun CommentItem(
                     onDelete(comment, null)
                 }) else null
             )
-            .padding(horizontal = 30.dp)
+            .padding(horizontal = yos.music.player.ui.pages.BottomPlayingBarHorizontalPadding)
             .padding(top = 10.dp, bottom = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -1908,7 +1915,7 @@ private fun CommentsStatus(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 30.dp),
+            .padding(horizontal = yos.music.player.ui.pages.BottomPlayingBarHorizontalPadding),
         contentAlignment = Alignment.Center
     ) {
         when {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +30,10 @@ private val HeaderTopPadding = 10.dp
  */
 private val HeaderTopPaddingTabletPortrait = 24.dp
 
+/** 手机横屏的头部行高与顶部内边距：压缩留白，把空间让给评论/队列列表。 */
+private val HeaderTopPaddingPhoneLandscape = 0.dp
+private val HeaderMinHeightPhoneLandscape = 48.dp
+
 /**
  * 播放页二级页（播放列表 / 评论）共用的头部行几何。
  *
@@ -38,20 +43,24 @@ private val HeaderTopPaddingTabletPortrait = 24.dp
 @Composable
 internal fun PlayerPageHeaderRow(content: @Composable RowScope.() -> Unit) {
     val configuration = LocalConfiguration.current
-    val topPadding = if (
-        configuration.screenWidthDp >= 600 &&
+    val isPhoneLandscape = configuration.smallestScreenWidthDp < 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val isTabletPortrait = configuration.screenWidthDp >= 600 &&
         configuration.screenHeightDp > configuration.screenWidthDp
-    ) {
-        HeaderTopPaddingTabletPortrait
-    } else {
-        HeaderTopPadding
+    val topPadding = when {
+        isPhoneLandscape -> HeaderTopPaddingPhoneLandscape
+        isTabletPortrait -> HeaderTopPaddingTabletPortrait
+        else -> HeaderTopPadding
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 30.dp)
+            .padding(horizontal = BottomPlayingBarHorizontalPadding)
             .padding(top = topPadding)
-            .height(65.dp),
+            .then(
+                if (isPhoneLandscape) Modifier.heightIn(min = HeaderMinHeightPhoneLandscape)
+                else Modifier.height(65.dp)
+            ),
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )

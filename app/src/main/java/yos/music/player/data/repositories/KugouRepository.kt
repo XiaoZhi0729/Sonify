@@ -3208,6 +3208,24 @@ object KugouRepository {
     }
 
     /**
+     * 仅在尚无任何事实时写入 [QualityVerdict.UNKNOWN]：
+     * 用于冷启动未播歌时后台预取失败（离线无缓存/未登录等）收敛为"未知"，
+     * 避免胶囊永久卡在 "..."；绝不覆盖已有的真实事实。
+     */
+    fun markFactUnknownIfAbsent(
+        hash: String,
+        intentTier: String,
+        intentSource: IntentSource
+    ) {
+        val lower = hash.lowercase()
+        val unknown = QualityFact.of(intentTier, intentSource, null, null, null)
+        if (factByHash.putIfAbsent(lower, unknown) == null) {
+            actualQualityVersion.intValue++
+            QualityTrace.log("FACT_UNKNOWN", "hash" to lower, "intent" to intentTier)
+        }
+    }
+
+    /**
      * 记录解码器观测档位（交叉校验）。
      *
      * 在线流的 bitrate 实测常为 -1（FLAC 头不声明码率），拿它推翻服务端回写会造成大量

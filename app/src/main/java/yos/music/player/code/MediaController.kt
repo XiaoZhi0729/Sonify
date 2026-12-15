@@ -116,9 +116,11 @@ import yos.music.player.data.listentogether.shouldPromptGuestPlay
 import yos.music.player.data.listentogether.toRoomSong
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.uri
+import yos.music.player.data.objects.CacheSongIndex
 import yos.music.player.data.objects.MainViewModelObject
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.data.objects.PersonalFmObject
+import yos.music.player.data.repositories.CachedQualityPreference
 import yos.music.player.data.repositories.FavoriteRepository
 import yos.music.player.data.repositories.IntentSource
 import yos.music.player.data.repositories.KugouAuthInvalidException
@@ -126,6 +128,8 @@ import yos.music.player.data.repositories.KugouNotLoggedInException
 import yos.music.player.data.repositories.KugouVerificationRequiredException
 import yos.music.player.data.repositories.KugouSignatureRejectedException
 import yos.music.player.data.repositories.KugouTokenRejectedException
+import yos.music.player.data.repositories.NetworkKind
+import yos.music.player.data.repositories.NetworkObserver
 import yos.music.player.data.repositories.PlaybackRequestPurpose
 import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.KugouRepository
@@ -300,6 +304,81 @@ object MediaController {
 
     /** 上一次切换的协程 Job：新意图取消旧探测（采用最新意图，不排队也不防抖）。 */
     private var qualitySwitchJob: Job? = null
+
+    /** 冷启动暂不播放时在后台轻量预取当前在线曲目的音质事实，避免音质胶囊卡在 "..."。 */
+    private var idleQualityPrefetchJob: Job? = null
+
+    /**
+     * 在不调用 `ExoPlayer.prepare()` 的前提下预取当前在线曲目的音质事实：
+     * - 优先检查本地整首缓存（零网络），命中则直接写入 [KugouRepository.recordCachedPlayback]；
+     * - 否则以 [PlaybackRequestPurpose.QUALITY_PROBE] 走一次轻量解析（同时预热 `urlCache` 与能力表）；
+     * - 失败（离线无缓存/未登录等）时仅在仍为当前曲目且尚无事实时标记 [QualityVerdict.UNKNOWN]，不弹错误、不跳歌。
+     */
+    fun prefetchIdleOnlineQuality(hash: String) {
+        val normalizedHash = hash.lowercase()
+        if (KugouRepository.factOf(normalizedHash) != null) return
+        val ctx = appContext ?: return
+        idleQualityPrefetchJob?.cancel()
+        idleQualityPrefetchJob = CoroutineScope(Dispatchers.IO).launch {
+            if (KugouRepository.factOf(normalizedHash) != null) return@launch
+            val decision = QualityIntentResolver.resolve(normalizedHash, ctx)
+            val cacheFacts = runCatching { OnlineAudioCache.cacheFactsOf(ctx, normalizedHash) }
+                .getOrDefault(OnlineAudioCache.CacheFacts.EMPTY)
+            val upgrade = if (
+                decision.source == IntentSource.MOBILE_PREF &&
+                NetworkObserver.kind(ctx) == NetworkKind.METERED
+            ) {
+                runCatching {
+                    CachedQualityPreference.choose(
+                        intentTier = decision.tier,
+                        durationMs = CacheSongIndex.durationOf(normalizedHash),
+                        cachedBytes = { tier -> cacheFacts.cachedBytes[tier] ?: 0L },
+                        fullyCached = { tier -> tier in cacheFacts.fullyCached },
+                        estimateTotal = KugouQuality::estimateTotalBytes
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (upgrade != null && upgrade.fullyCached) {
+                KugouRepository.recordCachedPlayback(
+                    normalizedHash,
+                    decision.tier,
+                    decision.source,
+                    upgrade.tier
+                )
+                return@launch
+            }
+            if (decision.tier in cacheFacts.fullyCached) {
+                KugouRepository.recordCachedPlayback(
+                    normalizedHash,
+                    decision.tier,
+                    decision.source,
+                    decision.tier
+                )
+                return@launch
+            }
+            val targetTier = upgrade?.tier ?: decision.tier
+            try {
+                KugouRepository.resolvePlayUrlDetailedBlocking(
+                    normalizedHash,
+                    targetTier,
+                    decision.source,
+                    PlaybackRequestPurpose.QUALITY_PROBE
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (currentOnlineHash()?.equals(normalizedHash, ignoreCase = true) == true) {
+                    KugouRepository.markFactUnknownIfAbsent(
+                        normalizedHash,
+                        decision.tier,
+                        decision.source
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * 播放页/更多菜单选档：**只作用于本首**，不触碰设置页的 WiFi/流量偏好（A4/A5）。
@@ -1360,12 +1439,15 @@ object MediaController {
                     mediaControl?.let { YosPlaybackService().setCustomButtons(it) }
                 }
                 if (play) {
+                    idleQualityPrefetchJob?.cancel()
                     // 先把 playWhenReady 置 true 再 prepare：否则瞬间失败（如未登录/负缓存）
                     // 会以 playWhenReady=false 抵达 onPlayerError，被当成后台预载静默吞掉。
                     mediaControl?.fadePlay()
                     mediaControl?.prepare()
                 } else if (OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = false, isOnline = isOnlineTarget)) {
                     mediaControl?.prepare()
+                } else if (isOnlineTarget) {
+                    targetItem.uri?.lastPathSegment?.let { prefetchIdleOnlineQuality(it) }
                 }
             }
 
@@ -1440,10 +1522,13 @@ object MediaController {
             val index = controller.currentMediaItemIndex
             val position = controller.currentPosition
             val playWhenReady = controller.playWhenReady
+            val wasIdle = controller.playbackState == Player.STATE_IDLE
             // 重建后在 READY 时按绝对毫秒重新定位：这次 seek 走的是**新解析出来的**
             // SeekMap，比在旧源上 seek 更可靠；失败也不影响播放（最多回到 0）。
             controller.setMediaItems(list.map { it.toMediaItem() }, index, position)
-            controller.prepare()
+            if (!wasIdle || playWhenReady) {
+                controller.prepare()
+            }
             // setMediaItems 的 startPosition 对无损 FLAC 不总被采纳（帧对齐会向前回退），
             // 这里不再二次 seek：二次 seek 会把刚建好的缓冲再打掉一次，反而更糟。
             // 播放态由 setMediaItems 保留，显式恢复一次以防重建把 playWhenReady 打回 false。

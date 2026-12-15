@@ -423,6 +423,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 歌词页无操作 3 秒后自动降至 60Hz 刷新率省电，触摸屏幕立即恢复高刷。
+     */
+    var LyricIdle60Hz by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_lyric_idle_60hz",
+        initialValue = true
+    )
+
+    /**
      * 通知栏歌词：把当前歌词行写进媒体会话的标题。
      *
      * 通知栏、锁屏、系统媒体控件与车机 AVRCP 读的都是同一条 MediaSession 的
@@ -1167,6 +1176,7 @@ object SettingsLibrary {
         lyricsMotionSettings.reset()
         LyricHdrEffect = false
         LyricHdrStrength = 0.6f
+        LyricIdle60Hz = true
         NotificationLyricEnabled = true
         LyricFontScale = 1.0f
         LyricLandscapeFontScaleIndependent = false

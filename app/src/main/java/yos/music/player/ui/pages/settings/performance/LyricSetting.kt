@@ -507,6 +507,18 @@ private fun LyricSettingContent(
                 Divider()
                 LyricHdrStrengthItem()
             }
+
+            Divider()
+
+            SwitchItem(
+                title = stringResource(id = R.string.settings_performance_lyric_idle_60hz),
+                desc = stringResource(id = R.string.settings_performance_lyric_idle_60hz_desc),
+                onClick = {
+                    SettingsLibrary.LyricIdle60Hz =
+                        !SettingsLibrary.LyricIdle60Hz
+                },
+                checkedLambda = { SettingsLibrary.LyricIdle60Hz }
+            )
         }
 
         GroupSpacer()

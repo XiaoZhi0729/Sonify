@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -80,7 +79,6 @@ import io.github.neoruaa.glasmio.glass.nativeControlLens
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.Backdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
@@ -287,11 +285,6 @@ fun <T> SonifyGlasmioTabBar(
         val indicatorWidthPx by remember(animation) {
             derivedStateOf { animation.widthPx.roundToInt().coerceAtLeast(1) }
         }
-        val lensActive by remember(appearance, animation, dragOffset) {
-            derivedStateOf {
-                appearance.usesRefraction && (animation.isLensActive || abs(dragOffset.value) > 0.5f)
-            }
-        }
         var previousSelection by remember(animation) { mutableIntStateOf(selectedIndex) }
         LaunchedEffect(animation, isInteractive, selectedIndex, centers, widthsPx) {
             val selectionChanged = previousSelection != selectedIndex
@@ -360,9 +353,8 @@ fun <T> SonifyGlasmioTabBar(
                 }
                 .then(
                     if (appearance.usesBackdrop) {
-                        Modifier.conditionalLayerBackdrop(
+                        Modifier.layerBackdrop(
                             backdrop = trackBackdrop,
-                            captureEnabled = lensActive,
                             reuseContent = true,
                         )
                     } else {
@@ -504,38 +496,16 @@ fun <T> SonifyGlasmioTabBar(
             }
         }
 
-        // 静止态直接绘制零离屏层的选中胶囊底色（与 Glasmio 原生静息亮暗胶囊一致），仅按压/滑动/切页时启用 3 层水滴透镜
-        val restingPillBehind = Modifier.drawBehind {
-            if (selectedIndex < 0 || lensActive) return@drawBehind
-            val inset = GlasmioTabBarDefaults.ContentPadding.toPx()
-            val pillHeight = (size.height - inset * 2f).coerceAtLeast(0f)
-            val pillWidth = animation.widthPx.coerceAtLeast(0f)
-            val centerInContent = if (isLtr) {
-                animation.centerPx
-            } else {
-                (size.width - inset * 2f) - animation.centerPx
-            }
-            val left = (inset + centerInContent - pillWidth / 2f).coerceIn(inset, (size.width - inset - pillWidth).coerceAtLeast(inset))
-            val radius = pillHeight / 2f
-            drawRoundRect(
-                color = if (colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
-                topLeft = Offset(left, inset),
-                size = Size(pillWidth, pillHeight),
-                cornerRadius = CornerRadius(radius, radius),
-            )
-        }
-
         Row(
             Modifier
                 .fillMaxSize()
                 .then(panelTransform)
-                .then(restingPillBehind)
                 .padding(GlasmioTabBarDefaults.ContentPadding),
         ) {
             Labels(interactive = true)
         }
 
-        if (selectedIndex >= 0 && lensActive) {
+        if (selectedIndex >= 0 && appearance.usesRefraction) {
             Row(
                 Modifier
                     .fillMaxSize()
@@ -552,7 +522,7 @@ fun <T> SonifyGlasmioTabBar(
             }
         }
 
-        if (selectedIndex >= 0 && lensActive) {
+        if (selectedIndex >= 0) {
             Box(
                 Modifier
                     .align(AbsoluteAlignment.TopLeft)
@@ -575,7 +545,7 @@ fun <T> SonifyGlasmioTabBar(
                     Modifier
                         .fillMaxSize()
                         .layout { measurable, constraints ->
-                            val progress = animation.pressProgress
+                            val progress = if (appearance.usesRefraction) animation.pressProgress else 0f
                             val width = (constraints.maxWidth + 16.dp.toPx() * progress).roundToInt().coerceAtLeast(1)
                             val height = (constraints.maxHeight + 16.dp.toPx() * progress).roundToInt().coerceAtLeast(1)
                             val child = measurable.measure(Constraints.fixed(width, height))
@@ -585,20 +555,25 @@ fun <T> SonifyGlasmioTabBar(
                         }
                         .testTag("LandscapeNavigationLiftedLens")
                         .drawPlainBackdrop(
-                            backdrop = indicatorBackdrop,
+                            backdrop = if (appearance.usesRefraction) indicatorBackdrop else emptyBackdrop(),
                             shape = capsuleShape,
                             effects = {
-                                nativeControlLens(
-                                    style = NativeControlLensStyle.TabBarIndicator,
-                                    liftProgress = animation.pressProgress,
-                                    isDark = colors.isDark,
-                                    liftedContent = labelsBackdrop,
-                                )
+                                if (appearance.usesRefraction) {
+                                    nativeControlLens(
+                                        style = NativeControlLensStyle.TabBarIndicator,
+                                        liftProgress = animation.pressProgress,
+                                        isDark = colors.isDark,
+                                        liftedContent = labelsBackdrop,
+                                    )
+                                }
                             },
                             layerBlock = {
                                 scaleX = panelScale() * animation.scaleX
                                 scaleY = panelScale() * animation.scaleY
                                 translationX = animation.flexOffsetPx * if (isLtr) 1f else -1f
+                            },
+                            onDrawSurface = {
+                                if (!appearance.usesRefraction) drawRect(colors.content.copy(alpha = 0.1f))
                             },
                         ),
                 )

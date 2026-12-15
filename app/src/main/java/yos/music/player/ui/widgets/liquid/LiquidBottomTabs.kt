@@ -73,7 +73,6 @@ import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
-import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
@@ -393,45 +392,39 @@ fun LiquidBottomTabs(
             val containerFallbackDraw: DrawScope.() -> Unit = remember(containerColor) {
                 { drawRect(containerColor) }
             }
-            // 静止态门禁：未按压/拖动/切页弹簧运动时跳过 4 层 TabBarIndicator 离屏透镜与隐藏内容行，
-            // 直接在可见行内绘制等观感静息胶囊 + 强调色图标文字；按压/滑动/切 Tab 瞬间无缝升起原生水滴透镜。
-            val indicatorLensActive by remember(useNativeTabLens, selectionMotion, offsetAnimation) {
-                derivedStateOf {
-                    useNativeTabLens && (
-                        selectionMotion.isLensActive ||
-                            abs(offsetAnimation.value) > 0.5f
-                        )
-                }
-            }
+            // 仅在非原生折射（实心胶囊 / 低版本回退）时绘制静态胶囊底色；原生玻璃态全程保持 TabBarIndicator 统一材质
             val fallbackIndicatorBehind = remember(
                 selectionMotion,
                 isLight,
                 isLtr,
                 fullWidthPx,
                 paddingPx,
-                indicatorLensActive,
+                useNativeTabLens,
             ) {
-                Modifier.drawBehind {
-                    if (indicatorLensActive) return@drawBehind
-                    val inset = BottomBarInnerPadding.toPx()
-                    val pillHeight = (size.height - inset * 2f).coerceAtLeast(0f)
-                    val pillWidth = selectionMotion.widthPx.coerceAtLeast(0f)
-                    val maxX = (size.width - inset * 2f - pillWidth).coerceAtLeast(0f)
-                    val centerInContent = if (isLtr) {
-                        selectionMotion.centerPx
-                    } else {
-                        (size.width - inset * 2f) - selectionMotion.centerPx
+                if (useNativeTabLens) {
+                    Modifier
+                } else {
+                    Modifier.drawBehind {
+                        val inset = BottomBarInnerPadding.toPx()
+                        val pillHeight = (size.height - inset * 2f).coerceAtLeast(0f)
+                        val pillWidth = selectionMotion.widthPx.coerceAtLeast(0f)
+                        val maxX = (size.width - inset * 2f - pillWidth).coerceAtLeast(0f)
+                        val centerInContent = if (isLtr) {
+                            selectionMotion.centerPx
+                        } else {
+                            (size.width - inset * 2f) - selectionMotion.centerPx
+                        }
+                        val x = inset + (centerInContent - pillWidth / 2f).coerceIn(0f, maxX)
+                        val corner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                        val pillTopLeft = Offset(x, inset)
+                        val pillSize = Size(pillWidth, pillHeight)
+                        drawRoundRect(
+                            color = if (isLight) Color.Black.copy(0.08f) else Color.White.copy(0.14f),
+                            topLeft = pillTopLeft,
+                            size = pillSize,
+                            cornerRadius = corner,
+                        )
                     }
-                    val x = inset + (centerInContent - pillWidth / 2f).coerceIn(0f, maxX)
-                    val corner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
-                    val pillTopLeft = Offset(x, inset)
-                    val pillSize = Size(pillWidth, pillHeight)
-                    drawRoundRect(
-                        color = if (isLight) Color.Black.copy(0.08f) else Color.White.copy(0.14f),
-                        topLeft = pillTopLeft,
-                        size = pillSize,
-                        cornerRadius = corner,
-                    )
                 }
             }
 
@@ -446,7 +439,7 @@ fun LiquidBottomTabs(
             val lensSourceTabContentScale = remember(selectionMotion) {
                 { lerp(1f, 1.16f, selectionMotion.pressProgress) }
             }
-            val directAccentProvider = remember(indicatorLensActive) { { !indicatorLensActive } }
+            val directAccentProvider = remember(useNativeTabLens) { { !useNativeTabLens } }
 
             // Layer 1: 玻璃底板外壳（严禁在外层加 .clip(Capsule()) 以保留原生 navigationGlassDropShadow）
             key(solidCapsule, containerGlassEnabled) {
@@ -472,9 +465,8 @@ fun LiquidBottomTabs(
                                 else -> Modifier
                                     .then(
                                         if (useNativeTabLens) {
-                                            Modifier.conditionalLayerBackdrop(
+                                            Modifier.layerBackdrop(
                                                 backdrop = ownBarBackdrop,
-                                                captureEnabled = indicatorLensActive,
                                                 reuseContent = true,
                                             )
                                         } else {
@@ -521,8 +513,8 @@ fun LiquidBottomTabs(
                 )
             }
 
-            // Layer 3: 独立隐藏选中内容源（仅在透镜激活时组合，静止态零离屏录制）
-            if (indicatorLensActive) {
+            // Layer 3: 独立隐藏选中内容源（1:1 Glasmio 管线，静止与运动态一致）
+            if (useNativeTabLens) {
                 CompositionLocalProvider(
                     LocalGlassContentColor provides null,
                     LocalLiquidBottomTabScale provides lensSourceTabContentScale,
@@ -545,8 +537,8 @@ fun LiquidBottomTabs(
                 }
             }
 
-            // Layer 4: 1:1 Glasmio TabBarIndicator 原生控件透镜（仅在按压/拖动/切 Tab 动画期挂载）
-            if (indicatorLensActive) {
+            // Layer 4: 1:1 Glasmio TabBarIndicator 原生控件透镜（静止与运动态均保持统一材质）
+            if (useNativeTabLens) {
                 val indicatorBackdropLayerBlock: GraphicsLayerScope.() -> Unit = remember(
                     selectionMotion,
                     panelPressScale,

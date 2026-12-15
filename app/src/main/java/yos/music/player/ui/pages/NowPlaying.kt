@@ -161,6 +161,7 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -757,6 +758,7 @@ internal fun NowPlaying(
         // 平板适配：仅横屏走分栏适配布局；竖屏保持手机单列逻辑（内容限宽居中做平板适配）
         val configuration = LocalConfiguration.current
         val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+        val isTabletLandscape = isLandscape && configuration.smallestScreenWidthDp >= 600
         // 平板（screenWidthDp >= 600，同项目其余页面判定）与横屏不做整体下移。
         val isPhonePortrait = !isLandscape && configuration.screenWidthDp < 600
         // 平板竖屏：控件带与上方内容比例各收/放一档（见文件头常量注释）。
@@ -933,16 +935,16 @@ internal fun NowPlaying(
         // 触摸超时（移植自 Kasumi PlayerControlAutoHide 并针对 Sonify 优化）：
         // - 独立 RecomposeScope，读取按住/菜单/输出面板/播放状态与时间戳不触发外层 NowPlaying 重组；
         // - 播放中 2.5s 自动隐藏；暂停时恢复自动隐藏的控件，但尊重手动拖歌词隐藏的选择；
-        // - 横屏与「底部信息栏」歌词排版常显控件。
+        // - 平板横屏与竖屏「底部信息栏」歌词排版常显控件；手机横屏歌词页同竖屏一样自动隐藏底栏。
         PlayerControlAutoHide(
             visible = showControl,
             lyricsPage = page == Lyric,
             playing = isPlayingStatusLambda,
-            landscape = isLandscape,
+            landscape = isTabletLandscape,
             interacting = { controlPointerPressed.value || qualityMenuOpen.value },
             lastInteractionMs = { lastClickTime.longValue },
             playerVisible = !showMiniPlayer,
-            keepVisible = isBottomHeaderLyricActive,
+            keepVisible = !isLandscape && isBottomHeaderLyricActive,
             manualLyricsHidden = manualLyricsHidden,
         )
 
@@ -1034,8 +1036,8 @@ internal fun NowPlaying(
 
         // 实际显示区
         CompositionLocalProvider(LocalPlayerManualLyricsScroll provides {
-            // 仅经典竖屏歌词页响应手动拖动隐藏控件；横屏与底部信息栏模式常显控件。
-            if (!isLandscape && !isBottomHeaderLyricLayout) {
+            // 经典竖屏与手机横屏歌词页响应手动拖动隐藏控件；平板横屏与竖屏底部信息栏模式常显控件。
+            if (!isTabletLandscape && (isLandscape || !isBottomHeaderLyricLayout)) {
                 manualLyricsHidden.value = true
                 showControl.value = false
             }
@@ -1563,10 +1565,10 @@ internal fun NowPlaying(
                                             } else {
                                                 110.dp
                                             },
-                                            // 底部信息栏模式下：库内部左右留白 16dp + 10dp = 26dp，
-                                            // 与底部小封面、翻译/人声药丸及进度条左右缘严格对齐同一条网格线。
-                                            startInset = if (isBottomHeaderLyricLayout) 10.dp else 16.dp,
-                                            endInset = if (isBottomHeaderLyricLayout) 10.dp else 16.dp,
+                                            // 库内部左右留白 16dp + 10dp = 26dp，
+                                            // 与顶部/底部 PlayingBar、翻译/人声药丸及进度条左右缘严格对齐同一条网格线。
+                                            startInset = 10.dp,
+                                            endInset = 10.dp,
                                             activeAnchorFraction = if (isBottomHeaderLyricLayout) {
                                                 BottomHeaderLyricAnchorFraction
                                             } else {
@@ -2017,12 +2019,8 @@ internal fun NowPlaying(
                         VocalSeparationPillHeight - 36.dp
                     }
                     // 翻译按钮与人声分离药丸的底边目标纵坐标与左右外边距：
-                    // 底部信息排版下左右对齐 26dp（与小封面/进度条同轴），底边位于底部信息栏上方 14dp。
-                    val pillsHorizontalMargin = if (isBottomHeaderLyricLayout) {
-                        BottomPlayingBarHorizontalPadding
-                    } else {
-                        32.dp
-                    }
+                    // 经典与底部信息排版统一左右对齐 26dp（与 PlayingBar / 进度条 / 底栏同轴）。
+                    val pillsHorizontalMargin = BottomPlayingBarHorizontalPadding
                     // 翻译按钮与人声分离药丸的底边目标纵坐标（相对本外层 Box 顶边）：
                     // 进度条顶边在 outerExtraTop + 52.dp + volumeHiddenShift，
                     // 经典排版在进度条上方 16dp；底部信息排版在底部 PlayingBar 上方 10dp（共 78dp）。
@@ -3411,7 +3409,7 @@ private fun SmallMusicListItem(
                 onClick = itemClick,
                 onLongClick = if (editMode) null else onLongClick
             )
-            .padding(horizontal = 30.dp),
+            .padding(horizontal = BottomPlayingBarHorizontalPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 左侧选择区：仅在编辑态或退出过渡期间挂载，常规滚动零动画节点分配
@@ -4625,7 +4623,7 @@ private fun PlayingBar(
     modifier: Modifier,
     // 顶部模式为 69dp；「底部信息栏」歌词排版缩小为 48dp，与两行标题及进度条比例贴合。
     coverSize: Dp = 69.dp,
-    horizontalPadding: Dp = 28.5.dp,
+    horizontalPadding: Dp = BottomPlayingBarHorizontalPadding,
     topPadding: Dp = 22.dp,
     rowHeight: Dp = 70.dp,
     titleFontSize: TextUnit = 16.5.sp,
@@ -4862,7 +4860,7 @@ private suspend fun resolveConnectedAudioDeviceName(
 }
 
 @Composable
-fun RowScope.AirPlay(fill: Boolean = true) {
+fun RowScope.AirPlay(fill: Boolean = true, useWeight: Boolean = fill) {
     val contextCompose = LocalContext.current
     val appContext = remember(contextCompose) { contextCompose.applicationContext }
     val bluetoothAdapter: BluetoothAdapter? = remember { BluetoothAdapter.getDefaultAdapter() }
@@ -4946,7 +4944,7 @@ fun RowScope.AirPlay(fill: Boolean = true) {
                 modifier = Modifier
                     .heightIn(min = 53.dp)
                     .height(48.dp + navBarBottomPadding)
-                    .weight(1f)
+                    .then(if (useWeight) Modifier.weight(1f) else Modifier)
                     .then(clickModifier),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -6129,43 +6127,77 @@ internal fun PlayerControl(
             }
 
             // 底部 歌词&播放列表（横屏由 NowPlayingLandscape 承担）
+            // 首尾图标（36dp）左缘/右缘严格贴齐 26dp（外层 25dp + 内补 1dp），
+            // 与进度条、音量条、PlayingBar 和评论/队列页对齐同一条左右网格线；
+            // 中间按钮（评论、输出设备）按中心等距分布，同时给输出设备预留宽槽以完整显示蓝牙设备名。
             if (showBottomRow) {
                 YosWrapper {
-                    //println("重组：控制区域内部 - 底部栏")
-                    Row(
+                    Layout(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 1.dp)
                             .playerControlMotionTier(layeredMotion, PlayerControlMotionTier.BottomDock)
                             .overlayEffect { 0.4f },
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        LyricsEntryButton(
-                            modifier = Modifier.weight(1f),
-                            onLyrics = onLyrics,
-                            nowPage = nowPage
-                        )
+                        content = {
+                            LyricsEntryButton(
+                                modifier = Modifier.width(PillButtonBoxSize),
+                                onLyrics = onLyrics,
+                                nowPage = nowPage
+                            )
 
-                        if (showCommentsEntry) {
-                            Spacer(modifier = Modifier.weight(0.1f))
+                            if (showCommentsEntry) {
+                                CommentEntryButton(
+                                    modifier = Modifier.width(PillButtonBoxSize),
+                                    onComments = onComments,
+                                    nowPage = nowPage
+                                )
+                            }
 
-                            CommentEntryButton(
-                                modifier = Modifier.weight(1f),
-                                onComments = onComments,
+                            Row {
+                                AirPlay(fill = true, useWeight = false)
+                            }
+
+                            QueueEntryButton(
+                                modifier = Modifier.width(PillButtonBoxSize),
+                                onPlaylist = onPlaylist,
                                 nowPage = nowPage
                             )
                         }
-
-                        Spacer(modifier = Modifier.weight(0.1f))
-
-                        AirPlay()
-
-                        Spacer(modifier = Modifier.weight(0.1f))
-
-                        QueueEntryButton(
-                            modifier = Modifier.weight(1f),
-                            onPlaylist = onPlaylist,
-                            nowPage = nowPage
+                    ) { measurables, constraints ->
+                        val totalWidth = constraints.maxWidth
+                        val pillPx = PillButtonBoxSize.roundToPx()
+                        val airPlayMaxW = minOf(
+                            140.dp.roundToPx(),
+                            (totalWidth / 2).coerceAtLeast(pillPx)
                         )
+                        val placeables = measurables.mapIndexed { index, measurable ->
+                            val isAirPlay = index == measurables.size - 2
+                            val childMaxW = if (isAirPlay) airPlayMaxW else totalWidth
+                            measurable.measure(
+                                constraints.copy(
+                                    minWidth = 0,
+                                    maxWidth = childMaxW,
+                                    minHeight = 0
+                                )
+                            )
+                        }
+                        val height = placeables.maxOfOrNull { it.height } ?: 0
+                        val n = placeables.size
+                        val halfEdge = pillPx / 2f
+                        val span = (totalWidth - pillPx).coerceAtLeast(0).toFloat()
+                        layout(totalWidth, height) {
+                            placeables.forEachIndexed { index, placeable ->
+                                val center = if (n <= 1) {
+                                    totalWidth / 2f
+                                } else {
+                                    halfEdge + span * index / (n - 1)
+                                }
+                                val x = (center - placeable.width / 2f)
+                                    .roundToInt()
+                                    .coerceIn(0, (totalWidth - placeable.width).coerceAtLeast(0))
+                                placeable.placeRelative(x, 0)
+                            }
+                        }
                     }
                 }
             }

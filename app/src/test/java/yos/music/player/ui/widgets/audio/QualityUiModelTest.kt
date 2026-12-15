@@ -105,6 +105,33 @@ class QualityUiModelTest {
     }
 
     @Test
+    fun nullFactShowsLoadingWhileUnknownFactShowsUnknown() {
+        val loadingState = QualityUiModel.build(
+            isOnline = true,
+            fact = null,
+            pendingTier = null,
+            overrideTier = null,
+            wifiTier = KugouQuality.LOSSLESS,
+            mobileTier = KugouQuality.STANDARD,
+            networkKind = NetworkKind.UNMETERED
+        )
+        assertNull(loadingState.capsule.tier)
+        assertEquals(yos.music.player.R.string.quality_capsule_loading, loadingState.capsule.fallbackRes)
+
+        val unknownState = QualityUiModel.build(
+            isOnline = true,
+            fact = QualityFact.of(KugouQuality.LOSSLESS, IntentSource.WIFI_PREF, null, null, null),
+            pendingTier = null,
+            overrideTier = null,
+            wifiTier = KugouQuality.LOSSLESS,
+            mobileTier = KugouQuality.STANDARD,
+            networkKind = NetworkKind.UNMETERED
+        )
+        assertNull(unknownState.capsule.tier)
+        assertEquals(yos.music.player.R.string.quality_capsule_unknown, unknownState.capsule.fallbackRes)
+    }
+
+    @Test
     fun unknownQualityStringIsNeverRenderedAsStandard() {
         // 诊断：rank(未知) = -1 会让下游把一切都渲染成"标准 128K"并宣称"本曲最高支持标准 128K"
         assertNull(KugouQuality.parse("flac-24bit-unknown"))
