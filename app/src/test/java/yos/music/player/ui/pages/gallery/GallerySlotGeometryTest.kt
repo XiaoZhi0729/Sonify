@@ -720,14 +720,44 @@ class GallerySlotGeometryTest {
     }
 
     @Test
-    fun portraitStageKeepsWidthScaleAndCenteredRing() {
-        // 竖屏（含 16:9 手机与竖放平板）必须与原实现完全一致：标尺=页宽、环心居中
+    fun portraitStageKeepsNearFullWidthAndCentersVisibleCovers() {
         for ((w, h) in listOf(1080f to 2340f, 1080f to 1920f, 1600f to 2560f)) {
             val stage = GallerySlotGeometry.stageGeom(w, h)
-            assertEquals("w=$w h=$h 标尺应为页宽", w, stage.unit, 1e-3f)
-            assertEquals("w=$w h=$h 环心横向应居中", w / 2f, stage.centerX, 1e-3f)
-            assertEquals("w=$w h=$h 环心纵向应居中", h / 2f, stage.centerY, 1e-3f)
+            assertTrue(stage.unit in (0.98f * w)..w)
+            assertEquals(w / 2f, stage.centerX, 1e-3f)
+            val edges = stageEdges(stage)
+            assertEquals(h / 2f, (edges[2] + edges[3]) / 2, 0.01f * w)
         }
+    }
+
+    @Test
+    fun galleryCardsClearTitleControlsAndNavigation() {
+        fun verify(w: Float, h: Float, wide: Boolean, top: Float, bottom: Float) {
+            val stage = GallerySlotGeometry.stageGeom(w, h, wide, top, bottom, controlsWidthPx = 268f)
+            val minLeft = if (wide) maxOf(268f, 0.40f * w) else 0f
+            assertTrue("stage too small", stage.unit > 100f)
+            val edges = stageEdges(stage)
+            assertTrue("left ${edges[0]}", edges[0] >= (if (wide) w * 0.40f else 0f) - 0.01f)
+            assertTrue("right ${edges[1]}", edges[1] <= w + 0.01f)
+            assertTrue("top ${edges[2]}", edges[2] >= top - 0.01f)
+            assertTrue("bottom ${edges[3]}", edges[3] <= h - bottom + 0.01f)
+            val frame = FloatArray(3)
+            for (tick in 0 until 400) {
+                GallerySlotGeometry.readGeometry(tick / 100f, frame)
+                val half = stage.unit * GallerySlotGeometry.BASE_SIZE_FRACTION * frame[2] / 2
+                val x = stage.centerX + frame[0] * stage.unit
+                val y = stage.centerY + (frame[1] + GallerySlotGeometry.STAGE_Y_BIAS) * stage.unit
+                assertTrue(x - half >= minLeft && x + half <= w)
+                assertTrue(y - half >= top && y + half <= h - bottom)
+            }
+        }
+        verify(360f, 640f, false, 236f, 190f)
+        verify(412f, 915f, false, 242f, 162f)
+        verify(568f, 320f, true, 92f, 80f)
+        verify(800f, 360f, true, 92f, 88f)
+        verify(800f, 1280f, false, 294f, 98f)
+        verify(1024f, 768f, true, 148f, 34f)
+        verify(480f, 500f, false, 232f, 98f)
     }
 
     @Test

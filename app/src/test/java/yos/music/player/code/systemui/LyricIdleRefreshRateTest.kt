@@ -88,7 +88,7 @@ class LyricIdleRefreshRateTest {
     }
 
     @Test
-    fun resolveRequest_returnsNullWhenDisplayAlreadyAt60Hz() {
+    fun resolveRequest_returnsNullWhenDisplayOnlySupports60Hz() {
         val current60 = DisplayModeSnapshot(
             modeId = 1,
             physicalWidth = 1080,
@@ -97,6 +97,28 @@ class LyricIdleRefreshRateTest {
             alternativeRefreshRates = floatArrayOf(),
         )
         assertNull(resolveIdle60HzWindowRequest(current60, listOf(current60)))
+    }
+
+    @Test
+    fun resolveRequest_stillLocks60HzWhenHighRefreshPanelTemporarilyAt60Hz() {
+        val current60 = DisplayModeSnapshot(
+            modeId = 3,
+            physicalWidth = 1280,
+            physicalHeight = 2772,
+            refreshRate = 60.000004f,
+            alternativeRefreshRates = floatArrayOf(90.0f, 120.00001f),
+        )
+        val mode90 = DisplayModeSnapshot(
+            modeId = 2,
+            physicalWidth = 1280,
+            physicalHeight = 2772,
+            refreshRate = 90.0f,
+            alternativeRefreshRates = floatArrayOf(60.000004f, 120.00001f),
+        )
+        val request = resolveIdle60HzWindowRequest(current60, listOf(mode90, current60))
+        assertNotNull(request)
+        assertEquals(3, request!!.preferredDisplayModeId)
+        assertEquals(60.000004f, request.preferredRefreshRate, 0.001f)
     }
 
     @Test

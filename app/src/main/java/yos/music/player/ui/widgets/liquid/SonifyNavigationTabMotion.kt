@@ -2,6 +2,9 @@ package yos.music.player.ui.widgets.liquid
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -15,6 +18,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastRoundToInt
@@ -353,17 +357,25 @@ internal class SonifyNavigationTabMotion(
 }
 
 /** 1:1 Glasmio `nativeControlLensGeometry(NativeControlLensStyle.TabBarIndicator)`. */
+@Composable
 internal fun Modifier.sonifyTabLensGeometry(
     liftProgress: () -> Float,
-): Modifier = layout { measurable, constraints ->
-    val restingWidth = constraints.maxWidth
-    val restingHeight = constraints.maxHeight
-    val progress = liftProgress()
-    val width = (restingWidth + 16.dp.toPx() * progress).fastRoundToInt().coerceAtLeast(1)
-    val height = (restingHeight + 16.dp.toPx() * progress).fastRoundToInt().coerceAtLeast(1)
-    val placeable = measurable.measure(Constraints.fixed(width, height))
-    layout(restingWidth, restingHeight) {
-        placeable.place((restingWidth - width) / 2, (restingHeight - height) / 2)
+): Modifier {
+    // Only measurement uses whole pixels. Refraction still samples the continuous spring.
+    val liftPx = with(LocalDensity.current) { 16.dp.toPx() }
+    val expansion by remember(liftPx, liftProgress) {
+        derivedStateOf { (liftPx * liftProgress()).fastRoundToInt() }
+    }
+    return layout { measurable, constraints ->
+        val restingWidth = constraints.maxWidth
+        val restingHeight = constraints.maxHeight
+        val extra = expansion
+        val width = (restingWidth + extra).coerceAtLeast(1)
+        val height = (restingHeight + extra).coerceAtLeast(1)
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        layout(restingWidth, restingHeight) {
+            placeable.place((restingWidth - width) / 2, (restingHeight - height) / 2)
+        }
     }
 }
 

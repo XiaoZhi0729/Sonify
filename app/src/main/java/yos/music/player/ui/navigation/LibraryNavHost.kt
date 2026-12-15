@@ -10,6 +10,8 @@ import yos.music.player.R
 import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.PlayListLibrary
+import yos.music.player.data.libraries.BottomBarLayoutStore
+import yos.music.player.data.libraries.BottomBarTabId
 import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.cirro.CirroNavHost
 import yos.music.player.ui.navigation.cirro.composable
@@ -50,6 +52,13 @@ fun LibraryNavHost(
                 Library(
                     navController = navController,
                     onOpenSettings = { navigator.openSettings(HouseId.Library) },
+                    onOpenGallery = {
+                        if (BottomBarLayoutStore.isTabVisible(BottomBarTabId.Gallery)) {
+                            navigator.openGallery()
+                        } else {
+                            navController.navigate(UI.MusicGallery) { launchSingleTop = true }
+                        }
+                    },
                     onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) }
                 )
             }

@@ -153,7 +153,7 @@ fun ArtistSongsDetail(
                             alpha = contentAlpha()
                         }
                     ) {
-                        MusicList(KugouRepository.toDisplayMediaItem(song)) {
+                        MusicList(remember(song) { KugouRepository.toDisplayMediaItem(song) }) {
                             playAt(index)
                         }
                     }

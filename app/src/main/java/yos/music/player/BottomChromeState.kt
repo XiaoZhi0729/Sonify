@@ -50,6 +50,7 @@ private val DefaultVisibleBottomHouses = listOf(
     HouseId.Home,
     HouseId.Favorites,
     HouseId.Library,
+    HouseId.Gallery,
     HouseId.Search,
 )
 
@@ -295,7 +296,7 @@ internal class BottomChromePageScrollTracker(private val touchSlop: Float) {
     }
 }
 
-private class LazyScrollSnapshot {
+internal class LazyScrollSnapshot {
     var valid = false
     var firstKey: Any? = null
     var firstOffset = 0
@@ -303,6 +304,42 @@ private class LazyScrollSnapshot {
     var lastOffset = 0
     var firstIndex = 0
     var firstScrollOffset = 0
+
+    inline fun <T> delta(
+        items: List<T>,
+        reverseLayout: Boolean,
+        consumedY: Float,
+        afterIndex: () -> Int,
+        afterOffset: () -> Int,
+        key: (T) -> Any,
+        offset: (T) -> Int,
+    ): Float {
+        // The first anchor wins even when a reordering put the last anchor ahead of it.
+        var lastMatch: Int? = null
+        for (i in items.indices) {
+            val item = items[i]
+            val itemKey = key(item)
+            if (itemKey == firstKey) {
+                val displacement = (offset(item) - firstOffset).toFloat()
+                return if (reverseLayout) -displacement else displacement
+            }
+            if (lastMatch == null && itemKey == lastKey) lastMatch = offset(item)
+        }
+        return computeLazyScrollDelta(
+            beforeFirstKey = firstKey,
+            beforeFirstOffset = firstOffset,
+            beforeLastKey = lastKey,
+            beforeLastOffset = lastOffset,
+            beforeFirstIndex = firstIndex,
+            beforeFirstScrollOffset = firstScrollOffset,
+            afterFirstIndex = afterIndex(),
+            afterFirstScrollOffset = afterOffset(),
+            afterFirstMatchOffset = null,
+            afterLastMatchOffset = lastMatch,
+            consumedY = consumedY,
+            reverseLayout = reverseLayout,
+        )
+    }
 
     fun clear() {
         valid = false
@@ -466,34 +503,15 @@ private class ObserveBottomChromePageScrollNode(
                         if (!host.isEnabled()) activeTracker.onGestureFinished()
                         return Offset.Zero
                     }
-                    val items = s.layoutInfo.visibleItemsInfo
-                    val beforeFirstKey = snapshot.firstKey
-                    val beforeLastKey = snapshot.lastKey
-                    var firstMatchOffset: Int? = null
-                    var lastMatchOffset: Int? = null
-                    for (i in items.indices) {
-                        val item = items[i]
-                        if (firstMatchOffset == null && item.key == beforeFirstKey) {
-                            firstMatchOffset = item.offset
-                        }
-                        if (lastMatchOffset == null && item.key == beforeLastKey) {
-                            lastMatchOffset = item.offset
-                        }
-                        if (firstMatchOffset != null && lastMatchOffset != null) break
-                    }
-                    val deltaY = computeLazyScrollDelta(
-                        beforeFirstKey = beforeFirstKey,
-                        beforeFirstOffset = snapshot.firstOffset,
-                        beforeLastKey = beforeLastKey,
-                        beforeLastOffset = snapshot.lastOffset,
-                        beforeFirstIndex = snapshot.firstIndex,
-                        beforeFirstScrollOffset = snapshot.firstScrollOffset,
-                        afterFirstIndex = s.firstVisibleItemIndex,
-                        afterFirstScrollOffset = s.firstVisibleItemScrollOffset,
-                        afterFirstMatchOffset = firstMatchOffset,
-                        afterLastMatchOffset = lastMatchOffset,
+                    val info = s.layoutInfo
+                    val deltaY = snapshot.delta(
+                        items = info.visibleItemsInfo,
+                        reverseLayout = info.reverseLayout,
                         consumedY = consumed.y,
-                        reverseLayout = s.layoutInfo.reverseLayout,
+                        afterIndex = { s.firstVisibleItemIndex },
+                        afterOffset = { s.firstVisibleItemScrollOffset },
+                        key = { it.key },
+                        offset = { it.offset },
                     )
                     snapshot.clear()
                     activeTracker.onPageScrolled(deltaY, source, host.isEnabled())
@@ -504,34 +522,15 @@ private class ObserveBottomChromePageScrollNode(
                         if (!host.isEnabled()) activeTracker.onGestureFinished()
                         return Offset.Zero
                     }
-                    val items = s.layoutInfo.visibleItemsInfo
-                    val beforeFirstKey = snapshot.firstKey
-                    val beforeLastKey = snapshot.lastKey
-                    var firstMatchOffset: Int? = null
-                    var lastMatchOffset: Int? = null
-                    for (i in items.indices) {
-                        val item = items[i]
-                        if (firstMatchOffset == null && item.key == beforeFirstKey) {
-                            firstMatchOffset = item.offset.y
-                        }
-                        if (lastMatchOffset == null && item.key == beforeLastKey) {
-                            lastMatchOffset = item.offset.y
-                        }
-                        if (firstMatchOffset != null && lastMatchOffset != null) break
-                    }
-                    val deltaY = computeLazyScrollDelta(
-                        beforeFirstKey = beforeFirstKey,
-                        beforeFirstOffset = snapshot.firstOffset,
-                        beforeLastKey = beforeLastKey,
-                        beforeLastOffset = snapshot.lastOffset,
-                        beforeFirstIndex = snapshot.firstIndex,
-                        beforeFirstScrollOffset = snapshot.firstScrollOffset,
-                        afterFirstIndex = s.firstVisibleItemIndex,
-                        afterFirstScrollOffset = s.firstVisibleItemScrollOffset,
-                        afterFirstMatchOffset = firstMatchOffset,
-                        afterLastMatchOffset = lastMatchOffset,
+                    val info = s.layoutInfo
+                    val deltaY = snapshot.delta(
+                        items = info.visibleItemsInfo,
+                        reverseLayout = info.reverseLayout,
                         consumedY = consumed.y,
-                        reverseLayout = s.layoutInfo.reverseLayout,
+                        afterIndex = { s.firstVisibleItemIndex },
+                        afterOffset = { s.firstVisibleItemScrollOffset },
+                        key = { it.key },
+                        offset = { it.offset.y },
                     )
                     snapshot.clear()
                     activeTracker.onPageScrolled(deltaY, source, host.isEnabled())

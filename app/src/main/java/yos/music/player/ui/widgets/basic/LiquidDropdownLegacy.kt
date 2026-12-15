@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -76,6 +77,7 @@ fun LiquidDropdownLayout(
     zIndex: Float = 0f,
     recedeFraction: (() -> Float)? = null,
     backEnabled: Boolean = true,
+    sourceAnchorState: GlasmioMenuAnchorState? = null,
     onFractionProgress: ((LiquidDropdownProgress) -> Unit)? = null,
     dragSelectState: DropdownPanelDragSelectState? = null,
     overlayContent: (@Composable BoxScope.(SonifyMenuOverlayScope) -> Unit)? = null,
@@ -105,6 +107,7 @@ fun LiquidDropdownLayout(
         alignment = alignment,
         alignCenterHorizontally = alignCenterHorizontally,
         sourceHasGlassBackground = false,
+        sourceAnchorState = sourceAnchorState,
         bottomInset = LocalBottomOverlayHeight.current,
         dragSelectState = dragSelectState,
         recedeFraction = recedeFraction,

@@ -81,6 +81,7 @@ fun LayoutCustomizationPreviewStrip(
         LayoutThumbTile(
             modifier = Modifier.weight(1f),
             tab = LayoutCustomTab.BOTTOM_BAR,
+            tabCount = visibleTabCount,
             title = stringResource(id = R.string.settings_performance_ui_customize_tab_bottom_bar),
             summary = stringResource(
                 id = R.string.settings_performance_ui_customize_summary_tabs,
@@ -128,6 +129,7 @@ private fun LayoutThumbTile(
     tab: LayoutCustomTab,
     title: String,
     summary: String,
+    tabCount: Int = 0,
     onClick: () -> Unit,
 ) {
     val dark = isFlamingoInDarkMode()
@@ -188,8 +190,8 @@ private fun LayoutThumbTile(
                             cornerRadius = CornerRadius(barH / 2f),
                         )
                         val dotSize = barH * 0.42f
-                        val gap = (contentW - dotSize * 4f) / 5f
-                        for (i in 0 until 4) {
+                        val gap = (contentW - dotSize * tabCount) / (tabCount + 1)
+                        for (i in 0 until tabCount) {
                             drawRoundRect(
                                 color = if (i == 0) accent else accent.copy(alpha = 0.45f),
                                 topLeft = Offset(

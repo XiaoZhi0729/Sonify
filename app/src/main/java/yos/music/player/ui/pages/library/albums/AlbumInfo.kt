@@ -24,8 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +69,7 @@ import yos.music.player.ui.pages.library.AlbumTrackRow
 import yos.music.player.ui.pages.library.DetailHeroMetaLine
 import yos.music.player.ui.pages.library.DetailHeroTitle
 import yos.music.player.ui.pages.library.DetailSongRowWide
-import yos.music.player.ui.pages.library.DetailSortMenuItems
+import yos.music.player.ui.pages.library.detailSortMenuItems
 import yos.music.player.ui.pages.library.DetailTintedDivider
 import yos.music.player.ui.pages.library.FullScreenDetailScaffold
 import yos.music.player.ui.pages.library.buildAlphabetIndexedItems
@@ -99,7 +97,7 @@ import yos.music.player.ui.widgets.basic.rememberBarBackgroundVisible
 import yos.music.player.ui.widgets.basic.rememberIndexScrollOffsetPx
 import yos.music.player.ui.widgets.basic.rememberShowSmallTitle
 import yos.music.player.ui.widgets.basic.scrollToIndexedItem
-import yos.music.player.ui.widgets.dropdown.TitleBarGlassMenu
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuButton
 import yos.music.player.ui.widgets.effects.ShadowType
 import yos.music.player.ui.widgets.mochi.IndexedListResult
 import yos.music.player.ui.widgets.mochi.MochiIndexBar
@@ -209,27 +207,23 @@ fun AlbumInfo(
                 onBack = { navController.popBackStackSafely() },
                 fallbackIconRes = R.drawable.ic_library_link_icon_album,
                 rightBarIcon = {
-                    val contentColor = LocalContentColor.current
-                    TitleBarGlassMenu(
+                    val sortItems = detailSortMenuItems(
+                        sortOptions = listOf(
+                            SettingsLibrary.AlbumDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_by_track_number),
+                            SettingsLibrary.AlbumDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
+                        ),
+                        selectedSort = SettingsLibrary.AlbumDetailSort,
+                        onSelectSort = { SettingsLibrary.AlbumDetailSort = it },
+                        descending = SettingsLibrary.AlbumDetailDescending,
+                        onSelectDescending = { SettingsLibrary.AlbumDetailDescending = it },
+                    )
+                    GlassSelectionMenuButton(
                         expanded = menuOpen.value,
                         onExpand = { menuOpen.value = true },
                         onDismiss = { menuOpen.value = false },
-                        triggerIcon = Icons.Rounded.MoreHoriz,
+                        items = sortItems,
                         modifier = Modifier.padding(end = 10.dp),
-                        contentColor = contentColor,
-                        idleIconTint = contentColor,
-                    ) {
-                        DetailSortMenuItems(
-                            sortOptions = listOf(
-                                SettingsLibrary.AlbumDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_by_track_number),
-                                SettingsLibrary.AlbumDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
-                            ),
-                            selectedSort = SettingsLibrary.AlbumDetailSort,
-                            onSelectSort = { SettingsLibrary.AlbumDetailSort = it },
-                            descending = SettingsLibrary.AlbumDetailDescending,
-                            onSelectDescending = { SettingsLibrary.AlbumDetailDescending = it },
-                        )
-                    }
+                    )
                 },
                 overlayContent = {
                     if (showIndexBar) {

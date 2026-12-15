@@ -26,14 +26,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -52,6 +57,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphMotion
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphSurface
@@ -166,6 +172,7 @@ internal fun SonifyLiquidMorphMenu(
     sourceMaterial: NavigationGlassMaterial? = null,
     sourceFrostRadius: Dp? = null,
     sourcePortal: ToolbarMenuPortal? = null,
+    sourceAnchorState: GlasmioMenuAnchorState? = null,
     bottomInset: Dp = LocalBottomOverlayHeight.current,
     maxHeight: Dp? = null,
     minWidth: Dp = ListPopupDefaults.MinWidth,
@@ -211,6 +218,9 @@ internal fun SonifyLiquidMorphMenu(
     val cornerRadiusPx = with(density) { cornerRadius.toPx() }
     val builtInPadPx = with(density) { GlasmioMorphBuiltInPadding.roundToPx() }
 
+    DisposableEffect(sourceAnchorState) {
+        onDispose { sourceAnchorState?.release() }
+    }
     DisposableEffect(Unit) {
         onDispose {
             currentOnMorphActiveChanged?.invoke(false)
@@ -238,14 +248,25 @@ internal fun SonifyLiquidMorphMenu(
             val sourceRect = anchorRectToScreen(anchor, windowToScreenOffset)
             val targetRect = menuRectToScreen(layout, windowToScreenOffset)
             if (!initializedSession || !liquidMotion.initialized) {
+                val capturedSource = sourceAnchorState?.let { source ->
+                    source.acquire(hideSource = false)?.takeIf { source.portal != null }
+                }
+                val morphSource = capturedSource?.translate(windowToScreenOffset) ?: sourceRect
                 liquidMotion.initialize(
-                    source = sourceRect,
+                    source = morphSource,
                     target = targetRect,
                     targetRadius = cornerRadiusPx,
                     density = density.density,
+                    through = sourceAnchorState?.previewBounds?.takeIf { capturedSource != null }
+                        ?.translate(windowToScreenOffset) ?: morphSource,
                 )
                 liquidMotion.setOpeningDirection(layout.opensAbove)
                 initializedSession = true
+                if (capturedSource != null) {
+                    // The same frame picks up the recorded button at its original position.
+                    sourceAnchorState.hideLiveSource()
+                    withFrameNanos { }
+                }
             } else {
                 liquidMotion.setOpeningDirection(layout.opensAbove)
                 liquidMotion.updateTarget(targetRect, cornerRadiusPx)
@@ -260,13 +281,21 @@ internal fun SonifyLiquidMorphMenu(
             if (liquidMotion.initialized) {
                 resolvedLayout?.let { liquidMotion.setOpeningDirection(it.opensAbove) }
                 val anchor = currentAnchorBounds
-                if (anchor != IntRect.Zero && anchor.width > 0 && anchor.height > 0) {
+                val liveSource = sourceAnchorState?.takeIf { it.isLiveSourceHidden }?.liveBounds
+                if (liveSource != null) {
+                    val screenOffset = refreshWindowScreenOffset()
+                    liquidMotion.updateSource(
+                        source = liveSource.translate(screenOffset),
+                        through = (sourceAnchorState.previewBounds ?: liveSource).translate(screenOffset),
+                    )
+                } else if (anchor != IntRect.Zero && anchor.width > 0 && anchor.height > 0) {
                     val freshSource = anchorRectToScreen(anchor, refreshWindowScreenOffset())
                     liquidMotion.updateSource(freshSource)
                 }
                 liquidMotion.animateTo(expanded = false)
             }
             predictiveBackProgress.snapTo(0f)
+            sourceAnchorState?.release()
             initializedSession = false
             resolvedLayout = null
             measuredContentSize = null
@@ -407,6 +436,34 @@ internal fun SonifyLiquidMorphMenu(
                 var maxH = Constraints.Infinity
             }
         }
+        val frostedSource = if (!glassOn && sourceAnchorState != null) {
+            val paint = remember { Paint() }
+            Modifier.drawWithContent {
+                drawContent()
+                if (!liquidMotion.initialized || !sourceAnchorState.isLiveSourceHidden) return@drawWithContent
+                val portal = sourceAnchorState.portal ?: return@drawWithContent
+                val frame = liquidMotion.frame
+                val target = frame.sourceLobe?.translate(-hostOriginInScreen) ?: return@drawWithContent
+                if (frame.sourceOpacity <= 0f) return@drawWithContent
+                val crop = portal.currentSourceBounds
+                paint.alpha = frame.sourceOpacity
+                // Use the same moving source as the liquid surface, over the frosted panel.
+                withTransform({
+                    translate(target.center.x, target.center.y)
+                    scale(target.width / crop.width * frame.sourceZoom,
+                        target.height / crop.height * frame.sourceZoom, Offset.Zero)
+                    translate(-crop.center.x, -crop.center.y)
+                }) {
+                    val canvas = drawContext.canvas
+                    canvas.saveLayer(crop, paint)
+                    try {
+                        drawLayer(portal.layer)
+                    } finally {
+                        canvas.restore()
+                    }
+                }
+            }
+        } else Modifier
 
         Box(
             modifier = Modifier
@@ -417,6 +474,7 @@ internal fun SonifyLiquidMorphMenu(
                     windowToScreenOffset = hostOriginInScreen - hostOriginInWindow
                     if (!hostPositioned) hostPositioned = true
                 }
+                .then(frostedSource)
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { dismissRequest() })
                 },
@@ -535,7 +593,8 @@ internal fun SonifyLiquidMorphMenu(
                                         screenOrigin = menuScreenOrigin,
                                         backdrop = settledBackdrop,
                                         exportChildBackdrop = false,
-                                        sourcePortal = sourcePortal,
+                                        sourcePortal = sourceAnchorState?.takeIf { it.isLiveSourceHidden }?.portal
+                                            ?: sourcePortal,
                                         shaderPrograms = shaderPrograms,
                                         menuScale = combinedScale,
                                         transformOrigin = currentTransformOrigin,

@@ -1,25 +1,17 @@
 package yos.music.player.ui.pages.library
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.NonSkippableComposable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary.LibraryListSortEnum
-import yos.music.player.ui.theme.withNight
-import yos.music.player.ui.widgets.dropdown.LiquidGlassDropdownMenuItem
-import yos.music.player.ui.widgets.dropdown.TitleBarGlassMenu
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuItem
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuButton
 import yos.music.player.ui.widgets.mochi.AlphabetIndex
 import yos.music.player.ui.widgets.mochi.IndexedListResult
 
@@ -30,10 +22,10 @@ data class LibraryMenuAction(
 )
 
 /**
- * 资料库列表页统一的右上角「⋯」液态玻璃排序菜单。
+ * 资料库列表页统一的右上角「⋯」玻璃排序菜单。
  *
  * - 支持可选 [leadingAction]（如「我的在线歌单」顶部的「新建歌单」入口）；
- * - 排序维度包含「默认」「名称」及可选的「歌曲数量」，下方以细分割线隔开「升序 / 降序」。
+ * - 排序维度包含「默认」「名称」及可选的「歌曲数量」，后接「升序 / 降序」。
  */
 @Composable
 fun LibrarySortMenuButton(
@@ -46,121 +38,93 @@ fun LibrarySortMenuButton(
     leadingAction: LibraryMenuAction? = null,
 ) {
     val expanded = remember { mutableStateOf(false) }
+    val items = buildList {
+        leadingAction?.let { action ->
+            add(
+                GlassSelectionMenuItem(
+                    title = action.text,
+                    onClick = { action.onClick() },
+                )
+            )
+        }
+        add(
+            GlassSelectionMenuItem(
+                title = stringResource(id = R.string.list_sort_default),
+                checked = selectedSort() == LibraryListSortEnum.DEFAULT.ordinal,
+            ) { onSelectSort(LibraryListSortEnum.DEFAULT.ordinal) }
+        )
+        add(
+            GlassSelectionMenuItem(
+                title = stringResource(id = R.string.normal_button_sort_by_name),
+                checked = selectedSort() == LibraryListSortEnum.NAME.ordinal,
+            ) { onSelectSort(LibraryListSortEnum.NAME.ordinal) }
+        )
+        if (supportsSongCount) {
+            add(
+                GlassSelectionMenuItem(
+                    title = stringResource(id = R.string.list_sort_by_song_count),
+                    checked = selectedSort() == LibraryListSortEnum.SONG_COUNT.ordinal,
+                ) { onSelectSort(LibraryListSortEnum.SONG_COUNT.ordinal) }
+            )
+        }
+        add(
+            GlassSelectionMenuItem(
+                title = stringResource(id = R.string.normal_button_sort_ascending),
+                checked = !descending(),
+            ) { onSelectDescending(false) }
+        )
+        add(
+            GlassSelectionMenuItem(
+                title = stringResource(id = R.string.normal_button_sort_descending),
+                checked = descending(),
+            ) { onSelectDescending(true) }
+        )
+    }
 
-    TitleBarGlassMenu(
+    GlassSelectionMenuButton(
         expanded = expanded.value,
         onExpand = { expanded.value = true },
         onDismiss = { expanded.value = false },
-        triggerIcon = Icons.Rounded.MoreHoriz,
+        items = items,
         modifier = modifier.padding(end = 10.dp),
-    ) {
-        LibrarySortMenuContent(
-            selectedSort = selectedSort(),
-            onSelectSort = onSelectSort,
-            descending = descending(),
-            onSelectDescending = onSelectDescending,
-            supportsSongCount = supportsSongCount,
-            leadingAction = leadingAction,
-            onDismiss = { expanded.value = false },
-        )
-    }
-}
-
-@Composable
-@NonSkippableComposable
-private fun LibrarySortMenuContent(
-    selectedSort: Int,
-    onSelectSort: (Int) -> Unit,
-    descending: Boolean,
-    onSelectDescending: (Boolean) -> Unit,
-    supportsSongCount: Boolean,
-    leadingAction: LibraryMenuAction?,
-    onDismiss: () -> Unit,
-) {
-    if (leadingAction != null) {
-        LiquidGlassDropdownMenuItem(
-            text = leadingAction.text,
-            onClick = {
-                onDismiss()
-                leadingAction.onClick()
-            },
-        )
-        LibrarySortMenuDivider()
-    }
-
-    LiquidGlassDropdownMenuItem(
-        text = stringResource(id = R.string.list_sort_default),
-        onClick = { onSelectSort(LibraryListSortEnum.DEFAULT.ordinal) },
-        selected = selectedSort == LibraryListSortEnum.DEFAULT.ordinal,
-    )
-    LiquidGlassDropdownMenuItem(
-        text = stringResource(id = R.string.normal_button_sort_by_name),
-        onClick = { onSelectSort(LibraryListSortEnum.NAME.ordinal) },
-        selected = selectedSort == LibraryListSortEnum.NAME.ordinal,
-    )
-    if (supportsSongCount) {
-        LiquidGlassDropdownMenuItem(
-            text = stringResource(id = R.string.list_sort_by_song_count),
-            onClick = { onSelectSort(LibraryListSortEnum.SONG_COUNT.ordinal) },
-            selected = selectedSort == LibraryListSortEnum.SONG_COUNT.ordinal,
-        )
-    }
-
-    LibrarySortMenuDivider()
-
-    LiquidGlassDropdownMenuItem(
-        text = stringResource(id = R.string.normal_button_sort_ascending),
-        onClick = { onSelectDescending(false) },
-        selected = !descending,
-    )
-    LiquidGlassDropdownMenuItem(
-        text = stringResource(id = R.string.normal_button_sort_descending),
-        onClick = { onSelectDescending(true) },
-        selected = descending,
     )
 }
-
-@Composable
-private fun LibrarySortMenuDivider() =
-    Spacer(
-        modifier = Modifier
-            .padding(start = 22.dp, end = 14.dp)
-            .padding(vertical = 5.dp)
-            .height(0.65.dp)
-            .background((Color.Black withNight Color.White).copy(alpha = 0.1f)),
-    )
 
 /**
- * 详情页（在线歌单/本地&在线专辑）通用的排序菜单项，供 [TitleBarGlassMenu] 内容末尾复用。
+ * 详情页（在线歌单/本地&在线专辑）通用的排序菜单项，供右上角「⋯」菜单复用。
  */
 @Composable
-@NonSkippableComposable
-fun DetailSortMenuItems(
+fun detailSortMenuItems(
     sortOptions: List<Pair<Int, String>>,
     selectedSort: Int,
     onSelectSort: (Int) -> Unit,
     descending: Boolean,
     onSelectDescending: (Boolean) -> Unit,
-    divider: @Composable () -> Unit = { LibrarySortMenuDivider() },
-) {
-    sortOptions.forEach { (ordinal, label) ->
-        LiquidGlassDropdownMenuItem(
-            text = label,
-            onClick = { onSelectSort(ordinal) },
-            selected = selectedSort == ordinal,
+): List<GlassSelectionMenuItem> {
+    val ascending = stringResource(id = R.string.normal_button_sort_ascending)
+    val descendingLabel = stringResource(id = R.string.normal_button_sort_descending)
+    return buildList {
+        sortOptions.forEach { (ordinal, label) ->
+            add(
+                GlassSelectionMenuItem(
+                    title = label,
+                    checked = selectedSort == ordinal,
+                ) { onSelectSort(ordinal) }
+            )
+        }
+        add(
+            GlassSelectionMenuItem(
+                title = ascending,
+                checked = !descending,
+            ) { onSelectDescending(false) }
+        )
+        add(
+            GlassSelectionMenuItem(
+                title = descendingLabel,
+                checked = descending,
+            ) { onSelectDescending(true) }
         )
     }
-    divider()
-    LiquidGlassDropdownMenuItem(
-        text = stringResource(id = R.string.normal_button_sort_ascending),
-        onClick = { onSelectDescending(false) },
-        selected = !descending,
-    )
-    LiquidGlassDropdownMenuItem(
-        text = stringResource(id = R.string.normal_button_sort_descending),
-        onClick = { onSelectDescending(true) },
-        selected = descending,
-    )
 }
 
 /**

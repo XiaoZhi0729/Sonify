@@ -8,12 +8,13 @@ import com.tencent.mmkv.MMKV
 import yos.music.player.code.utils.others.YosDiagnostics
 
 /**
- * 底栏标签身份。key 是持久化标识，永不更改；显示名与图标复用现有四页资源。
+ * 底栏标签身份。key 是持久化标识，永不更改。
  */
 enum class BottomBarTabId(val key: String) {
     Home("home"),
     Favorites("favorites"),
     Library("library"),
+    Gallery("gallery"),
     Search("search");
 
     companion object {
@@ -37,6 +38,7 @@ enum class BottomBarLaunchTarget(
     Library("library", BottomBarTabId.Library),
     LibraryOnline("library_online", BottomBarTabId.Library),
     LibraryLocal("library_local", BottomBarTabId.Library),
+    Gallery("gallery", BottomBarTabId.Gallery),
     Search("search", BottomBarTabId.Search);
 
     companion object {
@@ -47,6 +49,7 @@ enum class BottomBarLaunchTarget(
             BottomBarTabId.Home -> Home
             BottomBarTabId.Favorites -> Favorites
             BottomBarTabId.Library -> Library
+            BottomBarTabId.Gallery -> Gallery
             BottomBarTabId.Search -> Search
         }
     }
@@ -74,7 +77,7 @@ object BottomBarLayoutLogic {
 
     const val MIN_VISIBLE_TABS = 2
 
-    /** 默认布局：主页、喜爱、资料库、搜索全部显示。 */
+    /** 默认布局：主页、喜爱、资料库、画廊、搜索全部显示。 */
     fun default(): List<BottomBarTabConfig> =
         BottomBarTabId.entries.map { BottomBarTabConfig(it.key, visible = true) }
 
@@ -92,10 +95,13 @@ object BottomBarLayoutLogic {
             if (!seen.add(id.key)) continue                   // ② 去重
             known.add(BottomBarTabConfig(id = id.key, visible = c.visible))
         }
-        for (id in BottomBarTabId.entries) {                  // ③ 补齐缺失
-            if (known.none { it.id == id.key }) {
-                known.add(BottomBarTabConfig(id.key, visible = true))
-            }
+        // 从旧版升级时保留已有顺序、显隐和最后的搜索按钮。
+        val lastVisible = known.indexOfLast { it.visible }
+        for (id in BottomBarTabId.entries) {
+            if (id.key in seen) continue
+            val insertBeforeSearch = id == BottomBarTabId.Gallery && lastVisible > 0 &&
+                known[lastVisible].id == BottomBarTabId.Search.key
+            known.add(if (insertBeforeSearch) lastVisible else known.size, BottomBarTabConfig(id.key))
         }
         if (known.isEmpty()) return default()                 // ⑥
 

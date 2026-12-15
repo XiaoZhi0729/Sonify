@@ -3,24 +3,35 @@ package yos.music.player.code.systemui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.view.Display
 import android.view.MotionEvent
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import android.view.Window
+import android.widget.ImageView
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.preferredFrameRate
 import kotlinx.coroutines.delay
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.pages.NowPlayingPage
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 
 /**
@@ -89,8 +100,26 @@ internal fun resolveIdle60HzWindowRequest(
     currentMode: DisplayModeSnapshot,
     supportedModes: List<DisplayModeSnapshot>,
 ): Idle60HzWindowRequest? {
-    if (!currentMode.refreshRate.isFinite() || currentMode.refreshRate <= LyricIdleAlreadyLowHzThreshold) {
+    if (!currentMode.refreshRate.isFinite()) {
         return null
+    }
+    val hasHighRefreshMode = currentMode.refreshRate > LyricIdleAlreadyLowHzThreshold ||
+        supportedModes.any { mode ->
+            mode.physicalWidth == currentMode.physicalWidth &&
+                mode.physicalHeight == currentMode.physicalHeight &&
+                mode.refreshRate.isFinite() &&
+                mode.refreshRate > LyricIdleAlreadyLowHzThreshold
+        }
+    if (!hasHighRefreshMode) {
+        return null
+    }
+    // 面板本身是高刷屏、但此刻恰好已被系统短时降到 60Hz（例如暂停后系统 idle 降帧）：
+    // 仍返回当前 60Hz 模式请求，防止随后歌词恢复扫光/滚行时被重新顶回 90/120Hz。
+    if (currentMode.refreshRate <= LyricIdleAlreadyLowHzThreshold) {
+        return Idle60HzWindowRequest(
+            preferredDisplayModeId = currentMode.modeId,
+            preferredRefreshRate = currentMode.refreshRate,
+        )
     }
     val bestSameResMode = supportedModes
         .asSequence()
@@ -123,9 +152,9 @@ internal fun resolveIdle60HzWindowRequest(
 /**
  * 挂在 `MainActivity` 上的轻量触摸与窗口焦点跟踪器。
  *
- * 除向 Compose 门禁暴露 `touchDown` / `interactionSeq` / `windowFocused` 外，
- * 还会在 `ACTION_DOWN` / 滚轮 / 失焦时**同步**还原已被本模块锁定的 60Hz 窗口属性，
- * 消除等待下一帧重组带来的高刷恢复延迟。
+ * 除向 Compose 门禁暴露 `touchDown` / `interactionSeq` / `windowFocused` / `capTargetHz` 外，
+ * 还会在 `ACTION_DOWN` / 滚轮 / 失焦时**同步**还原已被本模块锁定的 60Hz 窗口属性与
+ * API 35+ View 显式帧率投票，消除等待下一帧重组带来的高刷恢复延迟。
  */
 internal class WindowRefreshRateTouchTracker {
     var touchDown by mutableStateOf(false)
@@ -137,7 +166,16 @@ internal class WindowRefreshRateTouchTracker {
     var windowFocused by mutableStateOf(true)
         private set
 
+    /**
+     * 当前生效的 60Hz 目标帧率（`> 0f` 表示生效，`0f` 表示未限帧）。
+     * 供 [LyricIdleFrameRateScope] 在 Android 15+ 上通过 `Modifier.preferredFrameRate`
+     * 向 `AndroidComposeView` -> `ViewRootImpl` -> `SurfaceFlinger` 发送显式 60Hz 图层投票。
+     */
+    var capTargetHz by mutableFloatStateOf(0f)
+        private set
+
     private var appliedCap: Boolean = false
+    private val cappedMediaViews = mutableListOf<WeakReference<View>>()
 
     fun onTouchEvent(window: Window?, ev: MotionEvent) {
         when (ev.actionMasked) {
@@ -205,7 +243,12 @@ internal class WindowRefreshRateTouchTracker {
             }
         }.getOrDefault(false)
 
+        if (Build.VERSION.SDK_INT >= 35) {
+            applyEmbeddedViewFrameRateCap(window, request.preferredRefreshRate)
+        }
+
         appliedCap = true
+        capTargetHz = request.preferredRefreshRate
         if (changed) {
             YosDiagnostics.log(
                 "LYRIC_FPS",
@@ -217,8 +260,12 @@ internal class WindowRefreshRateTouchTracker {
     }
 
     internal fun restoreHighRefreshRateNow(window: Window?, reason: String) {
-        if (!appliedCap) return
+        if (!appliedCap && capTargetHz == 0f) return
         appliedCap = false
+        capTargetHz = 0f
+        if (Build.VERSION.SDK_INT >= 35) {
+            clearEmbeddedViewFrameRateCap()
+        }
         if (window == null) return
         val changed = runCatching {
             val lp = window.attributes
@@ -238,6 +285,42 @@ internal class WindowRefreshRateTouchTracker {
                 "cap60" to false,
                 "reason" to reason,
             )
+        }
+    }
+
+    private fun applyEmbeddedViewFrameRateCap(window: Window, targetHz: Float) {
+        if (Build.VERSION.SDK_INT < 35) return
+        clearEmbeddedViewFrameRateCap()
+        val decor = window.decorView ?: return
+        collectEmbeddedMediaViews(decor) { child ->
+            runCatching {
+                child.requestedFrameRate = targetHz
+                cappedMediaViews.add(WeakReference(child))
+            }
+        }
+    }
+
+    private fun clearEmbeddedViewFrameRateCap() {
+        if (Build.VERSION.SDK_INT < 35) return
+        if (cappedMediaViews.isEmpty()) return
+        for (ref in cappedMediaViews) {
+            val child = ref.get() ?: continue
+            runCatching {
+                child.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            }
+        }
+        cappedMediaViews.clear()
+    }
+
+    private fun collectEmbeddedMediaViews(root: View, onMatch: (View) -> Unit) {
+        if (root is TextureView || root is SurfaceView || root is ImageView) {
+            onMatch(root)
+            return
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                collectEmbeddedMediaViews(root.getChildAt(i), onMatch)
+            }
         }
     }
 }
@@ -334,6 +417,32 @@ private fun LyricIdleRefreshRateWindowEffect(
                 touchTracker.restoreHighRefreshRateNow(window = window, reason = "dispose")
             }
         }
+    }
+}
+
+/**
+ * Android 15+（Compose 1.10 ARR）显式 60Hz 图层帧率投票作用域。
+ *
+ * 在 Android 15+ 上，仅设 `WindowManager.LayoutParams.preferredDisplayModeId` 只改
+ * SurfaceFlinger 的兜底 `defaultModeId`，活跃图层仍在持续重绘时会触发
+ * `ViewRootImpl` / Compose ARR 投票高刷。将播放页包裹在本作用域内，通过
+ * `Modifier.preferredFrameRate(targetHz)` 向 `AndroidComposeView` -> `ViewRootImpl` ->
+ * `SurfaceFlinger` 发送显式 60Hz 投票，并独立成小节点避免拖累外层播放壳重组。
+ */
+@Composable
+internal fun LyricIdleFrameRateScope(
+    touchTracker: WindowRefreshRateTouchTracker,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val framedModifier = if (Build.VERSION.SDK_INT >= 35) {
+        val targetHz = touchTracker.capTargetHz
+        modifier.preferredFrameRate(targetHz)
+    } else {
+        modifier
+    }
+    Box(modifier = framedModifier) {
+        content()
     }
 }
 

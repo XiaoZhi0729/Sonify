@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
@@ -133,6 +134,18 @@ private data class SonifyNavSurfaceGeometry(
 )
 
 private val LocalSonifyDemoTabScale = staticCompositionLocalOf { { 1f } }
+
+// Several layers share the same animated bounds. Remeasure only when a pixel changes.
+private fun navigationPixelSize(size: () -> IntSize): Modifier {
+    val pixels = derivedStateOf(size)
+    return Modifier.layout { measurable, constraints ->
+        val target = pixels.value
+        val width = constraints.constrainWidth(target.width)
+        val height = constraints.constrainHeight(target.height)
+        val child = measurable.measure(Constraints.fixed(width, height))
+        layout(width, height) { child.placeRelative(0, 0) }
+    }
+}
 
 private val SonifyExpandedIconSize = 28.dp
 private val SonifyExpandedItemHeight = 50.dp
@@ -325,12 +338,9 @@ internal fun <T> SonifyDemoNavigationBar(
                 derivedStateOf { compactState.value >= 1f }
             }
             val surfaceSizeModifier = remember(surfaceGeometry) {
-                Modifier.layout { measurable, constraints ->
+                navigationPixelSize {
                     val size = surfaceGeometry.value.layoutSize
-                    val width = constraints.constrainWidth(size.width.roundToInt())
-                    val height = constraints.constrainHeight(size.height.roundToInt())
-                    val placeable = measurable.measure(Constraints.fixed(width, height))
-                    layout(width, height) { placeable.placeRelative(0, 0) }
+                    IntSize(size.width.roundToInt(), size.height.roundToInt())
                 }
             }
             val paddingPx = with(density) { 4.dp.toPx() }
@@ -444,19 +454,16 @@ internal fun <T> SonifyDemoNavigationBar(
                 derivedStateOf { (1f - compactState.value).coerceIn(0f, 1f) }
             }
             val indicatorSizeModifier = remember(
-                compactState, selectionMotion, compactInnerWidthPx, compactWidthPx, compactSize,
+                compactState, selectionMotion, compactInnerWidthPx, compactWidthPx, compactSize, density,
             ) {
-                Modifier.layout { measurable, constraints ->
+                navigationPixelSize {
                     val progress = compactState.value
                     val settled = progress >= 1f
-                    val width = constraints.constrainWidth(
-                        (if (settled) compactWidthPx else lerp(selectionMotion.widthPx, compactInnerWidthPx, progress)).roundToInt(),
+                    val width = if (settled) compactWidthPx else lerp(selectionMotion.widthPx, compactInnerWidthPx, progress)
+                    val height = if (settled) compactSize else androidx.compose.ui.unit.lerp(
+                        SonifyExpandedItemHeight, compactSize - 8.dp, progress,
                     )
-                    val height = constraints.constrainHeight(
-                        (if (settled) compactSize else androidx.compose.ui.unit.lerp(SonifyExpandedItemHeight, compactSize - 8.dp, progress)).roundToPx(),
-                    )
-                    val placeable = measurable.measure(Constraints.fixed(width, height))
-                    layout(width, height) { placeable.placeRelative(0, 0) }
+                    IntSize(width.roundToInt(), with(density) { height.roundToPx() })
                 }
             }
             val selectionFeedbackEnabled = remember(compactState, selectionPressOrigin) {
@@ -652,16 +659,14 @@ internal fun <T> SonifyDemoNavigationBar(
                 }
             }
             val hiddenSourceSizeModifier = remember(compactState, fullWidthPx, compactWidthPx, compactSize, density) {
-                Modifier.layout { measurable, constraints ->
+                navigationPixelSize {
                     val progress = compactState.value
-                    val width = constraints.constrainWidth(
+                    IntSize(
                         sonifyMorphSurfaceWidthPx(fullWidthPx, compactWidthPx, progress).roundToInt(),
+                        with(density) {
+                            lerp(NavigationBarSurfaceHeight.toPx(), compactSize.toPx(), progress).roundToInt()
+                        },
                     )
-                    val height = constraints.constrainHeight(
-                        lerp(NavigationBarSurfaceHeight.toPx(), compactSize.toPx(), progress).roundToInt(),
-                    )
-                    val placeable = measurable.measure(Constraints.fixed(width, height))
-                    layout(width, height) { placeable.placeRelative(0, 0) }
                 }
             }
             val indicatorPositionLayerBlock: GraphicsLayerScope.() -> Unit = remember(

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.draw.drawWithContent
@@ -66,6 +67,7 @@ class SonifyActiveContentBackdropHost {
         var houseActive: Boolean,
         var resumed: Boolean,
         var pageTransitioning: Boolean,
+        val canSample: () -> Boolean,
     )
 
     private val entries = ArrayList<Entry>(8)
@@ -123,7 +125,7 @@ class SonifyActiveContentBackdropHost {
             if (expectedEntryId != null && e.entryId != null && e.entryId != expectedEntryId) {
                 continue
             }
-            return e.backdrop
+            if (e.canSample()) return e.backdrop
         }
         return null
     }
@@ -131,6 +133,9 @@ class SonifyActiveContentBackdropHost {
 
 val LocalSonifyActiveContentBackdropHost =
     staticCompositionLocalOf<SonifyActiveContentBackdropHost?> { null }
+
+/** 同一导航条目内有多层内容时，仅允许当前可见层供底栏采样。 */
+internal val LocalSonifyActiveContentBackdropVisibility = staticCompositionLocalOf { { true } }
 
 /**
  * 将当前页面的纯净内容 `LayerBackdrop` 注册到 [LocalSonifyActiveContentBackdropHost]。
@@ -140,6 +145,7 @@ val LocalSonifyActiveContentBackdropHost =
 @Composable
 fun rememberRegisteredActiveContentBackdrop(
     backdrop: LayerBackdrop,
+    canSample: () -> Boolean = LocalSonifyActiveContentBackdropVisibility.current,
 ): Boolean {
     val host = LocalSonifyActiveContentBackdropHost.current ?: return false
     val inRootNav = LocalInRootSharedNav.current
@@ -147,6 +153,7 @@ fun rememberRegisteredActiveContentBackdrop(
     val lifecycleOwner = LocalLifecycleOwner.current
     val entryId = (lifecycleOwner as? NavBackStackEntry)?.id
     val pageTransitioning = LocalPageTransitionState.current?.isTransitioning?.value == true
+    val currentCanSample by rememberUpdatedState(canSample)
     var resumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -168,6 +175,7 @@ fun rememberRegisteredActiveContentBackdrop(
             houseActive = houseActive,
             resumed = resumed,
             pageTransitioning = pageTransitioning,
+            canSample = { currentCanSample() },
         )
     }
     DisposableEffect(host, entry) {
@@ -217,11 +225,10 @@ class SonifyDynamicSharedBackdrop(
     private val sourceToConsumer = Matrix()
 
     private var fullRecordedSource: LayerBackdrop? = null
-    private var fullRecordedSourceSize = IntSize.Zero
     private var fullRecordedBufferSize = IntSize.Zero
 
     private var bottomRecordedSource: LayerBackdrop? = null
-    private var bottomRecordedSourceSize = IntSize.Zero
+    private var bottomRecordedCaptureTop = 0
     private var bottomRecordedBufferSize = IntSize.Zero
 
     override val isCoordinatesDependent: Boolean get() = true
@@ -344,10 +351,12 @@ class SonifyDynamicSharedBackdrop(
             IntSize(rawBufW, rawBufH)
         }
         val cached = if (isBottom) bottomRaster else fullRaster
+        // 横竖屏切换时底部条带可能复用同尺寸缓冲，但录制时的纵向偏移需要更新。
         val needsRecord = if (isBottom) {
             cached.size != bufferSize ||
                 bottomRecordedBufferSize != bufferSize ||
-                bottomRecordedSource !== source
+                bottomRecordedSource !== source ||
+                bottomRecordedCaptureTop != captureTop
         } else {
             cached.size != bufferSize ||
                 fullRecordedBufferSize != bufferSize ||
@@ -366,11 +375,10 @@ class SonifyDynamicSharedBackdrop(
             }
             if (isBottom) {
                 bottomRecordedSource = source
-                bottomRecordedSourceSize = sourceSize
+                bottomRecordedCaptureTop = captureTop
                 bottomRecordedBufferSize = bufferSize
             } else {
                 fullRecordedSource = source
-                fullRecordedSourceSize = sourceSize
                 fullRecordedBufferSize = bufferSize
             }
         }

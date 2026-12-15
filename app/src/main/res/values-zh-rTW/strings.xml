@@ -532,6 +532,7 @@
     <string name="everyday_recommend_login_hint">登入後可取得個人化每日推薦</string>
     <string name="home_personal_fm_title">私人電台</string>
     <string name="home_personal_fm_subtitle">隨心聆聽</string>
+    <string name="tab_music_gallery">畫廊</string>
     <string name="page_music_gallery_title">音樂畫廊</string>
     <string name="page_music_gallery_back">返回</string>
     <string name="page_music_gallery_load_failed">畫廊載入失敗，請檢查網路後重試</string>
@@ -707,6 +708,9 @@
     <string name="nowplaying_comments_length_counter">%1$d/%2$d</string>
     <string name="nowplaying_comments_reply_prefix">回覆 @%1$s：</string>
     <string name="nowplaying_comments_actions">評論操作</string>
+    <string name="nowplaying_copy_title">複製歌曲名稱</string>
+    <string name="nowplaying_copy_artist">複製歌手名稱</string>
+    <string name="nowplaying_copy_action">複製</string>
     <string name="nowplaying_comments_copy">複製</string>
     <string name="nowplaying_comments_copied">已複製</string>
     <string name="song_recognition_no_sound">沒有收到聲音，請檢查麥克風後重試</string>

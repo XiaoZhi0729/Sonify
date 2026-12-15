@@ -34,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SearchOff
@@ -103,8 +102,8 @@ import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmer
 import yos.music.player.ui.widgets.basic.skeleton
-import yos.music.player.ui.widgets.dropdown.LiquidGlassDropdownMenuItem
-import yos.music.player.ui.widgets.dropdown.TitleBarGlassMenu
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuItem
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuButton
 import yos.music.player.ui.widgets.mochi.MochiButton
 import yos.music.player.ui.widgets.mochi.MochiButtonDefaults
 import yos.music.player.ui.widgets.mochi.MochiButtonStyle
@@ -264,64 +263,51 @@ fun CacheDetail(navController: NavController, category: String) {
                         onBack = { reload(manual = true) },
                     )
                 }
-                TitleBarGlassMenu(
-                    expanded = menuExpanded,
-                    onExpand = { menuExpanded = true },
-                    onDismiss = { menuExpanded = false },
-                    triggerIcon = Icons.Rounded.MoreHoriz,
-                    modifier = Modifier.padding(end = 10.dp),
-                ) {
-                    LiquidGlassDropdownMenuItem(
-                        text = stringResource(id = R.string.settings_storage_detail_sort_size_desc),
-                        selected = sortMode == CacheSortMode.SIZE_DESC,
-                        onClick = {
-                            sortMode = CacheSortMode.SIZE_DESC
-                            menuExpanded = false
-                        },
+                val menuItems = buildList {
+                    add(
+                        GlassSelectionMenuItem(
+                            title = stringResource(id = R.string.settings_storage_detail_sort_size_desc),
+                            checked = sortMode == CacheSortMode.SIZE_DESC,
+                        ) { sortMode = CacheSortMode.SIZE_DESC }
                     )
-                    LiquidGlassDropdownMenuItem(
-                        text = stringResource(id = R.string.settings_storage_detail_sort_size_asc),
-                        selected = sortMode == CacheSortMode.SIZE_ASC,
-                        onClick = {
-                            sortMode = CacheSortMode.SIZE_ASC
-                            menuExpanded = false
-                        },
+                    add(
+                        GlassSelectionMenuItem(
+                            title = stringResource(id = R.string.settings_storage_detail_sort_size_asc),
+                            checked = sortMode == CacheSortMode.SIZE_ASC,
+                        ) { sortMode = CacheSortMode.SIZE_ASC }
                     )
-                    LiquidGlassDropdownMenuItem(
-                        text = stringResource(id = R.string.settings_storage_detail_sort_name),
-                        selected = sortMode == CacheSortMode.NAME_ASC,
-                        onClick = {
-                            sortMode = CacheSortMode.NAME_ASC
-                            menuExpanded = false
-                        },
+                    add(
+                        GlassSelectionMenuItem(
+                            title = stringResource(id = R.string.settings_storage_detail_sort_name),
+                            checked = sortMode == CacheSortMode.NAME_ASC,
+                        ) { sortMode = CacheSortMode.NAME_ASC }
                     )
-                    CacheMenuDivider()
-                    LiquidGlassDropdownMenuItem(
-                        text = if (selectionSummary.allVisibleSelected) selectNoneLabel else selectAllLabel,
-                        enabled = visibleSongs.isNotEmpty(),
-                        onClick = {
-                            menuExpanded = false
-                            toggleSelectAllVisible()
-                        },
+                    add(
+                        GlassSelectionMenuItem(
+                            title = if (selectionSummary.allVisibleSelected) selectNoneLabel else selectAllLabel,
+                            enabled = visibleSongs.isNotEmpty(),
+                        ) { toggleSelectAllVisible() }
                     )
-                    LiquidGlassDropdownMenuItem(
-                        text = stringResource(id = R.string.settings_storage_detail_refresh),
-                        onClick = {
-                            menuExpanded = false
-                            reload(manual = true)
-                        },
+                    add(
+                        GlassSelectionMenuItem(
+                            title = stringResource(id = R.string.settings_storage_detail_refresh),
+                        ) { reload(manual = true) }
                     )
                     if (songs.isNotEmpty()) {
-                        CacheMenuDivider()
-                        LiquidGlassDropdownMenuItem(
-                            text = stringResource(id = R.string.settings_storage_detail_clear_all),
-                            onClick = {
-                                menuExpanded = false
-                                confirmClearAll = true
-                            },
+                        add(
+                            GlassSelectionMenuItem(
+                                title = stringResource(id = R.string.settings_storage_detail_clear_all),
+                            ) { confirmClearAll = true }
                         )
                     }
                 }
+                GlassSelectionMenuButton(
+                    expanded = menuExpanded,
+                    onExpand = { menuExpanded = true },
+                    onDismiss = { menuExpanded = false },
+                    items = menuItems,
+                    modifier = Modifier.padding(end = 10.dp),
+                )
             },
             content = {
                 if (initialLoading) {
@@ -540,18 +526,6 @@ fun CacheDetail(navController: NavController, category: String) {
             )
         }
     }
-}
-
-@Composable
-private fun CacheMenuDivider() {
-    Spacer(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 22.dp, end = 14.dp)
-            .padding(vertical = 5.dp)
-            .height(0.65.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant),
-    )
 }
 
 @Composable

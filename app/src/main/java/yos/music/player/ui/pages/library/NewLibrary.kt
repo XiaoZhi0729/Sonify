@@ -189,6 +189,7 @@ private fun onlinePlaylistKey(pl: KugouPlaylist): String =
 fun NewLibrary(
     navController: NavController,
     onOpenSettings: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenOnlinePlaylist: (PlaylistSelection) -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -1363,7 +1364,7 @@ fun NewLibrary(
                                         onPlayCurrentFmToggle = {
                                             val latestSongs = PersonalFmObject.songs.value
                                             if (latestSongs.isEmpty()) {
-                                                navController.toUI(UI.MusicGallery)
+                                                onOpenGallery()
                                             } else {
                                                 activeCollectionPlayKey = null
                                                 val idx = fmFocusIndex.coerceIn(0, latestSongs.lastIndex)
@@ -1385,7 +1386,7 @@ fun NewLibrary(
                                                 }
                                             }
                                         },
-                                        onOpenGallery = { navController.toUI(UI.MusicGallery) },
+                                        onOpenGallery = onOpenGallery,
                                         onOpenFmList = { navController.toUI(UI.PersonalFmDetail) },
                                         onOpenListenTogether = { navController.toUI(UI.listenTogetherRoute()) },
                                         onQuickCreateRoom = {

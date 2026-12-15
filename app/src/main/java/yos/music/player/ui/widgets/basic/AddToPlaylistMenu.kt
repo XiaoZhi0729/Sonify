@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
+import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
+import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import kotlinx.coroutines.launch
 import yos.music.player.R
 import yos.music.player.code.MediaController
@@ -173,9 +175,7 @@ fun SongAddToPlaylistButton(
     var expanded by remember { mutableStateOf(false) }
     var retainedForExit by remember { mutableStateOf(false) }
     val menuActive = expanded || retainedForExit
-    // 与主页右上角「更多」同一套联动：面板揭示进度回传，按钮随之让位/收缩并淡出。
-    // 锚点仍由外层未变换的 Box 捕获，变换只作用在内层图标；仅菜单存活时挂载观察协程。
-    val follow = rememberLiquidDropdownFollowState(active = menuActive)
+    val morphAnchor = rememberGlasmioMenuAnchorState()
     val artistName = if (menuActive) music.artistsList?.firstOrNull()?.trim().orEmpty() else ""
     val artistNavigator = if (menuActive) LocalArtistNavigator.current else null
     val canOpenArtist = menuActive && artistNavigator != null &&
@@ -201,7 +201,6 @@ fun SongAddToPlaylistButton(
         val menuAccount = KugouAccountState.userid
         if (menuAccount != anchor.openedAccount) {
             LaunchedEffect(menuAccount) {
-                follow.reset()
                 cascading.close()
                 expanded = false
                 retainedForExit = false
@@ -254,10 +253,8 @@ fun SongAddToPlaylistButton(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                // 联动必须挂在锚点捕获节点的下游：按钮会随面板进度位移/收缩，
-                // 锚点若跟着走会形成逐帧抖动回环（同 HomeMenuButton）
-                .liquidDropdownAnchorFollow(follow)
                 .clip(YosRoundedCornerShape(12.dp))
+                .glasmioMenuAnchor(morphAnchor)
                 // 点按与长按由同一个手势仲裁；不再叠 clickable
                 //（它会无条件消费 down，且长按抬手会二次触发点击）
                 .dropdownTriggerGesture(
@@ -295,7 +292,7 @@ fun SongAddToPlaylistButton(
                 glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
                 recedeFraction = { cascading.geometry },
                 backEnabled = !cascading.isSubmenuExpanded,
-                onFractionProgress = follow::onProgress,
+                sourceAnchorState = morphAnchor,
                 dragSelectState = dragSelect,
                 overlayContent = { overlayScope ->
                     SonifyCascadingSubmenuOverlay(

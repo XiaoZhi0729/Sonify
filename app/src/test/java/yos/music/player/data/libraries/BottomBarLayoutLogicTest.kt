@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * 底栏自定义布局纯逻辑单元测试。
  *
- * 与 [HomeLayoutLogicTest] 一样刻意硬编码 4 个底栏标签（home / favorites / library / search）
+ * 与 [HomeLayoutLogicTest] 一样刻意硬编码 5 个底栏标签（home / favorites / library / gallery / search）
  * 以及最小可见数 2 的不变量，确保任何默认值或顺序变动都能被测试即时捕获。
  */
 class BottomBarLayoutLogicTest {
@@ -21,7 +21,7 @@ class BottomBarLayoutLogicTest {
     @Test
     fun defaultIsAllVisibleInSourceOrder() {
         val d = BottomBarLayoutLogic.default()
-        assertEquals(listOf("home", "favorites", "library", "search"), ids(d))
+        assertEquals(listOf("home", "favorites", "library", "gallery", "search"), ids(d))
         assertTrue(d.all { it.visible })
         assertTrue(BottomBarLayoutLogic.isDefault(d, null))
         assertTrue(BottomBarLayoutLogic.isDefault(d, ""))
@@ -35,11 +35,27 @@ class BottomBarLayoutLogicTest {
             BottomBarTabConfig("search", false) // duplicate
         )
         val n = BottomBarLayoutLogic.normalize(raw)
-        assertEquals(4, n.size)
+        assertEquals(5, n.size)
         assertTrue(n.none { it.id == "unknown_tab" })
         assertEquals(1, n.count { it.id == "search" })
         assertTrue(n.first { it.id == "search" }.visible) // keep first
-        assertEquals(listOf("search", "home", "favorites", "library"), visibleIds(n))
+        assertEquals(listOf("search", "home", "favorites", "library", "gallery"), visibleIds(n))
+    }
+
+    @Test
+    fun upgradesFourTabsWithoutChangingExistingOrderOrVisibility() {
+        val original = listOf("home", "favorites", "library", "search").map { BottomBarTabConfig(it) }
+        assertEquals(BottomBarLayoutLogic.default(), BottomBarLayoutLogic.normalize(original))
+        val custom = listOf("library", "home", "search", "favorites").map { BottomBarTabConfig(it, it != "favorites") }
+        val migrated = BottomBarLayoutLogic.normalize(custom)
+        assertEquals(listOf("library", "home", "gallery", "search"), visibleIds(migrated))
+        assertEquals(listOf("favorites"), hiddenIds(migrated))
+        assertEquals(migrated, BottomBarLayoutLogic.normalize(migrated))
+        assertEquals(BottomBarTabId.Gallery, BottomBarLayoutLogic.resolveLaunchTab(migrated, "gallery"))
+        assertEquals(BottomBarLaunchTarget.Gallery, BottomBarLaunchTarget.fromTabId(BottomBarTabId.Gallery))
+        val hidden = BottomBarLayoutLogic.toggle(migrated, BottomBarTabId.Gallery)
+        assertNull(BottomBarLayoutLogic.sanitizeLaunchTabKey(hidden, "gallery"))
+        assertEquals(hidden, BottomBarLayoutLogic.normalize(hidden))
     }
 
     @Test
@@ -53,10 +69,11 @@ class BottomBarLayoutLogicTest {
             BottomBarTabConfig("search", false),
             BottomBarTabConfig("library", true),
             BottomBarTabConfig("favorites", false),
-            BottomBarTabConfig("home", true)
+            BottomBarTabConfig("home", true),
+            BottomBarTabConfig("gallery", true)
         )
         val n = BottomBarLayoutLogic.normalize(raw)
-        assertEquals(listOf("library", "home"), visibleIds(n))
+        assertEquals(listOf("library", "home", "gallery"), visibleIds(n))
         assertEquals(listOf("search", "favorites"), hiddenIds(n))
     }
 
@@ -66,21 +83,23 @@ class BottomBarLayoutLogicTest {
             BottomBarTabConfig("home", false),
             BottomBarTabConfig("favorites", false),
             BottomBarTabConfig("library", false),
+            BottomBarTabConfig("gallery", false),
             BottomBarTabConfig("search", false)
         )
         val n1 = BottomBarLayoutLogic.normalize(allHidden)
         assertEquals(listOf("home", "favorites"), visibleIds(n1))
-        assertEquals(listOf("library", "search"), hiddenIds(n1))
+        assertEquals(listOf("library", "gallery", "search"), hiddenIds(n1))
 
         val onlyOneVisible = listOf(
             BottomBarTabConfig("home", false),
             BottomBarTabConfig("favorites", false),
             BottomBarTabConfig("library", true),
+            BottomBarTabConfig("gallery", false),
             BottomBarTabConfig("search", false)
         )
         val n2 = BottomBarLayoutLogic.normalize(onlyOneVisible)
         assertEquals(listOf("library", "home"), visibleIds(n2))
-        assertEquals(listOf("favorites", "search"), hiddenIds(n2))
+        assertEquals(listOf("favorites", "gallery", "search"), hiddenIds(n2))
     }
 
     @Test
@@ -89,12 +108,13 @@ class BottomBarLayoutLogicTest {
         assertTrue(BottomBarLayoutLogic.canHide(d, BottomBarTabId.Search))
 
         val s1 = BottomBarLayoutLogic.toggle(d, BottomBarTabId.Search)
-        assertEquals(listOf("home", "favorites", "library"), visibleIds(s1))
+        assertEquals(listOf("home", "favorites", "library", "gallery"), visibleIds(s1))
         assertEquals(listOf("search"), hiddenIds(s1))
 
         val s2 = BottomBarLayoutLogic.toggle(s1, BottomBarTabId.Favorites)
+            .let { BottomBarLayoutLogic.toggle(it, BottomBarTabId.Gallery) }
         assertEquals(listOf("home", "library"), visibleIds(s2))
-        assertEquals(listOf("search", "favorites"), hiddenIds(s2))
+        assertEquals(listOf("search", "favorites", "gallery"), hiddenIds(s2))
 
         // At 2 visible tabs, hiding any remaining visible tab must be rejected
         assertFalse(BottomBarLayoutLogic.canHide(s2, BottomBarTabId.Home))
@@ -107,10 +127,10 @@ class BottomBarLayoutLogicTest {
     fun toggleShowAppendsToVisibleEnd() {
         val d = BottomBarLayoutLogic.default()
         val hidden = BottomBarLayoutLogic.toggle(d, BottomBarTabId.Home)
-        assertEquals(listOf("favorites", "library", "search"), visibleIds(hidden))
+        assertEquals(listOf("favorites", "library", "gallery", "search"), visibleIds(hidden))
 
         val restored = BottomBarLayoutLogic.toggle(hidden, BottomBarTabId.Home)
-        assertEquals(listOf("favorites", "library", "search", "home"), visibleIds(restored))
+        assertEquals(listOf("favorites", "library", "gallery", "search", "home"), visibleIds(restored))
         assertTrue(hiddenIds(restored).isEmpty())
     }
 
@@ -118,7 +138,7 @@ class BottomBarLayoutLogicTest {
     fun reorderVisibleMovesWithinVisibleGroupOnly() {
         val d = BottomBarLayoutLogic.default()
         val moved = BottomBarLayoutLogic.reorderVisible(d, 0, 2)
-        assertEquals(listOf("favorites", "library", "home", "search"), visibleIds(moved))
+        assertEquals(listOf("favorites", "library", "home", "gallery", "search"), visibleIds(moved))
         assertEquals(d, BottomBarLayoutLogic.reorderVisible(d, 0, 99))
         assertEquals(d, BottomBarLayoutLogic.reorderVisible(d, 1, 1))
     }
@@ -126,33 +146,29 @@ class BottomBarLayoutLogicTest {
     @Test
     fun dragCommitReordersAndCrossesGroups() {
         val start = BottomBarLayoutLogic.toggle(BottomBarLayoutLogic.default(), BottomBarTabId.Search)
-        // [home(V), favorites(V), library(V), search(H)]
-        // Drag library (2) into hidden zone (3)
-        val hiddenLib = BottomBarLayoutLogic.dragCommit(start, 2, 3)
-        assertEquals(listOf("home", "favorites"), visibleIds(hiddenLib))
-        assertEquals(listOf("search", "library"), hiddenIds(hiddenLib))
-
-        // Drag search (2, hidden) back to visible index 0
-        val shownSearch = BottomBarLayoutLogic.dragCommit(hiddenLib, 2, 0)
-        assertEquals(listOf("search", "home", "favorites"), visibleIds(shownSearch))
-        assertEquals(listOf("library"), hiddenIds(shownSearch))
+        val hiddenGallery = BottomBarLayoutLogic.dragCommit(start, 3, 4)
+        assertEquals(listOf("home", "favorites", "library"), visibleIds(hiddenGallery))
+        assertEquals(listOf("search", "gallery"), hiddenIds(hiddenGallery))
+        val restored = BottomBarLayoutLogic.dragCommit(hiddenGallery, 4, 0)
+        assertEquals(listOf("gallery", "home", "favorites", "library"), visibleIds(restored))
+        assertEquals(listOf("search"), hiddenIds(restored))
     }
 
     @Test
     fun dragCommitPreventsDroppingBelowMinTwoVisible() {
         val twoVisible = BottomBarLayoutLogic.default()
             .let { BottomBarLayoutLogic.toggle(it, BottomBarTabId.Library) }
+            .let { BottomBarLayoutLogic.toggle(it, BottomBarTabId.Gallery) }
             .let { BottomBarLayoutLogic.toggle(it, BottomBarTabId.Search) }
-        // [home(V), favorites(V), library(H), search(H)]
-        val attempt = BottomBarLayoutLogic.dragCommit(twoVisible, 0, 3)
+        val attempt = BottomBarLayoutLogic.dragCommit(twoVisible, 0, 4)
         assertEquals(listOf("favorites", "home"), visibleIds(attempt))
-        assertEquals(listOf("library", "search"), hiddenIds(attempt))
+        assertEquals(listOf("library", "gallery", "search"), hiddenIds(attempt))
     }
 
     @Test
     fun resolveLaunchTabDefaultsToFirstVisibleAndFallsBackWhenHidden() {
         val reordered = BottomBarLayoutLogic.reorderVisible(BottomBarLayoutLogic.default(), 2, 0)
-        // [library(V), home(V), favorites(V), search(V)]
+        // [library(V), home(V), favorites(V), gallery(V), search(V)]
         assertEquals(
             BottomBarTabId.Library,
             BottomBarLayoutLogic.resolveLaunchTab(reordered, null)
@@ -312,7 +328,7 @@ class BottomBarLayoutLogicTest {
         val restoredByToggle = BottomBarLayoutLogic.toggle(searchHidden, BottomBarTabId.Search)
         assertFalse(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(restoredByToggle))
 
-        val restoredByDrag = BottomBarLayoutLogic.dragCommit(searchHidden, fromIndex = 3, toIndex = 1)
+        val restoredByDrag = BottomBarLayoutLogic.dragCommit(searchHidden, fromIndex = 4, toIndex = 1)
         assertFalse(BottomBarLayoutLogic.shouldShowHomeSearchShortcut(restoredByDrag))
     }
 }

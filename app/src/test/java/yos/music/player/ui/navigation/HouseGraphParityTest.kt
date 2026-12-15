@@ -7,7 +7,7 @@ import java.io.File
 /**
  * 导航图一致性回归守卫。
  *
- * 背景：四个 house（Home / Library / Search / Favorites）各自持有一张独立的 NavHost 图，
+ * 背景：各个 house各自持有一张独立的 NavHost 图，
  * 而播放器 overlay / AppNavigator 会把目标路由 push 进「用户当前所在 house」。
  * 历史上 Favorites 图漏注册 ArtistDetail，导致「喜爱」Tab 下点播放页歌手名时抛
  * `IllegalArgumentException: Navigation destination ... cannot be found ... route=Favorites`。
@@ -17,13 +17,7 @@ import java.io.File
  */
 class HouseGraphParityTest {
 
-    /** house → 各自 NavHost 源文件名。新增 house 时这里也要补。 */
-    private val houseNavHosts = listOf(
-        "HomeNavHost.kt",
-        "LibraryNavHost.kt",
-        "SearchNavHost.kt",
-        "FavoritesNavHost.kt"
-    )
+    private val houseNavHosts = HouseId.entries.map { "${it.name}NavHost.kt" }
 
     /** 每个 house 都必须接入的共享图（overlay/导航器可能把目标 push 进任意 house）。 */
     private val requiredGraphs = listOf("artistGraph(", "settingsGraph(")
@@ -31,7 +25,7 @@ class HouseGraphParityTest {
     /**
      * 播放页可直接 push 的单页目的地。本地专辑页属于这一类：播放页「更多 → 前往该歌曲专辑」
      * 推送本地歌时目标是它，而 overlay 只会往 activeHouseController（当前 Tab）push，
-     * 四张图缺任何一张都会当场崩溃。每新增一个能被播放页触达的单页路由都要加进来。
+     * 任一导航图缺失都会当场崩溃。每新增一个能被播放页触达的单页路由都要加进来。
      */
     private val requiredComposables = listOf("composable(UI.AlbumInfo)")
 

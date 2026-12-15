@@ -208,13 +208,15 @@ enum class HouseId(
     Home(UI.HomePage, 0, BottomBarTabId.Home),
     Favorites(UI.Favorites, 1, BottomBarTabId.Favorites),
     Library(UI.Library, 2, BottomBarTabId.Library),
-    Search(UI.Search, 3, BottomBarTabId.Search)
+    Gallery(UI.MusicGallery, 3, BottomBarTabId.Gallery),
+    Search(UI.Search, 4, BottomBarTabId.Search)
 }
 
 fun BottomBarTabId.toHouseId(): HouseId = when (this) {
     BottomBarTabId.Home -> HouseId.Home
     BottomBarTabId.Favorites -> HouseId.Favorites
     BottomBarTabId.Library -> HouseId.Library
+    BottomBarTabId.Gallery -> HouseId.Gallery
     BottomBarTabId.Search -> HouseId.Search
 }
 
@@ -231,10 +233,12 @@ fun houseForRootRoute(route: String?): HouseId? =
 
 class AppNavigator(
     private val switchHouseAction: (HouseId) -> Unit,
+    private val openGalleryAction: () -> Unit,
     private val openSettingsAction: (HouseId) -> Unit,
     private val openLibrarySongsAction: (folderPath: String?, folderName: String?) -> Unit
 ) {
     fun switchHouse(house: HouseId) = switchHouseAction(house)
+    fun openGallery() = openGalleryAction()
     fun openSettings(house: HouseId) = openSettingsAction(house)
     fun openLibrarySongs(folderPath: String? = null, folderName: String? = null) =
         openLibrarySongsAction(folderPath, folderName)

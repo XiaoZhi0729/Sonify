@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,7 +27,9 @@ import yos.music.player.ui.widgets.basic.FavoriteStarGutter
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
+import yos.music.player.ui.widgets.basic.SongNameField
 import yos.music.player.ui.widgets.basic.SongSwipeableWrapper
+import yos.music.player.ui.widgets.basic.copySongName
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -115,6 +116,8 @@ LaunchedEffect(Unit) {
     // "能播却灰"。真实不可播的歌交给播放失败链路（跳歌 + 提示），见 skipPastUnplayable。
     // 行点击与行尾菜单的「播放」都直接进播放，不做前置拦截。
     val playAction: () -> Unit = itemClick
+    val sourceKey = music.mediaId ?: music.uri
+    val artists = music.artistsName
     SongSwipeableWrapper(
         music = music,
         enableSwipeRight = enableSwipeRight,
@@ -153,7 +156,8 @@ LaunchedEffect(Unit) {
                 ) {
                     Text(
                         text = music.title ?: defaultTitle,
-                        modifier = Modifier.padding(bottom = 1.dp),
+                        modifier = Modifier.padding(bottom = 1.dp)
+                            .copySongName(music.title, SongNameField.Title, itemClick, sourceKey = sourceKey),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontSize = 16.sp,
@@ -164,7 +168,8 @@ LaunchedEffect(Unit) {
                         defaultColor = LocalContentColor.current.copy(alpha = 0.5f)
                     ).color
                     Text(
-                        text = music.artistsName ?: defaultArtistsName,
+                        text = artists ?: defaultArtistsName,
+                        modifier = Modifier.copySongName(artists, SongNameField.Artist, itemClick, sourceKey = sourceKey),
                         // 用颜色 alpha 代替 Modifier.alpha(0.5f)：后者会给每行文字套一个离屏图层，
                         // 逐帧重绘时每行多一次 saveLayer（trace: "alpha caused saveLayer *x57"）。
                         color = artistColor,

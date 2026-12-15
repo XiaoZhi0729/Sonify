@@ -539,6 +539,9 @@ fun LiquidBottomTabs(
 
             // Layer 4: 1:1 Glasmio TabBarIndicator 原生控件透镜（静止与运动态均保持统一材质）
             if (useNativeTabLens) {
+                val indicatorWidth by remember(selectionMotion) {
+                    derivedStateOf { selectionMotion.widthPx.roundToInt().coerceAtLeast(1) }
+                }
                 val indicatorBackdropLayerBlock: GraphicsLayerScope.() -> Unit = remember(
                     selectionMotion,
                     panelPressScale,
@@ -566,7 +569,7 @@ fun LiquidBottomTabs(
                         }
                         .height(indicatorHeight)
                         .layout { measurable, constraints ->
-                            val w = selectionMotion.widthPx.roundToInt().coerceAtLeast(1)
+                            val w = indicatorWidth
                             val child = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
                             layout(child.width, child.height) { child.place(0, 0) }
                         }

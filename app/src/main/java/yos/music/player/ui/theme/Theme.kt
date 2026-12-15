@@ -32,6 +32,7 @@ import io.github.neoruaa.glasmio.core.LocalGlasmioDisplayCutoutFixEnabled
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.ui.widgets.basic.SongNameCopyPopoverHost
 import yos.music.player.ui.widgets.basic.SonifyDialogHost
 import yos.music.player.ui.widgets.basic.YosWrapper
 import kotlin.math.roundToInt
@@ -333,7 +334,7 @@ fun YosMusicTheme(
                     LocalOverscrollFactory provides null,
                     LocalMonetThemeStatus provides monetStatus,
                 ) {
-                    SonifyDialogHost(content)
+                    SonifyDialogHost { SongNameCopyPopoverHost(content) }
                 }
             }
         )

@@ -83,9 +83,6 @@ object GallerySlotGeometry {
     /** 卡片簇整体下移量（unit 比例）。 */
     const val STAGE_Y_BIAS = 0.065f
 
-    /** 横屏环心横向位置（页宽比）。 */
-    private const val LANDSCAPE_CENTER_X = 0.66f
-
     /** 横屏左侧文字栏宽度（页宽比）。 */
     private const val LANDSCAPE_TEXT_COLUMN = 0.40f
 
@@ -144,26 +141,6 @@ object GallerySlotGeometry {
         GallerySlot(bx * SPREAD, by * SPREAD, slotScale[i], slotZ[i])
     }
 
-    /**
-     * 卡片簇相对环心的外沿：`[左, 右, 上, 下]`，单位为 unit。
-     *
-     * 由槽位表 + 卡片尺寸推导，槽位表调整后无需另行维护。
-     */
-    private val clusterBounds: FloatArray = run {
-        var left = Float.MAX_VALUE
-        var right = -Float.MAX_VALUE
-        var top = Float.MAX_VALUE
-        var bottom = -Float.MAX_VALUE
-        for (s in precomputedSlots) {
-            val half = BASE_SIZE_FRACTION * 0.5f * s.scale
-            left = minOf(left, s.offsetX - half)
-            right = maxOf(right, s.offsetX + half)
-            top = minOf(top, s.offsetY + STAGE_Y_BIAS - half)
-            bottom = maxOf(bottom, s.offsetY + STAGE_Y_BIAS + half)
-        }
-        floatArrayOf(left, right, top, bottom)
-    }
-
     /** 预计算的槽位极坐标半径与极角（Pivot 固定，编译期即确定）。 */
     private val slotRadii: FloatArray = FloatArray(SLOT_COUNT) { radiusOf(precomputedSlots[it]) }
     private val slotAngles: FloatArray = FloatArray(SLOT_COUNT) { angleOf(precomputedSlots[it]) }
@@ -173,6 +150,26 @@ object GallerySlotGeometry {
         while (d < -PI.toFloat()) d += (2f * PI).toFloat()
         d
     }
+    // 圆弧中途的外沿会超出四个静止槽位。初始化时只采样一次，全程共用同一标尺。
+    private val clusterBounds: FloatArray = run {
+        val geometry = FloatArray(3)
+        var left = 0f
+        var right = 0f
+        var top = 0f
+        var bottom = 0f
+        val samplesPerSlot = 64
+        repeat(SLOT_COUNT * samplesPerSlot) { i ->
+            readGeometry(i.toFloat() / samplesPerSlot, geometry)
+            val half = BASE_SIZE_FRACTION * 0.5f * geometry[2]
+            left = minOf(left, geometry[0] - half)
+            right = maxOf(right, geometry[0] + half)
+            top = minOf(top, geometry[1] + STAGE_Y_BIAS - half)
+            bottom = maxOf(bottom, geometry[1] + STAGE_Y_BIAS + half)
+        }
+        // 给采样点之间的极值留出少量余量。
+        floatArrayOf(left - 0.001f, right + 0.001f, top - 0.001f, bottom + 0.001f)
+    }
+
     private val slotMeanAngle: Float =
         slotDeltaAngles.fold(0f) { acc, d -> acc + abs(d) } / SLOT_COUNT
 
@@ -409,27 +406,22 @@ object GallerySlotGeometry {
     fun isWideLayout(widthPx: Float, heightPx: Float): Boolean =
         heightPx < widthPx * PORTRAIT_MIN_ASPECT
 
-    /**
-     * 计算舞台几何：竖屏以页宽为标尺、环心居中；横屏把环移到右侧并按可用高度收缩。
-     *
-     * @param widthPx 页面宽度（像素）
-     * @param heightPx 页面高度（像素）
-     */
-    fun stageGeom(widthPx: Float, heightPx: Float): GalleryStage {
-        if (widthPx <= 0f || heightPx <= 0f) {
-            return GalleryStage(1f, widthPx * 0.5f, heightPx * 0.5f)
-        }
-        if (!isWideLayout(widthPx, heightPx)) {
-            return GalleryStage(widthPx, widthPx * 0.5f, heightPx * 0.5f)
-        }
-        val centerX = widthPx * LANDSCAPE_CENTER_X
-        val top = heightPx * LANDSCAPE_TOP_RESERVE
-        val bottom = heightPx * (1f - LANDSCAPE_BOTTOM_RESERVE)
+    /** 绘制与拖动共用同一个环心。按四张封面的实际外沿避开顶栏、标题和播放控件。 */
+    fun stageGeom(
+        widthPx: Float,
+        heightPx: Float,
+        wide: Boolean = isWideLayout(widthPx, heightPx),
+        topPx: Float = if (wide) heightPx * LANDSCAPE_TOP_RESERVE else 0f,
+        bottomPx: Float = if (wide) heightPx * LANDSCAPE_BOTTOM_RESERVE else 0f,
+        controlsWidthPx: Float = 0f,
+    ): GalleryStage {
+        val leftEdge = if (wide) maxOf(widthPx * LANDSCAPE_TEXT_COLUMN, controlsWidthPx) else 0f
+        val centerX = (widthPx + leftEdge) * 0.5f
+        val available = (heightPx - topPx - bottomPx).coerceAtLeast(0f)
         val clusterH = clusterBounds[3] - clusterBounds[2]
-        val byHeight = (bottom - top) / clusterH
-        val byWidth = (centerX - widthPx * LANDSCAPE_TEXT_COLUMN) / -clusterBounds[0]
-        val unit = minOf(byHeight, byWidth).coerceAtLeast(1f)
-        val centerY = top + (bottom - top - clusterH * unit) * 0.5f - clusterBounds[2] * unit
+        val byWidth = minOf((centerX - leftEdge) / -clusterBounds[0], (widthPx - centerX) / clusterBounds[1])
+        val unit = minOf(available / clusterH, byWidth).coerceAtLeast(1f)
+        val centerY = topPx + (available - clusterH * unit) * 0.5f - clusterBounds[2] * unit
         return GalleryStage(unit, centerX, centerY)
     }
 

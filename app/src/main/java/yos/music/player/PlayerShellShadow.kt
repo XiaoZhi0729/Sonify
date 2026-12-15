@@ -95,18 +95,36 @@ internal fun Modifier.playerShellPlacement(
     }
 }
 
+/** 迷你条刚淡入就被向上拖动时，随展开进度平滑恢复不透明，全屏播放器始终可见。 */
+internal fun miniPlayerLayerAlpha(visibility: Float, progress: Float): Float {
+    val alpha = visibility.coerceIn(0f, 1f)
+    return alpha + (1f - alpha) * smoothStep(0f, 0.10f, progress)
+}
+
+/** 画廊只下移一小段，搜索时继续移出屏幕。快速反向或展开时，位移随透明度收回。 */
+internal fun miniPlayerExitOffset(
+    alpha: Float,
+    searchVisibility: Float,
+    travel: Float,
+    searchExtra: Float,
+): Float {
+    val hidden = 1f - alpha
+    val searchHidden = (1f - searchVisibility).coerceIn(0f, hidden)
+    return hidden * travel + searchHidden * searchExtra
+}
+
 /**
  * 计算迷你播放器阴影的有效不透明度：
  * - `progress` 在 `[0, 0.5]` 区间随 `smoothStep` 连续淡出，不再在动画起手瞬间被置 `null`；
- * - 搜索输入态退场/进场期间同步乘以 [searchVisibility]，避免退场裁切或落定闪现。
+ * - 画廊与搜索输入态退场/进场期间同步乘以 [miniAlpha]，避免退场裁切或落定闪现。
  */
 internal fun resolvePlayerShellShadowAlpha(
     progress: Float,
-    searchVisibility: Float,
+    miniAlpha: Float,
     enabled: Boolean,
 ): Float {
     if (!enabled || progress >= 0.5f) return 0f
-    return (1f - smoothStep(0f, 0.50f, progress)) * searchVisibility.coerceIn(0f, 1f)
+    return (1f - smoothStep(0f, 0.50f, progress)) * miniAlpha.coerceIn(0f, 1f)
 }
 
 @Immutable
@@ -268,8 +286,8 @@ internal fun PlayerShellShadow(
     hasRadius: () -> Boolean,
     motionActive: () -> Boolean,
     bottomChromeProgress: () -> Float,
-    applySearchExit: () -> Boolean,
-    searchVisibility: () -> Float,
+    miniTranslationY: () -> Float,
+    miniAlpha: () -> Float,
     miniPlayerHeightPx: Float,
     modifier: Modifier = Modifier,
 ) {
@@ -285,8 +303,8 @@ internal fun PlayerShellShadow(
                     hasRadius = hasRadius,
                     motionActive = motionActive,
                     bottomChromeProgress = bottomChromeProgress,
-                    applySearchExit = applySearchExit,
-                    searchVisibility = searchVisibility,
+                    miniTranslationY = miniTranslationY,
+                    miniAlpha = miniAlpha,
                     atlas = atlas,
                 )
             )
@@ -300,8 +318,8 @@ private class PlayerShellShadowElement(
     val hasRadius: () -> Boolean,
     val motionActive: () -> Boolean,
     val bottomChromeProgress: () -> Float,
-    val applySearchExit: () -> Boolean,
-    val searchVisibility: () -> Float,
+    val miniTranslationY: () -> Float,
+    val miniAlpha: () -> Float,
     val atlas: MiniPlayerShadowAtlas,
 ) : ModifierNodeElement<PlayerShellShadowNode>() {
 
@@ -312,8 +330,8 @@ private class PlayerShellShadowElement(
         hasRadius = hasRadius,
         motionActive = motionActive,
         bottomChromeProgress = bottomChromeProgress,
-        applySearchExit = applySearchExit,
-        searchVisibility = searchVisibility,
+        miniTranslationY = miniTranslationY,
+        miniAlpha = miniAlpha,
         atlas = atlas,
     )
 
@@ -324,8 +342,8 @@ private class PlayerShellShadowElement(
         node.hasRadius = hasRadius
         node.motionActive = motionActive
         node.bottomChromeProgress = bottomChromeProgress
-        node.applySearchExit = applySearchExit
-        node.searchVisibility = searchVisibility
+        node.miniTranslationY = miniTranslationY
+        node.miniAlpha = miniAlpha
         node.atlas = atlas
         node.invalidateDraw()
     }
@@ -344,8 +362,8 @@ private class PlayerShellShadowElement(
         if (hasRadius != other.hasRadius) return false
         if (motionActive != other.motionActive) return false
         if (bottomChromeProgress != other.bottomChromeProgress) return false
-        if (applySearchExit != other.applySearchExit) return false
-        if (searchVisibility != other.searchVisibility) return false
+        if (miniTranslationY != other.miniTranslationY) return false
+        if (miniAlpha != other.miniAlpha) return false
         if (atlas !== other.atlas) return false
         return true
     }
@@ -357,8 +375,8 @@ private class PlayerShellShadowElement(
         result = 31 * result + hasRadius.hashCode()
         result = 31 * result + motionActive.hashCode()
         result = 31 * result + bottomChromeProgress.hashCode()
-        result = 31 * result + applySearchExit.hashCode()
-        result = 31 * result + searchVisibility.hashCode()
+        result = 31 * result + miniTranslationY.hashCode()
+        result = 31 * result + miniAlpha.hashCode()
         result = 31 * result + atlas.hashCode()
         return result
     }
@@ -371,8 +389,8 @@ private class PlayerShellShadowNode(
     var hasRadius: () -> Boolean,
     var motionActive: () -> Boolean,
     var bottomChromeProgress: () -> Float,
-    var applySearchExit: () -> Boolean,
-    var searchVisibility: () -> Float,
+    var miniTranslationY: () -> Float,
+    var miniAlpha: () -> Float,
     var atlas: MiniPlayerShadowAtlas,
 ) : DrawModifierNode, Modifier.Node() {
 
@@ -390,21 +408,13 @@ private class PlayerShellShadowNode(
     override fun ContentDrawScope.draw() {
         val cfg = configState.value
         val progress = cfg.progress
-        val searchActive = applySearchExit()
-        val searchVis = if (searchActive) searchVisibility().coerceIn(0f, 1f) else 1f
         val effectiveAlpha = resolvePlayerShellShadowAlpha(
             progress = progress,
-            searchVisibility = searchVis,
+            miniAlpha = miniAlpha(),
             enabled = enabled() && hasRadius(),
         )
         if (effectiveAlpha <= 0.001f || size.width <= 0f || size.height <= 0f) {
             return
-        }
-
-        val searchTranslationY = if (searchActive) {
-            (1f - searchVis) * (atlas.miniHeightPx + cfg.shellBottomInset + 12.dp.toPx())
-        } else {
-            0f
         }
 
         val chromeP = bottomChromeProgress()
@@ -416,7 +426,7 @@ private class PlayerShellShadowNode(
                 (bottomChromeAnimating && abs(size.height - atlas.miniHeightPx) <= 2f)
             )
 
-        translate(left = 0f, top = searchTranslationY) {
+        translate(left = 0f, top = miniTranslationY()) {
             if (useNineSlice) {
                 drawNineSliceShadow(effectiveAlpha)
             } else {

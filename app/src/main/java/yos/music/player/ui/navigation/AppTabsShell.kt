@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,14 +44,15 @@ fun AppTabsShell(
     libraryController: NavHostController,
     searchController: NavHostController,
     favoritesController: NavHostController,
+    galleryController: NavHostController,
     navigator: AppNavigator,
     modifier: Modifier = Modifier,
     probe: GlassProbe = GlassProbe.Default,
-    // 封面取色渐变源：由外壳算好传入，四个 Tab 根页各自 opt-in（见 PageGradientRoot）。
+    // 封面取色渐变源：由外壳算好传入，各 Tab 根页各自 opt-in（见 PageGradientRoot）。
     // 只在根页生效，二级页（艺人页/专辑页/歌单页）继续用各自的提取色。
     trackGradient: TrackBackdropGradient? = null,
     // 平板侧栏展开/收起变形动画期间为 true：延迟隐藏 Tab（alpha == 0）的宽度重测，
-    // 避免其余 3 个不可见房子随 paneWidth 每帧触发 BoxWithConstraints / LazyVerticalGrid 子组合。
+    // 避免不可见房子随 paneWidth 每帧触发 BoxWithConstraints / LazyVerticalGrid 子组合。
     sidebarMorphing: () -> Boolean = { false },
     // 汇报是否正处于 200ms Tab 交叉淡化期（任一房子 alpha 严格位于 (0, 1)），
     // 供宿主在交叉淡化期临时回退到外层 navBackdrop 以保持双页融合采样无损。
@@ -76,22 +78,30 @@ fun AppTabsShell(
         animationSpec = tween(200),
         label = "favorites-house-alpha"
     )
+    val galleryAlphaState = animateFloatAsState(
+        targetValue = if (selectedHouse == HouseId.Gallery) 1f else 0f,
+        animationSpec = tween(200),
+        label = "gallery-house-alpha"
+    )
     if (houseTransitioningState != null) {
         val targetHome = rememberUpdatedState(if (selectedHouse == HouseId.Home) 1f else 0f)
         val targetLib = rememberUpdatedState(if (selectedHouse == HouseId.Library) 1f else 0f)
         val targetSearch = rememberUpdatedState(if (selectedHouse == HouseId.Search) 1f else 0f)
         val targetFav = rememberUpdatedState(if (selectedHouse == HouseId.Favorites) 1f else 0f)
+        val targetGallery = rememberUpdatedState(if (selectedHouse == HouseId.Gallery) 1f else 0f)
         val anyTransitioning by remember(
             homeAlphaState,
             libraryAlphaState,
             searchAlphaState,
             favoritesAlphaState,
+            galleryAlphaState,
         ) {
             derivedStateOf {
                 homeAlphaState.value != targetHome.value ||
                     libraryAlphaState.value != targetLib.value ||
                     searchAlphaState.value != targetSearch.value ||
-                    favoritesAlphaState.value != targetFav.value
+                    favoritesAlphaState.value != targetFav.value ||
+                    galleryAlphaState.value != targetGallery.value
             }
         }
         androidx.compose.runtime.SideEffect {
@@ -102,7 +112,7 @@ fun AppTabsShell(
     }
 
     // ---------- 系统返回隔离（侧滑串栈 bug 的修复，详见 HouseBackDispatcherOwner） ----------
-    // 三个 house 各持一个私有 NavigationEventDispatcher；house 内所有 BackHandler（含
+    // 各个 house 各持一个私有 NavigationEventDispatcher；house 内所有 BackHandler（含
     // NavHost 内置那条、弹层）都注册到自己的 dispatcher。系统返回只经下面这条 bridge
     // 转发进当前 house —— 隐藏 house 的栈再深也吃不到返回事件。
     val context = LocalContext.current
@@ -110,11 +120,13 @@ fun AppTabsShell(
     val libraryBackOwner = remember { HouseBackDispatcherOwner { (context as? ComponentActivity)?.finish() } }
     val searchBackOwner = remember { HouseBackDispatcherOwner { (context as? ComponentActivity)?.finish() } }
     val favoritesBackOwner = remember { HouseBackDispatcherOwner { (context as? ComponentActivity)?.finish() } }
+    val galleryBackOwner = remember { HouseBackDispatcherOwner { (context as? ComponentActivity)?.finish() } }
     val activeBackOwner = when (selectedHouse) {
         HouseId.Home -> homeBackOwner
         HouseId.Library -> libraryBackOwner
         HouseId.Search -> searchBackOwner
         HouseId.Favorites -> favoritesBackOwner
+        HouseId.Gallery -> galleryBackOwner
     }
     // bridge 常开：house 内有 enabled 回调（弹层开着或返回栈深>1）→ 转发；house 为空
     // （已在根且无弹层）→ owner 的 onBackCompletedFallback 兜底退出 Activity。
@@ -208,6 +220,25 @@ fun AppTabsShell(
                     FavoritesNavHost(favoritesController, navigator)
                 }
             }
+            // 首次进入才创建画廊导航图，此后保留返回栈和位置，页面自行卸载重内容。
+            val galleryOpened = rememberSaveable { mutableStateOf(false) }
+            if (selectedHouse == HouseId.Gallery || galleryOpened.value) {
+                androidx.compose.runtime.SideEffect { galleryOpened.value = true }
+                HouseLayer(
+                    alphaState = galleryAlphaState,
+                    active = selectedHouse == HouseId.Gallery,
+                    drawWhenHidden = probe.houseLayersDrawWhenHidden,
+                    modulateAlpha = probe.houseModulateAlpha,
+                    backOwner = galleryBackOwner,
+                    sidebarMorphing = sidebarMorphing,
+                ) {
+                    CompositionLocalProvider(
+                        LocalArtistNavigator provides rememberArtistNavigator(galleryController)
+                    ) {
+                        GalleryNavHost(galleryController, navigator)
+                    }
+                }
+            }
         }
     }
 }
@@ -237,7 +268,7 @@ private fun HouseLayer(
     val deferredHiddenMeasure = remember(alphaState, activeState, frozenConstraints) {
         Modifier.layout { measurable, constraints ->
             // 不可见房子（!active && alpha == 0f）始终复用冻结约束，不再于平板侧栏形变结束的同一帧
-            // 把 3 个隐藏房子（主页/搜索/喜爱）与当前页同时唤醒重测重绘（消除 74ms 末帧尖峰）；
+            // 把 隐藏房子与当前页同时唤醒重测重绘（消除 74ms 末帧尖峰）；
             // 一旦切到该房子或开始淡入，立刻以最新窗格约束一次性测量到位。
             val hidden = !activeState.value && alphaState.value == 0f
             val measureConstraints = if (hidden) {
@@ -265,7 +296,7 @@ private fun HouseLayer(
                 if (modulateAlpha) compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             // Compose 不会因为图层全透就跳过子树绘制：alpha==0 的隐藏页仍然逐帧把整屏内容
-            // 画一遍。四个 house 同时只有一个 alpha==1，于是每帧有三整屏是纯白工。
+            // 画一遍。只有当前 house 需要保持可见。
             //
             // **默认走 drawWithContent 拦截**（drawWhenHidden=false）：alpha==0 时一行
             // drawContent() 都不调用，子树完全不产出绘制指令。

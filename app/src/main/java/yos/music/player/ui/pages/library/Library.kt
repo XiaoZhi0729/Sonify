@@ -24,6 +24,8 @@ import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.objects.KugouProfileState
 import yos.music.player.data.objects.KugouVipState
 import yos.music.player.data.repositories.KugouProfileRepository
+import yos.music.player.data.libraries.BottomBarLayoutStore
+import yos.music.player.data.libraries.BottomBarTabId
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.ListHeader
@@ -46,6 +48,7 @@ import yos.music.player.ui.widgets.basic.YosWrapper
 fun Library(
     navController: NavController,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenGallery: () -> Unit = { navController.toUI(UI.MusicGallery) },
     onOpenOnlinePlaylist: ((PlaylistSelection) -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -56,6 +59,7 @@ fun Library(
         NewLibrary(
             navController = navController,
             onOpenSettings = openSettings,
+            onOpenGallery = onOpenGallery,
             onOpenOnlinePlaylist = openOnlinePlaylist,
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
@@ -64,6 +68,7 @@ fun Library(
         ClassicLibrary(
             navController = navController,
             onOpenSettings = openSettings,
+            onOpenGallery = onOpenGallery,
             onOpenOnlinePlaylist = openOnlinePlaylist
         )
     }
@@ -73,6 +78,7 @@ fun Library(
 private fun ClassicLibrary(
     navController: NavController,
     onOpenSettings: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenOnlinePlaylist: (PlaylistSelection) -> Unit
 ) {
     val displayMode = SettingsLibrary.libraryDisplayMode
@@ -214,14 +220,14 @@ private fun ClassicLibrary(
                             navController.toUI(UI.CollectedAlbums)
                         }
 
-                        // 音乐画廊：私人FM 队列封面的手势翻页画廊
-                        LibraryDivider()
-
-                        SmallLabelItem(
-                            icon = painterResource(id = R.drawable.ic_library_link_icon_playlists),
-                            label = stringResource(id = R.string.page_music_gallery_title)
-                        ) {
-                            navController.toUI(UI.MusicGallery)
+                        if (!BottomBarLayoutStore.isTabVisible(BottomBarTabId.Gallery)) {
+                            LibraryDivider()
+                            SmallLabelItem(
+                                icon = painterResource(id = R.drawable.ic_photo),
+                                // 原图的留白比资料库专用图标少，保持 40dp 栏宽，图形宽约 22dp。
+                                iconPadding = 7.dp,
+                                label = stringResource(id = R.string.page_music_gallery_title)
+                            ) { onOpenGallery() }
                         }
                     }
 

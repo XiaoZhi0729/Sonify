@@ -636,6 +636,7 @@
     <string name="everyday_recommend_login_hint">登录后可获取个性化每日推荐</string>
     <string name="home_personal_fm_title">私人电台</string>
     <string name="home_personal_fm_subtitle">随心聆听</string>
+    <string name="tab_music_gallery">画廊</string>
     <string name="page_music_gallery_title">音乐画廊</string>
     <string name="page_music_gallery_back">返回</string>
     <string name="page_music_gallery_load_failed">画廊加载失败，请检查网络后重试</string>
@@ -846,6 +847,9 @@
     <string name="nowplaying_comments_length_counter">%1$d/%2$d</string>
     <string name="nowplaying_comments_reply_prefix">回复 @%1$s：</string>
     <string name="nowplaying_comments_actions">评论操作</string>
+    <string name="nowplaying_copy_title">复制歌名</string>
+    <string name="nowplaying_copy_artist">复制歌手名</string>
+    <string name="nowplaying_copy_action">复制</string>
     <string name="nowplaying_comments_copy">复制</string>
     <string name="nowplaying_comments_copied">已复制</string>
     <string name="song_recognition_no_sound">没有拾到声音，请检查麦克风后重试</string>

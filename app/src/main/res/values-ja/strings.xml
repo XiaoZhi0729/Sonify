@@ -525,6 +525,7 @@
     <string name="everyday_recommend_login_hint">ログインするとパーソナライズされたおすすめをお届けします</string>
     <string name="home_personal_fm_title">パーソナルFM</string>
     <string name="home_personal_fm_subtitle">いつでも聴く</string>
+    <string name="tab_music_gallery">ギャラリー</string>
     <string name="page_music_gallery_title">ミュージックギャラリー</string>
     <string name="page_music_gallery_back">戻る</string>
     <string name="page_music_gallery_load_failed">ギャラリーを読み込めませんでした。通信環境を確認して再試行してください</string>
@@ -700,6 +701,9 @@
     <string name="nowplaying_comments_length_counter">%1$d/%2$d</string>
     <string name="nowplaying_comments_reply_prefix">@%1$s への返信:&#160;</string>
     <string name="nowplaying_comments_actions">コメント操作</string>
+    <string name="nowplaying_copy_title">曲名をコピー</string>
+    <string name="nowplaying_copy_artist">アーティスト名をコピー</string>
+    <string name="nowplaying_copy_action">コピー</string>
     <string name="nowplaying_comments_copy">コピー</string>
     <string name="nowplaying_comments_copied">コピーしました</string>
     <string name="song_recognition_no_sound">音を拾えませんでした。マイクを確認して再度お試しください</string>

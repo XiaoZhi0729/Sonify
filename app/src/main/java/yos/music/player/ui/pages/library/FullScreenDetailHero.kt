@@ -509,8 +509,8 @@ internal fun FullScreenDetailScaffold(
 
             LaunchedEffect(pendingHeroBake) {
                 if (pendingHeroBake == null) return@LaunchedEffect
-                snapshotFlow { detailHeroOffsetInViewport(listState) to listState.isScrollInProgress }
-                    .first { (o, scrolling) -> o != null && !scrolling }
+                snapshotFlow { !listState.isScrollInProgress && detailHeroOffsetInViewport(listState) != null }
+                    .first { it }
                 bakedHero = pendingHeroBake ?: return@LaunchedEffect
                 pendingHeroBake = null
             }
@@ -556,7 +556,7 @@ internal fun FullScreenDetailScaffold(
             val heroScrolledOut = remember(listState, heroHeightPx) {
                 derivedStateOf {
                     val visible = listState.layoutInfo.visibleItemsInfo
-                    val heroInfo = visible.firstOrNull { it.key == DetailHeroItemKey }
+                    val heroInfo = visible.firstOrNull()?.takeIf { it.key == DetailHeroItemKey }
                     isDetailHeroScrolledOut(
                         visibleItemsEmpty = visible.isEmpty(),
                         heroItemOffset = heroInfo?.offset,
@@ -1583,7 +1583,7 @@ private fun detailHeroOffsetInViewport(listState: LazyListState): Int? {
     if (visible.isEmpty()) {
         return if (listState.firstVisibleItemIndex == 0) -listState.firstVisibleItemScrollOffset else null
     }
-    return visible.firstOrNull { it.key == DetailHeroItemKey }?.offset
+    return visible.firstOrNull()?.takeIf { it.key == DetailHeroItemKey }?.offset
 }
 
 private fun Modifier.detailHeroStretchLayer(

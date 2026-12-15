@@ -120,7 +120,9 @@ import yos.music.player.ui.theme.AppAccentColors
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.theme.placeholderMusicArtworkRes
 import yos.music.player.ui.theme.withNight
+import yos.music.player.ui.widgets.basic.SongNameField
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.basic.copySongName
 import yos.music.player.ui.widgets.liquid.claimHorizontalDragGestures
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
 import yos.music.player.ui.widgets.mochi.MochiButton
@@ -1311,6 +1313,7 @@ private fun LocalMiniSongRow(
     val placeholderRes = placeholderMusicArtworkRes()
     val unknownTitle = defaultTitle
     val unknownArtist = defaultArtistsName
+    val sourceKey = song.mediaId ?: song.uri
 
     Row(
         modifier = modifier
@@ -1341,6 +1344,7 @@ private fun LocalMiniSongRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title?.takeIf { it.isNotBlank() } ?: unknownTitle,
+                modifier = Modifier.copySongName(song.title, SongNameField.Title, onClick, sourceKey = sourceKey),
                 fontSize = 13.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1350,6 +1354,7 @@ private fun LocalMiniSongRow(
             )
             Text(
                 text = song.artists?.takeIf { it.isNotBlank() } ?: unknownArtist,
+                modifier = Modifier.copySongName(song.artists, SongNameField.Artist, onClick, sourceKey = sourceKey),
                 fontSize = 11.sp,
                 lineHeight = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),

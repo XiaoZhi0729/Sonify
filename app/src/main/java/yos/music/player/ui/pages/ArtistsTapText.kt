@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,7 +28,7 @@ private const val ARTIST_TAG = "artist"
  * [artistsName] 为 null（占位态）时不挂手势，纯展示。
  */
 @Composable
-fun ArtistsTapText(
+internal fun ArtistsTapText(
     artistsName: String?,
     placeholder: String,
     modifier: Modifier = Modifier,
@@ -36,11 +37,32 @@ fun ArtistsTapText(
     leftFadeWidth: Dp = 14.dp,
     rightFadeWidth: Dp = 20.dp,
     enabled: Boolean = true,
+    textModifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
+    gestureKey: Any? = null,
     onArtistClick: (String) -> Unit = {}
 ) {
     val raw = artistsName ?: placeholder
     val annotated = remember(raw) { raw.toArtistsAnnotatedString() }
-    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var layoutResult by remember(annotated) { mutableStateOf<TextLayoutResult?>(null) }
+    val artistClick by rememberUpdatedState(onArtistClick)
+    val longPress by rememberUpdatedState(onLongPress)
+    val gesture = if (enabled && !artistsName.isNullOrBlank() && artistsName != placeholder) {
+        Modifier.pointerInput(annotated, gestureKey, onLongPress != null) {
+            detectTapGestures(
+                onLongPress = if (onLongPress != null) ({ longPress?.invoke() }) else null,
+                onTap = { pos ->
+                    val result = layoutResult ?: return@detectTapGestures
+                    val offset = result.getOffsetForPosition(pos)
+                    val hit = annotated.getStringAnnotations(ARTIST_TAG, offset, offset)
+                        .firstOrNull()?.item
+                        ?: raw.toMultipleArtists().firstOrNull()?.trim().orEmpty()
+                    if (hit.isNotEmpty()) artistClick(hit)
+                },
+            )
+        }
+    } else Modifier
+
     FadingMarqueeText(
         text = annotated,
         fontSize = fontSize,
@@ -50,21 +72,8 @@ fun ArtistsTapText(
         leftFadeWidth = leftFadeWidth,
         rightFadeWidth = rightFadeWidth,
         useOverlayEffect = true,
-        textModifier = if (enabled && artistsName != null) {
-            Modifier.pointerInput(annotated) {
-                detectTapGestures { pos ->
-                    val result = layoutResult ?: return@detectTapGestures
-                    val offset = result.getOffsetForPosition(pos)
-                    val hit = annotated.getStringAnnotations(ARTIST_TAG, offset, offset)
-                        .firstOrNull()?.item
-                        ?: raw.toMultipleArtists().firstOrNull()?.trim().orEmpty()
-                    if (hit.isNotEmpty()) onArtistClick(hit)
-                }
-            }
-        } else {
-            Modifier
-        },
-        onTextLayout = { layoutResult = it }
+        textModifier = textModifier.then(gesture),
+        onTextLayout = { layoutResult = it },
     )
 }
 

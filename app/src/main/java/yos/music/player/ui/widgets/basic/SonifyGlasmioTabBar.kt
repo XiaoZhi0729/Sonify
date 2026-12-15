@@ -60,7 +60,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -94,6 +93,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import io.github.neoruaa.glasmio.ui.LocalGlasmioTabBarPresentation
 import kotlinx.coroutines.launch
 import yos.music.player.ui.widgets.liquid.SonifyNavigationTabMotion
+import yos.music.player.ui.widgets.liquid.sonifyTabLensGeometry
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -544,14 +544,8 @@ fun <T> SonifyGlasmioTabBar(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .layout { measurable, constraints ->
-                            val progress = if (appearance.usesRefraction) animation.pressProgress else 0f
-                            val width = (constraints.maxWidth + 16.dp.toPx() * progress).roundToInt().coerceAtLeast(1)
-                            val height = (constraints.maxHeight + 16.dp.toPx() * progress).roundToInt().coerceAtLeast(1)
-                            val child = measurable.measure(Constraints.fixed(width, height))
-                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                child.place((constraints.maxWidth - width) / 2, (constraints.maxHeight - height) / 2)
-                            }
+                        .sonifyTabLensGeometry {
+                            if (appearance.usesRefraction) animation.pressProgress else 0f
                         }
                         .testTag("LandscapeNavigationLiftedLens")
                         .drawPlainBackdrop(

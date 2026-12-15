@@ -66,7 +66,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,9 +77,6 @@ import yos.music.player.ui.widgets.basic.statusBarsPadding
 import yos.music.player.code.utils.lrc.LyricEntry
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
-import yos.music.player.data.libraries.artistsName
-import yos.music.player.data.libraries.defaultArtistsName
-import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.models.MainViewModel
 import yos.music.player.data.models.MediaViewModel
 import yos.music.player.ui.pages.NowPlayingPage.Album
@@ -352,6 +348,7 @@ internal fun NowPlayingLandscape(
                     isPlayingStatusLambda = isPlayingStatusLambda,
                     isPlayingOnChanged = isPlayingOnChanged,
                     thisMusicPlayingLambda = thisMusicPlayingLambda,
+                    page = outerPage,
                     shuffleModeEnabledLambda = { shuffleModeEnabled.value },
                     onShuffleChanged = { shuffleModeEnabled.value = it },
                     repeatModeLambda = { repeatMode.intValue },
@@ -652,6 +649,7 @@ private fun LandscapeMediaColumn(
     isPlayingStatusLambda: () -> Boolean,
     isPlayingOnChanged: (Boolean) -> Unit,
     thisMusicPlayingLambda: () -> YosMediaItem?,
+    page: String,
     shuffleModeEnabledLambda: () -> Boolean,
     onShuffleChanged: (Boolean) -> Unit,
     repeatModeLambda: () -> Int,
@@ -726,6 +724,8 @@ private fun LandscapeMediaColumn(
                 .width(contentWidth)
                 .padding(horizontal = 25.dp),
             thisMusicPlayingLambda = thisMusicPlayingLambda,
+            page = page,
+            interactive = !showMiniPlayer,
             onOpenArtist = onOpenArtist,
             onOpenAlbum = onOpenAlbum
         )
@@ -955,46 +955,38 @@ private fun LandscapeAlbumCover(
 private fun LandscapeTitleBlock(
     modifier: Modifier = Modifier,
     thisMusicPlayingLambda: () -> YosMediaItem?,
+    page: String,
+    interactive: Boolean,
     // 歌手名点击 → 艺人主页（导航与收回由外壳回调负责）
     onOpenArtist: (String) -> Unit = {},
     // 更多菜单「前往该歌曲专辑」（导航与收回同上）
     onOpenAlbum: () -> Unit = {}
 ) {
     YosWrapper {
+        val currentTrack = thisMusicPlayingLambda()
         AnimatedContent(
-            targetState = thisMusicPlayingLambda(),
+            targetState = currentTrack,
             transitionSpec = {
                 fadeIn() togetherWith fadeOut() using SizeTransform(clip = false)
             },
             modifier = modifier
-        ) {
+        ) { track ->
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    Modifier
+                val metadataActive = interactive && track == currentTrack
+                NowPlayingMetadata(
+                    track = track,
+                    page = page,
+                    onArtistClick = onOpenArtist,
+                    modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(end = 15.dp)
-                ) {
-                    FadingMarqueeText(
-                        text = it?.title ?: defaultTitle,
-                        fontSize = 19.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        leftFadeWidth = 14.dp,
-                        rightFadeWidth = 20.dp
-                    )
-                    ArtistsTapText(
-                        artistsName = it?.artistsName,
-                        placeholder = defaultArtistsName,
-                        fontSize = 18.5.sp,
-                        modifier = Modifier,
-                        leftFadeWidth = 14.dp,
-                        rightFadeWidth = 20.dp,
-                        onArtistClick = onOpenArtist
-                    )
-                }
+                        .padding(end = 15.dp),
+                    interactive = metadataActive,
+                    marqueeEnabled = metadataActive,
+                )
 
                 YosWrapper {
                     ActionButtonsRow(
@@ -1195,6 +1187,8 @@ private fun NowPlayingLandscapePhone(
                             .padding(bottom = 6.dp)
                             .padding(horizontal = 26.dp),
                         thisMusicPlayingLambda = thisMusicPlayingLambda,
+                        page = page,
+                        interactive = !showMiniPlayer,
                         onOpenArtist = onOpenArtist,
                         onOpenAlbum = onOpenAlbum
                     )

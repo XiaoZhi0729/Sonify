@@ -404,7 +404,7 @@ fun ArtistDetail(
         derivedStateOf {
             val visible = listState.layoutInfo.visibleItemsInfo
             if (visible.isEmpty()) return@derivedStateOf listState.firstVisibleItemIndex > 0
-            val info = visible.firstOrNull { it.key == "Hero" }
+            val info = visible.firstOrNull()?.takeIf { it.key == "Hero" }
             info == null || info.offset + info.size <= 0
         }
     }
@@ -904,8 +904,8 @@ fun ArtistDetail(
         // 相同，落位时机不影响观感；首次烘焙在静止且可见时换上即为设计中的接管。
         LaunchedEffect(pendingHeroBake) {
             if (pendingHeroBake == null) return@LaunchedEffect
-            snapshotFlow { heroOffsetInViewport(listState) to listState.isScrollInProgress }
-                .first { (o, scrolling) -> o != null && !scrolling }
+            snapshotFlow { !listState.isScrollInProgress && heroOffsetInViewport(listState) != null }
+                .first { it }
             bakedHero = pendingHeroBake ?: return@LaunchedEffect
             pendingHeroBake = null
             android.util.Log.d("HeroTrack", "bake promoted")
@@ -1621,7 +1621,7 @@ fun ArtistDetail(
  * 查不到 Hero 的 info，自然返回 null。
  */
 private fun heroOffsetInViewport(listState: androidx.compose.foundation.lazy.LazyListState): Int? =
-    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "Hero" }?.offset
+    listState.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.key == "Hero" }?.offset
 
 internal data class ArtistHeroStretchTransform(
     val translationY: Float,

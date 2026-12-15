@@ -87,6 +87,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassContentColor
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.defaultGlassColors
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
@@ -198,6 +200,7 @@ import yos.music.player.code.MediaController
 import yos.music.player.code.MediaController.mediaControl
 import android.view.MotionEvent
 import yos.music.player.code.hdr.LyricHdrWindowGate
+import yos.music.player.code.systemui.LyricIdleFrameRateScope
 import yos.music.player.code.systemui.LyricIdleRefreshRateWindowGate
 import yos.music.player.code.systemui.StatusBarAutoHideWindowGate
 import yos.music.player.code.systemui.WindowRefreshRateTouchTracker
@@ -281,6 +284,7 @@ import yos.music.player.ui.widgets.basic.SonifyDemoBottomBar
 import yos.music.player.ui.widgets.basic.SonifyTabletSidebarContent
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.basic.houseGlasmioTabItem
+import yos.music.player.ui.widgets.basic.rememberHouseNavItems
 import yos.music.player.ui.widgets.basic.rememberSonifyAdaptiveSidebarState
 import yos.music.player.ui.widgets.effects.CoverArtworkCameraDistance
 import yos.music.player.ui.widgets.effects.CoverArtworkPressScaleDrop
@@ -831,12 +835,13 @@ class MainActivity : BaseActivity() {
                                 height.intValue.toDp().plus(miniPlayerHeight)
                             }
                         }
-                        // 五个导航控制器：根共享层 + 四个独立房子。
+                        // 导航控制器：根共享层 + 各个独立标签栈。
                         val rootNavController = rememberNavController()
                         val homeNavController = rememberNavController()
                         val libraryNavController = rememberNavController()
                         val searchNavController = rememberNavController()
                         val favoritesNavController = rememberNavController()
+                        val galleryNavController = rememberNavController()
                         val selectedHouse = rememberSaveable(key = "MainActivity_selectedHouse") {
                             mutableStateOf(BottomBarLayoutStore.resolveLaunchHouse())
                         }
@@ -863,6 +868,7 @@ class MainActivity : BaseActivity() {
                             HouseId.Library -> libraryNavController
                             HouseId.Search -> searchNavController
                             HouseId.Favorites -> favoritesNavController
+                            HouseId.Gallery -> galleryNavController
                         }
                         // Key the observation to its controller and seed from currentBackStackEntry
                         // so a tab switch synchronously sees the retained house's top entry on frame 0
@@ -873,16 +879,11 @@ class MainActivity : BaseActivity() {
                             )
                         }
                         val rootEntry = rootNavController.currentBackStackEntryAsState()
-                        // 全屏沉浸页（音乐画廊）：隐藏全局底栏 + 迷你播放条、底部遮罩归零、
-                        // 状态栏图标强制白色。
-                        //
-                        // 判据取「当前 house 的栈顶路由」而不是页面内的 DisposableEffect：
-                        // 四个 house 常驻组合（AppTabsShell 只是 alpha 分层），页面级开关
-                        // 会在「画廊开着时切到主页 Tab」后仍然生效，把底栏错误地一直藏起来。
-                        // 路由判据天然随栈变化，切 Tab / 返回都会立即还原。
-                        val hideAppChrome =
-                            activeEntry.value?.destination?.route == UI.MusicGallery ||
-                                activeEntry.value?.destination?.route == UI.Settings.ProgressiveBlurDemo
+                        // 画廊自带播放控件。仅隐藏迷你条，保留手机底栏与平板导航。
+                        val activeRoute = activeEntry.value?.destination?.route
+                        val galleryVisible = activeRoute == UI.MusicGallery ||
+                            (activeRoute == null && selectedHouse.value == HouseId.Gallery)
+                        val hideAppChrome = activeRoute == UI.Settings.ProgressiveBlurDemo
                         val bottomBarTabs = BottomBarLayoutStore.tabs.value
                         val visibleHouses = remember(bottomBarTabs) {
                             BottomBarLayoutStore.visibleHouses()
@@ -937,12 +938,17 @@ class MainActivity : BaseActivity() {
                                 hideChromeForSearchInputState.value && searchChromeVisibilityState.value <= 0.01f
                             }
                         }
-                        val searchChromeAnimatingOrHidden by remember(searchChromeVisibilityState) {
-                            derivedStateOf {
-                                hideChromeForSearchInputState.value || searchChromeVisibilityState.value < 0.999f
-                            }
+                        // 搜索和画廊共用迷你条的可见度，两个隐藏场景互切时不会闪出。
+                        // 底栏仍只跟随搜索，画廊中可随时切换标签。
+                        val hideMiniPlayer = galleryVisible || hideChromeForSearchInput
+                        val miniVisibility = animateFloatAsState(
+                            targetValue = if (hideMiniPlayer) 0f else 1f,
+                            animationSpec = SearchMorphSpec,
+                            label = "MainActivity_miniVisibility"
+                        )
+                        val miniHiddenSettled by remember(miniVisibility) {
+                            derivedStateOf { miniVisibility.value <= 0.01f }
                         }
-                        val searchChromeAnimatingOrHiddenState = rememberUpdatedState(searchChromeAnimatingOrHidden)
                         val searchChromeGlassFrozen = remember("MainActivity_searchChromeGlassFrozen") {
                             {
                                 hideChromeForSearchInputState.value ||
@@ -998,7 +1004,7 @@ class MainActivity : BaseActivity() {
                         androidx.compose.runtime.SideEffect {
                             bottomChrome.recordHouse(selectedHouse.value, visibleHouses)
                             bottomChrome.sanitizeOrigin(visibleHouses)
-                            if (!scrollChromeEnabled || hideAppChrome) {
+                            if (!scrollChromeEnabled || hideAppChrome || galleryVisible) {
                                 bottomChrome.setCollapsed(false)
                             }
                             ArtistPageAppearance.activeEntryId.value = if (rootEntry.value?.destination?.route == "shared_empty") {
@@ -1071,8 +1077,16 @@ class MainActivity : BaseActivity() {
                                             KugouSyncCoordinator.notifyPlaylistsChanged()
                                             KugouSyncCoordinator.notifyArtistsChanged()
                                         }
-                                        HouseId.Search -> Unit
+                                        HouseId.Gallery, HouseId.Search -> Unit
                                     }
+                                },
+                                openGalleryAction = {
+                                    bottomChrome.setCollapsed(false)
+                                    rootNavController.popBackStack("shared_empty", false)
+                                    if (galleryNavController.currentDestination != null) {
+                                        galleryNavController.popBackStack(UI.MusicGallery, false)
+                                    }
+                                    selectedHouse.value = HouseId.Gallery
                                 },
                                 openSettingsAction = { house ->
                                     val target = when (house) {
@@ -1080,6 +1094,7 @@ class MainActivity : BaseActivity() {
                                         HouseId.Library -> libraryNavController
                                         HouseId.Search -> searchNavController
                                         HouseId.Favorites -> favoritesNavController
+                                        HouseId.Gallery -> galleryNavController
                                     }
                                     target.navigate(UI.Settings.Main)
                                 },
@@ -1584,12 +1599,15 @@ class MainActivity : BaseActivity() {
                         // 创建时的值，必须经 rememberUpdatedState 转成 State 才能在 lambda 内
                         // 读到最新值（否则切页后门禁永远停在首次组合的结果）。
                         val hideAppChromeState = rememberUpdatedState(hideAppChrome)
+                        val galleryVisibleState = rememberUpdatedState(galleryVisible)
                         val miniContentInteractive = remember("MainActivity_miniContentInteractive") {
                             // 全屏沉浸页（音乐画廊）或搜索输入态隐藏了迷你条：即使 progress 恰好在收起区间，
                             // 也不能让不可见的迷你条继续吃掉点击。
                             derivedStateOf {
                                 yosBottomSheetConfig.progress < 0.10f &&
                                     !hideAppChromeState.value &&
+                                    !galleryVisibleState.value &&
+                                    !miniHiddenSettled &&
                                     !hideChromeForSearchInputState.value
                             }
                         }
@@ -1817,8 +1835,8 @@ class MainActivity : BaseActivity() {
                             val isNight = isFlamingoInDarkMode()
                             val mvPlayerOpen = mvLaunchState.canPop
                             val systemUiController = rememberSystemUiController()
-                            LaunchedEffect(showNowPlaying.value, isNight, hideAppChrome, mvPlayerOpen) {
-                                if (hideAppChrome || mvPlayerOpen) {
+                            LaunchedEffect(showNowPlaying.value, isNight, hideAppChrome, galleryVisible, mvPlayerOpen) {
+                                if (hideAppChrome || galleryVisible || mvPlayerOpen) {
                                     // 全屏沉浸页（音乐画廊）：无论主题深浅，状态栏/导航栏图标一律纯白。
                                     // 画廊背景是深色/彩色封面糊图，深色图标（isNight=false 时的
                                     // darkIcons=true）在其上几乎不可见。
@@ -1868,14 +1886,13 @@ class MainActivity : BaseActivity() {
                         }
 
                         // 导航区域
-                        val defaultHome = stringResource(id = R.string.page_home_title)
-                        val defaultLibrary = stringResource(id = R.string.page_library_title)
-                        val defaultSearch = stringResource(id = R.string.page_search_title)
-                        val defaultFavorites = stringResource(id = R.string.page_favorites_title)
-
-                        val nowLabel = rememberSaveable(key = "MainActivity_nowLabel") {
-                            mutableStateOf(defaultHome)
+                        val houseItems = rememberHouseNavItems()
+                        val themeGlass = LocalGlassColors.current
+                        val navigationGlass = remember(galleryVisible, themeGlass) {
+                            if (galleryVisible) defaultGlassColors(isDark = true, accent = themeGlass.accent)
+                            else themeGlass
                         }
+                        val defaultSearch = houseItems.getValue(HouseId.Search).label
                         val onHouseReselected: (HouseId) -> Unit = { house ->
                             val atHomeRoot = house == HouseId.Home &&
                                 rootNavController.currentBackStackEntry?.destination?.route == "shared_empty" &&
@@ -1885,6 +1902,7 @@ class MainActivity : BaseActivity() {
                                 HouseId.Library -> libraryNavController.popBackStack(UI.Library, false)
                                 HouseId.Search -> searchNavController.popBackStack(UI.Search, false)
                                 HouseId.Favorites -> favoritesNavController.popBackStack(UI.Favorites, false)
+                                HouseId.Gallery -> galleryNavController.popBackStack(UI.MusicGallery, false)
                             }
                             when (house) {
                                 // 仅当已在主页根页时再次点击主页图标才触发全量更新；从主页子页返回根页不刷新。
@@ -1894,7 +1912,7 @@ class MainActivity : BaseActivity() {
                                     KugouSyncCoordinator.notifyPlaylistsChanged()
                                     KugouSyncCoordinator.notifyArtistsChanged()
                                 }
-                                HouseId.Search -> Unit
+                                HouseId.Gallery, HouseId.Search -> Unit
                             }
                         }
 
@@ -1925,10 +1943,8 @@ class MainActivity : BaseActivity() {
                                 // 非 split：迷你条高 + 5dp 间隙 + 底栏高 + 手势栏 inset；
                                 // split：迷你条与底栏共用底边，只算迷你条高 + 手势栏 inset。
                                 // 底栏尚未测得（height==0）时先不画，避免首帧出现一块空渐变。
-                                // 全屏沉浸页（音乐画廊）隐藏了底栏与迷你条：遮罩必须同步归零，
-                                // 否则画廊底部仍被压暗一块，且 LocalBottomOverlayHeight 会
-                                // 把下拉弹层错误地抬高。
-                                // 注意：搜索输入态退场期间不再在组合期乘以 searchChromeVisibilityState.value，
+                                // 画廊背景铺到底，单独给控件留出实测导航高度。
+                                // 遮罩高度保持不变，透明度与迷你条一起在绘制期更新，
                                 // 否则 120Hz 每帧修改 bottomScrimHeight 会连带触发 MainActivity / NavPageVisual /
                                 // LocalBottomOverlayHeight 整树重组。遮罩的渐隐由 NavPageVisual 在 drawBehind 绘制期直读。
                                 val bottomScrimHeight = with(density) {
@@ -1943,7 +1959,18 @@ class MainActivity : BaseActivity() {
                                             ).toDp()
                                     }
                                 }
-                                val bottomOverlayHeight = if (hideChromeForSearchInput) 0.dp else bottomScrimHeight
+                                val bottomOverlayHeight = when {
+                                    hideChromeForSearchInput -> 0.dp
+                                    galleryVisible -> with(density) {
+                                        val bar = when {
+                                            isTabletMode -> 0.dp
+                                            height.intValue > 0 -> height.intValue.toDp()
+                                            else -> NavigationBarSurfaceHeight
+                                        }
+                                        navBarBottomInsetPx.toDp() + bar
+                                    }
+                                    else -> bottomScrimHeight
+                                }
                                 val playerFullyCoversScreen = remember("MainActivity_playerFullyCoversScreen") {
                                     {
                                         val cfg = bottomSheetConfigState.value
@@ -1969,6 +1996,7 @@ class MainActivity : BaseActivity() {
                                         scrollChromeEnabledState.value &&
                                             !hideAppChromeState.value &&
                                             !hideBottomBarOnlyState.value &&
+                                            !galleryVisibleState.value &&
                                             !hideChromeForSearchInputState.value &&
                                             !mvLaunchState.canPop &&
                                             !dragActive.value &&
@@ -1996,79 +2024,50 @@ class MainActivity : BaseActivity() {
                                     hideSidebar = hideAppChrome,
                                     occluded = playerFullyCoversScreen,
                                     topBar = { availableWidth ->
-                                        val topBarItems = remember(
-                                            visibleHouses,
-                                            defaultHome,
-                                            defaultFavorites,
-                                            defaultLibrary,
-                                            defaultSearch,
-                                        ) {
+                                        val topBarItems = remember(visibleHouses, houseItems) {
                                             val nonSearch = visibleHouses.filter { it != HouseId.Search }
                                             val resolved = nonSearch.ifEmpty { listOf(HouseId.Home) }
                                             resolved.map { house ->
-                                                houseGlasmioTabItem(
-                                                    house = house,
-                                                    defaultHome = defaultHome,
-                                                    defaultFavorites = defaultFavorites,
-                                                    defaultLibrary = defaultLibrary,
-                                                    defaultSearch = defaultSearch,
-                                                )
+                                                houseItems.houseGlasmioTabItem(house)
                                             }
                                         }
-                                        yos.music.player.ui.widgets.basic.SonifyGlasmioTabBar(
-                                            items = topBarItems,
-                                            selectedKey = selectedHouse.value,
-                                            onSelected = { house ->
-                                                nowLabel.value = when (house) {
-                                                    HouseId.Home -> defaultHome
-                                                    HouseId.Favorites -> defaultFavorites
-                                                    HouseId.Library -> defaultLibrary
-                                                    HouseId.Search -> defaultSearch
-                                                }
-                                                appNavigator.switchHouse(house)
-                                            },
-                                            onReselect = { house -> onHouseReselected(house) },
-                                            onSearchClick = {
-                                                nowLabel.value = defaultSearch
-                                                if (selectedHouse.value == HouseId.Search) {
-                                                    onHouseReselected(HouseId.Search)
-                                                } else {
-                                                    appNavigator.switchHouse(HouseId.Search)
-                                                }
-                                            },
-                                            searchKey = HouseId.Search,
-                                            searchLabel = defaultSearch,
-                                            onSidebarToggle = sidebarState::toggleSidebar,
-                                            sidebarToggleLabel = if (sidebarState.sidebarExpanded) {
-                                                "Hide Sidebar"
-                                            } else {
-                                                "Show Sidebar"
-                                            },
-                                            // 复用 SonifyAdaptiveSidebarHost 通过 GlasmioBackdropProvider 注入的顶部条带 0.5x 栅格 backdrop
-                                            // （仅栅格化顶部 180dp，避免静止/滚动期每帧触发全屏 1400x1000 SharedGlassBackdrop.full 重绘）。
-                                            modifier = Modifier
-                                                .widthIn(max = minOf(560.dp, availableWidth))
-                                                .onGloballyPositioned {
-                                                    sidebarState.tabBarBounds.value = it.boundsInWindow()
+                                        CompositionLocalProvider(LocalGlassColors provides navigationGlass) {
+                                            yos.music.player.ui.widgets.basic.SonifyGlasmioTabBar(
+                                                items = topBarItems,
+                                                selectedKey = selectedHouse.value,
+                                                onSelected = { house ->
+                                                    appNavigator.switchHouse(house)
                                                 },
-                                        )
+                                                onReselect = { house -> onHouseReselected(house) },
+                                                onSearchClick = {
+                                                    if (selectedHouse.value == HouseId.Search) {
+                                                        onHouseReselected(HouseId.Search)
+                                                    } else {
+                                                        appNavigator.switchHouse(HouseId.Search)
+                                                    }
+                                                },
+                                                searchKey = HouseId.Search,
+                                                searchLabel = defaultSearch,
+                                                onSidebarToggle = sidebarState::toggleSidebar,
+                                                sidebarToggleLabel = if (sidebarState.sidebarExpanded) {
+                                                    "Hide Sidebar"
+                                                } else {
+                                                    "Show Sidebar"
+                                                },
+                                                // 复用 SonifyAdaptiveSidebarHost 通过 GlasmioBackdropProvider 注入的顶部条带 0.5x 栅格 backdrop
+                                                // （仅栅格化顶部 180dp，避免静止/滚动期每帧触发全屏 1400x1000 SharedGlassBackdrop.full 重绘）。
+                                                modifier = Modifier
+                                                    .widthIn(max = minOf(560.dp, availableWidth))
+                                                    .onGloballyPositioned {
+                                                        sidebarState.tabBarBounds.value = it.boundsInWindow()
+                                                    },
+                                            )
+                                        }
                                     },
                                     sidebar = {
-                                        val sidebarTabs = remember(
-                                            visibleHouses,
-                                            defaultHome,
-                                            defaultFavorites,
-                                            defaultLibrary,
-                                            defaultSearch,
-                                        ) {
+                                        val sidebarTabs = remember(visibleHouses, houseItems) {
                                             visibleHouses.map { house ->
-                                                houseGlasmioTabItem(
-                                                    house = house,
-                                                    defaultHome = defaultHome,
-                                                    defaultFavorites = defaultFavorites,
-                                                    defaultLibrary = defaultLibrary,
-                                                    defaultSearch = defaultSearch,
-                                                )
+                                                houseItems.houseGlasmioTabItem(house)
                                             }
                                         }
                                         SonifyTabletSidebarContent(
@@ -2077,12 +2076,6 @@ class MainActivity : BaseActivity() {
                                             selectedHouse = selectedHouse.value,
                                             activeRoute = activeEntry.value?.destination?.route,
                                             onSelectHouse = { house ->
-                                                nowLabel.value = when (house) {
-                                                    HouseId.Home -> defaultHome
-                                                    HouseId.Favorites -> defaultFavorites
-                                                    HouseId.Library -> defaultLibrary
-                                                    HouseId.Search -> defaultSearch
-                                                }
                                                 appNavigator.switchHouse(house)
                                             },
                                             onReselectHouse = { house -> onHouseReselected(house) },
@@ -2097,7 +2090,6 @@ class MainActivity : BaseActivity() {
                                             },
                                             onOpenSettings = { appNavigator.openSettings(selectedHouse.value) },
                                             onOpenSearch = {
-                                                nowLabel.value = defaultSearch
                                                 appNavigator.switchHouse(HouseId.Search)
                                             },
                                         )
@@ -2116,7 +2108,8 @@ class MainActivity : BaseActivity() {
                                     chromeProgress = bottomChromeProgress,
                                     compactScrimHeight = with(density) { (compactMiniHeightPx + navBarBottomInsetPx).toDp() },
                                     searchChromeVisibility = searchChromeVisibilityState,
-                                    scrimPointerEnabled = !hideChromeForSearchInput,
+                                    scrimVisibility = miniVisibility,
+                                    scrimPointerEnabled = !hideMiniPlayer,
                                     backdropSuppressed = playerFullyCoversScreen,
                                     backdropRecordFrozen = mvBackdropRecordFrozen,
                                     backdropBypassed = { activeCleanBackdrop != null },
@@ -2146,6 +2139,7 @@ class MainActivity : BaseActivity() {
                                                 libraryController = libraryNavController,
                                                 searchController = searchNavController,
                                                 favoritesController = favoritesNavController,
+                                                galleryController = galleryNavController,
                                                 navigator = appNavigator,
                                                 modifier = Modifier.fillMaxSize(),
                                                 probe = glassProbe,
@@ -2173,19 +2167,33 @@ class MainActivity : BaseActivity() {
 
                                 // 播放壳门禁与独立阴影层：置于 NavBottomVisual / CompactBottomNavigation 之前，
                                 // 确保底栏层级高于阴影、不被迷你播放器投影压暗上半部分。
-                                val playerCollapsedForSearch by remember {
+                                val playerCollapsed by remember {
                                     derivedStateOf { bottomSheetConfigState.value.progress < 0.01f }
                                 }
-                                val searchHidingMiniPlayer =
-                                    hideChromeForSearchInput &&
-                                        !showNowPlaying.value &&
-                                        playerCollapsedForSearch
-                                val hidePlayerChromeFully =
-                                    hideAppChrome || (searchHidingMiniPlayer && searchChromeHiddenSettled)
-                                val applyMiniSearchExitLayer =
-                                    searchChromeAnimatingOrHidden && playerCollapsedForSearch
-                                val applyMiniSearchExitLayerState =
-                                    rememberUpdatedState(applyMiniSearchExitLayer)
+                                val suppressMiniTouch = (hideMiniPlayer || miniHiddenSettled) && playerCollapsed
+                                val hidePlayerChromeFully = hideAppChrome || (playerCollapsed && miniHiddenSettled)
+                                // 壳与独立投影在绘制期读取同一条曲线，不让逐帧动画触发页面重组。
+                                val miniAlpha = remember(miniVisibility, bottomSheetConfigState) {
+                                    {
+                                        val visibility = miniVisibility.value
+                                        if (visibility >= 1f) 1f
+                                        else miniPlayerLayerAlpha(visibility, bottomSheetConfigState.value.progress)
+                                    }
+                                }
+                                val miniTranslationY = remember(
+                                    miniAlpha, searchChromeVisibilityState, miniPlayerHeightPx, density
+                                ) {
+                                    val travel = with(density) { 12.dp.toPx() }
+                                    return@remember {
+                                        val alpha = miniAlpha()
+                                        if (alpha >= 1f) 0f else miniPlayerExitOffset(
+                                            alpha = alpha,
+                                            searchVisibility = searchChromeVisibilityState.value,
+                                            travel = travel,
+                                            searchExtra = miniPlayerHeightPx + bottomSheetConfigState.value.shellBottomInset,
+                                        )
+                                    }
+                                }
                                 val shellHasRadius = remember("MainActivity_shellHasRadius") {
                                     derivedStateOf { bottomSheetConfigState.value.shellRadius > 0f }
                                 }
@@ -2234,8 +2242,8 @@ class MainActivity : BaseActivity() {
                                     hasRadius = { shellHasRadius.value },
                                     motionActive = { shellDecorOffForDraw },
                                     bottomChromeProgress = bottomChromeProgress,
-                                    applySearchExit = { applyMiniSearchExitLayerState.value },
-                                    searchVisibility = { searchChromeVisibilityState.value },
+                                    miniAlpha = miniAlpha,
+                                    miniTranslationY = miniTranslationY,
                                     miniPlayerHeightPx = miniPlayerHeightPx,
                                     modifier = Modifier
                                         .zIndex(if (hidePlayerChromeFully) -1f else 0f)
@@ -2243,7 +2251,9 @@ class MainActivity : BaseActivity() {
                                 )
 
                                 CompositionLocalProvider(
-                                    yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal
+                                    yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal,
+                                    LocalGlassColors provides navigationGlass,
+                                    LocalGlassContentColor provides if (galleryVisible) Color.White else LocalGlassContentColor.current,
                                 ) {
                                 val hideBottomBarFully = hideAppChrome || hideBottomBarFullyByAnim
                                 if (!isTabletMode) {
@@ -2285,11 +2295,7 @@ class MainActivity : BaseActivity() {
                                         selectedHouse = { selectedHouse.value },
                                         onHouseSelected = { house -> appNavigator.switchHouse(house) },
                                         onHouseReselected = onHouseReselected,
-                                        nowLabel = nowLabel,
-                                        defaultHome = defaultHome,
-                                        defaultLibrary = defaultLibrary,
-                                        defaultSearch = defaultSearch,
-                                        defaultFavorites = defaultFavorites,
+                                        houseItems = houseItems,
                                         bottomBarWidthPx = bottomBarWidthPx,
                                         height = height,
                                         isPhonePortrait = isPhonePortrait,
@@ -2642,21 +2648,9 @@ class MainActivity : BaseActivity() {
                                     if (scrollChromeEnabled && isPhoneLandscape) {
                                         val compactAlignModifier = Modifier.align(Alignment.BottomCenter)
                                         YosWrapper {
-                                            val compactNavItems = remember(
-                                                visibleHouses,
-                                                defaultHome,
-                                                defaultFavorites,
-                                                defaultLibrary,
-                                                defaultSearch,
-                                            ) {
+                                            val compactNavItems = remember(visibleHouses, houseItems) {
                                                 visibleHouses.map { house ->
-                                                    houseNavItem(
-                                                        house = house,
-                                                        defaultHome = defaultHome,
-                                                        defaultFavorites = defaultFavorites,
-                                                        defaultLibrary = defaultLibrary,
-                                                        defaultSearch = defaultSearch,
-                                                    )
+                                                    houseItems.getValue(house)
                                                 }
                                             }
                                             CompactBottomNavigation(
@@ -2676,7 +2670,6 @@ class MainActivity : BaseActivity() {
                                                     visibleHouses.getOrNull(index)?.let { house ->
                                                         bottomChrome.setCollapsed(false)
                                                         bottomChrome.recordHouse(house, visibleHouses)
-                                                        nowLabel.value = compactNavItems.getOrNull(index)?.label ?: defaultHome
                                                         if (house == selectedHouse.value) {
                                                             onHouseReselected(house)
                                                         } else {
@@ -2729,28 +2722,18 @@ class MainActivity : BaseActivity() {
                                             .appChromeGate(hidePlayerChromeFully)
                                             .playerShellPlacement(bottomSheetConfigState)
                                             .graphicsLayer {
-                                                // 搜索输入态平滑退场/进场：仅承载 alpha/translationY，不在此处 clip，
+                                                // 画廊与搜索输入态平滑退场/进场：仅承载 alpha/translationY，不在此处 clip，
                                                 // 否则 drawBackdrop 内的 Shadow.Default 外投影会被提前裁掉（与底栏/收缩态圆钮不同步）。
                                                 // 外形裁剪延后至 ios27GlassEdge 之后，既保留外投影，又完整裁剪壳内内容与全屏态 Ken Burns。
                                                 // 必须位于 .layout 之后（边界严格贴合迷你条自身 innerWidth × heightPx），
                                                 // 避免挂在 .layout 之前时 alpha < 1f 触发的离屏层把负偏移放置的迷你条整块裁掉。
-                                                if (applyMiniSearchExitLayerState.value) {
-                                                    val vis = searchChromeVisibilityState.value
-                                                    alpha = vis
-                                                    translationY = (1f - vis) * (
-                                                        miniPlayerHeightPx +
-                                                            bottomSheetConfigState.value.shellBottomInset +
-                                                            12.dp.toPx()
-                                                        )
-                                                } else {
-                                                    alpha = 1f
-                                                    translationY = 0f
-                                                }
+                                                alpha = miniAlpha()
+                                                translationY = miniTranslationY()
                                             }
                                             // 全屏沉浸页（音乐画廊）与搜索输入态：壳的命中测试门禁。
                                             // 位于 .layout 与退场 graphicsLayer 之后，命中区域严格贴合迷你条真实几何
                                             // 并随退场位移移出画面，避免在底部死区误拦截搜索框触控。
-                                            .appChromePointerGate(hideAppChrome || searchHidingMiniPlayer)
+                                            .appChromePointerGate(hideAppChrome || suppressMiniTouch)
                                             .then(
                                                 if (!shellHasRadius.value) Modifier.background(color, RectangleShape)
                                                 else Modifier
@@ -2801,12 +2784,12 @@ class MainActivity : BaseActivity() {
                                                 // 手指按在音量条/进度条上时，本次手势归控件所有：
                                                 // 收起手势直接不启动。否则先上下再左右移动会同时
                                                 // 触发调音量与关闭播放器（竖直 slop 先被 shell 吃掉）。
-                                                // 全屏沉浸页（音乐画廊）里壳不可见：连同拖拽一起关掉，
+                                                // 画廊里迷你条退场时连同拖拽一起关掉，
                                                 // 否则它会先吃掉画廊的横向手势（竖直 slop 被 shell 认领后
                                                 // 横向位移才到画廊，手感是"拖一下没反应"）。
                                                 enabled = !controlGestureActive.value &&
-                                                        !hideAppChromeState.value &&
-                                                        !hideChromeForSearchInputState.value,
+                                                        !suppressMiniTouch &&
+                                                        !hideAppChromeState.value,
                                                 onDragStarted = {
                                                     if (BuildConfig.DEBUG) {
                                                         android.util.Log.d(
@@ -3061,6 +3044,10 @@ class MainActivity : BaseActivity() {
                                                         coverGeometry.updateBottomBarInPageRect()
                                                     }
                                             ) {
+                                            LyricIdleFrameRateScope(
+                                                touchTracker = lyricIdleTouchTracker,
+                                                modifier = Modifier.fillMaxSize(),
+                                            ) {
                                             NowPlaying(
                                                 modifier = Modifier.fillMaxSize(),
                                                 mainViewModel = mainViewModel,
@@ -3100,6 +3087,7 @@ class MainActivity : BaseActivity() {
                                                 coverState = coverArtworkState,
                                                 onOpenLogin = openLoginFromPlayer
                                             )
+                                            }
                                         }
                                         }
 
@@ -3503,6 +3491,7 @@ class MainActivity : BaseActivity() {
         chromeProgress: () -> Float = { 0f },
         compactScrimHeight: Dp = bottomScrimHeight,
         searchChromeVisibility: State<Float>,
+        scrimVisibility: State<Float>,
         scrimPointerEnabled: Boolean = true,
         backdropSuppressed: () -> Boolean = { false },
         backdropRecordFrozen: () -> Boolean = { false },
@@ -3733,7 +3722,7 @@ class MainActivity : BaseActivity() {
                                     // Read the registered animated State in draw, not composition:
                                     // the artist's existing color animation directly drives each frame.
                                     val effectiveAlpha = scrimAlpha *
-                                        searchChromeVisibility.value *
+                                        scrimVisibility.value *
                                         yos.music.player.ui.navigation.ArtistPageAppearance.bottomScrimAlphaScale()
                                     if (effectiveAlpha > 0.002f) {
                                         val scrimColor = scrimColorProvider()
@@ -3765,19 +3754,6 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    private fun houseNavItem(
-        house: HouseId,
-        defaultHome: String,
-        defaultFavorites: String,
-        defaultLibrary: String,
-        defaultSearch: String,
-    ): NavItem = when (house) {
-        HouseId.Home -> NavItem(defaultHome, R.drawable.ic_uitabbar_home)
-        HouseId.Favorites -> NavItem(defaultFavorites, R.drawable.ic_uitabbar_favorites)
-        HouseId.Library -> NavItem(defaultLibrary, R.drawable.ic_uitabbar_library)
-        HouseId.Search -> NavItem(defaultSearch, R.drawable.ic_uitabbar_search)
-    }
-
     @Composable
     private fun NavBottomVisual(
         bottomChrome: BottomChromeState,
@@ -3796,11 +3772,7 @@ class MainActivity : BaseActivity() {
         selectedHouse: () -> HouseId,
         onHouseSelected: (HouseId) -> Unit,
         onHouseReselected: (HouseId) -> Unit,
-        nowLabel: androidx.compose.runtime.MutableState<String>,
-        defaultHome: String,
-        defaultLibrary: String,
-        defaultSearch: String,
-        defaultFavorites: String,
+        houseItems: Map<HouseId, NavItem>,
         bottomBarWidthPx: androidx.compose.runtime.MutableIntState,
         height: androidx.compose.runtime.MutableIntState,
         isPhonePortrait: Boolean,
@@ -3851,57 +3823,20 @@ class MainActivity : BaseActivity() {
                     val mainHouses = remember(visibleHouses, trailingHouse) {
                         if (trailingHouse == null) visibleHouses else visibleHouses.filter { it != trailingHouse }
                     }
-                    val demoMainItems = remember(
-                        mainHouses,
-                        defaultHome,
-                        defaultFavorites,
-                        defaultLibrary,
-                        defaultSearch,
-                    ) {
+                    val demoMainItems = remember(mainHouses, houseItems) {
                         mainHouses.map { house ->
-                            houseGlasmioTabItem(
-                                house = house,
-                                defaultHome = defaultHome,
-                                defaultFavorites = defaultFavorites,
-                                defaultLibrary = defaultLibrary,
-                                defaultSearch = defaultSearch,
-                            )
+                            houseItems.houseGlasmioTabItem(house)
                         }
                     }
-                    val demoTrailingItem = remember(
-                        trailingHouse,
-                        defaultHome,
-                        defaultFavorites,
-                        defaultLibrary,
-                        defaultSearch,
-                    ) {
+                    val demoTrailingItem = remember(trailingHouse, houseItems) {
                         trailingHouse?.let { house ->
-                            houseGlasmioTabItem(
-                                house = house,
-                                defaultHome = defaultHome,
-                                defaultFavorites = defaultFavorites,
-                                defaultLibrary = defaultLibrary,
-                                defaultSearch = defaultSearch,
-                            )
+                            houseItems.houseGlasmioTabItem(house)
                         }
                     }
                     val originHouse = bottomChrome.origin
-                    val demoCompactItem = remember(
-                        originHouse,
-                        mainHouses,
-                        defaultHome,
-                        defaultFavorites,
-                        defaultLibrary,
-                        defaultSearch,
-                    ) {
+                    val demoCompactItem = remember(originHouse, mainHouses, houseItems) {
                         if (originHouse in mainHouses) {
-                            houseGlasmioTabItem(
-                                house = originHouse,
-                                defaultHome = defaultHome,
-                                defaultFavorites = defaultFavorites,
-                                defaultLibrary = defaultLibrary,
-                                defaultSearch = defaultSearch,
-                            )
+                            houseItems.houseGlasmioTabItem(originHouse)
                         } else {
                             null
                         }
@@ -3914,12 +3849,6 @@ class MainActivity : BaseActivity() {
                         onSelected = { house ->
                             bottomChrome.setCollapsed(false)
                             bottomChrome.recordHouse(house, visibleHouses)
-                            nowLabel.value = when (house) {
-                                HouseId.Home -> defaultHome
-                                HouseId.Favorites -> defaultFavorites
-                                HouseId.Library -> defaultLibrary
-                                HouseId.Search -> defaultSearch
-                            }
                             if (house == selectedHouse()) {
                                 onHouseReselected(house)
                             } else {
@@ -3946,21 +3875,9 @@ class MainActivity : BaseActivity() {
                             .then(yos.music.player.ui.launch.launchRevealModifier(7)),
                     )
                 } else {
-                    val navItems = remember(
-                        visibleHouses,
-                        defaultHome,
-                        defaultLibrary,
-                        defaultSearch,
-                        defaultFavorites,
-                    ) {
+                    val navItems = remember(visibleHouses, houseItems) {
                         visibleHouses.map { house ->
-                            houseNavItem(
-                                house = house,
-                                defaultHome = defaultHome,
-                                defaultFavorites = defaultFavorites,
-                                defaultLibrary = defaultLibrary,
-                                defaultSearch = defaultSearch,
-                            )
+                            houseItems.getValue(house)
                         }
                     }
                     val externalIndex: () -> Int = {
@@ -3975,7 +3892,6 @@ class MainActivity : BaseActivity() {
                         onIndexChange = { index ->
                             bottomChrome.setCollapsed(false)
                             val house = visibleHouses.getOrNull(index) ?: return@BottomNavigator
-                            nowLabel.value = navItems.getOrNull(index)?.label ?: nowLabel.value
                             if (house == selectedHouse()) {
                                 onHouseReselected(house)
                             } else {
@@ -4225,16 +4141,6 @@ private fun Modifier.appChromePointerGate(hidden: Boolean): Modifier =
             }
         }
     }
-
-private fun routeToPrimaryTabIndex(route: String?): Int = when (route) {
-    UI.HomePage -> 0
-    UI.Library -> 1
-    UI.Search -> 2
-
-    // 二级页面/设置等不属于任何主 Tab 的路由返回 -1，
-    // 底栏据此保持进入前的高亮（设置从哪个 Tab 进入就保持哪个 Tab）
-    else -> -1
-}
 
 /**
  * 封面 morph 的几何来源。

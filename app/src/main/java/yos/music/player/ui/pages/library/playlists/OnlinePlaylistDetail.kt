@@ -36,8 +36,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -102,6 +100,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import yos.music.player.R
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
@@ -131,7 +130,7 @@ import yos.music.player.ui.pages.library.DetailHeroMetaLine
 import yos.music.player.ui.pages.library.DetailHeroTitle
 import yos.music.player.ui.pages.library.DetailIntro
 import yos.music.player.ui.pages.library.DetailSongRowWide
-import yos.music.player.ui.pages.library.DetailSortMenuItems
+import yos.music.player.ui.pages.library.detailSortMenuItems
 import yos.music.player.ui.pages.library.DetailTintedDivider
 import yos.music.player.ui.pages.library.FullScreenDetailScaffold
 import yos.music.player.ui.pages.library.MusicList
@@ -165,9 +164,8 @@ import yos.music.player.ui.widgets.basic.rememberShowSmallTitle
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmerForPage
 import yos.music.player.ui.widgets.basic.scrollToIndexedItem
 import yos.music.player.ui.widgets.effects.ShadowType
-import yos.music.player.ui.widgets.dropdown.LiquidGlassDropdownMenuItem
-import yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme
-import yos.music.player.ui.widgets.dropdown.TitleBarGlassMenu
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuItem
+import yos.music.player.ui.widgets.dropdown.GlassSelectionMenuButton
 import yos.music.player.ui.widgets.mochi.IndexedListResult
 import yos.music.player.ui.widgets.mochi.MochiIndexBar
 import yos.music.player.ui.widgets.mochi.MochiRefreshIndicator
@@ -885,69 +883,61 @@ fun OnlinePlaylistDetail(
         pageGradient = pageGradient,
         refreshState = refresh,
         rightBarIcon = {
-            val contentColor = LocalContentColor.current
-            TitleBarGlassMenu(
+            val sortItems = detailSortMenuItems(
+                sortOptions = listOf(
+                    SettingsLibrary.PlaylistDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_default),
+                    SettingsLibrary.PlaylistDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
+                    SettingsLibrary.PlaylistDetailSortEnum.ARTIST.ordinal to stringResource(id = R.string.normal_button_sort_by_artist),
+                ),
+                selectedSort = SettingsLibrary.OnlinePlaylistDetailSort,
+                onSelectSort = { SettingsLibrary.OnlinePlaylistDetailSort = it },
+                descending = SettingsLibrary.OnlinePlaylistDetailDescending,
+                onSelectDescending = { SettingsLibrary.OnlinePlaylistDetailDescending = it },
+            )
+            val items = buildList {
+                if (editAllowed) {
+                    add(
+                        GlassSelectionMenuItem(
+                            title = stringResource(id = R.string.online_playlist_add_songs),
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_song_menu_plus_circle),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = LocalGlassColors.current.content,
+                                )
+                            },
+                        ) { showAddDialog.value = true }
+                    )
+                }
+                add(
+                    GlassSelectionMenuItem(
+                        title = stringResource(
+                            id = if (collected) R.string.album_more_collected
+                            else R.string.album_more_collect
+                        ),
+                        icon = {
+                            Icon(
+                                painter = painterResource(
+                                    id = if (collected) R.drawable.ic_song_menu_star
+                                    else R.drawable.ic_song_menu_star_outline
+                                ),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = LocalGlassColors.current.content,
+                            )
+                        },
+                    ) { toggleCollect() }
+                )
+                addAll(sortItems)
+            }
+            GlassSelectionMenuButton(
                 expanded = menuOpen.value,
                 onExpand = { menuOpen.value = true },
                 onDismiss = { menuOpen.value = false },
-                triggerIcon = Icons.Rounded.MoreHoriz,
+                items = items,
                 modifier = Modifier.padding(end = 10.dp),
-                contentColor = contentColor,
-                idleIconTint = contentColor,
-            ) {
-                if (editAllowed) {
-                    LiquidGlassDropdownMenuItem(
-                        text = stringResource(id = R.string.online_playlist_add_songs),
-                        onClick = {
-                            showAddDialog.value = true
-                            menuOpen.value = false
-                        },
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_song_menu_plus_circle),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = playlistMenuTextColor()
-                            )
-                        },
-                    )
-                    PlaylistMenuItemDivider()
-                }
-                LiquidGlassDropdownMenuItem(
-                    text = stringResource(
-                        id = if (collected) R.string.album_more_collected
-                        else R.string.album_more_collect
-                    ),
-                    onClick = {
-                        toggleCollect()
-                        menuOpen.value = false
-                    },
-                    icon = {
-                        Icon(
-                            painter = painterResource(
-                                id = if (collected) R.drawable.ic_song_menu_star
-                                else R.drawable.ic_song_menu_star_outline
-                            ),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = playlistMenuTextColor()
-                        )
-                    },
-                )
-                PlaylistMenuItemDivider()
-                DetailSortMenuItems(
-                    sortOptions = listOf(
-                        SettingsLibrary.PlaylistDetailSortEnum.DEFAULT.ordinal to stringResource(id = R.string.list_sort_default),
-                        SettingsLibrary.PlaylistDetailSortEnum.NAME.ordinal to stringResource(id = R.string.normal_button_sort_by_name),
-                        SettingsLibrary.PlaylistDetailSortEnum.ARTIST.ordinal to stringResource(id = R.string.normal_button_sort_by_artist),
-                    ),
-                    selectedSort = SettingsLibrary.OnlinePlaylistDetailSort,
-                    onSelectSort = { SettingsLibrary.OnlinePlaylistDetailSort = it },
-                    descending = SettingsLibrary.OnlinePlaylistDetailDescending,
-                    onSelectDescending = { SettingsLibrary.OnlinePlaylistDetailDescending = it },
-                    divider = { PlaylistMenuItemDivider() },
-                )
-            }
+            )
         },
         overlayContent = {
             if (showIndexBar) {
@@ -1214,7 +1204,7 @@ fun OnlinePlaylistDetail(
                     ) {
                         if (isWideScreen) {
                             DetailSongRowWide(
-                                music = KugouRepository.toDisplayMediaItem(track),
+                                music = remember(track) { KugouRepository.toDisplayMediaItem(track) },
                                 onDelete = removeAt?.let { cb -> { cb(originalIndex) } },
                                 enableSwipeRight = true,
                                 enableSwipeLeft = swipeRemoveTrack != null,
@@ -1225,7 +1215,7 @@ fun OnlinePlaylistDetail(
                             }
                         } else {
                             MusicList(
-                                music = KugouRepository.toDisplayMediaItem(track),
+                                music = remember(track) { KugouRepository.toDisplayMediaItem(track) },
                                 itemClick = { playAt(sortedIndex) },
                                 onLongClick = removeAt?.let { cb -> { cb(originalIndex) } },
                                 enableSwipeRight = true,
@@ -1524,27 +1514,3 @@ private fun AddSongsDialog(
     )
 }
 
-/**
- * 右上菜单内的文字/图标色。
- *
- * 与 `LiquidGlassDropdownMenuItem` 内部同一份推导：菜单是一块独立的玻璃面，
- * 跟随 App 深浅主题，不跟随页面封面色底 —— 否则图标会与菜单文字脱节。
- */
-@Composable
-private fun playlistMenuTextColor(): Color =
-    if (isDropdownDarkTheme()) Color(0xFFE8E4DE) else Color(0xFF1A1A1A)
-
-/**
- * 右上菜单的项间分割线（规格对齐歌曲行「三个点」菜单的 MenuDivider：
- * 0.5dp 细线 + 左右缩进），颜色跟随菜单文字色。
- */
-@Composable
-private fun PlaylistMenuItemDivider() {
-    Spacer(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = 5.dp)
-            .height(0.5.dp)
-            .background(playlistMenuTextColor().copy(alpha = 0.12f))
-    )
-}

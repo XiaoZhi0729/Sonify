@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import yos.music.player.ui.widgets.basic.FavoriteStarGutter
 import yos.music.player.ui.widgets.basic.statusBarsPadding
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
+import yos.music.player.ui.widgets.basic.SongNameField
 import yos.music.player.ui.widgets.basic.SongSwipeableWrapper
+import yos.music.player.ui.widgets.basic.copySongName
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -299,6 +301,8 @@ fun DetailSongRowWide(
 ) {
     // 不做点击前的可播性预测（理由见 MusicList）：真实不可播的歌由播放失败链路跳歌并提示。
     val playAction: () -> Unit = itemClick
+    val sourceKey = music.mediaId ?: music.uri
+    val artists = music.artistsName
     SongSwipeableWrapper(
         music = music,
         enableSwipeRight = enableSwipeRight,
@@ -330,7 +334,8 @@ fun DetailSongRowWide(
 
                     Text(
                         text = music.title ?: defaultTitle,
-                        modifier = Modifier.padding(start = 16.dp),
+                        modifier = Modifier.padding(start = 16.dp)
+                            .copySongName(music.title, SongNameField.Title, itemClick, sourceKey = sourceKey),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontSize = 16.sp,
@@ -345,7 +350,8 @@ fun DetailSongRowWide(
                 // 歌手列：自屏幕正中央起左对齐
                 Box(Modifier.weight(1f)) {
                     Text(
-                        text = music.artistsName ?: defaultArtistsName,
+                        text = artists ?: defaultArtistsName,
+                        modifier = Modifier.copySongName(artists, SongNameField.Artist, itemClick, sourceKey = sourceKey),
                         color = secondaryColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -414,6 +420,8 @@ fun AlbumTrackRow(
     itemClick: () -> Unit
 ) {
     val playAction: () -> Unit = itemClick
+    val sourceKey = music.mediaId ?: music.uri
+    val artists = music.artistsName
     SongSwipeableWrapper(
         music = music,
         enableSwipeRight = enableSwipeRight,
@@ -454,6 +462,7 @@ fun AlbumTrackRow(
                 ) {
                     Text(
                         text = music.title ?: defaultTitle,
+                        modifier = Modifier.copySongName(music.title, SongNameField.Title, itemClick, sourceKey = sourceKey),
                         fontSize = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -467,7 +476,8 @@ fun AlbumTrackRow(
                         }
                         if (needShowArtists.value) {
                             Text(
-                                text = music.artistsName ?: defaultArtistsName,
+                                text = artists ?: defaultArtistsName,
+                                modifier = Modifier.copySongName(artists, SongNameField.Artist, itemClick, sourceKey = sourceKey),
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -507,6 +517,8 @@ fun AlbumTrackRowWide(
     itemClick: () -> Unit
 ) {
     val playAction: () -> Unit = itemClick
+    val sourceKey = music.mediaId ?: music.uri
+    val artists = music.artistsName
     SongSwipeableWrapper(
         music = music,
         enableSwipeRight = enableSwipeRight,
@@ -545,7 +557,8 @@ fun AlbumTrackRowWide(
 
                     Text(
                         text = music.title ?: defaultTitle,
-                        modifier = Modifier.padding(start = 16.dp),
+                        modifier = Modifier.padding(start = 16.dp)
+                            .copySongName(music.title, SongNameField.Title, itemClick, sourceKey = sourceKey),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontSize = 16.sp,
@@ -560,7 +573,8 @@ fun AlbumTrackRowWide(
                 // 歌手列：自屏幕正中央起左对齐
                 Box(Modifier.weight(1f)) {
                     Text(
-                        text = music.artistsName ?: defaultArtistsName,
+                        text = artists ?: defaultArtistsName,
+                        modifier = Modifier.copySongName(artists, SongNameField.Artist, itemClick, sourceKey = sourceKey),
                         color = secondaryColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

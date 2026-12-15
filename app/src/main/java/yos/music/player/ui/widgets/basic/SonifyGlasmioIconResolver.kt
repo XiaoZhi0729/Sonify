@@ -5,6 +5,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
+import yos.music.player.data.libraries.BottomBarTabId
 import io.github.neoruaa.glasmio.icons.GlasmioIconResolver
 import io.github.neoruaa.glasmio.icons.LocalGlasmioIconResolver
 import io.github.neoruaa.glasmio.icons.SfSymbol
@@ -16,22 +19,39 @@ internal fun houseSfSymbol(house: HouseId): SfSymbol = when (house) {
     HouseId.Home -> SfSymbol.House
     HouseId.Favorites -> SfSymbol.Heart
     HouseId.Library -> SfSymbol.MusicNoteList
+    HouseId.Gallery -> SfSymbol.MusicNoteSquareStackFilled
     HouseId.Search -> SfSymbol.Search
 }
 
-internal fun houseGlasmioTabItem(
-    house: HouseId,
-    defaultHome: String,
-    defaultFavorites: String,
-    defaultLibrary: String,
-    defaultSearch: String,
-): GlasmioTabItem<HouseId> {
-    val label = when (house) {
-        HouseId.Home -> defaultHome
-        HouseId.Favorites -> defaultFavorites
-        HouseId.Library -> defaultLibrary
-        HouseId.Search -> defaultSearch
+internal val BottomBarTabId.labelRes: Int get() = when (this) {
+    BottomBarTabId.Home -> R.string.page_home_title
+    BottomBarTabId.Favorites -> R.string.page_favorites_title
+    BottomBarTabId.Library -> R.string.page_library_title
+    BottomBarTabId.Gallery -> R.string.tab_music_gallery
+    BottomBarTabId.Search -> R.string.page_search_title
+}
+
+internal val BottomBarTabId.iconRes: Int get() = when (this) {
+    BottomBarTabId.Home -> R.drawable.ic_uitabbar_home
+    BottomBarTabId.Favorites -> R.drawable.ic_uitabbar_favorites
+    BottomBarTabId.Library -> R.drawable.ic_uitabbar_library
+    BottomBarTabId.Gallery -> R.drawable.ic_uitabbar_gallery
+    BottomBarTabId.Search -> R.drawable.ic_uitabbar_search
+}
+
+// 手机、平板和设置预览共用同一份本地化标签和图标。
+@Composable
+internal fun rememberHouseNavItems(): Map<HouseId, NavItem> {
+    val resources = LocalResources.current
+    return remember(resources, LocalConfiguration.current) {
+        HouseId.entries.associateWith { house ->
+            NavItem(resources.getString(house.tabId.labelRes), house.tabId.iconRes)
+        }
     }
+}
+
+internal fun Map<HouseId, NavItem>.houseGlasmioTabItem(house: HouseId): GlasmioTabItem<HouseId> {
+    val label = getValue(house).label
     return GlasmioTabItem(
         key = house,
         label = label,
@@ -48,17 +68,19 @@ internal fun houseGlasmioTabItem(
 fun ProvideSonifyNavigationIcons(
     content: @Composable () -> Unit,
 ) {
-    val homeIcon = ImageVector.vectorResource(R.drawable.ic_uitabbar_home)
-    val favoritesIcon = ImageVector.vectorResource(R.drawable.ic_uitabbar_favorites)
-    val libraryIcon = ImageVector.vectorResource(R.drawable.ic_uitabbar_library)
-    val searchIcon = ImageVector.vectorResource(R.drawable.ic_uitabbar_search)
-    val resolver = remember(homeIcon, favoritesIcon, libraryIcon, searchIcon) {
+    val homeIcon = ImageVector.vectorResource(BottomBarTabId.Home.iconRes)
+    val favoritesIcon = ImageVector.vectorResource(BottomBarTabId.Favorites.iconRes)
+    val libraryIcon = ImageVector.vectorResource(BottomBarTabId.Library.iconRes)
+    val galleryIcon = ImageVector.vectorResource(BottomBarTabId.Gallery.iconRes)
+    val searchIcon = ImageVector.vectorResource(BottomBarTabId.Search.iconRes)
+    val resolver = remember(homeIcon, favoritesIcon, libraryIcon, galleryIcon, searchIcon) {
         GlasmioIconResolver { systemName ->
             when (systemName) {
                 SfSymbol.House.systemName,
                 SfSymbol.HouseFilled.systemName -> homeIcon
                 SfSymbol.Heart.systemName -> favoritesIcon
                 SfSymbol.MusicNoteList.systemName -> libraryIcon
+                SfSymbol.MusicNoteSquareStackFilled.systemName -> galleryIcon
                 SfSymbol.Search.systemName -> searchIcon
                 else -> null
             }

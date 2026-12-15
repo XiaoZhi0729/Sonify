@@ -211,7 +211,9 @@ import yos.music.player.ui.widgets.basic.navigationBarsPadding
 import yos.music.player.ui.widgets.basic.rawNavigationBarsBottomDp
 import yos.music.player.ui.widgets.basic.rawStatusBarsTopDp
 import yos.music.player.ui.widgets.basic.kugouHash
+import yos.music.player.ui.widgets.basic.SongNameField
 import yos.music.player.ui.widgets.basic.SongSwipeActionsRow
+import yos.music.player.ui.widgets.basic.copySongName
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
 import yos.music.player.ui.widgets.lyricshare.LocalLyricsShareHost
 import yos.music.player.ui.widgets.lyricshare.LyricsShareHost
@@ -1419,8 +1421,13 @@ internal fun NowPlaying(
                                                             .fillMaxWidth(),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Column(
-                                                            Modifier
+                                                        val albumMetadataActive = !showMiniPlayer && isVisible
+                                                        val albumTitleBaseSp = if (isBottomHeaderLyricLayout) 17.5f else 16.5f
+                                                        NowPlayingMetadata(
+                                                            track = nowMusic,
+                                                            page = page,
+                                                            onArtistClick = onOpenArtist,
+                                                            modifier = Modifier
                                                                 .weight(1f)
                                                                 .padding(end = 15.dp)
                                                                 // 歌名/歌手与大封面同套共享元素 morph：
@@ -1433,54 +1440,25 @@ internal fun NowPlaying(
                                                                     visible = isVisible,
                                                                     boundsTransform = MorphBoundsSpec
                                                                 )
-                                                                .fillMaxWidth()
-                                                        ) {
-                                                            val albumMarqueeEnabled = !showMiniPlayer && nowPageLambda() == Album
-                                                            val albumTitleBaseSp = if (isBottomHeaderLyricLayout) {
-                                                                17.5f
-                                                            } else {
-                                                                16.5f
-                                                            }
-                                                            FadingMarqueeText(
-                                                                text = nowMusic?.title
-                                                                    ?: defaultTitle,
-                                                                fontSize = 19.5.sp,
-                                                                // 字号渐变走 graphicsLayer 缩放（进度只在
-                                                                // 图层块读取）：逐帧改 fontSize 会触发整页
-                                                                // 每帧重新测量排版，是页面卡顿的真凶。
-                                                                modifier = Modifier.graphicsLayer {
-                                                                    val s = (albumTitleBaseSp + (19.5f - albumTitleBaseSp) * titleFontProgress.value) / 19.5f
-                                                                    scaleX = s
-                                                                    scaleY = s
-                                                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                                                    clip = false
-                                                                },
-                                                                fontWeight = FontWeight.Medium,
-                                                                marqueeEnabled = albumMarqueeEnabled,
-                                                                leftFadeWidth = 14.dp,
-                                                                rightFadeWidth = 20.dp
-                                                            )
-                                                            // 点击歌手名 → 艺人主页（命中具体歌手由
-                                                            // ArtistsTapText 定位；导航与收回由外壳回调
-                                                            // 负责，无效名字在回调内过滤）
-                                                            ArtistsTapText(
-                                                                artistsName = nowMusic?.artistsName,
-                                                                placeholder = defaultArtistsName,
-                                                                fontSize = 18.5.sp,
-                                                                modifier = Modifier
-                                                                    .graphicsLayer {
-                                                                        val s = (15f + 3.5f * titleFontProgress.value) / 18.5f
-                                                                        scaleX = s
-                                                                        scaleY = s
-                                                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                                                        clip = false
-                                                                    },
-                                                                marqueeEnabled = albumMarqueeEnabled,
-                                                                leftFadeWidth = 14.dp,
-                                                                rightFadeWidth = 20.dp,
-                                                                onArtistClick = onOpenArtist
-                                                            )
-                                                        }
+                                                                .fillMaxWidth(),
+                                                            // 图层缩放避免逐帧改变字号触发整页重排。
+                                                            titleModifier = Modifier.graphicsLayer {
+                                                                val s = (albumTitleBaseSp + (19.5f - albumTitleBaseSp) * titleFontProgress.value) / 19.5f
+                                                                scaleX = s
+                                                                scaleY = s
+                                                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                                                clip = false
+                                                            },
+                                                            artistModifier = Modifier.graphicsLayer {
+                                                                val s = (15f + 3.5f * titleFontProgress.value) / 18.5f
+                                                                scaleX = s
+                                                                scaleY = s
+                                                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                                                clip = false
+                                                            },
+                                                            interactive = albumMetadataActive,
+                                                            marqueeEnabled = albumMetadataActive,
+                                                        )
 
                                                         YosWrapper {
                                                             ActionButtonsRow(
@@ -1860,11 +1838,12 @@ internal fun NowPlaying(
                             ) {
                                 PlayingBar(
                                     modifier = Modifier,
+                                    page = page,
                                     coverSuppressed = {
                                         coverLayerActiveNow.value || !isTopBarPage
                                     },
                                     coverInteractive = isTopBarPage,
-                                    interactive = isTopBarPage,
+                                    interactive = !showMiniPlayer && isTopBarPage,
                                     coverCoordsOnChanged = barCoverCoordsOnChanged,
                                     coverState = coverState,
                                     albumUrlLambda = {
@@ -1943,6 +1922,7 @@ internal fun NowPlaying(
                                 ) {
                                     PlayingBar(
                                         modifier = Modifier,
+                                        page = page,
                                         coverSize = BottomPlayingBarCoverSize,
                                         horizontalPadding = BottomPlayingBarHorizontalPadding,
                                         topPadding = 0.dp,
@@ -1954,7 +1934,7 @@ internal fun NowPlaying(
                                             coverLayerActiveNow.value || !isBottomBarPage
                                         },
                                         coverInteractive = isBottomBarPage,
-                                        interactive = isBottomBarPage,
+                                        interactive = !showMiniPlayer && isBottomBarPage,
                                         coverCoordsOnChanged = bottomBarCoverCoordsOnChanged,
                                         coverState = coverState,
                                         albumUrlLambda = {
@@ -3224,6 +3204,7 @@ internal fun PlayingList(
                                         index = index,
                                         totalCount = queueItems.size,
                                         editMode = editMode && !inRoom,
+                                        copyNamesEnabled = active && !editMode && !dragLatched,
                                         editControlsMounted = editControlsMounted,
                                         animateEditEnter = animateEditEnter,
                                         isPlaying = index == musicIndex && index != currentDragIndex,
@@ -3277,6 +3258,7 @@ internal fun PlayingList(
                                 index = floatingIndex,
                                 totalCount = queueItems.size,
                                 editMode = editMode,
+                                copyNamesEnabled = false,
                                 editControlsMounted = editControlsMounted,
                                 animateEditEnter = animateEditEnter,
                                 isSelected = { (floatingMusic.mediaId ?: "index:$floatingIndex") in selectedIds },
@@ -3349,6 +3331,7 @@ private fun SmallMusicListItem(
     index: Int,
     totalCount: Int,
     editMode: Boolean = false,
+    copyNamesEnabled: Boolean = true,
     editControlsMounted: Boolean = editMode,
     animateEditEnter: Boolean = false,
     isPlaying: Boolean = false,
@@ -3364,6 +3347,8 @@ private fun SmallMusicListItem(
     modifier: Modifier = Modifier
 ) {
     val floating = dragging && !hideWhenDragging
+    val artists = music.artistsName
+    val sourceKey = music.mediaId ?: music.uri
     val primaryColor = MaterialTheme.colorScheme.primary
     val selectionBgColor = primaryColor.copy(alpha = 0.16f)
 
@@ -3517,7 +3502,9 @@ private fun SmallMusicListItem(
             ) {
                 Text(
                     text = music.title ?: defaultTitle,
-                    modifier = Modifier.padding(bottom = 1.dp),
+                    modifier = Modifier.padding(bottom = 1.dp).copySongName(
+                        music.title, SongNameField.Title, itemClick, copyNamesEnabled, sourceKey,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 16.sp,
@@ -3526,8 +3513,10 @@ private fun SmallMusicListItem(
                 )
 
                 Text(
-                    text = music.artistsName ?: defaultArtistsName,
-                    modifier = Modifier.alpha(0.5f),
+                    text = artists ?: defaultArtistsName,
+                    modifier = Modifier.alpha(0.5f).copySongName(
+                        artists, SongNameField.Artist, itemClick, copyNamesEnabled, sourceKey,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 11.5.sp,
@@ -4629,6 +4618,7 @@ private fun SleepTimerSliderRow(
 @Composable
 private fun PlayingBar(
     modifier: Modifier,
+    page: String,
     // 顶部模式为 69dp；「底部信息栏」歌词排版缩小为 48dp，与两行标题及进度条比例贴合。
     coverSize: Dp = 69.dp,
     horizontalPadding: Dp = BottomPlayingBarHorizontalPadding,
@@ -4773,49 +4763,38 @@ private fun PlayingBar(
                 }
             }
         }
-        Column(
-            Modifier
+        NowPlayingMetadata(
+            track = musicPlayingLambda(),
+            page = page,
+            onArtistClick = onArtistClick,
+            modifier = Modifier
                 .weight(1f)
                 .padding(start = textStartPadding, end = textEndPadding)
                 // 共享元素边界严格紧贴文字内容列，不含封面与外边距，避免切换飞行中横向错位或边缘裁切。
                 .then(titleModifier)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            FadingMarqueeText(
-                text = musicPlayingLambda()?.title ?: defaultTitle,
-                fontSize = titleFontSize,
-                modifier = Modifier.graphicsLayer {
-                    val s = titleScaleProvider()
-                    scaleX = s
-                    scaleY = s
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                    clip = false
-                },
-                fontWeight = FontWeight.Medium,
-                marqueeEnabled = marqueeEnabled,
-                leftFadeWidth = 10.dp,
-                rightFadeWidth = 16.dp
-            )
-            ArtistsTapText(
-                artistsName = musicPlayingLambda()?.artistsName,
-                placeholder = defaultArtistsName,
-                fontSize = artistFontSize,
-                modifier = Modifier
-                    .graphicsLayer {
-                        val s = artistScaleProvider()
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                        clip = false
-                    },
-                marqueeEnabled = marqueeEnabled,
-                leftFadeWidth = 10.dp,
-                rightFadeWidth = 16.dp,
-                enabled = interactive,
-                onArtistClick = onArtistClick
-            )
-        }
+            titleModifier = Modifier.graphicsLayer {
+                val s = titleScaleProvider()
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0f, 0.5f)
+                clip = false
+            },
+            artistModifier = Modifier.graphicsLayer {
+                val s = artistScaleProvider()
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0f, 0.5f)
+                clip = false
+            },
+            titleFontSize = titleFontSize,
+            artistFontSize = artistFontSize,
+            leftFadeWidth = 10.dp,
+            rightFadeWidth = 16.dp,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            interactive = interactive,
+            marqueeEnabled = marqueeEnabled,
+        )
 
         YosWrapper {
             ActionButtonsRow(

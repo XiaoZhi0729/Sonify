@@ -142,8 +142,10 @@ import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImage
+import yos.music.player.ui.widgets.basic.SongNameField
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.basic.copySongName
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
 import yos.music.player.ui.widgets.liquid.claimHorizontalDragGestures
 import yos.music.player.ui.widgets.mochi.MochiActivityIndicator
@@ -1170,6 +1172,7 @@ private fun DailyRecommendSongRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.name,
+                modifier = Modifier.copySongName(song.name, SongNameField.Title, onClick, sourceKey = song.hash),
                 fontSize = 13.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1179,6 +1182,7 @@ private fun DailyRecommendSongRow(
             )
             Text(
                 text = song.author,
+                modifier = Modifier.copySongName(song.author, SongNameField.Artist, onClick, sourceKey = song.hash),
                 fontSize = 11.sp,
                 lineHeight = 13.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),

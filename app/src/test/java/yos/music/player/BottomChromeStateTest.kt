@@ -14,6 +14,45 @@ import yos.music.player.ui.navigation.HouseId
 
 class BottomChromeStateTest {
     @Test
+    fun stableAnchorStopsAfterOneKeyWithoutReadingFallbackState() {
+        val snapshot = LazyScrollSnapshot().apply {
+            firstKey = 0
+            firstOffset = -10
+            lastKey = 19
+        }
+        var reads = 0
+        val delta = snapshot.delta(
+            items = (0..19).toList(),
+            reverseLayout = false,
+            consumedY = -5f,
+            afterIndex = { error("unnecessary index read") },
+            afterOffset = { error("unnecessary offset read") },
+            key = { reads++; it },
+            offset = { -15 },
+        )
+        assertEquals(-5f, delta, 0f)
+        assertEquals(1, reads)
+    }
+
+    @Test
+    fun reverseLayoutPrefersFirstAnchorAndFallsBackWhenItLeaves() {
+        val snapshot = LazyScrollSnapshot().apply {
+            firstKey = "head"
+            firstOffset = 5
+            lastKey = "tail"
+            lastOffset = 100
+        }
+        fun delta(vararg items: Pair<String, Int>) = snapshot.delta(
+            items = items.toList(), reverseLayout = true, consumedY = -30f,
+            afterIndex = { 1 }, afterOffset = { 0 },
+            key = { it.first }, offset = { it.second },
+        )
+        assertEquals(10f, delta("tail" to 80, "head" to -5), 0f)
+        assertEquals(20f, delta("tail" to 80), 0f)
+        assertEquals(30f, delta("new" to 40), 0f)
+    }
+
+    @Test
     fun originTracksNonRightHousesAndSanitizesWhenTabsHide() {
         val scope = CoroutineScope(Job())
         try {

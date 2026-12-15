@@ -102,6 +102,9 @@ import yos.music.player.ui.widgets.basic.SonifyDemoBottomBar
 import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.houseGlasmioTabItem
+import yos.music.player.ui.widgets.basic.rememberHouseNavItems
+import yos.music.player.ui.widgets.basic.iconRes
+import yos.music.player.ui.widgets.basic.labelRes
 import yos.music.player.ui.widgets.liquid.LiquidBottomTab
 import yos.music.player.ui.widgets.liquid.LiquidBottomTabs
 import yos.music.player.ui.widgets.liquid.LiquidHorizontalBottomTab
@@ -281,10 +284,7 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
         }
     }
     val selectedIndex = visibleTabIds.indexOf(selectedPreviewTab).coerceAtLeast(0)
-    val defaultHome = stringResource(R.string.page_home_title)
-    val defaultFavorites = stringResource(R.string.page_favorites_title)
-    val defaultLibrary = stringResource(R.string.page_library_title)
-    val defaultSearch = stringResource(R.string.page_search_title)
+    val houseItems = rememberHouseNavItems()
 
     GlasmioBackdropHost(
         sampledContentClipped = true,
@@ -317,14 +317,14 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
                 val mainHouses = remember(visibleHouses, trailingHouse) {
                     if (trailingHouse == null) visibleHouses else visibleHouses.filter { it != trailingHouse }
                 }
-                val mainItems = remember(mainHouses, defaultHome, defaultFavorites, defaultLibrary, defaultSearch) {
+                val mainItems = remember(mainHouses, houseItems) {
                     mainHouses.map {
-                        houseGlasmioTabItem(it, defaultHome, defaultFavorites, defaultLibrary, defaultSearch)
+                        houseItems.houseGlasmioTabItem(it)
                     }
                 }
-                val trailingItem = remember(trailingHouse, defaultHome, defaultFavorites, defaultLibrary, defaultSearch) {
+                val trailingItem = remember(trailingHouse, houseItems) {
                     trailingHouse?.let {
-                        houseGlasmioTabItem(it, defaultHome, defaultFavorites, defaultLibrary, defaultSearch)
+                        houseItems.houseGlasmioTabItem(it)
                     }
                 }
                 val restingCompactProgress = remember { mutableFloatStateOf(0f) }
@@ -651,7 +651,7 @@ private fun BottomBarEditableList(
 
         val committedVisibleCount = tabs.count { it.visible }
 
-        // 永久挂载 4 个固定 key 的标签卡片，避免重排时销毁重建
+        // 永久挂载固定 key 的标签卡片，避免重排时销毁重建
         for (tabId in BottomBarTabId.entries) {
             key(tabId.key) {
                 val isDragging = dragHolder.active && dragHolder.draggedId == tabId.key
@@ -998,18 +998,6 @@ private fun LaunchTabCheckmark(selected: Boolean) {
 }
 
 @Composable
-private fun tabTitle(id: BottomBarTabId): String = stringResource(
-    when (id) {
-        BottomBarTabId.Home -> R.string.page_home_title
-        BottomBarTabId.Favorites -> R.string.page_favorites_title
-        BottomBarTabId.Library -> R.string.page_library_title
-        BottomBarTabId.Search -> R.string.page_search_title
-    }
-)
+private fun tabTitle(id: BottomBarTabId): String = stringResource(id.labelRes)
 
-private fun tabIconRes(id: BottomBarTabId): Int = when (id) {
-    BottomBarTabId.Home -> R.drawable.ic_uitabbar_home
-    BottomBarTabId.Favorites -> R.drawable.ic_uitabbar_favorites
-    BottomBarTabId.Library -> R.drawable.ic_uitabbar_library
-    BottomBarTabId.Search -> R.drawable.ic_uitabbar_search
-}
+private fun tabIconRes(id: BottomBarTabId): Int = id.iconRes

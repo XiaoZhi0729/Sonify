@@ -200,6 +200,7 @@ import yos.music.player.ui.widgets.basic.AppleSearchFieldIconButton
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer
+import yos.music.player.ui.widgets.basic.LocalSonifyActiveContentBackdropVisibility
 import yos.music.player.ui.widgets.basic.LocalSonifyTopTabBarActive
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
@@ -211,11 +212,13 @@ import yos.music.player.ui.widgets.basic.SearchMorphSpec
 import yos.music.player.ui.widgets.basic.SharedCoverStyle
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.SongAddToPlaylistButton
+import yos.music.player.ui.widgets.basic.SongNameField
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.basic.TitleOverlayHost
 import yos.music.player.ui.widgets.basic.TitleOverlayHostSlot
 import yos.music.player.ui.widgets.basic.calculateAdaptiveImageLayout
+import yos.music.player.ui.widgets.basic.copySongName
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
 import yos.music.player.ui.widgets.basic.preloadRawCover
 import yos.music.player.ui.widgets.basic.rawNavigationBarsBottomDp
@@ -225,6 +228,7 @@ import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
 import yos.music.player.ui.widgets.basic.rememberRawImeAnimatedBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetBottomPxState
 import yos.music.player.ui.widgets.basic.rememberRawImeTargetVisibleState
+import yos.music.player.ui.widgets.basic.rememberRegisteredActiveContentBackdrop
 import yos.music.player.ui.widgets.basic.titleBarProgressiveBlur
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -1383,6 +1387,13 @@ fun SearchPage(
     val browseAlphaProvider = remember { { browseAlpha.value } }
     val inputAlphaProvider = remember { { inputAlpha.value } }
     val resultsAlphaProvider = remember { { resultsAlpha.value } }
+    // 三态共用同一个导航条目。淡入淡出时由外层 navBackdrop 采样实际合成画面。
+    val browseBackdropVisible = remember {
+        {
+            SearchObject.displayMode.value == SearchDisplayMode.BROWSE &&
+                browseAlpha.value == 1f && inputAlpha.value <= 0.005f && resultsAlpha.value <= 0.005f
+        }
+    }
     val barYProvider = remember { { barY.value } }
     val openZoneHandler: (KugouIpZone) -> Unit = { zone ->
         if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
@@ -1412,20 +1423,22 @@ fun SearchPage(
             }
     ) {
         // ---------- Layer 0: 浏览态（独立重组作用域，隔离输入态/键盘状态变化对专区列表的波及） ----------
-        SearchBrowseLayer(
-            isBrowseActive = displayMode == SearchDisplayMode.BROWSE,
-            fieldInlineInBrowse = fieldInlineInBrowse,
-            browseAlphaProvider = browseAlphaProvider,
-            browseListState = browseListState,
-            fieldHeightPx = fieldHeightPx,
-            rootCoordsProvider = { sessionRefs.rootCoords },
-            onBrowseFieldTopChanged = { browseFieldTopPx = it },
-            onBack = onBack,
-            onOpenSettings = openSettings,
-            onOpenZone = openZoneHandler,
-            onRetryZones = { loadIpZones(force = true) },
-            searchFieldSlot = searchFieldSlot
-        )
+        CompositionLocalProvider(LocalSonifyActiveContentBackdropVisibility provides browseBackdropVisible) {
+            SearchBrowseLayer(
+                isBrowseActive = displayMode == SearchDisplayMode.BROWSE,
+                fieldInlineInBrowse = fieldInlineInBrowse,
+                browseAlphaProvider = browseAlphaProvider,
+                browseListState = browseListState,
+                fieldHeightPx = fieldHeightPx,
+                rootCoordsProvider = { sessionRefs.rootCoords },
+                onBrowseFieldTopChanged = { browseFieldTopPx = it },
+                onBack = onBack,
+                onOpenSettings = openSettings,
+                onOpenZone = openZoneHandler,
+                onRetryZones = { loadIpZones(force = true) },
+                searchFieldSlot = searchFieldSlot
+            )
+        }
 
         // ---------- Layer 1: 输入态（独立重组作用域 + 空闲预热常驻停绘 + 热搜虚拟化 + 渐变缓存） ----------
         if (showInputLayer) {
@@ -2049,27 +2062,39 @@ private fun SearchResultsLayer(
                 resultsListState.firstVisibleItemScrollOffset > 0
         }
     }
-    // 使用纯引用数组替代 MutableState，避免在 drawWithContent 写入 State 触发首帧反向重组。
-    val hasRecordedBackdrop = remember(resultsBackdrop) { BooleanArray(1) }
-    val resultsBackdropCaptureEnabled by remember(resultsListState, resultsAlphaProvider, hasRecordedBackdrop, resultsOverlayHost) {
+    val hasRecordedBackdrop = remember(resultsBackdrop) { mutableStateOf(false) }
+    // 结果列表首帧录制完成且完全显示后，再接管底部玻璃的采样。
+    val registeredCleanBackdrop = rememberRegisteredActiveContentBackdrop(resultsBackdrop) {
+        SearchObject.displayMode.value == SearchDisplayMode.RESULTS &&
+            resultsAlphaProvider() == 1f && hasRecordedBackdrop.value
+    }
+    val resultsBackdropCaptureEnabled by remember(
+        resultsListState,
+        resultsAlphaProvider,
+        hasRecordedBackdrop,
+        resultsOverlayHost,
+        registeredCleanBackdrop,
+    ) {
         derivedStateOf {
             val hasOverlay = resultsOverlayHost.slots.isNotEmpty()
             val frozenForCallerTransition =
                 !hasOverlay &&
                     yos.music.player.ui.navigation.cirro.CirroTransitionTracker.isCallerTransitioning &&
-                    hasRecordedBackdrop[0] &&
+                    hasRecordedBackdrop.value &&
                     !resultsListState.isScrollInProgress
             !frozenForCallerTransition &&
                 resultsAlphaProvider() > 0.005f && (
-                    hasOverlay ||
+                    registeredCleanBackdrop || hasOverlay ||
                         resultsListState.firstVisibleItemIndex > 0 ||
                         resultsListState.firstVisibleItemScrollOffset > 0
                     )
         }
     }
-    val resultsBackdropMaxCaptureHeight by remember(resultsOverlayHost, pinnedHeaderHeightPx, density) {
+    val resultsBackdropMaxCaptureHeight by remember(
+        resultsOverlayHost, pinnedHeaderHeightPx, density, registeredCleanBackdrop
+    ) {
         derivedStateOf {
-            if (resultsOverlayHost.needsFullBackdrop) Dp.Unspecified
+            if (registeredCleanBackdrop || resultsOverlayHost.needsFullBackdrop) Dp.Unspecified
             else with(density) { pinnedHeaderHeightPx.toDp() + 48.dp }
         }
     }
@@ -2184,8 +2209,8 @@ private fun SearchResultsLayer(
                 .fillMaxSize()
                 .drawWithContent {
                     drawContent()
-                    if (resultsBackdropCaptureEnabled && !hasRecordedBackdrop[0]) {
-                        hasRecordedBackdrop[0] = true
+                    if (resultsBackdropCaptureEnabled) {
+                        hasRecordedBackdrop.value = true
                     }
                 }
                 .conditionalLayerBackdrop(
@@ -2991,6 +3016,7 @@ private fun TopResultCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp)
+                    .copySongName(song.name, SongNameField.Title, onClick, sourceKey = display.mediaId),
             )
             Text(
                 text = song.author,
@@ -3000,6 +3026,7 @@ private fun TopResultCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp)
+                    .copySongName(song.author, SongNameField.Artist, onClick, sourceKey = display.mediaId),
             )
         }
         SongAddToPlaylistButton(music = display, onPlay = onClick)

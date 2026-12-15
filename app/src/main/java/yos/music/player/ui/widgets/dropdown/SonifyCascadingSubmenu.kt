@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -32,15 +31,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -58,11 +57,11 @@ import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -71,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousRoundedRectangle
@@ -145,14 +145,13 @@ internal data class CascadingRowRegistration(
  * - 父面板触发行透明度：`parentRowAlpha(key) = 1f - appearance`（在原位与二级卡片表头逐帧无缝交接）。
  * - 退场期间保留 [displayedKey] 与静止起止矩形直至 `geometry == 0f && appearance == 0f`。
  */
-class SonifyCascadingState<T : Any> internal constructor() {
+class SonifyCascadingState<T : Any> internal constructor(private val parentVisible: State<Boolean>) {
     var displayedKey by mutableStateOf<T?>(null)
         internal set
 
     var childExpanded by mutableStateOf(false)
         internal set
 
-    internal var contentMeasuredForKey by mutableStateOf<T?>(null)
     internal var activeSourceBoundsInWindow by mutableStateOf<Rect?>(null)
     internal var geometry by mutableFloatStateOf(0f)
     internal var appearance by mutableFloatStateOf(0f)
@@ -162,7 +161,7 @@ class SonifyCascadingState<T : Any> internal constructor() {
     private val rowRegistrationByKey = HashMap<T, CascadingRowRegistration>()
 
     val isSubmenuExpanded: Boolean
-        get() = childExpanded
+        get() = parentVisible.value && childExpanded
 
     val hasActiveSubmenu: Boolean
         get() = displayedKey != null
@@ -210,11 +209,9 @@ class SonifyCascadingState<T : Any> internal constructor() {
     }
 
     fun open(key: T) {
+        if (!parentVisible.value) return
         val hasRow = rowRegistrationByKey.containsKey(key) || restingBoundsByKey.containsKey(key)
         if (!hasRow && activeSourceBoundsInWindow == null) return
-        if (displayedKey != key) {
-            contentMeasuredForKey = null
-        }
         activeSourceBoundsInWindow = restingBoundsByKey[key] ?: activeSourceBoundsInWindow
         displayedKey = key
         childExpanded = true
@@ -232,15 +229,9 @@ class SonifyCascadingState<T : Any> internal constructor() {
         childExpanded = false
     }
 
-    internal fun markContentMeasured(key: T) {
-        if (displayedKey == key && contentMeasuredForKey != key) {
-            contentMeasuredForKey = key
-        }
-    }
-
     internal fun clearDisplayed() {
         displayedKey = null
-        contentMeasuredForKey = null
+        activeSourceBoundsInWindow = null
     }
 
     /** 1:1 Glasmio `IosCascadingMenu.kt`: `1f - 0.5f * geometry.coerceIn(0f, 1f)` */
@@ -256,46 +247,44 @@ class SonifyCascadingState<T : Any> internal constructor() {
  */
 @Composable
 fun <T : Any> rememberSonifyCascadingState(parentVisible: Boolean): SonifyCascadingState<T> {
-    val state = remember { SonifyCascadingState<T>() }
+    val currentParentVisible = rememberUpdatedState(parentVisible)
+    val state = remember { SonifyCascadingState<T>(currentParentVisible) }
 
     LaunchedEffect(parentVisible) {
-        if (!parentVisible) {
-            state.childExpanded = false
-        }
+        if (!parentVisible) state.close()
     }
 
-    val readyToExpand = state.childExpanded &&
-        state.displayedKey != null &&
-        state.contentMeasuredForKey == state.displayedKey
-    val target = if (readyToExpand) 1f else 0f
+    val childExpanded = state.isSubmenuExpanded
+    val target = if (childExpanded) 1f else 0f
 
     val geometry by animateFloatAsState(
         targetValue = target,
-        animationSpec = if (readyToExpand) SubmenuOpenGeometry else SubmenuCloseGeometry,
+        animationSpec = if (childExpanded) SubmenuOpenGeometry else SubmenuCloseGeometry,
         visibilityThreshold = 0.001f,
         label = "SonifyCascadingGeometry",
     )
     val appearance by animateFloatAsState(
         targetValue = target,
-        animationSpec = if (readyToExpand) SubmenuOpenAppearance else SubmenuCloseAppearance,
+        animationSpec = if (childExpanded) SubmenuOpenAppearance else SubmenuCloseAppearance,
         visibilityThreshold = 0.001f,
         label = "SonifyCascadingAppearance",
     )
     state.geometry = geometry
     state.appearance = appearance
 
-    LaunchedEffect(state.displayedKey, readyToExpand) {
-        if (state.displayedKey == null) {
-            state.openingPivot.snapTo(1f)
-        } else if (readyToExpand) {
+    val hasActiveSubmenu = state.hasActiveSubmenu
+    LaunchedEffect(hasActiveSubmenu) {
+        if (hasActiveSubmenu) {
             state.openingPivot.animateTo(0f, SubmenuOpenGeometry)
+        } else {
+            state.openingPivot.snapTo(1f)
         }
     }
 
-    LaunchedEffect(state.childExpanded, state.displayedKey) {
-        if (!state.childExpanded && state.displayedKey != null) {
+    LaunchedEffect(childExpanded, state.displayedKey) {
+        if (!childExpanded && hasActiveSubmenu) {
             snapshotFlow { state.geometry == 0f && state.appearance == 0f }.first { it }
-            if (!state.childExpanded) {
+            if (!state.isSubmenuExpanded) {
                 state.clearDisplayed()
             }
         }
@@ -344,19 +333,12 @@ data class SonifyCascadingHeaderState(
     val appearanceProgress: Float,
     val chevronRotation: Float,
     val fontWeight: FontWeight,
-    val onCollapse: () -> Unit,
+    val onToggle: () -> Unit,
 )
 
 /**
- * 在 [SonifyLiquidMorphMenu] 的 `overlayContent` 插槽内绘制 1:1 Glasmio 二级级联玻璃卡。
- *
- * 完整复刻 `IosCascadingMenu.kt` + `IosMenus.kt` + `MenuDragTargets.kt` + `MenuPanelMotion.kt`：
- * 1. 严格高度上限（[maxHeight]，默认 `340.dp` 且不超过视口 `56%`），长列表（如大量歌单/定时项）自动内滚，
- *    保持后方 0.97 退让父面板清晰可读；
- * 2. 通过 `parentContentCoordinates.localBoundingBoxOf` 取得 100% 免疫 `graphicsLayer` 缩放的静止起点矩形；
- * 3. 顶部/中部向下展开保持 100% 原版 `openingPivot` 曲线；贴底展开自动按剩余向下生长比衰减 `pivotY`，
- *    杜绝底部菜单长列表展开时的上冲回弹；
- * 4. 二级卡片内部同步接入 Glasmio 单一滑动高亮矩形与弹性 `MenuPanelFlex`。
+ * 子卡沿 Glasmio 的枢轴轨迹从父行过渡。每次布局先测量当前内容的静止尺寸，随后用
+ * 同一个几何进度计算卡片的位置和揭示范围。超出 [maxHeight] 或视口 56% 的列表在卡片内滚动。
  */
 @Composable
 fun <T : Any> SonifyCascadingSubmenuOverlay(
@@ -430,62 +412,14 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
     val targetLeft = (sourceLeft - CascadingContentInset)
         .coerceIn(leftLimit, (rightLimit - targetWidth).coerceAtLeast(leftLimit))
 
-    var measuredHeaderHeightPx by remember(key) { mutableIntStateOf(0) }
-    var measuredBodyHeightPx by remember(key) { mutableIntStateOf(0) }
-    val maxCardHeightPx = with(density) { maxCardHeight.roundToPx() }.coerceAtLeast(1)
-    val minCardHeightPx = source.height.roundToInt().coerceAtLeast(1)
-    val insetTotalPx = with(density) { (CascadingContentInset * 2).roundToPx() }
-    val rawTargetHeightPx = if (measuredBodyHeightPx > 0) {
-        val headerPx = if (measuredHeaderHeightPx > 0) measuredHeaderHeightPx else minCardHeightPx
-        (headerPx + measuredBodyHeightPx + insetTotalPx).coerceIn(minCardHeightPx, maxCardHeightPx)
-    } else {
-        0
-    }
-    // 首帧测到真实高度后立即锁定；仅当打开后异步加载改变高度（如歌单列表到达）时再平滑弹簧过渡。
-    var initialTargetHeightPx by remember(key) { mutableIntStateOf(0) }
-    val animatedTargetHeightPx = remember(key) { Animatable(0f) }
-    if (rawTargetHeightPx > 0 && initialTargetHeightPx == 0) {
-        initialTargetHeightPx = rawTargetHeightPx
-        state.markContentMeasured(key)
-    }
-    LaunchedEffect(key, rawTargetHeightPx) {
-        if (rawTargetHeightPx <= 0) return@LaunchedEffect
-        if (animatedTargetHeightPx.value <= 0f) {
-            animatedTargetHeightPx.snapTo(rawTargetHeightPx.toFloat())
-            state.markContentMeasured(key)
-        } else if (kotlin.math.abs(animatedTargetHeightPx.targetValue - rawTargetHeightPx.toFloat()) > 1f) {
-            animatedTargetHeightPx.animateTo(rawTargetHeightPx.toFloat(), SubmenuOpenGeometry)
-        }
-    }
-    val effectiveTargetHeightPx = when {
-        animatedTargetHeightPx.value > 0f -> animatedTargetHeightPx.value
-        initialTargetHeightPx > 0 -> initialTargetHeightPx.toFloat()
-        else -> minCardHeightPx.toFloat()
-    }
-    val targetHeight = with(density) { effectiveTargetHeightPx.toDp() }.coerceIn(onePixel, maxCardHeight)
-
     val p = state.geometry
     val revealProgress = p.coerceIn(0f, 1f)
     val appearanceProgress = state.appearance.coerceIn(0f, 1f)
-    val rawTargetTop = sourceTop - CascadingContentInset
-    val targetTop = rawTargetTop.coerceIn(topLimit, (bottomLimit - targetHeight).coerceAtLeast(topLimit))
-
-    val cardWidth = (sourceWidth + (targetWidth - sourceWidth) * p).coerceAtLeast(onePixel)
-    val cardHeight = (sourceHeight + (targetHeight - sourceHeight) * p).coerceAtLeast(onePixel)
-
-    // 1:1 Glasmio `IosCascadingMenu.kt` 枢轴迁移：顶部/中部向下展开保持原式；
-    // 贴底菜单因 bottomLimit 已把 targetTop 向上推，按剩余向下生长占比衰减 pivotY 杜绝双重上冲回弹。
-    val deltaH = (targetHeight - sourceHeight).coerceAtLeast(0.dp)
-    val upwardClamp = (rawTargetTop - targetTop).coerceAtLeast(0.dp)
-    val downwardRatio = if (deltaH > 0.dp) (1f - upwardClamp / deltaH).coerceIn(0f, 1f) else 0f
     val anchorCenter = overlayScope.anchorBoundsInWindow.center
-    val pivotX = ((anchorCenter.x - parent.left) / parent.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    val pivotY = ((anchorCenter.y - parent.top) / parent.height.coerceAtLeast(1f)).coerceIn(0f, 1f) * downwardRatio
-    val movingPivot = state.openingPivot.value.coerceIn(0f, 1f) * p
-    val top = (sourceTop + (targetTop - sourceTop) * p - deltaH * (pivotY * movingPivot))
-        .coerceIn(topLimit, (bottomLimit - cardHeight).coerceAtLeast(topLimit))
-    val left = sourceLeft + (targetLeft - sourceLeft) * p -
-        (targetWidth - sourceWidth) * ((pivotX - 0.5f) * movingPivot)
+    val anchorPivot = Offset(
+        ((anchorCenter.x - parent.left) / parent.width).coerceIn(0f, 1f),
+        ((anchorCenter.y - parent.top) / parent.height).coerceIn(0f, 1f),
+    )
 
     val surfaceOutset = CascadingContentInset * (1f - maxOf(revealProgress, appearanceProgress))
     val contentInset = CascadingContentInset * revealProgress
@@ -496,20 +430,14 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
         state.close()
     }
 
-    // 点外（含点后方退让的父面板）只收回二级菜单，与 Glasmio `IosCascadingMenu.kt:390` 一致。
+    // Keep outside taps on the submenu until the return animation releases the parent rows.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (state.isSubmenuExpanded) {
-                    Modifier.clickable(
-                        interactionSource = null,
-                        indication = null,
-                        onClick = { state.close() },
-                    )
-                } else {
-                    Modifier
-                },
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = { state.close() },
             ),
     )
 
@@ -534,7 +462,7 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
         }
     }
     val childPanelCoordsHolder = remember(key) { object { var coords: LayoutCoordinates? = null } }
-    val childOpensAbove = targetTop < sourceTop - CascadingContentInset
+    var childOpensAbove by remember(key) { mutableStateOf(false) }
     val childPanelFlex = rememberMenuPanelFlex(
         opensAbove = childOpensAbove,
         dragOrigin = { childDragSelect?.activeDragOriginInScreen },
@@ -583,10 +511,10 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
         Modifier
     }
 
-    Box(
+    var cardOffset by remember { mutableStateOf(IntOffset.Zero) }
+    Layout(
         modifier = Modifier
-            .absoluteOffset(x = left, y = top)
-            .size(width = cardWidth, height = cardHeight)
+            .absoluteOffset { cardOffset }
             .onGloballyPositioned { coords ->
                 childPanelCoordsHolder.coords = coords
                 val rootBounds = coords.boundsInRoot()
@@ -603,155 +531,167 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
             .graphicsLayer { alpha = overlayScope.menuAlpha() }
             // 吃掉子卡片空白边距/分隔线上的点击，避免穿透到下方 scrim 误关二级菜单。
             .clickable(interactionSource = null, indication = null, onClick = {}),
-    ) {
-        if (glassOn) {
-            // 1:1 复刻 Glasmio `IosMenus.kt:585-609` 嵌入式玻璃起手、阴影窗口与面板弹性。
-            Spacer(
-                modifier = Modifier
-                    .matchParentSize()
-                    .drawWithContent {
-                        val room = CascadingMenuShadowMargin.toPx() *
-                            (1f - surfaceOutset / CascadingContentInset).let { it * it }
-                        clipRect(-room, -room, size.width + room, size.height + room) {
-                            this@drawWithContent.drawContent()
+        content = {
+            if (glassOn) {
+                // 1:1 复刻 Glasmio `IosMenus.kt:585-609` 嵌入式玻璃起手、阴影窗口与面板弹性。
+                Spacer(
+                    modifier = Modifier
+                        .drawWithContent {
+                            val room = CascadingMenuShadowMargin.toPx() *
+                                (1f - surfaceOutset / CascadingContentInset).let { it * it }
+                            clipRect(-room, -room, size.width + room, size.height + room) {
+                                this@drawWithContent.drawContent()
+                            }
                         }
-                    }
-                    .layout { measurable, constraints ->
-                        val pad = surfaceOutset.roundToPx()
-                        val w = constraints.maxWidth
-                        val h = constraints.maxHeight
-                        val glass = measurable.measure(
-                            Constraints.fixed((w + 2 * pad).coerceAtLeast(1), (h + 2 * pad).coerceAtLeast(1)),
-                        )
-                        layout(w, h) { glass.place(-pad, -pad) }
-                    }
-                    .onGloballyPositioned { samplingCoordinates = it }
-                    .graphicsLayer {
-                        alpha = revealProgress
-                        outsets = CascadingMenuShadowOutsets
-                    }
-                    .navigationGlassBackground(
-                        backdrop = samplingBackdrop,
-                        shape = shapeProvider,
-                        containerColor = colors.container,
-                        navigationMaterial = true,
-                        innerShadows = innerShadows,
-                        isDark = colors.isDark,
-                        materialContext = materialContext,
-                        blurRadius = NavigationGlassMaterial.RegularMedium.frostRadius,
-                        appearance = appearance,
-                        material = NavigationGlassMaterial.RegularMedium,
-                        highlightAlphaMultiplier = appearanceProgress,
-                        shadowAlpha = appearanceProgress,
-                        layerBlock = childFlexLayerBlock,
-                    ),
-            )
-        } else {
-            val frostedScale = frostedBlurScale
-            val surfaceColor = frostedTopBarSurfaceColor(!isDark)
-            val borderColor = frostedTopBarBorderColor(!isDark)
-            val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
-                {
-                    val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale.coerceIn(0f, 2f)
-                    if (radiusPx > 0.01f) blur(radiusPx)
-                }
-            }
-            val surfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
-                remember(surfaceColor) { { drawRect(surfaceColor) } }
-            Spacer(
-                modifier = Modifier
-                    .matchParentSize()
-                    .layout { measurable, constraints ->
-                        val pad = surfaceOutset.roundToPx()
-                        val w = constraints.maxWidth
-                        val h = constraints.maxHeight
-                        val glass = measurable.measure(
-                            Constraints.fixed((w + 2 * pad).coerceAtLeast(1), (h + 2 * pad).coerceAtLeast(1)),
-                        )
-                        layout(w, h) { glass.place(-pad, -pad) }
-                    }
-                    .onGloballyPositioned { samplingCoordinates = it }
-                    .graphicsLayer(childFlexLayerBlock)
-                    .graphicsLayer { alpha = revealProgress }
-                    .clip(revealShape)
-                    .then(
-                        if (appearance.usesBackdrop) {
-                            Modifier.drawBackdrop(
-                                backdrop = samplingBackdrop,
-                                shape = shapeProvider,
-                                effects = frostedEffects,
-                                highlight = null,
-                                shadow = null,
-                                onDrawSurface = surfaceDraw,
+                        .layout { measurable, constraints ->
+                            val pad = surfaceOutset.roundToPx()
+                            val w = constraints.maxWidth
+                            val h = constraints.maxHeight
+                            val glass = measurable.measure(
+                                Constraints.fixed((w + 2 * pad).coerceAtLeast(1), (h + 2 * pad).coerceAtLeast(1)),
                             )
-                        } else {
-                            Modifier.background(surfaceColor, revealShape)
-                        },
-                    )
-                    .border(TitleBarFrostedBorderWidth, borderColor, revealShape),
-            )
-        }
-
-        // 内容列：保持固定内宽（targetWidth - 20dp）避免展开期间文字折行抖动，随 revealShape 裁剪，
-        // 面板弹性同步作用在整张玻璃卡与内容列上。
-        Column(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer(childFlexLayerBlock)
-                .clip(revealShape)
-                .padding(contentInset)
-                .wrapContentWidth(AbsoluteAlignment.Left, unbounded = true)
-                .width(innerContentWidth),
-        ) {
-            ProvideGlassMaterialContext(materialContext) {
-                CompositionLocalProvider(
-                    LocalCascadingSubmenuChild provides true,
-                    LocalDismissState provides onDismissAll,
-                ) {
-                    val headerState = SonifyCascadingHeaderState(
-                        appearanceProgress = appearanceProgress,
-                        chevronRotation = 90f * appearanceProgress,
-                        fontWeight = FontWeight((500 + 200 * appearanceProgress).roundToInt()),
-                        onCollapse = { state.close() },
-                    )
-                    // 表头始终独立响应点击收回，不进入下方拖选区域（对齐 Glasmio `LocalMenuItemDragSelectionEnabled provides false`）
-                    CompositionLocalProvider(LocalDropdownPanelDragSelect provides null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                                .offset(y = headerOffset)
-                                .onSizeChanged { size ->
-                                    if (size.height > 0 && size.height != measuredHeaderHeightPx) {
-                                        measuredHeaderHeightPx = size.height
-                                    }
-                                }
-                                .graphicsLayer { alpha = appearanceProgress },
-                        ) {
-                            header(key, headerState)
+                            layout(w, h) { glass.place(-pad, -pad) }
                         }
+                        .onGloballyPositioned { samplingCoordinates = it }
+                        .graphicsLayer {
+                            alpha = revealProgress
+                            outsets = CascadingMenuShadowOutsets
+                        }
+                        .navigationGlassBackground(
+                            backdrop = samplingBackdrop,
+                            shape = shapeProvider,
+                            containerColor = colors.container,
+                            navigationMaterial = true,
+                            innerShadows = innerShadows,
+                            isDark = colors.isDark,
+                            materialContext = materialContext,
+                            blurRadius = NavigationGlassMaterial.RegularMedium.frostRadius,
+                            appearance = appearance,
+                            material = NavigationGlassMaterial.RegularMedium,
+                            highlightAlphaMultiplier = appearanceProgress,
+                            shadowAlpha = appearanceProgress,
+                            layerBlock = childFlexLayerBlock,
+                        ),
+                )
+            } else {
+                val frostedScale = frostedBlurScale
+                val surfaceColor = frostedTopBarSurfaceColor(!isDark)
+                val borderColor = frostedTopBarBorderColor(!isDark)
+                val frostedEffects: BackdropEffectScope.() -> Unit = remember(frostedScale) {
+                    {
+                        val radiusPx = TitleBarFrostedBlurDp.toPx() * frostedScale.coerceIn(0f, 2f)
+                        if (radiusPx > 0.01f) blur(radiusPx)
                     }
+                }
+                val surfaceDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+                    remember(surfaceColor) { { drawRect(surfaceColor) } }
+                Spacer(
+                    modifier = Modifier
+                        .layout { measurable, constraints ->
+                            val pad = surfaceOutset.roundToPx()
+                            val w = constraints.maxWidth
+                            val h = constraints.maxHeight
+                            val glass = measurable.measure(
+                                Constraints.fixed((w + 2 * pad).coerceAtLeast(1), (h + 2 * pad).coerceAtLeast(1)),
+                            )
+                            layout(w, h) { glass.place(-pad, -pad) }
+                        }
+                        .onGloballyPositioned { samplingCoordinates = it }
+                        .graphicsLayer(childFlexLayerBlock)
+                        .graphicsLayer { alpha = revealProgress }
+                        .clip(revealShape)
+                        .then(
+                            if (appearance.usesBackdrop) {
+                                Modifier.drawBackdrop(
+                                    backdrop = samplingBackdrop,
+                                    shape = shapeProvider,
+                                    effects = frostedEffects,
+                                    highlight = null,
+                                    shadow = null,
+                                    onDrawSurface = surfaceDraw,
+                                )
+                            } else {
+                                Modifier.background(surfaceColor, revealShape)
+                            },
+                        )
+                        .border(TitleBarFrostedBorderWidth, borderColor, revealShape),
+                )
+            }
 
-                    // 主体列表区挂载 Glasmio 单一滑动高亮矩形与拖选手势（既不拦截表头点击，又天然裁在列表可视区内）
-                    CompositionLocalProvider(LocalDropdownPanelDragSelect provides childDragSelect) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .graphicsLayer { alpha = appearanceProgress }
-                                .then(childDragModifier)
-                                .dropdownPanelSlidingHighlight(childDragSelect)
-                                .verticalScroll(childScroll, enabled = childScroll.maxValue > 0),
-                        ) {
-                            // 位于 verticalScroll 内部，始终以无界高度测出完整自然高度（含歌单异步加载后的高度变化）。
-                            Column(
+            Column(
+                modifier = Modifier
+                    .graphicsLayer(childFlexLayerBlock)
+                    .clip(revealShape)
+                    .layout { measurable, _ ->
+                        // Measure the scrollable column at its resting size before clipping it to this frame.
+                        // The current rows supply the endpoint in the same pass, including after an async update.
+                        val widthPx = innerContentWidth.roundToPx().coerceAtLeast(1)
+                        val restingInsetPx = CascadingContentInset.roundToPx()
+                        val content = measurable.measure(
+                            Constraints(
+                                minWidth = widthPx,
+                                maxWidth = widthPx,
+                                maxHeight = (maxCardHeight.roundToPx() - 2 * restingInsetPx).coerceAtLeast(0),
+                            ),
+                        )
+                        val targetHeight = (content.height + 2 * restingInsetPx).toDp()
+                            .coerceIn(minOf(sourceHeight, maxCardHeight), maxCardHeight)
+                        val idealTop = sourceTop - CascadingContentInset
+                        val targetTop = idealTop.coerceIn(topLimit, (bottomLimit - targetHeight).coerceAtLeast(topLimit))
+                        childOpensAbove = targetTop < idealTop
+
+                        val target = Rect(
+                            Offset(targetLeft.toPx(), targetTop.toPx()),
+                            Size(targetWidth.toPx(), targetHeight.toPx()),
+                        )
+                        val frame = cascadingSubmenuFrame(
+                            source = source.translate(-hostOrigin),
+                            target = target,
+                            anchorPivot = anchorPivot,
+                            openingPivot = state.openingPivot.value,
+                            geometry = p,
+                        )
+                        cardOffset = IntOffset(frame.left.roundToInt(), frame.top.roundToInt())
+                        val inset = contentInset.roundToPx()
+                        layout(frame.width.roundToInt().coerceAtLeast(1), frame.height.roundToInt().coerceAtLeast(1)) {
+                            content.place(inset, inset)
+                        }
+                    },
+            ) {
+                ProvideGlassMaterialContext(materialContext) {
+                    CompositionLocalProvider(
+                        LocalCascadingSubmenuChild provides true,
+                        LocalDismissState provides onDismissAll,
+                    ) {
+                        val headerState = SonifyCascadingHeaderState(
+                            appearanceProgress = appearanceProgress,
+                            chevronRotation = 90f * appearanceProgress,
+                            fontWeight = FontWeight((500 + 200 * appearanceProgress).roundToInt()),
+                            onToggle = { state.toggle(key) },
+                        )
+                        // 表头始终独立响应点击收回，不进入下方拖选区域（对齐 Glasmio `LocalMenuItemDragSelectionEnabled provides false`）
+                        CompositionLocalProvider(LocalDropdownPanelDragSelect provides null) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onSizeChanged { size ->
-                                        if (size.height > 0 && size.height != measuredBodyHeightPx) {
-                                            measuredBodyHeightPx = size.height
-                                        }
-                                    },
+                                    .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                                    .offset(y = headerOffset)
+                                    .graphicsLayer { alpha = appearanceProgress },
+                            ) {
+                                header(key, headerState)
+                            }
+                        }
+
+                        // 主体列表区挂载 Glasmio 单一滑动高亮矩形与拖选手势（既不拦截表头点击，又天然裁在列表可视区内）
+                        CompositionLocalProvider(LocalDropdownPanelDragSelect provides childDragSelect) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .fillMaxWidth()
+                                    .graphicsLayer { alpha = appearanceProgress }
+                                    .then(childDragModifier)
+                                    .dropdownPanelSlidingHighlight(childDragSelect)
+                                    .verticalScroll(childScroll, enabled = state.isSubmenuExpanded && childScroll.maxValue > 0),
                             ) {
                                 SonifyCascadingMenuSeparator(horizontalInset = 12.dp)
                                 body(key)
@@ -760,6 +700,13 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
                     }
                 }
             }
+        },
+    ) { (surface, contents), _ ->
+        val content = contents.measure(Constraints())
+        val glass = surface.measure(Constraints.fixed(content.width, content.height))
+        layout(content.width, content.height) {
+            glass.place(0, 0)
+            content.place(0, 0)
         }
     }
 }
@@ -800,7 +747,7 @@ fun SonifyCascadingSubmenuHeader(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = headerState.onCollapse,
+                onClick = headerState.onToggle,
             )
             .padding(horizontal = 12.dp, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,

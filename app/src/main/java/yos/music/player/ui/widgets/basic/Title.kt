@@ -942,11 +942,12 @@ private fun BaseTitleList(
  */
 @Composable
 fun rememberAlpha(state: LazyListState): State<Float> {
-    return remember("BaseTitle_alpha") {
+    return remember(state) {
         derivedStateOf {
-            val currentOffsetY =
-                state.layoutInfo.visibleItemsInfo.find { it.index == 0 }?.offset ?: -1
-            val height = state.layoutInfo.visibleItemsInfo.find { it.index == 0 }?.size ?: -1
+            val item = state.layoutInfo.visibleItemsInfo.firstOrNull()
+            if (item == null || item.index != 0) return@derivedStateOf 0f
+            val currentOffsetY = item.offset
+            val height = item.size
             when {
                 currentOffsetY + height <= 0 -> 0f
                 else -> (1f + ((currentOffsetY.toFloat() / height) * 1.8f)).coerceAtLeast(0f)
@@ -960,7 +961,7 @@ fun rememberAlpha(state: LazyListState): State<Float> {
  */
 @Composable
 fun rememberShowSmallTitle(alpha: State<Float>, state: LazyListState): State<Boolean> {
-    return remember("BaseTitle_showSmallTitle") {
+    return remember(alpha, state) {
         derivedStateOf {
             alpha.value <= 0f && state.layoutInfo.visibleItemsInfo.isNotEmpty()
         }
@@ -1041,7 +1042,7 @@ fun rememberTitleCollapse(state: LazyListState, extraTopPadding: Dp = 0.dp): Tit
     rememberTitleCollapseImpl(
         scrollable = state,
         firstItemInfo = {
-            state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+            state.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.index == 0 }
                 ?.let { Pair(it.offset, it.size) }
         },
         isLayoutReady = { state.layoutInfo.totalItemsCount > 0 },
@@ -1053,7 +1054,7 @@ fun rememberTitleCollapse(state: LazyGridState, extraTopPadding: Dp = 0.dp): Tit
     rememberTitleCollapseImpl(
         scrollable = state,
         firstItemInfo = {
-            state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+            state.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.index == 0 }
                 ?.let { Pair(it.offset.y, it.size.height) }
         },
         isLayoutReady = { state.layoutInfo.totalItemsCount > 0 },
@@ -1098,7 +1099,7 @@ private fun rememberTitleCollapseImpl(
     val showSmallTitle = states.third
 
     // 松手吸附（Nexio settleAppBar 等价）：过渡区内停住时滚向更近的端点。
-    // 触发用「offset 稳定 150ms」而不是等 isScrollInProgress=false——惯性衰减动画有
+    // 触发用「offset 稳定 50ms」而不是等 isScrollInProgress=false——惯性衰减动画有
     // 数百毫秒的亚像素隐形尾巴，视觉已停但状态仍算滚动中，等它会延迟数秒。
     // 吸附动画用 dispatchRawDelta 直写（不经滚动锁）：animateScrollBy 会排在仍在
     // 运行的衰减动画后面，锁等待同样造成延迟。手指按住时暂停吸附（touchActive），
@@ -1151,13 +1152,20 @@ private fun rememberTitleCollapseImpl(
 
         // ① 视觉静止 50ms 即吸附（≈120Hz 下 3-4 帧无位移，手指按住时暂缓）。
         // 不能为 0：需要确认惯性确实停了，否则惯性中途就抢滚。
-        var stable: Job? = null
         launch {
+            // Keep one timer per burst. Each offset change only moves the deadline.
+            var stable: Job? = null
+            var deadline = 0L
             snapshotFlow { currentFirstItem()?.first }
                 .collect {
-                    stable?.cancel()
+                    deadline = android.os.SystemClock.uptimeMillis() + 50L
+                    if (stable?.isActive == true) return@collect
                     stable = launch {
-                        delay(50)
+                        while (true) {
+                            val remaining = deadline - android.os.SystemClock.uptimeMillis()
+                            if (remaining <= 0L) break
+                            delay(remaining)
+                        }
                         if (!fingerDown.value) evaluate()
                     }
                 }
@@ -1170,7 +1178,9 @@ private fun rememberTitleCollapseImpl(
             }
     }
 
-    return TitleCollapseState(largeTitleAlpha, showBarBackground, showSmallTitle, touchActive)
+    return remember(states, touchActive) {
+        TitleCollapseState(largeTitleAlpha, showBarBackground, showSmallTitle, touchActive)
+    }
 }
 
 /**
