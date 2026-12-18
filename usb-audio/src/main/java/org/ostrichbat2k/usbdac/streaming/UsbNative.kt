@@ -60,6 +60,13 @@ object UsbNative {
     external fun submitIso(handle: Long, slot: Int, data: ByteArray, packetLengths: IntArray): Boolean
 
     /**
+     * The errno of the most recent failed [submitIso]/[submitIsoRead] on [handle], or 0 if the
+     * last submit succeeded or the handle is unknown -- so a submit failure can be reported with
+     * its real kernel errno instead of only in logcat.
+     */
+    external fun lastSubmitErrno(handle: Long): Int
+
+    /**
      * Blocks until any URB submitted on [handle]'s fd completes and returns its owning stream's
      * handle and slot packed into one value (unpack with [UsbNativeBridge.reapedHandle]/
      * [UsbNativeBridge.reapedSlot]) -- possibly a different stream than [handle], since the
@@ -67,6 +74,21 @@ object UsbNative {
      * [REAP_ERROR_TRANSIENT]/[REAP_ERROR_FATAL] on failure. Exactly one thread may reap per fd.
      */
     external fun reapIsoAny(handle: Long): Long
+
+    /**
+     * Deadline-bounded [reapIsoAny]: waits at most [timeoutMs] for a completion, then returns
+     * [REAP_ERROR_TIMEOUT]. Lets the streaming loop detect a *sustained* lack of completions -- a
+     * stream whose URBs never finish, which the blocking [reapIsoAny] would wait on forever,
+     * leaving audio silently stopped until something external cancels it. Still wakes immediately
+     * on [cancelIso].
+     */
+    external fun reapIsoAnyTimeout(handle: Long, timeoutMs: Int): Long
+
+    /**
+     * [reapIsoAnyTimeout] only: no URB completed within the deadline. Not a failure -- check for a
+     * sustained stall rather than stopping. Mirrors usb_native.cpp's `kReapErrorTimeout` exactly.
+     */
+    const val REAP_ERROR_TIMEOUT = -3
 
     /**
      * The wait was interrupted (EINTR) -- nothing is actually wrong, call [reapIsoAny] again. Mirrors

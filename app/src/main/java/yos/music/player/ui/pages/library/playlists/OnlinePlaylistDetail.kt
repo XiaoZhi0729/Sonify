@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import yos.music.player.ui.widgets.basic.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,7 +45,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -185,7 +186,11 @@ import yos.music.player.ui.navigation.popBackStackSafely
  * 「N 首 · PLAYLIST」meta 行 + 随机/播放/添加歌曲圆钮 + 可展开简介 → 序号式歌曲行
  * （无封面小图）→ 末尾「N 首歌曲, 约 M 分钟」统计行；顶栏随底色着色、底栏遮罩同色。
  */
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
+@OptIn(
+    ExperimentalSharedTransitionApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalFoundationApi::class,
+)
 @Composable
 fun OnlinePlaylistDetail(
     navController: NavController,
@@ -922,7 +927,13 @@ fun OnlinePlaylistDetail(
     val pageGradient = LocalPageGradient.current
     val useTrackGradient = pageGradient != null && SettingsLibrary.TrackBackdropGradient
 
-    val state = rememberLazyListState()
+    // Keep a small set of rows composed just outside the viewport. Detail rows contain
+    // a swipe gesture layer and a cached cover request; composing them during a fast fling
+    // makes the first frame at the edge compete with scrolling. The cache is bounded so
+    // long playlists do not turn into a fully composed column.
+    val state = rememberLazyListState(
+        cacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 320.dp) }
+    )
     val topBarHeightPx = rememberIndexScrollOffsetPx()
     val refresh = rememberMochiRefreshState(refreshing.value) { refreshFromPull() }
     val menuOpen = remember("OnlinePlaylistDetail_menu") { mutableStateOf(false) }
@@ -1290,52 +1301,48 @@ fun OnlinePlaylistDetail(
                 val sortedIndex = pair.first
                 val originalIndex = pair.second.first
                 val track = pair.second.second
-                key(visibleKeys.getOrElse(index) { "oob_$index" }) {
-                    Box(
-                        Modifier
-                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                            .graphicsLayer {
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                                alpha = contentAlpha()
-                            }
-                    ) {
-                        if (isWideScreen) {
-                            DetailSongRowWide(
-                                music = remember(track) { KugouRepository.toDisplayMediaItem(track) },
-                                onDelete = menuDeleteAt?.let { cb -> { cb(originalIndex) } },
-                                enableSwipeRight = true,
-                                enableSwipeLeft = rowSwipeLeftEnabled,
-                                onSwipeRemove = rowSwipeAction?.let { cb -> { cb(track) } },
-                                swipeUnfavoriteRemove = isFavoritePlaylist,
-                                showFavoriteStar = effectiveShowFavoriteStar,
-                            ) {
-                                playAt(sortedIndex)
-                            }
-                        } else {
-                            MusicList(
-                                music = remember(track) { KugouRepository.toDisplayMediaItem(track) },
-                                itemClick = { playAt(sortedIndex) },
-                                onLongClick = longPressAt?.let { cb -> { cb(originalIndex) } },
-                                onMenuDelete = menuDeleteAt?.let { cb -> { cb(originalIndex) } },
-                                enableSwipeRight = true,
-                                enableSwipeLeft = rowSwipeLeftEnabled,
-                                onSwipeRemove = rowSwipeAction?.let { cb -> { cb(track) } },
-                                swipeUnfavoriteRemove = isFavoritePlaylist,
-                                showFavoriteStar = effectiveShowFavoriteStar,
-                            )
+                Box(
+                    Modifier
+                        .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = contentAlpha()
                         }
+                ) {
+                    if (isWideScreen) {
+                        DetailSongRowWide(
+                            music = remember(track) { KugouRepository.toDisplayMediaItem(track) },
+                            onDelete = menuDeleteAt?.let { cb -> { cb(originalIndex) } },
+                            enableSwipeRight = true,
+                            enableSwipeLeft = rowSwipeLeftEnabled,
+                            onSwipeRemove = rowSwipeAction?.let { cb -> { cb(track) } },
+                            swipeUnfavoriteRemove = isFavoritePlaylist,
+                            showFavoriteStar = effectiveShowFavoriteStar,
+                        ) {
+                            playAt(sortedIndex)
+                        }
+                    } else {
+                        MusicList(
+                            music = remember(track) { KugouRepository.toDisplayMediaItem(track) },
+                            itemClick = { playAt(sortedIndex) },
+                            onLongClick = longPressAt?.let { cb -> { cb(originalIndex) } },
+                            onMenuDelete = menuDeleteAt?.let { cb -> { cb(originalIndex) } },
+                            enableSwipeRight = true,
+                            enableSwipeLeft = rowSwipeLeftEnabled,
+                            onSwipeRemove = rowSwipeAction?.let { cb -> { cb(track) } },
+                            swipeUnfavoriteRemove = isFavoritePlaylist,
+                            showFavoriteStar = effectiveShowFavoriteStar,
+                        )
                     }
                 }
 
-                key("divider_$index") {
-                    if (index < visibleTracks.size - 1) {
-                        DetailTintedDivider(
-                            colors = colors,
-                            useTrackGradient = useTrackGradient,
-                            startPadding = 88.dp,
-                            endPadding = 16.dp,
-                        )
-                    }
+                if (index < visibleTracks.size - 1) {
+                    DetailTintedDivider(
+                        colors = colors,
+                        useTrackGradient = useTrackGradient,
+                        startPadding = 88.dp,
+                        endPadding = 16.dp,
+                    )
                 }
             }
 

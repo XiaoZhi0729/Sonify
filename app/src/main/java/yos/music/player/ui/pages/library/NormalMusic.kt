@@ -1,6 +1,7 @@
 package yos.music.player.ui.pages.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -68,6 +70,7 @@ import yos.music.player.ui.widgets.mochi.IndexedListResult
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
 import yos.music.player.ui.navigation.popBackStackSafely
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NormalMusic(
     navController: NavController,
@@ -158,7 +161,11 @@ fun NormalMusic(
             val indexedResult = indexedState.value
             val currentItems = indexedResult.sortedItems
             val scope = rememberCoroutineScope()
-            val listState = rememberLazyListState()
+            // Precompose a bounded window for local playlist/favorite rows. This keeps
+            // MusicList and its swipe layer off the fling-critical composition path.
+            val listState = rememberLazyListState(
+                cacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 320.dp) }
+            )
             val topBarHeightPx = rememberIndexScrollOffsetPx()
             var pendingRemoveSong by remember { mutableStateOf<YosMediaItem?>(null) }
 

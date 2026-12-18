@@ -66,11 +66,33 @@ internal class UsbIsoStreamEngine(
     // FeedbackRateCrossCheck. Detection only.
     private val onFeedbackRateMismatch: (requestedHz: Int, observedHz: Int) -> Unit = { _, _ -> },
 ) {
-    /** URBs kept in flight. */
-    val numUrbs: Int get() = urbQueue.numUrbs
+    /** URBs kept in flight. Microframe (high/SuperSpeed) streams use many short URBs -- see start(). */
+    @Volatile private var activeNumUrbs = urbQueue.numUrbs
+    val numUrbs: Int get() = activeNumUrbs
 
     private companion object {
         const val NANOS_PER_MICRO = 1000L
+
+        /** How long one reap waits before returning REAP_ERROR_TIMEOUT so the loop can check for a stall. */
+        const val REAP_TIMEOUT_MS = 250
+
+        /**
+         * How long with *no* completed main-stream URB before the stream is declared stalled. Normal
+         * operation completes one URB every packetsPerUrb*packetDurationNs (~8ms high-speed) and the
+         * whole in-flight queue drains in well under 100ms, so 1.5s only ever fires on a genuine
+         * "URBs never finish" hang -- the failure mode that previously left audio silently stopped
+         * until the user paused (which cancels the stream and unblocks the reaper).
+         */
+        const val STALL_THRESHOLD_NS = 1_500_000_000L
+
+        /**
+         * In-flight URB count for microframe-paced (high/SuperSpeed) streams. Each URB is
+         * basePacketsPerUrb microframes (8 == 1ms), so 80 URBs == ~80ms of lookahead -- the exact
+         * shape (80 x 1ms) the md3Music/decent-player driver proves stable on hardware that stalls
+         * with our previous few-and-large (8ms) URBs. Full-speed keeps [UrbQueueShape]'s own count,
+         * since there basePacketsPerUrb is already 8ms per URB. Must stay <= native kMaxNumUrbs.
+         */
+        const val HIGH_SPEED_NUM_URBS = 80
         // factor(i) = 1.0 - (i+1)/UsbAudioTuning.UNDERRUN_FADE_FRAMES for the common case where a short read's
         // fade window is the full UsbAudioTuning.UNDERRUN_FADE_FRAMES (true whenever the read has at least that
         // many real frames in it, the overwhelming majority of underruns) -- computed once here
@@ -226,10 +248,14 @@ internal class UsbIsoStreamEngine(
         val packetsPerSecond = pacing.packetsPerSecond
         val packetDurationNs = pacing.packetDurationNs
         val packetsPerUrb = pacing.packetsPerUrb
+        // Microframe-paced (high/SuperSpeed) streams use many short 1ms URBs; full-speed keeps the
+        // configured shape, since there basePacketsPerUrb is already 8ms per URB.
+        val numUrbs = if (packetsPerSecond > 1000) HIGH_SPEED_NUM_URBS else urbQueue.numUrbs
+        activeNumUrbs = numUrbs
 
         val handle =
             nativeBridge.openIsoStream(
-                fd, format.endpointAddress, format.maxPacketSize, packetsPerUrb, urbQueue.numUrbs)
+                fd, format.endpointAddress, format.maxPacketSize, packetsPerUrb, numUrbs)
         if (handle == 0L) {
             L.w("UsbIsoStreamEngine: failed to open iso stream")
             return
@@ -267,11 +293,11 @@ internal class UsbIsoStreamEngine(
         // confirms *that* slot's URB actually completed -- not when it was merely submitted (#71).
         // Reused across this stream's whole lifetime the same way urbBuffer/packetLengths are:
         // indexed by slot, overwritten every time that slot is resubmitted.
-        val slotFrames = LongArray(urbQueue.numUrbs)
-        val slotCreditable = BooleanArray(urbQueue.numUrbs)
+        val slotFrames = LongArray(numUrbs)
+        val slotCreditable = BooleanArray(numUrbs)
         // The flush generation each slot was filled in -- read before its audio was taken from
         // the ring buffer, so a slot is never credited to a generation older than its data (#148).
-        val slotGeneration = IntArray(urbQueue.numUrbs)
+        val slotGeneration = IntArray(numUrbs)
 
         // Whether the URB buildUrb() last built carried real track audio, rather than pause or
         // pre-roll silence -- what decides whether its frames are credited to position.
@@ -347,7 +373,7 @@ internal class UsbIsoStreamEngine(
                     // audio output thread would.
                     setUrgentAudioPriority()
                     L.i("UsbIsoStreamEngine: streaming thread starting ($sampleRateHz Hz)")
-                    for (slot in 0 until urbQueue.numUrbs) {
+                    for (slot in 0 until numUrbs) {
                         val generation = flushGeneration.get()
                         val total = buildUrb()
                         // Retry once immediately before giving up on this slot -- see #59: a
@@ -363,6 +389,7 @@ internal class UsbIsoStreamEngine(
                         if (!ok) {
                             L.e(
                                 "UsbIsoStreamEngine: initial submitIso failed twice for slot $slot " +
+                                    "(errno=${nativeBridge.lastSubmitErrno(handle)}) " +
                                     "-- stopping the streaming thread")
                             run.active = false
                             onFatalStreamError()
@@ -393,17 +420,36 @@ internal class UsbIsoStreamEngine(
                     // real rate instead of papering over the symptom with an equally-wrong delay.
                     val streamStartNs = System.nanoTime()
                     val urbRealTimeNs = packetsPerUrb * packetDurationNs
-                    val margin = UrbQueueMarginTracker((urbQueue.numUrbs - 1) * urbRealTimeNs)
+                    val margin = UrbQueueMarginTracker((numUrbs - 1) * urbRealTimeNs)
                     var urbsPaced = 0L
                     var submitted = 0
                     var reapErrors = 0
+                    // Last time a main-stream URB actually completed -- drives stall detection. If
+                    // the kernel never finishes the outstanding URBs, audio stops but a blocking
+                    // reap would wait forever, so each wait is bounded and a stall is declared once
+                    // nothing has completed for STALL_THRESHOLD_NS. Feedback completions deliberately
+                    // do NOT refresh this: a live feedback channel must not mask a dead main stream.
+                    var lastReapedNs = streamStartNs
                     while (run.active) {
                         if (feedback != null && System.nanoTime() - lastAcceptedFeedbackNs > 500_000_000L) {
                             onFatalStreamError()
                             break
                         }
-                        val reaped = nativeBridge.reapIsoAny(handle)
+                        val reaped = nativeBridge.reapIsoAnyTimeout(handle, REAP_TIMEOUT_MS)
                         if (!run.active) break
+                        if (reaped == UsbNativeBridge.REAP_ERROR_TIMEOUT.toLong()) {
+                            val idleNs = System.nanoTime() - lastReapedNs
+                            if (idleNs > STALL_THRESHOLD_NS) {
+                                L.e(
+                                    "UsbIsoStreamEngine: stream STALLED -- no main URB completed in " +
+                                        "${idleNs / 1_000_000L}ms (submitted=$submitted, reaped=$urbsReaped, " +
+                                        "buffered=${ringBuffer.availableToRead()}B, underruns=$underrunCount, " +
+                                        "lastSubmitErrno=${nativeBridge.lastSubmitErrno(handle)}) -- reporting fatal to rebuild")
+                                onFatalStreamError()
+                                break
+                            }
+                            continue
+                        }
                         if (reaped < 0) {
                             reapErrors++
                             if (reaped == UsbNativeBridge.REAP_ERROR_FATAL.toLong()) {
@@ -436,6 +482,7 @@ internal class UsbIsoStreamEngine(
                             }
                             continue
                         }
+                        lastReapedNs = System.nanoTime()
 
                         // This slot's URB has now genuinely completed (reapIsoAny() returning it is
                         // exactly that confirmation) -- credit framesOutput for whatever was
@@ -482,7 +529,8 @@ internal class UsbIsoStreamEngine(
                             // shrinking, eventually-empty set of URB slots.
                             L.e(
                                 "UsbIsoStreamEngine: submitIso() failed twice in a row for slot " +
-                                    "$slot -- stopping the streaming thread")
+                                    "$slot (errno=${nativeBridge.lastSubmitErrno(handle)}) " +
+                                    "-- stopping the streaming thread")
                             onFatalStreamError()
                             break
                         }
@@ -528,7 +576,7 @@ internal class UsbIsoStreamEngine(
                                 "UsbIsoStreamEngine: $submitted URBs submitted, $reapErrors reap " +
                                     "errors, ${ringBuffer.availableToRead()} bytes buffered, " +
                                     "${pacedMs}ms of audio paced over ${realElapsedMs}ms real time; " +
-                                    "queue ${urbQueue.numUrbs}x${urbRealTimeNs / 1_000_000L}ms, " +
+                                    "queue ${numUrbs}x${urbRealTimeNs / 1_000_000L}ms, " +
                                     "min margin ${margin.minMarginNs?.let { it / NANOS_PER_MICRO }}us, " +
                                     "ran dry ${margin.ranDryCount}x, " +
                                     "max pacing wait ${margin.maxPacingWaitNs / NANOS_PER_MICRO}us")
@@ -609,7 +657,9 @@ internal class UsbIsoStreamEngine(
                 nativeBridge.submitIsoRead(handle, slot, packetLengths) ||
                     nativeBridge.submitIsoRead(handle, slot, packetLengths)
             if (!ok) {
-                L.e("UsbIsoStreamEngine: feedback submission failed; strict output stopped")
+                L.e(
+                    "UsbIsoStreamEngine: feedback submission failed " +
+                        "(errno=${nativeBridge.lastSubmitErrno(handle)}); strict output stopped")
                 onFatalStreamError()
                 currentRun?.active = false
             }

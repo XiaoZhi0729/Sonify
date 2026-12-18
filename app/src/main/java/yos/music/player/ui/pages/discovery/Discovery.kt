@@ -295,6 +295,16 @@ private fun DiscoveryFeed(
     val listStateBrowse = rememberLazyListState(
         cacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 320.dp) }
     )
+    val fmVisible = remember(listStateBrowse) {
+        derivedStateOf {
+            val info = listStateBrowse.layoutInfo
+            info.visibleItemsInfo.any { item ->
+                item.key == "PersonalFmSection" && fmIntersectsViewport(
+                    item.offset, item.size, info.viewportStartOffset, info.viewportEndOffset
+                )
+            }
+        }
+    }
     val railLayout = remember(width) {
         calculateAdaptiveImageLayout(width, startPadding = 20.dp, endPadding = 20.dp)
     }
@@ -394,7 +404,8 @@ private fun DiscoveryFeed(
                 skeleton = { HomeSkeletonPersonalFm(shimmer) }
             ) {
                 PersonalFmHomeSection(
-                    onOpenDetail = { navController.toUI(UI.PersonalFmDetail) }
+                    onOpenDetail = { navController.toUI(UI.PersonalFmDetail) },
+                    isVisible = { fmVisible.value }
                 )
             }
         }

@@ -41,7 +41,7 @@ data class UrbQueueShape(val numUrbs: Int, val basePacketsPerUrb: Int) {
         private const val MIN_URBS = 2
 
         // usb_native.cpp's kMaxNumUrbs.
-        private const val MAX_URBS = 64
+        private const val MAX_URBS = 96
 
         // 64 ms per URB; at high speed that is 512 packets, well inside kMaxPacketsPerUrb (4096).
         private const val MAX_BASE_PACKETS_PER_URB = 64

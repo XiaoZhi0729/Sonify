@@ -36,7 +36,10 @@ internal class UsbDeviceDriver private constructor(
         onFeedbackRateMismatch = { _, _ -> onFailure("USB_FEEDBACK_MISMATCH") },
     )
     private val streamStartGate = UsbStreamStartGate {
-        UsbAudioController.reassertKernelEviction(session)
+        UsbAudioController.reassertKernelEviction(
+            session,
+            keep = setOf(session.controlInterface.id, session.topology.streamingInterfaceNumber),
+        )
     }
     val completedFrames: Long get() = engine.framesOutput.coerceAtMost(acceptedFrames)
     val pending: Boolean get() = acceptedFrames > completedFrames || ring.availableToRead() > 0

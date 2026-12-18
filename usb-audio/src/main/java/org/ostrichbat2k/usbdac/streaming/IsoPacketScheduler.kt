@@ -102,7 +102,12 @@ data class IsoPacing(val packetsPerSecond: Int, val packetDurationNs: Long, val 
         private val MICROFRAME_SPEEDS = setOf(3, 5, 6)
 
         /**
-         * [basePacketsPerUrb] is the caller's full-speed (1 packet == 1ms) target; scaled up here.
+         * [basePacketsPerUrb] is the packet count per URB, used unchanged at every speed -- we
+         * deliberately do NOT scale it up at high speed. Keeping URBs short (basePacketsPerUrb
+         * microframes at high speed, e.g. 8 == 1ms) instead of stretching each URB to a fixed
+         * wall-clock duration (8ms) mirrors the URB shape the md3Music/decent-player driver proves
+         * stable on hardware that stalls with large 8ms URBs. The queue's total audio depth is
+         * held by raising the URB *count* instead (see UsbIsoStreamEngine's numUrbs selection).
          * [bInterval] is the streaming endpoint's own declared service interval (USB Standard
          * Endpoint Descriptor offset 6, [UacStreamFormat.bInterval]) -- every device actually
          * tested so far declares the shortest legal interval (1), which this degenerates to
@@ -127,7 +132,7 @@ data class IsoPacing(val packetsPerSecond: Int, val packetDurationNs: Long, val 
             return IsoPacing(
                 packetsPerSecond = packetsPerSecond,
                 packetDurationNs = 1_000_000_000L / packetsPerSecond,
-                packetsPerUrb = basePacketsPerUrb * (packetsPerSecond / 1000).coerceAtLeast(1))
+                packetsPerUrb = basePacketsPerUrb)
         }
     }
 }

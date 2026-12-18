@@ -345,19 +345,35 @@ internal object UsbAudioController {
      * (unlike the control/streaming interfaces, which [releaseToKernel] explicitly hands back) --
      * confirmed via `adb shell getevent -lp`: the remote's input device vanished the moment
      * streaming started and never came back, and physical button presses stopped doing anything.
+     *
+     * [keep] are interface numbers this session itself holds (its control interface and streaming
+     * interface): USBDEVFS_DISCONNECT releases *whatever* driver is bound to an interface,
+     * including our own "usbfs" claim. Releasing the streaming interface would run
+     * usb_unbind_interface(), which puts the interface back to alt setting 0 and disables its
+     * endpoints -- after which every submitIso() fails with -ENOENT until the format is selected
+     * again. So those interfaces are skipped here.
      */
-    fun reassertKernelEviction(session: UsbAudioSession) {
+    fun reassertKernelEviction(session: UsbAudioSession, keep: Set<Int> = emptySet()) {
         val fd = session.connection.fileDescriptor
-        val defaultConfig = session.device.getConfiguration(0)
+        // Scan the configuration this session actually activated rather than unconditionally
+        // config(0): on a multi-configuration device whose audio interfaces live outside the
+        // default configuration, sweeping only config(0) would miss every interface the kernel may
+        // have re-bound, leaving a competing kernel driver attached during streaming. Falls back to
+        // config(0) if the activated configuration can't be matched, preserving prior behaviour.
+        val config = (0 until session.device.configurationCount)
+            .map { session.device.getConfiguration(it) }
+            .firstOrNull { it.id == session.topology.configurationValue }
+            ?: session.device.getConfiguration(0)
         var disconnected = 0
         var audioInterfaces = 0
-        for (i in 0 until defaultConfig.interfaceCount) {
-            val iface = defaultConfig.getInterface(i)
+        for (i in 0 until config.interfaceCount) {
+            val iface = config.getInterface(i)
             if (iface.interfaceClass != UsbConstants.USB_CLASS_AUDIO) continue
             audioInterfaces++
+            if (iface.id in keep) continue
             if (UsbNative.disconnectKernelDriver(fd, iface.id)) disconnected++
         }
-        L.i("Re-evicted $disconnected/$audioInterfaces audio interfaces before streaming")
+        L.i("Re-evicted $disconnected/$audioInterfaces audio interfaces before streaming (config=${config.id})")
     }
 
     /**

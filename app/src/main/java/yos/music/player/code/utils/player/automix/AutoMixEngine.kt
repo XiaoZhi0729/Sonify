@@ -56,8 +56,11 @@ internal class AutoMixEngine(
     private class Attempt(val player: ExoPlayer, val config: AutoMixConfig) {
         val index = player.currentMediaItemIndex
         val next = player.nextMediaItemIndex
-        val current = requireNotNull(player.currentMediaItem)
-        val target = player.getMediaItemAt(next)
+        val items = List(player.mediaItemCount, player::getMediaItemAt)
+        val current = items[index]
+        val target = items[next]
+        val repeat = player.repeatMode
+        val shuffle = player.shuffleModeEnabled
         val duration = player.duration
         val base = player.playbackParameters
         var plan: SmartAutoMixPlan? = null
@@ -75,10 +78,13 @@ internal class AutoMixEngine(
         var recoveryGain = 0f
 
         fun valid() = player.currentMediaItemIndex == index && player.nextMediaItemIndex == next &&
-            player.currentMediaItem == current && next in 0 until player.mediaItemCount &&
-            player.getMediaItemAt(next) == target && player.repeatMode != Player.REPEAT_MODE_ONE
+            player.repeatMode == repeat && player.shuffleModeEnabled == shuffle &&
+            player.mediaItemCount == items.size && current.hasSameAutoMixContent(player.currentMediaItem) &&
+            next in 0 until player.mediaItemCount && target.hasSameAutoMixContent(player.getMediaItemAt(next))
 
-        fun ready(s: ExoPlayer) = s.currentMediaItemIndex == next && s.currentMediaItem == target &&
+        fun queueValid() = valid() && items.hasSameAutoMixQueue(player.mediaItemCount, player::getMediaItemAt)
+
+        fun ready(s: ExoPlayer) = s.currentMediaItemIndex == next && target.hasSameAutoMixContent(s.currentMediaItem) &&
             s.playbackState == Player.STATE_READY && s.playerError == null
     }
 
@@ -370,6 +376,11 @@ internal class AutoMixEngine(
         }
         a.deck = null
         a.equalizerRevision = null
+    }
+
+    fun onTimelineChanged() {
+        val a = attempt ?: return
+        if (!a.queueValid()) reset()
     }
 
     fun reset() {

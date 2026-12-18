@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import yos.music.player.ui.widgets.basic.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,7 +104,7 @@ import yos.music.player.ui.widgets.mochi.IndexedListResult
 import yos.music.player.ui.widgets.mochi.MochiIndexBar
 import yos.music.player.ui.navigation.popBackStackSafely
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun AlbumInfo(
     navController: NavController,
@@ -165,7 +166,11 @@ fun AlbumInfo(
             val songs = indexedResult.sortedItems
             val showIndexBar = indexedResult.labels.isNotEmpty()
 
-            val state = rememberLazyListState()
+            // Keep a bounded window of album rows composed ahead of a fling. This moves
+            // row gesture setup and cached cover binding off the scroll-critical frame.
+            val state = rememberLazyListState(
+                cacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 320.dp) }
+            )
             val topBarHeightPx = rememberIndexScrollOffsetPx()
             val menuOpen = remember { mutableStateOf(false) }
 
@@ -304,36 +309,32 @@ fun AlbumInfo(
                         key = { _, music -> music },
                         contentType = { _, _ -> "AlbumInfo_item" }
                     ) { index, music ->
-                        key(music) {
-                            Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
-                                if (isWideScreen) {
-                                    DetailSongRowWide(music = music) {
-                                        scope.launch(Dispatchers.IO) {
-                                            MediaController.prepare(music, songs)
-                                        }
+                        Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
+                            if (isWideScreen) {
+                                DetailSongRowWide(music = music) {
+                                    scope.launch(Dispatchers.IO) {
+                                        MediaController.prepare(music, songs)
                                     }
-                                } else {
-                                    AlbumTrackRow(
-                                        music = music,
-                                        trackNumber = music.trackNumber,
-                                        mainArtists = mainArtists.value
-                                    ) {
-                                        scope.launch(Dispatchers.IO) {
-                                            MediaController.prepare(music, songs)
-                                        }
+                                }
+                            } else {
+                                AlbumTrackRow(
+                                    music = music,
+                                    trackNumber = music.trackNumber,
+                                    mainArtists = mainArtists.value
+                                ) {
+                                    scope.launch(Dispatchers.IO) {
+                                        MediaController.prepare(music, songs)
                                     }
                                 }
                             }
                         }
 
-                        key(index) {
-                            if (index < songs.size - 1) {
-                                DetailTintedDivider(
-                                    colors = colors,
-                                    startPadding = if (isWideScreen) 88.dp else 50.dp,
-                                    endPadding = 16.dp,
-                                )
-                            }
+                        if (index < songs.size - 1) {
+                            DetailTintedDivider(
+                                colors = colors,
+                                startPadding = if (isWideScreen) 88.dp else 50.dp,
+                                endPadding = 16.dp,
+                            )
                         }
                     }
 

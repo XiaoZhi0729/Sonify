@@ -4,6 +4,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.graphics.toArgb
 import yos.music.player.ui.pages.library.playlists.ActionRowBlurBleed
 import yos.music.player.ui.pages.library.playlists.ActionRowBottomPadding
@@ -39,6 +40,7 @@ import yos.music.player.ui.widgets.basic.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.LocalContentColor
@@ -48,7 +50,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,7 +154,7 @@ import yos.music.player.ui.navigation.popBackStackSafely
  * 无法直接承载「albumId → /album/songs」的在线专辑；故按 OnlinePlaylistDetail 同款
  * 既有模式新建本页，并完整复用 AlbumInfo 的视觉组件（ShadowImage/NormalButton/AlbumTrackRow/分割线）。
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun OnlineAlbumDetail(
     navController: NavController,
@@ -400,7 +401,11 @@ fun OnlineAlbumDetail(
         fallbackRgb = artistAccent?.toArgb(),
     )
 
-    val state = rememberLazyListState()
+    // Precompose a bounded row window so a fast fling can draw the next album rows
+    // without doing gesture/content setup on the scroll-critical frame.
+    val state = rememberLazyListState(
+        cacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 320.dp) }
+    )
     val topBarHeightPx = rememberIndexScrollOffsetPx()
     var menuOpen by remember { mutableStateOf(false) }
     val displayTitle = detail.value?.name?.takeIf { it.isNotEmpty() } ?: album.name
@@ -640,38 +645,34 @@ fun OnlineAlbumDetail(
                 val sortedIndex = pair.first
                 val originalIndex = pair.second.first
                 val song = pair.second.second
-                key(visibleKeys.getOrElse(index) { "oob_$index" }) {
-                    Box(
-                        Modifier
-                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                            .graphicsLayer {
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                                alpha = contentAlpha()
-                            }
-                    ) {
-                        if (isWideScreen) {
-                            AlbumTrackRowWide(
-                                music = remember(song) { KugouRepository.toDisplayMediaItem(song) },
-                                trackNumber = originalIndex + 1
-                            ) { playSortedAt(sortedIndex) }
-                        } else {
-                            AlbumTrackRow(
-                                music = remember(song) { KugouRepository.toDisplayMediaItem(song) },
-                                trackNumber = originalIndex + 1,
-                                mainArtists = albumArtistNames
-                            ) { playSortedAt(sortedIndex) }
+                Box(
+                    Modifier
+                        .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = contentAlpha()
                         }
+                ) {
+                    if (isWideScreen) {
+                        AlbumTrackRowWide(
+                            music = remember(song) { KugouRepository.toDisplayMediaItem(song) },
+                            trackNumber = originalIndex + 1
+                        ) { playSortedAt(sortedIndex) }
+                    } else {
+                        AlbumTrackRow(
+                            music = remember(song) { KugouRepository.toDisplayMediaItem(song) },
+                            trackNumber = originalIndex + 1,
+                            mainArtists = albumArtistNames
+                        ) { playSortedAt(sortedIndex) }
                     }
                 }
 
-                key("divider_$index") {
-                    if (index < visibleTracks.size - 1) {
-                        DetailTintedDivider(
-                            colors = colors,
-                            startPadding = if (isWideScreen) 62.dp else 50.dp,
-                            endPadding = 16.dp,
-                        )
-                    }
+                if (index < visibleTracks.size - 1) {
+                    DetailTintedDivider(
+                        colors = colors,
+                        startPadding = if (isWideScreen) 62.dp else 50.dp,
+                        endPadding = 16.dp,
+                    )
                 }
             }
 

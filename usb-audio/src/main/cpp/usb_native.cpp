@@ -37,6 +37,7 @@
 #include <linux/usbdevice_fs.h>
 #include <mutex>
 #include <new>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <thread>
 #include <unistd.h>
@@ -50,6 +51,15 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_disconnectKernelDriver(
         JNIEnv* /*env*/, jobject /*thiz*/, jint fd, jint interfaceNumber) {  // NOLINT(bugprone-easily-swappable-parameters)
     if (fd < 0) {
         LOGE("disconnectKernelDriver called with invalid fd %d", fd);
+        return JNI_FALSE;
+    }
+    // USBDEVFS_DISCONNECT releases whatever driver is bound to the interface -- including our
+    // own "usbfs" claim. Unbinding that runs usb_unbind_interface(), which resets the streaming
+    // interface to alt setting 0 and disables its endpoints, so a later SUBMITURB fails with
+    // ENOENT. Never disconnect our own claim.
+    struct usbdevfs_getdriver current {};
+    current.interface = (unsigned int) interfaceNumber;
+    if (ioctl(fd, USBDEVFS_GETDRIVER, &current) == 0 && strcmp(current.driver, "usbfs") == 0) {
         return JNI_FALSE;
     }
     struct usbdevfs_ioctl ctl {};
@@ -132,6 +142,9 @@ struct IsoStream {
     // See #78: exposes processReapedUrb's per-URB packet scan beyond just a logcat line.
     std::atomic<int64_t> cumulativeBadPackets{0};
     std::atomic<int64_t> cumulativeShortBytes{0};
+    // errno of the most recent failed submitIso()/submitIsoRead() on this stream, 0 after a
+    // successful submit -- surfaced to the diagnostic log so submit failures aren't blind.
+    std::atomic<int> lastSubmitErrno{0};
     // How many entry points below are currently using this stream, after having found it via
     // acquireStream() -- closeIsoStream() waits for this to drop to zero before freeing anything
     // (#76). Never read/written without going through acquireStream/StreamOpGuard or
@@ -145,7 +158,7 @@ struct IsoStream {
 // arithmetic that sizes the urb/buffer allocations below, or (b) trigger a multi-gigabyte
 // allocation that looks like a hang rather than a clean, logged failure.
 namespace {
-constexpr jint kMaxNumUrbs = 64;
+constexpr jint kMaxNumUrbs = 96;
 constexpr jint kMaxPacketsPerUrb = 4096;
 constexpr jint kMaxPacketSize = 4096;
 
@@ -158,6 +171,11 @@ constexpr jint kMaxPacketSize = 4096;
 // handle closed, or any other ioctl failure) -- see #60.
 constexpr jint kReapErrorTransient = -1;
 constexpr jint kReapErrorFatal = -2;
+// reapIsoAnyTimeout() only: no URB completed within the caller's deadline. Not an error -- the
+// stream may be perfectly healthy but momentarily empty -- so the streaming loop treats it as a
+// prompt to check for a *sustained* stall rather than as a failure. Mirrors
+// UsbNative.REAP_ERROR_TIMEOUT (keep in sync).
+constexpr jint kReapErrorTimeout = -3;
 }  // namespace
 
 // Handles are opaque integer IDs into this table, never the IsoStream* itself. Two reasons:
@@ -409,10 +427,25 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_submitIso(
 
     int ret = ioctl(stream->fd, USBDEVFS_SUBMITURB, urb);
     if (ret != 0) {
-        LOGE("SUBMITURB failed for slot %d: errno=%d", slot, errno);
+        int err = errno;
+        stream->lastSubmitErrno.store(err, std::memory_order_relaxed);
+        LOGE("SUBMITURB failed for slot %d: errno=%d", slot, err);
         return JNI_FALSE;
     }
+    stream->lastSubmitErrno.store(0, std::memory_order_relaxed);
     return JNI_TRUE;
+}
+
+// errno of the most recent failed submitIso()/submitIsoRead() on [handle], or 0 if the last
+// submit succeeded / the handle is unknown. Lets the Kotlin layer put the real errno in the
+// user-visible diagnostic log instead of leaving it only in logcat.
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ostrichbat2k_usbdac_streaming_UsbNative_lastSubmitErrno(
+        JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    IsoStream* stream = acquireStream(handle);
+    if (!stream) return 0;
+    StreamOpGuard guard(stream);
+    return (jint) stream->lastSubmitErrno.load(std::memory_order_relaxed);
 }
 
 // Scans a just-reaped (completed) URB's per-packet results and returns the slot index to
@@ -536,6 +569,31 @@ jlong packReapResult(int64_t handle, int slot) {
     return (jlong) (((uint64_t) handle << kReapSlotBits) | (uint64_t) slot);
 }
 
+// Shared tail of reapIsoAny()/reapIsoAnyTimeout(): given a successfully reaped URB, work out which
+// open stream owns it, scan its packets into that stream's cumulative stats, and pack the
+// (handle, slot) result. Extracted so the blocking and deadline-bounded reapers stay identical in
+// how they account a completion (#139 owner matching, #78 packet stats).
+static jlong handleReapedUrb(struct usbdevfs_urb* reaped) {
+    int64_t ownerHandle = reapedUrbOwnerHandle(reaped);
+    IsoStream* owner = ownerHandle != 0 ? acquireStream(ownerHandle) : nullptr;
+    if (!owner) {
+        // Its stream was already closed: nobody is waiting for it, and its memory must not be
+        // touched. Not the reaper's own failure, so the caller just reaps again.
+        LOGE("Reaped urb %p belongs to no open stream -- dropped", (void*) reaped);
+        return kReapErrorTransient;
+    }
+    StreamOpGuard ownerGuard(owner);
+    int badPackets = 0;
+    int64_t shortBytes = 0;
+    int slot = processReapedUrb(reaped, owner->packetsPerUrb, owner->numUrbs, &badPackets, &shortBytes);
+    if (badPackets > 0) {
+        owner->cumulativeBadPackets.fetch_add(badPackets, std::memory_order_relaxed);
+        owner->cumulativeShortBytes.fetch_add(shortBytes, std::memory_order_relaxed);
+    }
+    if (slot < 0) return slot;
+    return packReapResult(ownerHandle, slot);
+}
+
 // Blocks until any URB submitted on [handle]'s fd completes (or is cancelled by cancelIso), then
 // returns the owning stream's handle and the slot, packed (see packReapResult) -- which may be a
 // *different* stream from [handle] when several share the fd (#139: the main and feedback
@@ -566,25 +624,42 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_reapIsoAny(JNIEnv* /*env*/, job
         LOGE("REAPURB succeeded but returned a null urb");
         return kReapErrorFatal;
     }
+    return handleReapedUrb(reaped);
+}
 
-    int64_t ownerHandle = reapedUrbOwnerHandle(reaped);
-    IsoStream* owner = ownerHandle != 0 ? acquireStream(ownerHandle) : nullptr;
-    if (!owner) {
-        // Its stream was already closed: nobody is waiting for it, and its memory must not be
-        // touched. Not the reaper's own failure, so the caller just reaps again.
-        LOGE("Reaped urb %p belongs to no open stream on fd %d -- dropped", (void*) reaped, stream->fd);
-        return kReapErrorTransient;
+// Deadline-bounded counterpart of reapIsoAny(): waits at most [timeoutMs] for a completion, then
+// returns kReapErrorTimeout so the caller can detect a *sustained* lack of completions (a stream
+// whose URBs never finish -- the "audio stops but nothing reports an error" hang) instead of
+// blocking forever inside REAPURB. Uses poll() on the usbfs fd (readable when a URB completes) +
+// REAPURBNDELAY, so cancelIso() from another thread still wakes it immediately, exactly like the
+// blocking version. Completion handling is shared with reapIsoAny() via handleReapedUrb().
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_ostrichbat2k_usbdac_streaming_UsbNative_reapIsoAnyTimeout(
+        JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jint timeoutMs) {
+    IsoStream* stream = acquireStream(handle);
+    if (!stream) return kReapErrorFatal;
+    StreamOpGuard guard(stream);
+
+    struct pollfd pfd {};
+    pfd.fd = stream->fd;
+    pfd.events = POLLIN;
+    int pr = poll(&pfd, 1, timeoutMs);
+    if (pr < 0) return reapErrorCodeForErrno(errno);  // EINTR -> transient
+    if (pr == 0) return kReapErrorTimeout;            // deadline elapsed, nothing completed
+
+    struct usbdevfs_urb* reaped = nullptr;
+    int ret = ioctl(stream->fd, USBDEVFS_REAPURBNDELAY, &reaped);
+    if (ret != 0) {
+        int err = errno;
+        // poll() signalled readability but the completion was consumed elsewhere (or cancelled):
+        // treat exactly like a deadline expiry, not a failure.
+        if (err == EAGAIN) return kReapErrorTimeout;
+        int code = reapErrorCodeForErrno(err);
+        if (code == kReapErrorFatal) LOGE("REAPURBNDELAY failed: errno=%d (%s)", err, strerror(err));
+        return code;
     }
-    StreamOpGuard ownerGuard(owner);
-    int badPackets = 0;
-    int64_t shortBytes = 0;
-    int slot = processReapedUrb(reaped, owner->packetsPerUrb, owner->numUrbs, &badPackets, &shortBytes);
-    if (badPackets > 0) {
-        owner->cumulativeBadPackets.fetch_add(badPackets, std::memory_order_relaxed);
-        owner->cumulativeShortBytes.fetch_add(shortBytes, std::memory_order_relaxed);
-    }
-    if (slot < 0) return slot;
-    return packReapResult(ownerHandle, slot);
+    if (!reaped) return kReapErrorFatal;
+    return handleReapedUrb(reaped);
 }
 
 // See #78: lets a host diagnostics screen tell "occasional dropped USB packets" apart from
@@ -743,9 +818,12 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_submitIsoRead(
 
     int ret = ioctl(stream->fd, USBDEVFS_SUBMITURB, urb);
     if (ret != 0) {
-        LOGE("SUBMITURB (read) failed for slot %d: errno=%d", slot, errno);
+        int err = errno;
+        stream->lastSubmitErrno.store(err, std::memory_order_relaxed);
+        LOGE("SUBMITURB (read) failed for slot %d: errno=%d", slot, err);
         return JNI_FALSE;
     }
+    stream->lastSubmitErrno.store(0, std::memory_order_relaxed);
     return JNI_TRUE;
 }
 

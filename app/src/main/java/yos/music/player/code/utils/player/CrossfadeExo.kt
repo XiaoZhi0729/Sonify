@@ -732,7 +732,7 @@ object CrossfadeExo {
 
     private val primaryListener = object : Player.Listener {
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) autoMix?.reset()
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) autoMix?.onTimelineChanged()
         }
 
         override fun onPositionDiscontinuity(

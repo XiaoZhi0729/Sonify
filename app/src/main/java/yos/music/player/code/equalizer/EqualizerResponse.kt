@@ -42,6 +42,37 @@ object EqualizerResponse {
         return curve - if (includeCompensation) compensationDb(safe, sampleRate) else 0.0
     }
 
+    /**
+     * Samples the combined ten-band filter response on a log-frequency grid.
+     *
+     * Preamp and automatic headroom are intentionally excluded: the plot is an
+     * editing surface for the band shape, so moving one band must move the drawn
+     * curve without a global vertical offset changing underneath the finger.
+     */
+    fun bandResponseCurve(
+        config: EqualizerConfiguration,
+        sampleRate: Int,
+        sampleCount: Int = 128,
+        startHz: Double = 20.0,
+        endHz: Double = 20_000.0,
+    ): FloatArray {
+        if (sampleCount <= 0) return FloatArray(0)
+        val result = FloatArray(sampleCount)
+        if (sampleRate <= 0 || !startHz.isFinite() || !endHz.isFinite() || startHz <= 0.0 || endHz <= startHz) {
+            return result
+        }
+        val safe = config.sanitized()
+        val coefficients = coefficients(safe, sampleRate)
+        val ratio = endHz / startHz
+        for (index in 0 until sampleCount) {
+            val position = if (sampleCount == 1) 0.0 else index.toDouble() / (sampleCount - 1)
+            val frequency = startHz * ratio.pow(position)
+            val db = response(coefficients, sampleRate, frequency)
+            result[index] = db.toFloat()
+        }
+        return result
+    }
+
     private fun coefficients(config: EqualizerConfiguration, sampleRate: Int): DoubleArray =
         DoubleArray(50).also { result ->
             for (band in 0 until 10) {

@@ -79,7 +79,7 @@ internal fun PersonalFmGlassStage(
     glassModifier: Modifier = Modifier,
     staticBackdropOnDraw: (ContentDrawScope.() -> Unit)? = null,
     staticCaptureActive: () -> Boolean = { false },
-    staticCaptureKey: () -> Any? = { null },
+    staticCaptureKey: FmCaptureVersion = FmCaptureVersion { 0L },
     backdropContent: @Composable BoxScope.() -> Unit,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -106,15 +106,7 @@ internal fun PersonalFmGlassStage(
     // LayerBackdropNode.onGloballyPositioned → notifySourceRecorded() 触发的 7 层玻璃 Mip 重建（+10.7ms/帧）。
     val sampleLayer = rememberGraphicsLayer()
     val sampleRevision = remember { mutableIntStateOf(0) }
-    val captureTracker = remember {
-        object {
-            var hasCaptured = false
-            var revision = 0
-            var wasLive = false
-            var lastSize = IntSize.Zero
-            var lastKey: Any? = null
-        }
-    }
+    val captureTracker = remember { FmCaptureTracker() }
     val staticOnDrawState = rememberUpdatedState(staticBackdropOnDraw)
     val staticActiveState = rememberUpdatedState(staticCaptureActive)
     val staticKeyState = rememberUpdatedState(staticCaptureKey)
@@ -157,27 +149,17 @@ internal fun PersonalFmGlassStage(
                                 fullSize.width
                             }
                             val captureSize = IntSize(captureWidth, fullSize.height)
-                            val keyNow = staticKeyState.value()
+                            val keyNow = staticKeyState.value.read()
                             val live = staticActiveState.value()
-                            val needsRecord = !captureTracker.hasCaptured ||
-                                (!sidebarMorphing() && (
-                                    captureTracker.lastSize != captureSize ||
-                                        captureTracker.lastKey != keyNow ||
-                                        live || captureTracker.wasLive
-                                    ))
-                            if (needsRecord) {
+                            if (captureTracker.needsRecord(captureSize, keyNow, live, sidebarMorphing())) {
                                 sampleLayer.clip = true
                                 sampleLayer.compositingStrategy =
                                     androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                                 sampleLayer.record(size = captureSize) {
                                     drawBlock(this@drawWithContent)
                                 }
-                                captureTracker.hasCaptured = true
-                                captureTracker.lastSize = captureSize
-                                captureTracker.lastKey = keyNow
-                                captureTracker.wasLive = live
                                 // 录制端不能订阅自己发布的刷新信号，只有材质端需要读取它。
-                                sampleRevision.intValue = ++captureTracker.revision
+                                sampleRevision.intValue = captureTracker.recorded(captureSize, keyNow, live)
                             }
                         }
                     } else {

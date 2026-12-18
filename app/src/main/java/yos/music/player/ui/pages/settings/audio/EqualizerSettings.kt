@@ -1,27 +1,25 @@
 package yos.music.player.ui.pages.settings.audio
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,15 +27,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -55,14 +52,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.kyant.capsule.ContinuousRoundedRectangle
 import java.util.Locale
-import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.equalizer.EqualizerBands
-import yos.music.player.code.equalizer.EqualizerConfiguration
 import yos.music.player.code.equalizer.EqualizerPreset
 import yos.music.player.code.equalizer.EqualizerResponse
 import yos.music.player.code.equalizer.EqualizerRuntime
@@ -90,7 +85,6 @@ import yos.music.player.ui.widgets.mochi.MochiButtonDefaults
 import yos.music.player.ui.widgets.mochi.MochiButtonStyle
 import yos.music.player.ui.widgets.mochi.mochiPressDeform
 
-/** Read fast-changing values in the chart and individual controls, outside the page's list scope. */
 @Composable
 fun EqualizerSettings(navController: NavController) {
     EqualizerSettingsContent(onBack = { navController.popBackStackSafely() })
@@ -113,6 +107,7 @@ internal fun EqualizerSettingsContent(onBack: () -> Unit) {
     var gainEdit by remember { mutableStateOf<GainEdit?>(null) }
     var nameEdit by remember { mutableStateOf<PresetNameEdit?>(null) }
     var manageId by remember { mutableStateOf<String?>(null) }
+    var selectedBand by rememberSaveable { mutableIntStateOf(5) }
 
     SettingBackground {
         Title(
@@ -128,10 +123,15 @@ internal fun EqualizerSettingsContent(onBack: () -> Unit) {
             },
         ) {
             item("equalizer-enabled") { EqualizerEnabledSection() }
-            item("equalizer-response") {
+            item("equalizer-curve") {
                 GroupSpacer()
-                ListHeader(stringResource(R.string.equalizer_response))
-                EqualizerResponseCard()
+                EqualizerCard {
+                    EqualizerCurveCard(
+                        selectedBand = selectedBand,
+                        onSelectBand = { selectedBand = it },
+                        onEditExactGain = { index, value -> gainEdit = GainEdit(index, value) },
+                    )
+                }
             }
             item("equalizer-presets") {
                 GroupSpacer()
@@ -142,32 +142,13 @@ internal fun EqualizerSettingsContent(onBack: () -> Unit) {
                     onManage = { manageId = it },
                 )
             }
-            item("equalizer-preamp") {
+            item("equalizer-output") {
                 GroupSpacer()
-                ListHeader(stringResource(R.string.equalizer_preamp))
-                EqualizerCard { EqualizerGainRow(index = null, onEdit = { gainEdit = it }) }
+                ListHeader(stringResource(R.string.equalizer_output_section))
+                EqualizerCard { EqualizerOutputCard(onEdit = { gainEdit = it }) }
                 ListFooter(stringResource(R.string.equalizer_preamp_hint))
             }
-            item("equalizer-bands-header") {
-                GroupSpacer()
-                ListHeader(stringResource(R.string.equalizer_bands))
-            }
-            items(10, key = { "equalizer-band-$it" }) { index ->
-                val corner = 20.dp
-                EqualizerCard(
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = if (index < 9) 3.5.dp else 0.dp),
-                    shape = ContinuousRoundedRectangle(
-                        topStart = if (index == 0) corner else 5.dp,
-                        topEnd = if (index == 0) corner else 5.dp,
-                        bottomStart = if (index == 9) corner else 5.dp,
-                        bottomEnd = if (index == 9) corner else 5.dp,
-                    ),
-                ) { EqualizerGainRow(index = index, onEdit = { gainEdit = it }) }
-            }
-            item("equalizer-footer") {
-                ListFooter(stringResource(R.string.equalizer_edit_hint))
-                GroupSpacer()
-            }
+            item("equalizer-footer") { GroupSpacer() }
         }
 
         if (showPresets) EqualizerPresetPicker { showPresets = false }
@@ -203,74 +184,77 @@ private fun EqualizerEnabledSection() {
     }
 }
 
-private data class ResponsePlot(val compensation: Double, val values: List<Float>, val maximumHz: Double)
-
 @Composable
-private fun EqualizerResponseCard() {
-    val config by equalizerValue("response") { it.config }
+private fun EqualizerOutputCard(onEdit: (GainEdit) -> Unit) {
+    val config by equalizerValue("output-card") { it.config }
     val sampleRate by EqualizerRuntime.sampleRate.collectAsState()
-    val plot by produceState<ResponsePlot?>(null, config, sampleRate) {
+    val compensation by produceState(initialValue = 0.0, config, sampleRate) {
         value = withContext(Dispatchers.Default) {
-            val maximum = minOf(20_000.0, sampleRate * 0.49).coerceAtLeast(21.0)
-            val compensation = EqualizerResponse.compensationDb(config, sampleRate)
-            val values = (0..160).map { point ->
-                val frequency = 20.0 * (maximum / 20.0).pow(point / 160.0)
-                (EqualizerResponse.responseDb(config, sampleRate, frequency, includeCompensation = false) - compensation).toFloat()
-            }
-            ResponsePlot(compensation, values, maximum)
+            EqualizerResponse.compensationDb(config, sampleRate)
         }
     }
-    val foreground = MaterialTheme.colorScheme.onBackground
-    val primary = MaterialTheme.colorScheme.primary
-    val grid = foreground.copy(alpha = 0.10f)
-    val description = stringResource(R.string.equalizer_response_description)
-    EqualizerCard {
-        Column(Modifier.padding(horizontal = 18.5.dp, vertical = 16.dp)) {
-            Text(
-                stringResource(if (config.enabled) R.string.equalizer_response_active else R.string.equalizer_response_preview),
-                color = primary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+    Column(Modifier.fillMaxWidth()) {
+        EqualizerPreampRow(onEdit)
+        Divider()
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.5.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutputReadout(
+                label = stringResource(R.string.equalizer_auto_headroom),
+                value = formatDb(-compensation.toFloat()),
             )
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.height(142.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                    Text("+12", fontSize = 10.sp, color = foreground.copy(alpha = 0.45f))
-                    Spacer(Modifier.weight(1f))
-                    Text("0", fontSize = 10.sp, color = foreground.copy(alpha = 0.45f))
-                    Spacer(Modifier.weight(2f))
-                    Text("−24", fontSize = 10.sp, color = foreground.copy(alpha = 0.45f))
-                }
-                Canvas(Modifier.weight(1f).height(142.dp).semantics { contentDescription = description }) {
-                    listOf(0f, 1f / 3f, 2f / 3f, 1f).forEach { y ->
-                        drawLine(grid, Offset(0f, size.height * y), Offset(size.width, size.height * y), 1.dp.toPx())
-                    }
-                    for (column in 0..4) {
-                        val x = size.width * column / 4f
-                        drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                    }
-                    plot?.values?.let { values ->
-                        val path = Path()
-                        values.forEachIndexed { index, db ->
-                            val x = size.width * index / values.lastIndex
-                            val y = size.height * (12f - db.coerceIn(-24f, 12f)) / 36f
-                            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        drawPath(path, primary, style = Stroke(width = 2.5.dp.toPx()))
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("20 Hz", "1 kHz", formatFrequency(plot?.maximumHz ?: 20_000.0)).forEach {
-                    Text(it, fontSize = 10.sp, color = foreground.copy(alpha = 0.45f))
-                }
-            }
-            Text(
-                stringResource(R.string.equalizer_auto_headroom, formatDb(-(plot?.compensation ?: 0.0).toFloat())),
-                modifier = Modifier.padding(top = 14.dp), fontSize = 13.sp, color = foreground.copy(alpha = 0.65f),
-            )
-            Text(
-                stringResource(R.string.equalizer_effective_preamp, formatDb(config.preampDb - (plot?.compensation ?: 0.0).toFloat())),
-                modifier = Modifier.padding(top = 3.dp), fontSize = 13.sp, color = foreground.copy(alpha = 0.65f),
+            OutputReadout(
+                label = stringResource(R.string.equalizer_effective_preamp),
+                value = formatDb(config.preampDb - compensation.toFloat()),
             )
         }
+    }
+}
+
+@Composable
+private fun OutputReadout(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+        )
+        Text(
+            value,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.80f),
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+@Composable
+private fun EqualizerPreampRow(onEdit: (GainEdit) -> Unit) {
+    val value by equalizerValue("preamp") { it.config.preampDb }
+    val title = stringResource(R.string.equalizer_preamp)
+    val valueLabel = formatDb(value)
+    val editLabel = stringResource(R.string.equalizer_edit_gain, title, valueLabel)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.5.dp).padding(top = 9.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Box(
+                Modifier.defaultMinSize(minHeight = 44.dp).mochiPressDeform()
+                    .clickable(role = Role.Button) { onEdit(GainEdit(null, value)) }
+                    .semantics { contentDescription = editLabel }
+                    .testTag("equalizer-value-preamp").padding(start = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(valueLabel, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp) }
+        }
+        YosSlider(
+            value = { value },
+            onValueChange = EqualizerSettingsStore::setPreamp,
+            valueRange = -12f..6f,
+            origin = 0f,
+            onValueChangeFinished = EqualizerSettingsStore::flush,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }.testTag("equalizer-slider-preamp"),
+        )
     }
 }
 
@@ -312,36 +296,6 @@ private fun EqualizerPresetSection(onChoose: () -> Unit, onSave: () -> Unit, onM
 
 private data class GainEdit(val index: Int?, val value: Float)
 private data class PresetNameEdit(val renameId: String? = null, val initialName: String = "")
-
-@Composable
-private fun EqualizerGainRow(index: Int?, onEdit: (GainEdit) -> Unit) {
-    val value by equalizerValue("gain-$index") { if (index == null) it.config.preampDb else it.config.gainsDb[index] }
-    val sampleRate by EqualizerRuntime.sampleRate.collectAsState()
-    val title = if (index == null) stringResource(R.string.equalizer_preamp) else formatFrequency(EqualizerBands.frequenciesHz[index])
-    val valueLabel = formatDb(value)
-    val editLabel = stringResource(R.string.equalizer_edit_gain, title, valueLabel)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.5.dp, vertical = 9.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Box(
-                Modifier.defaultMinSize(minHeight = 44.dp).mochiPressDeform().clickable(role = Role.Button) { onEdit(GainEdit(index, value)) }
-                    .semantics { contentDescription = editLabel }.testTag("equalizer-value-${index ?: "preamp"}").padding(start = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(valueLabel, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp) }
-        }
-        YosSlider(
-            value = { value },
-            onValueChange = { if (index == null) EqualizerSettingsStore.setPreamp(it) else EqualizerSettingsStore.setBand(index, it) },
-            valueRange = if (index == null) -12f..6f else -12f..12f,
-            origin = 0f,
-            onValueChangeFinished = EqualizerSettingsStore::flush,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }.testTag("equalizer-slider-${index ?: "preamp"}"),
-        )
-        if (index != null && EqualizerBands.frequenciesHz[index] >= sampleRate * 0.49) {
-            Text(stringResource(R.string.equalizer_band_unavailable), fontSize = 12.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 4.dp))
-        }
-    }
-}
 
 @Composable
 private fun EqualizerGainDialog(edit: GainEdit, onDismiss: () -> Unit) {
@@ -553,15 +507,19 @@ private fun presetLabel(id: String): Int = when (id) {
 }
 
 @Composable
-private fun formatDb(value: Float): String = String.format(LocalConfiguration.current.locales[0], "%+.1f dB", if (kotlin.math.abs(value) < 0.05f) 0f else value)
+internal fun formatDb(value: Float): String = String.format(
+    LocalConfiguration.current.locales[0],
+    "%+.1f dB",
+    if (kotlin.math.abs(value) < 0.05f) 0f else value,
+)
 
-private fun formatFrequency(hz: Double): String = if (hz >= 1_000) {
+internal fun formatFrequency(hz: Double): String = if (hz >= 1_000) {
     val khz = hz / 1_000
     if (khz == khz.toInt().toDouble()) "${khz.toInt()} kHz" else String.format(Locale.getDefault(), "%.1f kHz", khz)
 } else "${hz.toInt()} Hz"
 
 @Composable
-private fun <T> equalizerValue(key: String, select: (EqualizerState) -> T): State<T> {
+internal fun <T> equalizerValue(key: String, select: (EqualizerState) -> T): State<T> {
     val flow = remember(key) { EqualizerSettingsStore.state.map(select).distinctUntilChanged() }
     return flow.collectAsState(initial = select(EqualizerSettingsStore.state.value))
 }

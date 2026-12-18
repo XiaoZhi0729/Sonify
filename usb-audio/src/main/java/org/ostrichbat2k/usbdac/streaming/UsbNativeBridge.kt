@@ -51,8 +51,17 @@ interface UsbNativeBridge {
     /** See [UsbNative.submitIso]. */
     fun submitIso(handle: Long, slot: Int, data: ByteArray, packetLengths: IntArray): Boolean
 
+    /** See [UsbNative.lastSubmitErrno]. Default 0 for fakes that don't track an errno. */
+    fun lastSubmitErrno(handle: Long): Int = 0
+
     /** See [UsbNative.reapIsoAny]. */
     fun reapIsoAny(handle: Long): Long
+
+    /**
+     * See [UsbNative.reapIsoAnyTimeout]. Default falls back to the blocking [reapIsoAny] so fakes
+     * and tests need no change; only the real adapter bounds the wait.
+     */
+    fun reapIsoAnyTimeout(handle: Long, timeoutMs: Int): Long = reapIsoAny(handle)
 
     /** See [UsbNative.cancelIso]. */
     fun cancelIso(handle: Long)
@@ -79,6 +88,9 @@ interface UsbNativeBridge {
 
         /** Mirrors [UsbNative.REAP_ERROR_FATAL] exactly -- see [REAP_ERROR_TRANSIENT]'s doc comment. */
         const val REAP_ERROR_FATAL = -2
+
+        /** Mirrors [UsbNative.REAP_ERROR_TIMEOUT] exactly -- see [REAP_ERROR_TRANSIENT]'s doc comment. */
+        const val REAP_ERROR_TIMEOUT = -3
 
         /** Mirrors usb_native.cpp's `kReapSlotBits` -- keep in sync. */
         private const val REAP_SLOT_BITS = 16
@@ -118,7 +130,11 @@ object UsbNativeBridgeImpl : UsbNativeBridge {
     override fun submitIso(handle: Long, slot: Int, data: ByteArray, packetLengths: IntArray) =
         UsbNative.submitIso(handle, slot, data, packetLengths)
 
+    override fun lastSubmitErrno(handle: Long) = UsbNative.lastSubmitErrno(handle)
+
     override fun reapIsoAny(handle: Long) = UsbNative.reapIsoAny(handle)
+
+    override fun reapIsoAnyTimeout(handle: Long, timeoutMs: Int) = UsbNative.reapIsoAnyTimeout(handle, timeoutMs)
 
     override fun cancelIso(handle: Long) = UsbNative.cancelIso(handle)
 

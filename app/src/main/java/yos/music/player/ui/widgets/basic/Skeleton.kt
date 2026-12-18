@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -138,11 +137,11 @@ fun Modifier.skeleton(
     val highlightColor = highlightColorOverride
         ?: if (dark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.75f)
 
-    // 块在根坐标系里的位置：滚动时跟着变，光带因此始终锚定在屏幕上。
-    val rootOffset = remember { mutableStateOf(Offset.Zero) }
+    // 块在根坐标系里的横坐标：水平滚动时跟着变，光带因此始终锚定在屏幕上。
+    val rootX = remember { mutableFloatStateOf(0f) }
 
     return this
-        .onGloballyPositioned { rootOffset.value = it.positionInRoot() }
+        .onGloballyPositioned { rootX.floatValue = it.positionInRoot().x }
         .drawWithCache {
             val radius = cornerRadius.toPx()
             val path = Path().apply {
@@ -175,7 +174,7 @@ fun Modifier.skeleton(
                 drawPath(path, baseColor)
                 if (!shimmer.animated) return@onDrawBehind
 
-                val origin = rootOffset.value
+                val originX = rootX.floatValue
                 // 光带中心（根坐标）。p=0 时中心在 -bandWidth，整条带完全在屏幕左侧外；
                 // p=1 时中心在 rootWidth + bandWidth，完全在右侧外。整程无跳变。
                 val centerX = -bandWidth + shimmer.progress.value * travel
@@ -186,8 +185,8 @@ fun Modifier.skeleton(
                 // 纵向位置主导——下方的块几乎全程透明，只在某一瞬间闪一下，
                 // 表现为"光扫到一半突然消失、又重新扫一遍"。
                 // 斜向感由各块自身的圆角与排布承担，不需要渐变轴倾斜。
-                val startX = centerX - bandWidth / 2f - origin.x
-                val endX = centerX + bandWidth / 2f - origin.x
+                val startX = centerX - bandWidth / 2f - originX
+                val endX = centerX + bandWidth / 2f - originX
                 val brush = Brush.horizontalGradient(
                     colorStops = bandStops,
                     startX = startX,
