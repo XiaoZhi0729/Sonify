@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Precision
+import yos.music.player.ui.pages.discovery.discoveryCardCover
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import kotlinx.coroutines.Dispatchers
@@ -231,12 +231,7 @@ fun RecommendCardItem(subTitle: String, music: YosMediaItem, onClick: () -> Unit
             AsyncImage(
                 model = remember(music.thumb, context, placeholderRes) {
                     ImageRequest.Builder(context)
-                        .data(data = music.thumb)
-                        .size(440)
-                        .precision(Precision.INEXACT)
-                        .apply {
-                            music.thumb?.let { memoryCacheKey("recommend-card-cover:$it") }
-                        }
+                        .discoveryCardCover(music.thumb, story = false)
                         .crossfade(true)
                         .error(placeholderRes)
                         .placeholder(placeholderRes)

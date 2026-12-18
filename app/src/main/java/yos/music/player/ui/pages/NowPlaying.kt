@@ -249,8 +249,6 @@ import yos.music.player.code.utils.lrc.YosUIConfig
 import yos.music.player.code.utils.lrc.LyricEntry
 import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.code.utils.others.YosDiagnostics
-import yos.music.player.code.utils.player.AppVolumeController
-import yos.music.player.code.utils.player.AppVolumePolicy
 import yos.music.player.code.utils.player.FadeExo.fadePause
 import yos.music.player.code.utils.player.FadeExo.fadePlay
 import android.widget.Toast
@@ -654,6 +652,7 @@ internal fun NowPlaying(
     // 更多菜单「前往该歌曲专辑」：同样由外壳在当前 Tab 内导航并收回播放页。
     // 目标曲、专辑解析与失败提示都在外壳回调内完成，这里只传一个空参回调。
     onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
     isPlayingStatusLambda: () -> Boolean,
     isPlayingOnChanged: (Boolean) -> Unit,
     nowPageLambda: () -> String,
@@ -1078,6 +1077,7 @@ internal fun NowPlaying(
                     albumCoverSuppressed = albumCoverSuppressed,
                     onOpenArtist = onOpenArtist,
                     onOpenAlbum = onOpenAlbum,
+                    onOpenEqualizer = onOpenEqualizer,
                     onOpenLogin = onOpenLogin,
                     dynamicCoverActive = !showMiniPlayer,
                     showMiniPlayer = showMiniPlayer
@@ -1473,7 +1473,8 @@ internal fun NowPlaying(
                                                                 // 此前漏传：竖屏 Album 页「更多」里的「前往艺人」
                                                                 // 点了没反应，只有歌词/队列页与横屏生效
                                                                 onOpenArtist = onOpenArtist,
-                                                                onOpenAlbum = onOpenAlbum
+                                                                onOpenAlbum = onOpenAlbum,
+                                                                onOpenEqualizer = onOpenEqualizer,
                                                             )
                                                         }
                                                     }
@@ -1871,7 +1872,8 @@ internal fun NowPlaying(
                                         nowPageOnChanged(Album)
                                     },
                                     onArtistClick = onOpenArtist,
-                                    onOpenAlbum = onOpenAlbum
+                                    onOpenAlbum = onOpenAlbum,
+                                    onOpenEqualizer = onOpenEqualizer,
                                 )
                             }
                         } else {
@@ -1962,7 +1964,8 @@ internal fun NowPlaying(
                                             nowPageOnChanged(Album)
                                         },
                                         onArtistClick = onOpenArtist,
-                                        onOpenAlbum = onOpenAlbum
+                                        onOpenAlbum = onOpenAlbum,
+                                        onOpenEqualizer = onOpenEqualizer,
                                     )
                                 }
                             }
@@ -3747,6 +3750,7 @@ internal fun ActionButtonsRow(
     onOpenArtist: (String) -> Unit = {},
     // 更多菜单「前往该歌曲专辑」：目标曲由外壳回调自己从 MediaController 读，故无参。
     onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
 ) {
     var moreMenuOpen by remember { mutableStateOf(false) }
     // 「更多」按钮本体的窗口系边界，供玻璃弹层定位与展开方向判定。
@@ -3965,6 +3969,7 @@ internal fun ActionButtonsRow(
             onAnchorProgress = moreFollow::onProgress,
             onOpenArtist = onOpenArtist,
             onOpenAlbum = onOpenAlbum,
+            onOpenEqualizer = onOpenEqualizer,
             dragSelectState = moreDragSelect,
             onDismiss = { moreMenuOpen = false }
         )
@@ -4012,12 +4017,14 @@ private fun NowPlayingMoreMenu(
     onAnchorProgress: (LiquidDropdownProgress) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: () -> Unit,
+    onOpenEqualizer: () -> Unit,
     /** 与触发区共享的滑选状态：一级面板直接复用它（长按展开后不停手滑选） */
     dragSelectState: DropdownPanelDragSelectState,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val currentSpeed = SettingsLibrary.PlaybackSpeed
+    val usbOutput by yos.music.player.code.usb.UsbExclusiveController.state.collectAsState()
+    val currentSpeed = if (usbOutput.enabled) 1.0 else SettingsLibrary.PlaybackSpeed
     val speedTitle = stringResource(id = R.string.nowplaying_menu_speed)
     val sleepTitle = stringResource(id = R.string.nowplaying_menu_sleep_timer)
     // 当前曲：前往艺人 / 前往专辑 / 添加至歌单 的目标（切歌时跟随重组）
@@ -4100,6 +4107,7 @@ private fun NowPlayingMoreMenu(
                                 LiquidDropdownRow(
                                     text = "${speed}x",
                                     selected = speed == currentSpeed,
+                                    enabled = !usbOutput.enabled || speed == 1.0,
                                     isFirst = index == 0,
                                     isLast = index == MoreSpeedOptions.lastIndex,
                                     onClick = {
@@ -4210,17 +4218,28 @@ private fun NowPlayingMoreMenu(
                     }
                 )
             }
-            val isFirstSpeed = !showArtist && !showAlbum && !showPlaylistPicker && !showShareLyrics
+            LiquidDropdownRow(
+                text = stringResource(R.string.equalizer_title),
+                selected = false,
+                isFirst = !showArtist && !showAlbum && !showPlaylistPicker && !showShareLyrics,
+                showSelectedIcon = false,
+                modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
+                onClick = {
+                    Vibrator.click(context)
+                    onDismiss()
+                    onOpenEqualizer()
+                }
+            )
             CompositionLocalProvider(LocalMenuEntryAutoNavigateDelayMillis provides 500L) {
                 MoreEntryRow(
                     title = speedTitle,
                     value = "${currentSpeed}x",
-                    isFirst = isFirstSpeed,
+                    isFirst = false,
                     modifier = Modifier
                         .cascadingSourceRowBounds(
                             state = cascading,
                             key = MoreSection.Speed,
-                            isFirst = isFirstSpeed,
+                            isFirst = false,
                         )
                         .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Speed) },
                     onClick = {
@@ -4647,6 +4666,7 @@ private fun PlayingBar(
     onArtistClick: (String) -> Unit = {},
     // 更多菜单「前往该歌曲专辑」（外壳在当前 Tab 内导航并收回播放页）
     onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
     // 歌名/歌手列的共享元素 modifier（由调用方传 sharedElement），空则无 morph
     titleModifier: Modifier = Modifier,
     // 收藏/更多按钮行的共享元素 modifier，同上
@@ -4802,7 +4822,8 @@ private fun PlayingBar(
                 modifier = actionsModifier,
                 interactive = interactive,
                 onOpenArtist = onArtistClick,
-                onOpenAlbum = onOpenAlbum
+                onOpenAlbum = onOpenAlbum,
+                onOpenEqualizer = onOpenEqualizer,
             )
         }
     }
@@ -6114,10 +6135,9 @@ internal fun PlayerControl(
                 }
             }
 
-            // 底部 歌词&播放列表（横屏由 NowPlayingLandscape 承担）
-            // 首尾图标（36dp）左缘/右缘严格贴齐 26dp（外层 25dp + 内补 1dp），
-            // 与进度条、音量条、PlayingBar 和评论/队列页对齐同一条左右网格线；
-            // 中间按钮（评论、输出设备）按中心等距分布，同时给输出设备预留宽槽以完整显示蓝牙设备名。
+            // 底部辅助操作（横屏由 NowPlayingLandscape 承担）：整组居中，中心间距
+            // 以上方传输键为上限。三项时对齐手机播放三键；四项在常规手机上仍铺满
+            // 26dp 内容网格，宽屏也不再无限拉散。设备名独立限宽，不挤动图标中心。
             if (showBottomRow) {
                 YosWrapper {
                     Layout(
@@ -6154,13 +6174,23 @@ internal fun PlayerControl(
                     ) { measurables, constraints ->
                         val totalWidth = constraints.maxWidth
                         val pillPx = PillButtonBoxSize.roundToPx()
-                        val airPlayMaxW = minOf(
-                            140.dp.roundToPx(),
-                            (totalWidth / 2).coerceAtLeast(pillPx)
+                        val geometry = playerBottomDockGeometry(
+                            width = totalWidth.toFloat(),
+                            itemCount = measurables.size,
+                            itemSize = pillPx.toFloat(),
+                            preferredCenterSpacing = (
+                                (transportButtonSize + playButtonSize) / 2f + transportSpacing
+                            ).toPx(),
+                            outputPreferredMaxWidth = 140.dp.toPx(),
+                            minimumGap = 8.dp.toPx(),
                         )
                         val placeables = measurables.mapIndexed { index, measurable ->
                             val isAirPlay = index == measurables.size - 2
-                            val childMaxW = if (isAirPlay) airPlayMaxW else totalWidth
+                            val childMaxW = if (isAirPlay) {
+                                geometry.outputMaxWidth.toInt()
+                            } else {
+                                totalWidth
+                            }
                             measurable.measure(
                                 constraints.copy(
                                     minWidth = 0,
@@ -6170,16 +6200,9 @@ internal fun PlayerControl(
                             )
                         }
                         val height = placeables.maxOfOrNull { it.height } ?: 0
-                        val n = placeables.size
-                        val halfEdge = pillPx / 2f
-                        val span = (totalWidth - pillPx).coerceAtLeast(0).toFloat()
                         layout(totalWidth, height) {
                             placeables.forEachIndexed { index, placeable ->
-                                val center = if (n <= 1) {
-                                    totalWidth / 2f
-                                } else {
-                                    halfEdge + span * index / (n - 1)
-                                }
+                                val center = geometry.firstCenter + geometry.centerSpacing * index
                                 val x = (center - placeable.width / 2f)
                                     .roundToInt()
                                     .coerceIn(0, (totalWidth - placeable.width).coerceAtLeast(0))
@@ -6259,10 +6282,6 @@ private fun VolumeSlider(
     onSlider: () -> Unit,
     onControlGesture: (Boolean) -> Unit = {}
 ) {
-    val useAppVolume = SettingsLibrary.UseAppSoftwareVolume
-    val appVolumeSetting = SettingsLibrary.AppSoftwareVolume
-    val latestUseAppVolume = rememberUpdatedState(useAppVolume)
-
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -6304,14 +6323,7 @@ private fun VolumeSlider(
         label = "volumeAlpha"
     )
 
-    LaunchedEffect(audioManager, useAppVolume) {
-        if (useAppVolume) {
-            if (!sliding.value) {
-                sliderPosition.floatValue = AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
-            }
-            volumeInitialized.value = true
-            return@LaunchedEffect
-        }
+    LaunchedEffect(audioManager) {
         val (rawMax, currentVol) = withContext(Dispatchers.IO) {
             audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) to
                 audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -6327,15 +6339,8 @@ private fun VolumeSlider(
         volumeInitialized.value = true
     }
 
-    LaunchedEffect(useAppVolume, appVolumeSetting) {
-        if (useAppVolume && !sliding.value) {
-            sliderPosition.floatValue = AppVolumePolicy.sanitizeSliderVolume(appVolumeSetting)
-        }
-    }
-
     val volumeChangeReceiver = remember("VolumeSlider_volumeChangeReceiver") {
         VolumeChangeReceiver { newVolume ->
-            if (latestUseAppVolume.value) return@VolumeChangeReceiver
             // 系统广播给的是绝对索引，同样按「已知 max」归一化，避免脏值进 Slider
             val known = maxVolumeKnownState.value
             val maxVol = maxVolumeState.intValue
@@ -6360,9 +6365,7 @@ private fun VolumeSlider(
         { value: Float ->
             val safe = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
             sliderPosition.floatValue = safe
-            if (latestUseAppVolume.value) {
-                AppVolumeController.setSliderVolume(safe)
-            } else if (maxVolumeKnownState.value) {
+            if (maxVolumeKnownState.value) {
                 val maxVol = maxVolumeState.intValue
                 audioManager.setStreamVolume(
                     AudioManager.STREAM_MUSIC,
@@ -6373,10 +6376,7 @@ private fun VolumeSlider(
         }
     }
 
-    DisposableEffect(useAppVolume) {
-        if (useAppVolume) {
-            return@DisposableEffect onDispose { }
-        }
+    DisposableEffect(audioManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(
                 volumeChangeReceiver,
@@ -6429,8 +6429,8 @@ private fun VolumeSlider(
 
             val currentMaxVolume = maxVolumeState.intValue
             val currentMaxKnown = maxVolumeKnownState.value
-            val sliderMax = if (useAppVolume) 1f else currentMaxVolume.toFloat()
-            val sliderEnabled = if (useAppVolume) true else currentMaxKnown
+            val sliderMax = currentMaxVolume.toFloat()
+            val sliderEnabled = currentMaxKnown
             Slider(
                 // 最后一道防线：任何路径漏进来的 NaN/Infinity 都在这里清成 0。
                 // ProgressBarRangeInfo 对 current 做 require(!isNaN)，一旦放进去就是进程级崩溃。
@@ -6444,9 +6444,7 @@ private fun VolumeSlider(
                             if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
                         }
                         sliderPosition.floatValue = fraction
-                        if (useAppVolume) {
-                            AppVolumeController.setSliderVolume(fraction)
-                        } else if (currentMaxKnown) {
+                        if (currentMaxKnown) {
                             audioManager.setStreamVolume(
                                 AudioManager.STREAM_MUSIC,
                                 newValue.toInt().coerceIn(0, currentMaxVolume),
@@ -6458,7 +6456,7 @@ private fun VolumeSlider(
                 },
                 valueRange = 0f..sliderMax,
                 // 拿不到 max（车机返回 0）时不让人拖：拖动只会算出假的绝对位置，
-                // 却完全无法改变真实音量，比禁用更误导。软件音量模式不受系统 HAL 限制。
+                // 却完全无法改变真实系统音量，比禁用更误导。
                 enabled = sliderEnabled,
                 colors = SliderDefaults.colors(
                     activeTrackColor = Color.White,

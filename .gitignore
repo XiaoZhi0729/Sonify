@@ -171,3 +171,6 @@ __pycache__/
 /promo/
 /website/
 /ui-*-classes.jar
+
+# usb-audio 模块构建产物
+/usb-audio/build/

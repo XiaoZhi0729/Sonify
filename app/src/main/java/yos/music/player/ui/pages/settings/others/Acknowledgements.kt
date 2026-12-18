@@ -74,7 +74,7 @@ private val ackProjects = listOf(
     ),
     AckEntry(
         name = "MeiloX",
-        desc = "自动混音、节拍分析与变速算法移植自 MeiloX 2.0.1（GPLv3），源自 Mei 与 MeloX",
+        desc = "十段均衡器、自动混音、节拍分析与变速算法移植自 MeiloX 2.0.1（GPLv3），源自 Mei 与 MeloX",
         url = "https://github.com/NEORUAA/MeiloX"
     ),
     AckEntry(
@@ -97,6 +97,9 @@ private val ackProjects = listOf(
 private val ackLibraries = listOf(
     AckEntry("Jetpack Compose", "Android 声明式 UI 框架", "https://developer.android.com/jetpack/compose"),
     AckEntry("Media3 / ExoPlayer", "音频播放内核", "https://github.com/androidx/media3"),
+    AckEntry("libusbdac", "USB 独占协议与原生等时传输，基于 v0.3.0 适配（GPL-3.0-or-later）", "https://github.com/ostrichbat2k/libusbdac"),
+    AckEntry("libFLAC", "USB 独占的整数无损解码（BSD-3-Clause）", "https://github.com/xiph/flac"),
+    AckEntry("Apple Lossless Audio Codec", "USB 独占 ALAC 整数解码（Apache-2.0）", "https://github.com/macosforge/alac"),
     AckEntry("Coil", "图片加载与缓存", "https://github.com/coil-kt/coil"),
     AckEntry("Accompanist", "Compose 工具库（Insets、Pager 等）", "https://github.com/google/accompanist"),
     AckEntry("Glasmio", "iOS 27 风格液态玻璃渲染、自适应导航与级联菜单组件库", "https://github.com/neoruaa/Glasmio"),

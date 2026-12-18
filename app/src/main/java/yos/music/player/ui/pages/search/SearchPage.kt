@@ -1605,7 +1605,7 @@ private fun SearchBrowseLayer(
     ) {
         Title(
             title = stringResource(id = R.string.page_search_title),
-            onBack = onBack?.let { backAction ->
+            onBack = onBack?.takeIf { isBrowseActive }?.let { backAction ->
                 {
                     if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
                         backAction()
@@ -1615,6 +1615,7 @@ private fun SearchBrowseLayer(
             topRightIcon = null,
             onTopRightIcon = null,
             rightBarIcon = {
+                if (isBrowseActive) {
                 TitleBarIcon(
                     icon = Icons.Filled.MoreVert,
                     onBack = {
@@ -1623,6 +1624,7 @@ private fun SearchBrowseLayer(
                         }
                     }
                 )
+                }
             },
             extraTopPadding = 37.dp,
             listState = browseListState,

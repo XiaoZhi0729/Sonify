@@ -693,6 +693,7 @@
     <string name="online_playlist_add_added">Added</string>
     <string name="online_playlist_track_remove">Remove from Playlist</string>
     <string name="online_playlist_track_remove_confirm">Remove \"%1$s\" from this playlist?</string>
+    <string name="playlist_unfavorite_confirm">Remove \"%1$s\" from Favorites?</string>
     <!-- 歌曲行「添加至歌单」 -->
     <string name="add_to_playlist_menu_entry">Add to Playlist</string>
     <string name="add_to_playlist_picker_title">Add to Playlist</string>
@@ -1249,4 +1250,68 @@
     <string name="app_icon_style_dots_dark">Dot Black</string>
     <string name="app_icon_style_dots_red">Dot Red</string>
     <string name="app_icon_style_prism">Prism</string>
+
+    <!-- Real-time frame rate HUD -->
+    <string name="settings_performance_ui_fps_header">Frame Rate</string>
+    <string name="settings_performance_ui_fps_overlay_title">Show live frame rate</string>
+    <string name="settings_performance_ui_fps_overlay_desc">Shows the rate the app actually renders at in the top-right corner. Displays -- FPS while the screen is still. No sampling or drawing when off.</string>
+
+    <string name="equalizer_title">10-band Equalizer</string>
+    <string name="equalizer_entry_desc">Shape your sound, with presets and automatic headroom</string>
+    <string name="equalizer_reset_settings_note">The equalizer and saved presets will also be reset.</string>
+    <string name="equalizer_enabled">Enable equalizer</string>
+    <string name="equalizer_enabled_hint">Applies to music and song transitions</string>
+    <string name="equalizer_disabled_hint">Off · You can still adjust and save your sound</string>
+    <string name="equalizer_reset_curve">Reset current curve</string>
+    <string name="equalizer_response">FREQUENCY RESPONSE</string>
+    <string name="equalizer_response_description">Frequency response including preamp and automatic headroom</string>
+    <string name="equalizer_response_active">Your current sound</string>
+    <string name="equalizer_response_preview">Curve preview · Equalizer is off</string>
+    <string name="equalizer_auto_headroom">Automatic headroom  %1$s</string>
+    <string name="equalizer_effective_preamp">Effective preamp  %1$s</string>
+    <string name="equalizer_preset">PRESET</string>
+    <string name="equalizer_choose_preset">Choose a preset</string>
+    <string name="equalizer_save_preset">Save as preset</string>
+    <string name="equalizer_manage_preset">Manage preset</string>
+    <string name="equalizer_preset_deleted">Preset deleted</string>
+    <string name="equalizer_undo">Undo</string>
+    <string name="equalizer_preamp">Preamp</string>
+    <string name="equalizer_preamp_hint">Automatic headroom reduces the effective gain when needed to limit distortion.</string>
+    <string name="equalizer_bands">FREQUENCY BANDS</string>
+    <string name="equalizer_edit_hint">Tap a dB value to enter an exact gain or reset that control to zero.</string>
+    <string name="equalizer_edit_gain">Edit %1$s, currently %2$s</string>
+    <string name="equalizer_apply">Apply</string>
+    <string name="equalizer_zero">Reset to 0 dB</string>
+    <string name="equalizer_gain_placeholder">Gain in dB</string>
+    <string name="equalizer_gain_range">Range: %1$s to %2$s</string>
+    <string name="equalizer_invalid_gain">Enter a valid number within this range.</string>
+    <string name="equalizer_done">Done</string>
+    <string name="equalizer_builtin_presets">Built-in presets</string>
+    <string name="equalizer_your_presets">Your presets</string>
+    <string name="equalizer_custom">Custom draft</string>
+    <string name="equalizer_selected">Selected</string>
+    <string name="equalizer_rename_preset">Rename preset</string>
+    <string name="equalizer_save">Save</string>
+    <string name="equalizer_preset_name">Preset name</string>
+    <string name="equalizer_duplicate_name">A preset with this name already exists.</string>
+    <string name="equalizer_save_failed">Could not save the preset. Try another name.</string>
+    <string name="equalizer_name_hint">Use a unique name of 1–40 characters.</string>
+    <string name="equalizer_overwrite_preset">Overwrite preset</string>
+    <string name="equalizer_overwrite_message">Replace “%1$s” with the current curve?</string>
+    <string name="equalizer_overwrite">Overwrite</string>
+    <string name="equalizer_delete_preset">Delete preset</string>
+    <string name="equalizer_band_unavailable">Above the range of this track. Your adjustment is saved for other tracks.</string>
+    <string name="equalizer_flat">Flat</string>
+    <string name="equalizer_acoustic">Acoustic</string>
+    <string name="equalizer_bass_boost">Bass Boost</string>
+    <string name="equalizer_classical">Classical</string>
+    <string name="equalizer_dance">Dance</string>
+    <string name="equalizer_electronic">Electronic</string>
+    <string name="equalizer_hip_hop">Hip-Hop</string>
+    <string name="equalizer_jazz">Jazz</string>
+    <string name="equalizer_pop">Pop</string>
+    <string name="equalizer_rock">Rock</string>
+    <string name="equalizer_spoken_word">Podcasts &amp; Spoken Word</string>
+    <string name="equalizer_treble_boost">Treble Boost</string>
+    <string name="equalizer_vocal">Vocal</string>
 </resources>

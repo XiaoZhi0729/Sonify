@@ -508,6 +508,9 @@ object YosDiagnostics {
         runCatching {
             BufferedWriter(OutputStreamWriter(FileOutputStream(out), "UTF-8")).use { w ->
                 w.write(header(app))
+                w.write("\n== USB EXCLUSIVE AUDIO ==\n")
+                w.write(yos.music.player.code.usb.UsbExclusiveController.exportDiagnostics())
+                w.write("\n")
                 w.write("\n== KEY EVENTS ==\n")
                 lines.filter { l -> isKeyEvent(l) }.takeLast(600)
                     .forEach { w.write(it); w.write("\n") }

@@ -35,6 +35,7 @@ import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.repositories.IntentSource
 import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.PerSongQualityIntent
+import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
@@ -91,6 +92,35 @@ fun PlaybackAudioSetting(navController: NavController) =
                         GroupSpacer()
                         ListHeader(content = stringResource(id = R.string.settings_playback_audio_section_volume))
                         VolumeSection()
+                    }
+                }
+
+                item("playback_audio_equalizer") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        RoundColumn {
+                            LabelItem(
+                                title = stringResource(R.string.equalizer_title),
+                                desc = stringResource(R.string.equalizer_entry_desc),
+                            ) {
+                                navController.navigate(UI.Settings.Equalizer) { launchSingleTop = true }
+                            }
+                        }
+                    }
+                }
+
+                // 5. 设备与后台
+                item("playback_audio_usb") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        RoundColumn {
+                            LabelItem(
+                                title = stringResource(R.string.usb_exclusive_title),
+                                desc = stringResource(R.string.usb_exclusive_entry),
+                            ) {
+                                navController.navigate(UI.Settings.UsbExclusive) { launchSingleTop = true }
+                            }
+                        }
                     }
                 }
 

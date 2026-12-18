@@ -17,9 +17,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import yos.music.player.code.livesort.LiveSortTransitionController
+import yos.music.player.code.equalizer.EqualizerRuntime
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.code.utils.player.AppVolumeController
 import yos.music.player.code.utils.player.AppVolumePolicy
+import yos.music.player.code.utils.player.EqualizerPrefetchAction
+import yos.music.player.code.utils.player.equalizerPrefetchAction
 import yos.music.player.data.libraries.SettingsLibrary
 import kotlin.math.abs
 import kotlin.math.min
@@ -59,6 +62,7 @@ internal class AutoMixEngine(
         val base = player.playbackParameters
         var plan: SmartAutoMixPlan? = null
         var deck: ExoPlayer? = null
+        var equalizerRevision: Long? = null
         var analysisStarted = false
         var exhausted = false
         var mixing = false
@@ -112,6 +116,15 @@ internal class AutoMixEngine(
             mix(a, requireNotNull(a.deck))
             return
         }
+        val effectAction = equalizerPrefetchAction(
+            a.equalizerRevision, EqualizerRuntime.revision, EqualizerRuntime.isStable(), false,
+        )
+        if (effectAction == EqualizerPrefetchAction.DISCARD) {
+            // Keep this attempt, its analysis and beat plan. Only silent, already-rendered
+            // PCM is stale; the original late-plan fallback still decides the next entry.
+            stop(a)
+            return
+        }
         if (!p.isPlaying || remaining <= 0L) return
         val lead = (5_000 * a.base.speed).toLong()
         val fixed = min(a.config.durationMs, a.duration / 3)
@@ -124,6 +137,7 @@ internal class AutoMixEngine(
                 if (a.config.smart && !a.analysisStarted) analyze(a)
                 return
             }
+            if (effectAction == EqualizerPrefetchAction.WAIT) return
             // A late result must never move a prepared deck to a different start position.
             analysis?.cancel()
             analysis = null
@@ -220,6 +234,7 @@ internal class AutoMixEngine(
         LiveSortTransitionController.bindTrack(
             LiveSortTransitionController.PLAYER_SECONDARY, a.target.mediaId, C.TIME_UNSET, false,
         )
+        a.equalizerRevision = EqualizerRuntime.revision
         s.prepare()
     }
 
@@ -354,6 +369,7 @@ internal class AutoMixEngine(
             clearMediaItems()
         }
         a.deck = null
+        a.equalizerRevision = null
     }
 
     fun reset() {

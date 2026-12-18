@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -251,8 +252,6 @@ internal fun FullScreenDetailScaffold(
         if (isAppDark) Color(0xFF141416) else Color(0xFFF5F5F7)
     }
 
-    // 供「喜爱」Tab 开启封面取色渐变时读取平滑溶入色
-    val activeTrackGradient = if (useTrackGradient) pageGradient?.current() else null
     val scrimTargetColorState = remember(useTrackGradient, pageGradient, themeBackground) {
         derivedStateOf {
             if (useTrackGradient) {
@@ -624,6 +623,12 @@ internal fun FullScreenDetailScaffold(
             )
 
             val heroOverscrollY = remember { mutableFloatStateOf(0f) }
+            val heroScrollAlpha = rememberDetailHeroScrollAlpha(
+                listState = listState,
+                overscrollYState = heroOverscrollY,
+                heroHeightPx = heroHeightPx,
+                bandHeightPx = bandHeightPx,
+            )
             val statusBarTopPx = yos.music.player.ui.widgets.basic.rawStatusBarsTopPx()
             val topBandCaptureHeight = remember(statusBarTopPx, density) {
                 with(density) { statusBarTopPx.toDp() + 140.dp }
@@ -784,10 +789,7 @@ internal fun FullScreenDetailScaffold(
                                         )
                                     } else null
                                     onDrawWithContent {
-                                        val o = detailHeroOffsetInViewport(listState)
-                                        val effectiveO = o?.let { it + heroOverscrollY.floatValue.coerceAtMost(0f) }
-                                        val scrollA = if (effectiveO == null) 0f
-                                        else (((effectiveO + heroHeightPx) / bandHeightPx).coerceIn(0f, 1f))
+                                        val scrollA = heroScrollAlpha.value
                                         if (scrollA <= 0.001f) return@onDrawWithContent
                                         val revealAlpha = backdropAlphaState.value
                                         bakedHero?.let { bmp ->
@@ -839,6 +841,7 @@ internal fun FullScreenDetailScaffold(
                             useTrackGradient = useTrackGradient,
                             listState = listState,
                             heroOverscrollY = heroOverscrollY,
+                            heroScrollAlpha = heroScrollAlpha,
                             backdropAlphaState = backdropAlphaState,
                             heroDimAlphaState = heroDimAlphaState,
                             bgColorState = bgColorState,
@@ -1160,6 +1163,7 @@ private fun DetailLiveHeroBlurBox(
     useTrackGradient: Boolean,
     listState: LazyListState,
     heroOverscrollY: androidx.compose.runtime.FloatState,
+    heroScrollAlpha: State<Float>,
     backdropAlphaState: State<Float>,
     heroDimAlphaState: State<Float>,
     bgColorState: State<Color>,
@@ -1242,10 +1246,7 @@ private fun DetailLiveHeroBlurBox(
                     )
                 } else null
                 onDrawWithContent {
-                    val o = detailHeroOffsetInViewport(listState)
-                    val effectiveO = o?.let { it + heroOverscrollY.floatValue.coerceAtMost(0f) }
-                    val scrollA = if (effectiveO == null) 0f
-                    else (((effectiveO + heroHeightPx) / bandHeightPx).coerceIn(0f, 1f))
+                    val scrollA = heroScrollAlpha.value
                     if (scrollA <= 0.001f) return@onDrawWithContent
                     if (!bitmap.isRecycled && reflectionRenderEffect != null) {
                         val totalBakeH = bakePhotoH + bakeBandH
@@ -1584,6 +1585,34 @@ private fun detailHeroOffsetInViewport(listState: LazyListState): Int? {
         return if (listState.firstVisibleItemIndex == 0) -listState.firstVisibleItemScrollOffset else null
     }
     return visible.firstOrNull()?.takeIf { it.key == DetailHeroItemKey }?.offset
+}
+
+/**
+ * Keep pixel-by-pixel scrolling in the translation layer. The artwork drawing only needs to
+ * invalidate once its clamped fade actually changes, including the live blur fallback.
+ */
+@Composable
+internal fun rememberDetailHeroScrollAlpha(
+    listState: LazyListState,
+    overscrollYState: androidx.compose.runtime.FloatState,
+    heroHeightPx: Float,
+    bandHeightPx: Float,
+): State<Float> = remember(listState, overscrollYState, heroHeightPx, bandHeightPx) {
+    derivedStateOf(structuralEqualityPolicy()) {
+        detailHeroScrollAlpha(listState, overscrollYState, heroHeightPx, bandHeightPx)
+    }
+}
+
+internal fun detailHeroScrollAlpha(
+    listState: LazyListState,
+    overscrollYState: androidx.compose.runtime.FloatState,
+    heroHeightPx: Float,
+    bandHeightPx: Float,
+): Float {
+    val o = detailHeroOffsetInViewport(listState)
+    val effectiveO = o?.let { it + overscrollYState.floatValue.coerceAtMost(0f) }
+    return if (effectiveO == null) 0f
+    else (((effectiveO + heroHeightPx) / bandHeightPx).coerceIn(0f, 1f))
 }
 
 private fun Modifier.detailHeroStretchLayer(

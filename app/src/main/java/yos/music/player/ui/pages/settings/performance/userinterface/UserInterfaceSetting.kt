@@ -167,6 +167,26 @@ fun UserInterfaceSetting(navController: NavController) =
                     }
                 }
 
+                // ---------------- 帧率显示 ----------------
+                // 只在这里读开关；真正订阅并在运行时生效的是 MainActivity 根部的
+                // FrameRateOverlayEffect，两者互不依赖，切换开关不会让本页或主页整树重组。
+                item("ui_fps_overlay") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        ListHeader(content = stringResource(id = R.string.settings_performance_ui_fps_header))
+                        RoundColumn {
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_performance_ui_fps_overlay_title),
+                                desc = stringResource(id = R.string.settings_performance_ui_fps_overlay_desc),
+                                onClick = {
+                                    SettingsLibrary.FpsOverlayEnabled = !SettingsLibrary.FpsOverlayEnabled
+                                },
+                                checkedLambda = { SettingsLibrary.FpsOverlayEnabled }
+                            )
+                        }
+                    }
+                }
+
                 // Android 12 以下或系统上报方角时提供手动屏幕圆角校准入口
                 if (showCornerEntry) {
                     item("ui_screen_corner") {

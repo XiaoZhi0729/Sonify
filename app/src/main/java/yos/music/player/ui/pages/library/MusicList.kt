@@ -39,9 +39,13 @@ fun /*LazyItemScope.*/MusicList(
     startPadding: Dp = horizontalPadding,
     endPadding: Dp = horizontalPadding,
     onLongClick: (() -> Unit)? = null,
+    // 行尾三竖点菜单里的「从歌单移除」；默认跟随 onLongClick，特殊页面（如「我喜欢」）可单独置空隐藏
+    onMenuDelete: (() -> Unit)? = onLongClick,
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    // 左滑改为「取消喜爱」外观但保留整行收起动画（由 onSwipeRemove 执行取消喜爱）
+    swipeUnfavoriteRemove: Boolean = false,
     showFavoriteStar: Boolean = true,
     itemClick: () -> Unit
 ) {
@@ -123,6 +127,7 @@ LaunchedEffect(Unit) {
         enableSwipeRight = enableSwipeRight,
         enableSwipeLeft = enableSwipeLeft && onSwipeRemove != null,
         onSwipeRemove = onSwipeRemove,
+        unfavoriteRemove = swipeUnfavoriteRemove,
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -181,7 +186,7 @@ LaunchedEffect(Unit) {
                 }
 
                 // 歌曲行尾三竖点操作菜单（在线与本地歌曲共用）
-                SongAddToPlaylistButton(music = music, onPlay = playAction, onDelete = onLongClick)
+                SongAddToPlaylistButton(music = music, onPlay = playAction, onDelete = onMenuDelete)
             }
 
             FavoriteStarGutter(

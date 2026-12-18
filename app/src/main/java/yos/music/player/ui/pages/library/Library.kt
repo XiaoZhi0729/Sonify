@@ -99,6 +99,10 @@ private fun ClassicLibrary(
             title = stringResource(id = R.string.page_library_title),
             extraTopPadding = 37.dp,
             leftBarIcon = {
+                yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                    actionKey = "profile",
+                    visualKey = listOf(KugouProfileState.avatarUrl, KugouAccountState.userid, isLoggedIn, isVip),
+                ) {
                 KugouProfileAvatarButton(
                     isLoggedIn = isLoggedIn,
                     nickname = KugouProfileState.nickname ?: vipDetail?.nickname,
@@ -107,6 +111,7 @@ private fun ClassicLibrary(
                     onClick = { navController.toUI(UI.Settings.KugouLogin) },
                     avatarUrl = KugouProfileState.avatarUrl
                 )
+                }
             },
             rightBarIcon = {
                 TitleBarIcon(

@@ -109,6 +109,8 @@ internal fun PersonalFmGlassStage(
     val captureTracker = remember {
         object {
             var hasCaptured = false
+            var revision = 0
+            var wasLive = false
             var lastSize = IntSize.Zero
             var lastKey: Any? = null
         }
@@ -161,7 +163,7 @@ internal fun PersonalFmGlassStage(
                                 (!sidebarMorphing() && (
                                     captureTracker.lastSize != captureSize ||
                                         captureTracker.lastKey != keyNow ||
-                                        live
+                                        live || captureTracker.wasLive
                                     ))
                             if (needsRecord) {
                                 sampleLayer.clip = true
@@ -173,7 +175,9 @@ internal fun PersonalFmGlassStage(
                                 captureTracker.hasCaptured = true
                                 captureTracker.lastSize = captureSize
                                 captureTracker.lastKey = keyNow
-                                sampleRevision.intValue = sampleRevision.intValue + 1
+                                captureTracker.wasLive = live
+                                // 录制端不能订阅自己发布的刷新信号，只有材质端需要读取它。
+                                sampleRevision.intValue = ++captureTracker.revision
                             }
                         }
                     } else {

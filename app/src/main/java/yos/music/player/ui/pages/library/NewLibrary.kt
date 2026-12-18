@@ -905,6 +905,10 @@ fun NewLibrary(
                 }
             },
             leftBarIcon = {
+                yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                    actionKey = "profile",
+                    visualKey = listOf(profileAvatarUrl, accountUserid, isLoggedIn, isVip),
+                ) {
                 KugouProfileAvatarButton(
                     isLoggedIn = isLoggedIn,
                     nickname = profileNickname ?: vipDetail?.nickname,
@@ -913,6 +917,7 @@ fun NewLibrary(
                     onClick = { navController.toUI(UI.Settings.KugouLogin) },
                     avatarUrl = profileAvatarUrl
                 )
+                }
             },
             rightBarIcon = {
                 TitleBarIcon(

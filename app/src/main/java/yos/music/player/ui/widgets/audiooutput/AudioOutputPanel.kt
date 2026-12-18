@@ -101,6 +101,7 @@ import me.tatarka.google.material.quantize.QuantizerCelebi
 import me.tatarka.google.material.score.Score
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.code.usb.UsbExclusiveController
 import yos.music.player.code.utils.player.AppVolumeController
 import yos.music.player.code.utils.player.AppVolumePolicy
 import yos.music.player.data.libraries.SettingsLibrary
@@ -406,6 +407,7 @@ private fun PlayerAudioOutputPanel(
 ) {
     val context = LocalContext.current
     val devices by outputs.state.collectAsState()
+    val usbState by UsbExclusiveController.state.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
 
@@ -500,9 +502,10 @@ private fun PlayerAudioOutputPanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val useAppVolume = SettingsLibrary.UseAppSoftwareVolume
+            UsbExclusiveQuickControls(colors.content(), colors.contentVariant())
+            val useAppVolume = SettingsLibrary.UseAppSoftwareVolume && !usbState.enabled
             val appVolumeLevel = AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
-            devices.forEach { device ->
+            devices.filter { !usbState.enabled }.forEach { device ->
                 androidx.compose.runtime.key(device.id) {
                     AudioOutputRow(
                         device = device,
@@ -522,7 +525,7 @@ private fun PlayerAudioOutputPanel(
                     )
                 }
             }
-            if (!bluetoothAllowed) {
+            if (!bluetoothAllowed && !usbState.enabled) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

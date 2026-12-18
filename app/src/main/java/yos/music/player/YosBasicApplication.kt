@@ -74,10 +74,18 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             .respectCacheHeaders(false)
             .build()
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            yos.music.player.data.libraries.EqualizerSettingsStore.flush()
+        }
+    }
+
     override fun onCreate() {
         // 诊断通道最先起：下面任何一步（MMKV、native server、状态预热）崩了都要留下痕迹，
         // 而 release 下 println/Log 已被 R8 剥光，YosDiagnostics 是唯一会落盘的应用侧证据。
         yos.music.player.code.utils.others.YosDiagnostics.init(this)
+        yos.music.player.code.usb.UsbExclusiveController.init(this)
         Log.d("POC_TEST", "YosBasicApplication.onCreate called")
 
         // Native .so 预热移至 IO 线程，避免冷启动主线程同步 dlopen 阻塞首帧。
@@ -95,6 +103,8 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
 
         // 初始化 MMKV
         MMKV.initialize(this)
+        // Load before any UI edit or renderer can publish a newer configuration.
+        yos.music.player.data.libraries.EqualizerSettingsStore.preload()
         // MMKV 就绪后才能安全读设置（YosDataSaver 构造即取 MMKV 实例），把诊断开关取进内存
         yos.music.player.code.utils.others.YosDiagnostics.syncEnabledFromSettings()
 

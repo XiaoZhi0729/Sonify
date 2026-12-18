@@ -12,10 +12,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,11 @@ import yos.music.player.ui.theme.withNight
 import yos.music.player.ui.widgets.basic.LocalTitleBarGlass
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderActionActive
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderActionCollector
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop
+import yos.music.player.ui.widgets.basic.SonifyHeaderAction
+import yos.music.player.ui.widgets.basic.DismissSonifyHeaderMenuOnOwnerChange
 
 /**
  * One row in a reusable liquid-glass selection menu.
@@ -86,7 +93,7 @@ fun GlassSelectionMenu(
     val glassAppearance = remember { GlassAppearance(liquidGlassEnabled = true) }
     val fallbackBackdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
     // 菜单是 Popup（独立窗口），同样需要跨窗口坐标换算。
-    val pageBackdrop = LocalTitlePageGlasmioBackdrop.current
+    val pageBackdrop = LocalSonifyHeaderBackdrop.current ?: LocalTitlePageGlasmioBackdrop.current
     val backdrop = rememberCrossWindowBackdrop(pageBackdrop ?: fallbackBackdrop)
 
     val overlayHost = LocalTitleOverlayHost.current
@@ -177,12 +184,34 @@ fun GlassSelectionMenuButton(
     items: List<GlassSelectionMenuItem>,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalSonifyHeaderActionCollector.current != null) {
+        SonifyHeaderAction(actionKey = "overflow", visualKey = "ellipsis") {
+            GlassSelectionMenuButton(expanded, onExpand, onDismiss, items, modifier)
+        }
+        return
+    }
+    val actionActive = LocalSonifyHeaderActionActive.current
+    val dismiss = rememberUpdatedState(onDismiss)
+    DismissSonifyHeaderMenuOnOwnerChange(expanded, onDismiss)
+    if (!actionActive) {
+        LaunchedEffect(expanded) { if (expanded) dismiss.value() }
+        GlassSelectionMenuTrigger(modifier = modifier, onClick = {})
+        return
+    }
     GlassSelectionMenu(
         expanded = expanded,
         onExpandedChange = { if (it) onExpand() else onDismiss() },
         items = items,
         modifier = modifier,
     ) { openMenu ->
+        GlassSelectionMenuTrigger(onClick = openMenu)
+    }
+}
+
+/** A retained exiting glyph uses the same native surface, without creating a menu window. */
+@Composable
+private fun GlassSelectionMenuTrigger(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(modifier) {
         val barGlass = LocalTitleBarGlass.current
         if (barGlass != null) {
             // 严格按 Glasmio 示例：锚点槽里直接放 GlasmioIconButton，并使用菜单同一份
@@ -197,7 +226,7 @@ fun GlassSelectionMenuButton(
                 GlasmioIconButton(
                     onClick = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                        openMenu()
+                        onClick()
                     },
                     modifier = Modifier.graphicsLayer {
                         alpha = barGlass.backdropAlpha().coerceIn(0f, 1f)
@@ -226,7 +255,7 @@ fun GlassSelectionMenuButton(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         role = Role.Button,
-                        onClick = openMenu,
+                        onClick = onClick,
                     ),
                 contentAlignment = Alignment.Center,
             ) {

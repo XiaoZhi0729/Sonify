@@ -15,7 +15,12 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import yos.music.player.code.usb.UsbExclusiveController
+import yos.music.player.usb.decoder.StrictFlacAudioRenderer
+import yos.music.player.usb.decoder.StrictAlacAudioRenderer
 import yos.music.player.BuildConfig
+import yos.music.player.code.equalizer.EqualizerRuntime
+import yos.music.player.code.equalizer.TenBandEqualizerProcessor
 import yos.music.player.code.livesort.LiveSortTransitionController
 import yos.music.player.code.livesort.LiveSortTransitionProcessor
 import yos.music.player.code.utils.others.YosDiagnostics
@@ -45,6 +50,7 @@ import yos.music.player.data.waveform.PlaybackLevelMeter
 class YosRenderFactory(
     context: Context,
     private val playerKey: String = VocalSeparationController.PLAYER_PRIMARY,
+    private val usbExclusive: Boolean = UsbExclusiveController.enabled,
 ) : DefaultRenderersFactory(context) {
 
     /**
@@ -70,11 +76,15 @@ class YosRenderFactory(
         }
     }
 
+    // Per-stream IIR history; both decks observe the same immutable settings snapshot.
+    private val equalizerProcessor by lazy { TenBandEqualizerProcessor(EqualizerRuntime::snapshot) }
+
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
+        if (usbExclusive) return UsbExclusiveController.createAudioSink()
         // ## 为什么必须无条件关掉 float 输出（2026-11-01 实测确证，不是推测）
         //
         // media3 1.4.0 的 DefaultAudioSink.configure 里，自定义 AudioProcessor 只在**整数**分支
@@ -95,7 +105,7 @@ class YosRenderFactory(
             .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             // 处理器排在静音跳过与 Sonic(倍速) 之前：倍速不会绕过分离与智能过渡 DSP
-            .setAudioProcessors(arrayOf(vocalSeparationProcessor, liveSortTransitionProcessor))
+            .setAudioProcessors(arrayOf(vocalSeparationProcessor, liveSortTransitionProcessor, equalizerProcessor))
             .build()
         YosDiagnostics.log(
             "VSEP_SINK",
@@ -103,7 +113,7 @@ class YosRenderFactory(
             // float_req=上游请求（设置里开着就是 true），forced=实际采纳值
             "float_req" to enableFloatOutput,
             "forced" to false,
-            "procs" to 1
+            "procs" to 3
         )
         return ProbingAudioSink(base, vocalSeparationProcessor, playerKey)
     }
@@ -118,6 +128,21 @@ class YosRenderFactory(
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>
     ) {
+        if (usbExclusive) {
+            // Lossless renderers preserve the source integer precision. Never fall back to
+            // FFmpeg/System for FLAC/ALAC, since those paths may quantize to PCM16.
+            out.add(StrictFlacAudioRenderer(eventHandler, eventListener, audioSink))
+            out.add(StrictAlacAudioRenderer(eventHandler, eventListener, audioSink))
+            val usbSelector = MediaCodecSelector { mime, secure, tunnel ->
+                if (mime.equals(MimeTypes.AUDIO_FLAC, true) || mime.equals(MimeTypes.AUDIO_ALAC, true) ||
+                    mime.equals(MimeTypes.AUDIO_RAW, true)) {
+                    emptyList()
+                } else mediaCodecSelector.getDecoderInfos(mime, secure, tunnel)
+            }
+            super.buildAudioRenderers(context, EXTENSION_RENDERER_MODE_OFF, usbSelector,
+                false, audioSink, eventHandler, eventListener, out)
+            return
+        }
         // ## 这里刻意**不**自己 new FfmpegAudioRenderer（2026-11-01 字节码核对）
         //
         // 旧实现在 super 之前 add 了一个手build的 FfmpegAudioRenderer，本意是"让软解优先"，
@@ -256,6 +281,9 @@ class YosRenderFactory(
                     "confd" to processor.configureCount()
                 )
             }
+            // Close the small mode-change window before the service swaps players. An
+            // already-created normal sink must never receive more PCM with USB intent on.
+            if (UsbExclusiveController.enabled) return false
             analyseIfPrimary(buffer, presentationTimeUs, encodedAccessUnitCount)
             return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }

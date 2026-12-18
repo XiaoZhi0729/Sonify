@@ -758,6 +758,19 @@ object SettingsLibrary {
     )
 
     /**
+     * 是否在右上角显示实时帧率 HUD（默认关闭）。
+     *
+     * 开启后仅在 MainActivity 处于 STARTED 时工作：通过主窗口的 FrameMetrics 监听采样，
+     * 由独立的原生子窗口绘制，不参与 Compose 重组；关闭时零采样、零线程、零窗口。
+     * 实现见 `code/fps/FrameRateOverlay.kt`。
+     */
+    var FpsOverlayEnabled by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_performance_fps_overlay_enabled",
+        initialValue = false
+    )
+
+    /**
      * 滑动页面时自动收缩底栏与迷你播放条（仅手机端生效）。
      */
     var AutoCollapseBottomBar by mutableDataSaverStateOf(
@@ -1158,7 +1171,9 @@ object SettingsLibrary {
      * 注意：新增设置项时必须同步在此补一行赋值，否则该项不会被重置。
      */
     fun resetAllToDefaults() {
+        yos.music.player.code.usb.UsbExclusiveController.setEnabled(false)
         SettingsSaver.clearAll()
+        EqualizerSettingsStore.resetAll()
         NowPlayingShowVolumeBar = true
         NowPlayingShowCommentsEntry = true
         NowPlayingShowBluetoothDeviceName = true
@@ -1229,6 +1244,7 @@ object SettingsLibrary {
         NowPlayingDynamicCover = true
         NowPlayingDynamicCoverMobile = false
         BarBlurEffect = false
+        FpsOverlayEnabled = false
         AutoCollapseBottomBar = true
         GlassBlurScale = 1.0f
         FrostedBlurScale = 1.0f

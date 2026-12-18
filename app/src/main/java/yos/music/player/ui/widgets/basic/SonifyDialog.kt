@@ -18,6 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -524,13 +525,15 @@ fun SonifyDialogTextField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     val foreground = LocalContentColor.current
     val primaryColor = CrestoDialogStyle(false, false).primaryColor
     val liquidGlass = SettingsLibrary.BarBlurEffect
     BasicTextField(
         value = value, onValueChange = onValueChange, singleLine = true, enabled = enabled,
+        keyboardOptions = keyboardOptions,
         textStyle = TextStyle(color = foreground, fontSize = 16.sp, lineHeight = 20.sp),
         cursorBrush = SolidColor(primaryColor),
         modifier = modifier.clip(RoundedRectangle(if (liquidGlass) 16.dp else 12.dp)).background(foreground.copy(alpha = 0.05f))

@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -34,6 +36,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.REPEAT_MODE_ONE
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Rating
 import androidx.media3.common.Timeline
@@ -41,6 +44,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -69,6 +73,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import yos.music.player.code.usb.UsbExclusiveController
+import yos.music.player.code.usb.UsbExclusiveStatus
 import yos.music.player.MainActivity
 import yos.music.player.R
 import yos.music.player.code.MediaController.mediaControl
@@ -278,6 +284,7 @@ object MediaController {
      * 服务侧在 onCreate 时应用持久化值，跨进程重启保持用户选择。
      */
     fun applyPlaybackSpeed(speed: Double) {
+        if (UsbExclusiveController.enabled) return
         SettingsLibrary.PlaybackSpeed = speed
         // 倍速一变，已在途的过渡曲线长度就错了（窗口按倍速折算）：作废，下一次重新起
         CrossfadeExo.abort("speed")
@@ -539,8 +546,13 @@ object MediaController {
         stopSleepEndWatcher()
         // 放在 stopSleepEndWatcher 之后：那里会把上一轮的闩解开，本行重新挂上
         CrossfadeExo.suspend("sleep_finish_current")
+        val finishingMediaId = controller.currentMediaItem?.mediaId
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Rebinding an output restores this same item and must retain the sleep hold.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                    finishingMediaId != null && mediaItem?.mediaId == finishingMediaId
+                ) return
                 // 当前曲自然播完：含进下一首（AUTO）与单曲循环播完这一遍（REPEAT），
                 // 两者都算"这首听完了"，到点就该停；手动切歌（SEEK/PLAYLIST_CHANGED）
                 // 不作暂停，只作废检查点。
@@ -574,7 +586,7 @@ object MediaController {
         runCatching { mediaControl?.removeListener(listener) }
         sleepEndListener = null
         // 检查点不在了（已触发/被取消）就恢复过渡：下一首自然播完时该淡还是淡
-        CrossfadeExo.resume("sleep_watch_cleared")
+        CrossfadeExo.resume("sleep_finish_current")
     }
 
     fun cancelSleepTimer() {
@@ -2321,6 +2333,19 @@ class YosPlaybackService : MediaSessionService() {
     private var currentPlayer: ExoPlayer? = null
     private var forwardingPlayer: ForwardingPlayer? = null
     private var sessionAudioAttributes: AudioAttributes? = null
+    private var primaryPlayerBuilder: (() -> ExoPlayer)? = null
+    private var secondaryPlayerBuilder: (() -> ExoPlayer)? = null
+    private var usbPlayRequested = false
+    private var usbNeedsRebuild = false
+    private var applyingUsbPause = false
+    private var switchingOutput = false
+    private data class PendingOutputChange(val enabled: Boolean, val resumeOverride: Boolean?)
+    private var pendingOutputChange: PendingOutputChange? = null
+    private var serviceDestroyed = false
+    private var usbFocusHeld = false
+    private var usbFocusRequest: AudioFocusRequest? = null
+    private val usbHandler = Handler(Looper.getMainLooper())
+
 
     /** 应用侧大监听器：onCreate 里创建并挂到外壳上，扶正时随外壳迁移到新 player。 */
     private var playbackListener: Player.Listener? = null
@@ -2697,6 +2722,7 @@ class YosPlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        UsbExclusiveController.init(applicationContext)
         // 音质切换需要读偏好与网络形态：服务创建时注入应用级 Context（幂等）
         yos.music.player.code.MediaController.appContext = applicationContext
         yos.music.player.data.repositories.NetworkObserver.init(applicationContext)
@@ -2758,16 +2784,21 @@ class YosPlaybackService : MediaSessionService() {
                 )
                 .setTargetBufferBytes(32 * 1024 * 1024)
                 .build()
-        val player = ExoPlayer.Builder(this, renderFactory(VocalSeparationController.PLAYER_PRIMARY))
-            .setAudioAttributes(
-                audioAttributes,
-                SettingsLibrary.AudioAttributes
-            )
-            .setLoadControl(loadControl())
-            .setHandleAudioBecomingNoisy(true)
-            // 在线歌曲惰性 URL 解析：占位符 URI 在播放前才解析真实 CDN URL（本地歌曲透传不变）
-            .setMediaSourceFactory(buildKugouMediaSourceFactory(this))
-            .build()
+        primaryPlayerBuilder = {
+            ExoPlayer.Builder(this, renderFactory(VocalSeparationController.PLAYER_PRIMARY))
+                .setAudioAttributes(audioAttributes, SettingsLibrary.AudioAttributes && !UsbExclusiveController.enabled)
+                .setLoadControl(loadControl())
+                .setHandleAudioBecomingNoisy(true)
+                .setMediaSourceFactory(buildKugouMediaSourceFactory(this))
+                .build().also {
+                    it.setWakeMode(C.WAKE_MODE_LOCAL)
+                    it.volume = AppVolumeController.currentMasterGain()
+                    if (!UsbExclusiveController.enabled) {
+                        it.setPlaybackSpeed(SettingsLibrary.PlaybackSpeed.toFloat())
+                    }
+                }
+        }
+        val player = primaryPlayerBuilder!!.invoke()
         // 熄屏续播的 CPU 保障：不设的话是默认 WAKE_MODE_NONE，熄屏后系统可以随时冻结本进程
         //（11-03 真机事故：冻结 40 分钟，连诊断心跳都停写）。LOCAL 而不是 NETWORK——
         // 纯音频不需要 WifiLock，NETWORK 会额外持一把早已废弃的高性能 Wi-Fi 锁。
@@ -2782,34 +2813,21 @@ class YosPlaybackService : MediaSessionService() {
         // 通知栏、锁屏、歌词、音质逻辑全部仍以主 player 为准。
         // 淡化结束时不做任何 seek：副 player 携带完整队列克隆被就地扶正（promoteSecondary），
         // 音频流从头到尾同一条 AudioTrack，接缝在音频层面不存在。
-        CrossfadeExo.attach(
-            player,
-            secondaryBuilder = {
-                    lateinit var secondary: ExoPlayer
-                    secondary = ExoPlayer.Builder(
-                        this,
-                        renderFactory(VocalSeparationController.PLAYER_SECONDARY)
-                    )
-                        .setAudioAttributes(audioAttributes, false)
-                        .setLoadControl(loadControl())
-                        .setHandleAudioBecomingNoisy(true)
-                        .setMediaSourceFactory(buildKugouMediaSourceFactory(this) {
-                            if (currentPlayer === secondary) PlaybackRequestPurpose.PLAYBACK
-                            else PlaybackRequestPurpose.CROSSFADE_PREFETCH
-                        })
-                        .build()
-                    // 副 player 也要持锁：淡变窗口内它是唯一在发声的那一路
-                    secondary.setWakeMode(C.WAKE_MODE_LOCAL)
-                    secondary
-            },
-            onPromote = ::promoteSecondary,
-        )
-        CrossfadeExo.start()
-
-        // 恢复持久化的播放倍速（服务每次创建/进程重启后仍保持用户选择）
-        if (SettingsLibrary.PlaybackSpeed != 1.0) {
-            player.setPlaybackSpeed(SettingsLibrary.PlaybackSpeed.toFloat())
+        secondaryPlayerBuilder = {
+            check(!UsbExclusiveController.enabled) { "USB exclusive output has a single owner" }
+            lateinit var secondary: ExoPlayer
+            secondary = ExoPlayer.Builder(this, renderFactory(VocalSeparationController.PLAYER_SECONDARY))
+                .setAudioAttributes(audioAttributes, false)
+                .setLoadControl(loadControl())
+                .setHandleAudioBecomingNoisy(true)
+                .setMediaSourceFactory(buildKugouMediaSourceFactory(this) {
+                    if (currentPlayer === secondary) PlaybackRequestPurpose.PLAYBACK
+                    else PlaybackRequestPurpose.CROSSFADE_PREFETCH
+                })
+                .build().also { it.setWakeMode(C.WAKE_MODE_LOCAL) }
+            secondary
         }
+        attachCrossfadeTo(player)
 
         forwardingPlayer = makeForwardingPlayer(player)
         // 在线跳歌的计数/退避不在这里：挂在 listener 字段上会在 Crossfade 扶正时被连带迁移，
@@ -2817,6 +2835,13 @@ class YosPlaybackService : MediaSessionService() {
         val listener = object : Player.Listener {
 
                 override fun onTracksChanged(tracks: Tracks) {
+                    if (UsbExclusiveController.enabled) {
+                        tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                            ?.let { group ->
+                                val selected = (0 until group.length).firstOrNull(group::isTrackSelected) ?: 0
+                                UsbExclusiveController.reportSourceFormat(group.getTrackFormat(selected))
+                            }
+                    }
                     // 抽到 handleTracksChanged：扶正后副 player 不会再有 tracks 事件，
                     // promote 事务需要手动补发同一套处理
                     currentPlayer?.let { runCatching { handleTracksChanged(it, tracks) } }
@@ -2877,6 +2902,12 @@ class YosPlaybackService : MediaSessionService() {
                 override fun onPlayerError(error: PlaybackException) {
                     super.onPlayerError(error)
                     val p = currentPlayer ?: return
+                    if (UsbExclusiveController.enabled) {
+                        // USB/decode failures must never trigger online auto-skip/quality downgrade.
+                        UsbExclusiveController.reportPlaybackError(error.localizedMessage ?: error.errorCodeName)
+                        pauseUsbPlayback("player_error", clearIntent = true)
+                        return
+                    }
                     // 先把完整现场落盘（错误码 + 因果链头 + 媒体），再走原有的跳歌策略：
                     // 下面那些 println 在 release 全部会被 R8 剥掉，当初就是靠它们查不出东西的
                     val errorCause = generateSequence<Throwable>(error) { it.cause }
@@ -3083,6 +3114,24 @@ class YosPlaybackService : MediaSessionService() {
                  * 焦点被瞬态抑制时 playWhenReady 仍为 true 但不进声——正是"进度在走却没声音"
                  * 的形态。不记这一条就分不开"被别的 app 抢焦点"与"引擎自杀"。
                  */
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (UsbExclusiveController.enabled && !playWhenReady && !switchingOutput && !applyingUsbPause && !serviceDestroyed) {
+                        pauseUsbPlayback("engine_paused", clearIntent = true)
+                        return
+                    }
+                    if (UsbExclusiveController.enabled && playWhenReady && !switchingOutput) {
+                        usbPlayRequested = true
+                        if (!UsbExclusiveController.beforePlay()) {
+                            pauseUsbEngine()
+                        } else if (!requestUsbFocus()) {
+                            pauseUsbPlayback("focus_denied", clearIntent = true)
+                            UsbExclusiveController.reportPlaybackError(getString(R.string.usb_focus_denied))
+                        } else {
+                            UsbExclusiveController.setPlaybackAuthorized(true)
+                        }
+                    }
+                }
+
                 override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
                     super.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
                     YosDiagnostics.log("SUPPRESSION", "r" to playbackSuppressionReason)
@@ -3363,6 +3412,20 @@ class YosPlaybackService : MediaSessionService() {
             }
         }
 
+        UsbExclusiveController.attachHost(
+            onModeChanged = { enabled ->
+                if (!serviceDestroyed) rebuildForOutput(enabled)
+            },
+            onPlaybackBlocked = { reason ->
+                if (!serviceDestroyed) {
+                    val confirming = UsbExclusiveController.state.value.status == UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION
+                    pauseUsbPlayback(reason, clearIntent = !confirming)
+                }
+            },
+            onPlaybackReady = {
+                if (!serviceDestroyed && UsbExclusiveController.enabled && usbPlayRequested) requestUsbPlayback()
+            },
+        )
         onServiceRunning()
     }
 
@@ -3511,6 +3574,168 @@ class YosPlaybackService : MediaSessionService() {
         ).show()
     }
 
+    private fun attachCrossfadeTo(player: ExoPlayer) {
+        CrossfadeExo.attach(player, secondaryBuilder = {
+            check(!UsbExclusiveController.enabled)
+            secondaryPlayerBuilder!!.invoke()
+        }, onPromote = ::promoteSecondary)
+        if (UsbExclusiveController.enabled) CrossfadeExo.suspend("usb_exclusive")
+        else CrossfadeExo.resume("usb_exclusive")
+        CrossfadeExo.start()
+    }
+
+    /** Switching the output is a playback transaction; ordinary output is never a fallback. */
+    @OptIn(UnstableApi::class)
+    private fun rebuildForOutput(enabled: Boolean, resumeOverride: Boolean? = null) {
+        if (serviceDestroyed) return
+        if (switchingOutput) {
+            pendingOutputChange = PendingOutputChange(enabled, resumeOverride)
+            return
+        }
+        val old = currentPlayer ?: return
+        val items = (0 until old.mediaItemCount).map(old::getMediaItemAt)
+        val index = old.currentMediaItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val position = old.currentPosition.coerceAtLeast(0L)
+        val resume = resumeOverride ?: old.playWhenReady
+        val repeat = old.repeatMode
+        val shuffle = old.shuffleModeEnabled
+        val order = playbackShuffleOrder(old.currentTimeline, items.size)
+        switchingOutput = true
+        var switched = false
+        try {
+            OnlineSkipState.cancelRearm("output_changed")
+            FadeExo.cancelForOutputChange()
+            CrossfadeExo.abort("output_changed")
+            CrossfadeExo.release(preserveSuspensions = true)
+            old.pause()
+            playbackListener?.let { forwardingPlayer?.removeListener(it) }
+            old.release()
+            VocalSeparationController.release()
+            LiveSortTransitionController.release()
+            UsbExclusiveController.releaseStream("output_changed")
+            abandonUsbFocus()
+            val next = primaryPlayerBuilder!!.invoke()
+            currentPlayer = next
+            val wrapper = makeForwardingPlayer(next)
+            forwardingPlayer = wrapper
+            playbackListener?.let(wrapper::addListener)
+            next.repeatMode = repeat
+            next.shuffleModeEnabled = shuffle
+            if (items.isNotEmpty()) {
+                next.setMediaItems(items, index, position)
+                next.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, 0L))
+            }
+            // Publish a restored queue to controllers; avoid an intermediate empty session.
+            mediaSession?.setPlayer(wrapper)
+            attachCrossfadeTo(next)
+            usbNeedsRebuild = false
+            usbPlayRequested = enabled && resume
+            YosDiagnostics.attachPlayback(this, next)
+            syncUiSnapshot(next)
+            setCustomButtons(wrapper)
+            if (items.isNotEmpty()) next.prepare()
+            switched = true
+        } catch (error: Exception) {
+            usbPlayRequested = false
+            UsbExclusiveController.reportPlaybackError(error.localizedMessage ?: "Output switch failed")
+            YosDiagnostics.log("USB_SWITCH_FAILED", "reason" to error.toString())
+        } finally {
+            switchingOutput = false
+        }
+        val pendingChange = pendingOutputChange
+        if (pendingChange != null) {
+            pendingOutputChange = null
+            if (pendingChange.enabled == UsbExclusiveController.enabled) {
+                rebuildForOutput(pendingChange.enabled, pendingChange.resumeOverride ?: resume)
+            }
+            return
+        }
+        if (switched && resume && (currentPlayer?.mediaItemCount ?: 0) > 0) {
+            if (enabled) requestUsbPlayback() else currentPlayer?.fadePlay()
+        }
+    }
+
+    private fun playbackShuffleOrder(timeline: Timeline, count: Int): IntArray {
+        if (timeline.windowCount != count || count == 0) return IntArray(count) { it }
+        val indices = ArrayList<Int>(count)
+        var index = timeline.getFirstWindowIndex(true)
+        while (index != C.INDEX_UNSET && indices.size < count && index !in indices) {
+            indices.add(index)
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true)
+        }
+        return if (indices.size == count) indices.toIntArray() else IntArray(count) { it }
+    }
+
+    private fun requestUsbPlayback() {
+        if (!UsbExclusiveController.enabled || !usbPlayRequested || serviceDestroyed || switchingOutput) return
+        if (usbNeedsRebuild) {
+            rebuildForOutput(enabled = true, resumeOverride = true)
+            return
+        }
+        val player = currentPlayer ?: return
+        if (!UsbExclusiveController.beforePlay()) {
+            pauseUsbEngine()
+            return
+        }
+        if (!requestUsbFocus()) {
+            pauseUsbPlayback("focus_denied", clearIntent = true)
+            UsbExclusiveController.reportPlaybackError(getString(R.string.usb_focus_denied))
+            Toast.makeText(this, getString(R.string.usb_focus_denied), Toast.LENGTH_SHORT).show()
+            return
+        }
+        UsbExclusiveController.setPlaybackAuthorized(true)
+        player.volume = 1f
+        player.playbackParameters = PlaybackParameters.DEFAULT
+        player.skipSilenceEnabled = false
+        player.play()
+        if (FadeExo.shouldPrepareBeforePlay(player.playbackState, player.mediaItemCount)) player.prepare()
+    }
+
+    private fun pauseUsbPlayback(reason: String, clearIntent: Boolean) {
+        UsbExclusiveController.setPlaybackAuthorized(false)
+        if (clearIntent) usbPlayRequested = false
+        OnlineSkipState.cancelRearm("usb_$reason")
+        FadeExo.cancelOnError()
+        pauseUsbEngine()
+        // Fixed-volume confirmation keeps the configured sink while awaiting the user's response.
+        if (UsbExclusiveController.state.value.status != UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION) {
+            UsbExclusiveController.releaseStream(reason)
+            usbNeedsRebuild = true
+        }
+        abandonUsbFocus()
+    }
+
+    private fun pauseUsbEngine() {
+        UsbExclusiveController.setPlaybackAuthorized(false)
+        applyingUsbPause = true
+        try { currentPlayer?.pause() } finally { applyingUsbPause = false }
+    }
+
+    private fun requestUsbFocus(): Boolean {
+        if (usbFocusHeld) return true
+        val audio = getSystemService(AudioManager::class.java)
+        val request = usbFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setWillPauseWhenDucked(true)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener({ change ->
+                if (change != AudioManager.AUDIOFOCUS_GAIN && UsbExclusiveController.enabled) {
+                    pauseUsbPlayback("focus_lost", clearIntent = true)
+                    Toast.makeText(this, getString(R.string.usb_focus_lost), Toast.LENGTH_SHORT).show()
+                }
+            }, usbHandler).build().also { usbFocusRequest = it }
+        usbFocusHeld = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return usbFocusHeld
+    }
+
+    private fun abandonUsbFocus() {
+        if (!usbFocusHeld) return
+        usbFocusHeld = false
+        usbFocusRequest?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+    }
+
     /**
      * 会话外壳工厂：play/pause 走淡入淡出，isPlaying 用 FadeExo 的目标态平滑系统亮度图标，
      * stop/prepare 挂诊断探针。扶正时对副 player 重建一个同等外壳。
@@ -3518,6 +3743,11 @@ class YosPlaybackService : MediaSessionService() {
     private fun makeForwardingPlayer(p: ExoPlayer): ForwardingPlayer =
         object : ForwardingPlayer(p) {
             override fun play() {
+                if (UsbExclusiveController.enabled) {
+                    usbPlayRequested = true
+                    requestUsbPlayback()
+                    return
+                }
                 if (FadeExo.shouldPrepareBeforePlay(p.playbackState, p.mediaItemCount)) {
                     // 从 IDLE（冷启动延迟加载或出错停住）主动起播：清掉上一轮失败锁存与退避计数
                     OnlineSkipState.onUserIntent("play_from_idle")
@@ -3554,7 +3784,27 @@ class YosPlaybackService : MediaSessionService() {
             // 仅有两个常规入口（真错误会另有 PLAY_ERROR）。会话外部 controller（通知
             // 栏/语音/车机/耳机）与 app 内音质重建、队列排序最终都落到这里；
             // 归因靠邻近的 SRC/TLMUT 行，缺省即"外源"。排查"无错静默停播"的唯一目击点。
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) play() else pause()
+            }
+
+            override fun setPlaybackSpeed(speed: Float) {
+                if (UsbExclusiveController.enabled) p.setPlaybackSpeed(1f) else super.setPlaybackSpeed(speed)
+            }
+
+            override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
+                p.playbackParameters = if (UsbExclusiveController.enabled) PlaybackParameters.DEFAULT else playbackParameters
+            }
+
+            override fun setVolume(volume: Float) {
+                if (UsbExclusiveController.enabled) {
+                    // Player/fade gain is not the user's persistent USB attenuation control.
+                    p.volume = 1f
+                } else super.setVolume(volume)
+            }
+
             override fun stop() {
+                if (UsbExclusiveController.enabled) pauseUsbPlayback("user_stop", clearIntent = true)
                 YosDiagnostics.log("TLMUT", "op" to "stop", "th" to Thread.currentThread().name)
                 super.stop()
             }
@@ -3585,6 +3835,9 @@ class YosPlaybackService : MediaSessionService() {
             }
 
             override fun pause() {
+                if (UsbExclusiveController.enabled) {
+                    pauseUsbPlayback("user_pause", clearIntent = true)
+                }
                 OnlineSkipState.cancelRearm("user_pause")
                 p.fadePause()
                 if (!ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
@@ -3608,7 +3861,8 @@ class YosPlaybackService : MediaSessionService() {
              * 每 250ms 向前外推再被拽回原地抽搐。
              */
             override fun isPlaying(): Boolean =
-                FadeExo.targetStatus != 0 && p.playbackState == Player.STATE_READY
+                if (UsbExclusiveController.enabled) p.isPlaying
+                else FadeExo.targetStatus != 0 && p.playbackState == Player.STATE_READY
         }
 
     /**
@@ -3631,6 +3885,7 @@ class YosPlaybackService : MediaSessionService() {
         //    第二个参数是 handleAudioFocus，必须跟主 player 建厂时用的同一个设置值：
         //    以前写死 true，导致用户关掉「音频焦点」后只要发生一次自动淡入切歌，
         //    焦点控制就悄悄回来了（设置项在下次重启前形同虚设）。
+        check(!UsbExclusiveController.enabled) { "Cannot promote a secondary deck while USB exclusive is enabled" }
         secondary.setAudioAttributes(attrs, SettingsLibrary.AudioAttributes)
         if (!CrossfadeExo.isContinuingSmartRelease()) {
             secondary.volume = AppVolumeController.currentMasterGain()
@@ -3885,6 +4140,8 @@ class YosPlaybackService : MediaSessionService() {
                 }
             }
 
+            yos.music.player.code.equalizer.EqualizerRuntime.updateSampleRate(samplingRate)
+
             if (!mediaId.orEmpty().startsWith("kugou-online-")) {
                 // 同一首已经装载完成就不再重来：播放器会对同一曲多次派发 onTracksChanged
                 // （缓冲/换音轨都会），无条件清空会闪一次「歌词未就绪」再重新读盘。
@@ -4012,6 +4269,13 @@ class YosPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceDestroyed = true
+        usbPlayRequested = false
+        UsbExclusiveController.detachHost()
+        UsbExclusiveController.releaseStream("service_destroyed")
+        abandonUsbFocus()
+        primaryPlayerBuilder = null
+        secondaryPlayerBuilder = null
         YosDiagnostics.log("SVC_DESTROY")
         YosDiagnostics.attachPlayback(this, null)
         gradeHeartbeatJob?.cancel()

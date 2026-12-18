@@ -15,7 +15,9 @@ import androidx.media3.common.Timeline
 import yos.music.player.code.utils.player.automix.AutoMixEngine
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import yos.music.player.code.usb.UsbExclusiveController
 import yos.music.player.code.MediaController
+import yos.music.player.code.equalizer.EqualizerRuntime
 import yos.music.player.code.livesort.LiveSortTransitionController
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.libraries.SettingsLibrary
@@ -53,6 +55,7 @@ object CrossfadeExo {
     private var targetIndex = C.INDEX_UNSET
     private var startMediaId: String? = null
     private var targetMediaId: String? = null
+    private var preparedEqualizerRevision: Long? = null
     private var windowMs = 0L
     private var rampEndsAt = 0L
     private var tickFailures = 0
@@ -68,8 +71,8 @@ object CrossfadeExo {
     private var smartFullMixMs = 0L
     private var smartContinueRelease = false
 
-    @Volatile
-    private var armingSuspended = false
+    private val suspensionReasons = PlaybackSuspensions()
+    private val armingSuspended: Boolean get() = suspensionReasons.suspended
 
     private var lastPrimaryEnvelope: Float = 1f
     private var lastSecondaryEnvelope: Float = 0f
@@ -125,7 +128,7 @@ object CrossfadeExo {
         }
     }
 
-    fun release() {
+    fun release(preserveSuspensions: Boolean = false) {
         autoMix?.release()
         autoMix = null
         handler.removeCallbacks(tickRunnable)
@@ -139,7 +142,7 @@ object CrossfadeExo {
         onPromote = null
         runCatching { secondary?.release() }
         secondary = null
-        armingSuspended = false
+        if (!preserveSuspensions) suspensionReasons.clear()
         disarmedIndex = C.INDEX_UNSET
         disarmedUntilMs = 0L
         toIdle()
@@ -171,15 +174,13 @@ object CrossfadeExo {
     }
 
     fun suspend(reason: String) {
-        if (armingSuspended) return
-        armingSuspended = true
+        if (!suspensionReasons.add(reason)) return
         YosDiagnostics.log("XFADE_SUSPEND", "why" to reason)
         abort("suspended_$reason")
     }
 
     fun resume(reason: String) {
-        if (!armingSuspended) return
-        armingSuspended = false
+        if (!suspensionReasons.remove(reason)) return
         YosDiagnostics.log("XFADE_RESUME", "why" to reason)
     }
 
@@ -201,6 +202,10 @@ object CrossfadeExo {
 
     private fun step() {
         val p = primary ?: return
+        if (UsbExclusiveController.enabled || armingSuspended) {
+            if (phase != Phase.IDLE || autoMix != null || postReleaseAnim != null) abortNow("output_suspended")
+            return
+        }
         if (SettingsLibrary.CrossfadeEnabled && !armingSuspended &&
             SettingsLibrary.CrossfadeMode == SettingsLibrary.CROSSFADE_MODE_AUTOMIX
         ) {
@@ -236,6 +241,9 @@ object CrossfadeExo {
 
     private fun armIfDue(p: ExoPlayer) {
         if (!SettingsLibrary.CrossfadeEnabled || armingSuspended || !p.isPlaying) return
+        if (equalizerPrefetchAction(null, EqualizerRuntime.revision, EqualizerRuntime.isStable(), false) !=
+            EqualizerPrefetchAction.PREPARE
+        ) return
         if (!p.hasNextMediaItem()) return
         if (p.repeatMode == Player.REPEAT_MODE_ONE) return
         val next = p.getNextMediaItemIndex()
@@ -316,6 +324,7 @@ object CrossfadeExo {
                 C.TIME_UNSET,
                 smartMode,
             )
+            preparedEqualizerRevision = EqualizerRuntime.revision
             s.prepare()
         }.onFailure {
             abort("secondary_prepare")
@@ -334,6 +343,16 @@ object CrossfadeExo {
     private fun prefetchStep(p: ExoPlayer, s: ExoPlayer) {
         if (primaryTouchedByUser(p)) {
             abort("primary_moved")
+            return
+        }
+        if (equalizerPrefetchAction(
+                preparedEqualizerRevision, EqualizerRuntime.revision, EqualizerRuntime.isStable(), false,
+            ) == EqualizerPrefetchAction.DISCARD
+        ) {
+            // This deck is still silent. Reuse it after the gesture settles, without the
+            // playback-failure cooldown that abort() would impose on the current song.
+            stopSecondary()
+            toIdle()
             return
         }
         val remaining = remainingWallMs(p)
@@ -700,6 +719,7 @@ object CrossfadeExo {
         targetIndex = C.INDEX_UNSET
         startMediaId = null
         targetMediaId = null
+        preparedEqualizerRevision = null
         windowMs = 0L
         rampEndsAt = 0L
         activeSmartMode = false
@@ -766,9 +786,12 @@ object CrossfadeExo {
     private fun currentSpeed(p: ExoPlayer): Float =
         p.playbackParameters.speed.takeIf { it > 0f } ?: 1f
 
-    private fun ensureSecondary(): ExoPlayer? = secondary ?: runCatching {
-        secondaryBuilder?.invoke()
-    }.getOrNull()?.also { secondary = it }
+    private fun ensureSecondary(): ExoPlayer? {
+        if (UsbExclusiveController.enabled || armingSuspended) return null
+        return secondary ?: runCatching {
+            secondaryBuilder?.invoke()
+        }.getOrNull()?.also { secondary = it }
+    }
 
     private fun stopSecondary() {
         val s = secondary ?: return

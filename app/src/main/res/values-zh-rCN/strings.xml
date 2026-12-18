@@ -692,6 +692,7 @@
     <string name="online_playlist_add_added">已添加</string>
     <string name="online_playlist_track_remove">从歌单移除</string>
     <string name="online_playlist_track_remove_confirm">确定从歌单移除「%1$s」？</string>
+    <string name="playlist_unfavorite_confirm">确定取消喜爱「%1$s」？</string>
     <!-- 歌曲行「添加至歌单」 -->
     <string name="add_to_playlist_menu_entry">添加至歌单</string>
     <string name="add_to_playlist_picker_title">添加至歌单</string>
@@ -1248,4 +1249,68 @@
     <string name="app_icon_style_dots_dark">点阵黑</string>
     <string name="app_icon_style_dots_red">点阵红</string>
     <string name="app_icon_style_prism">棱镜</string>
+
+    <!-- 实时帧率显示 -->
+    <string name="settings_performance_ui_fps_header">帧率显示</string>
+    <string name="settings_performance_ui_fps_overlay_title">显示实时帧率</string>
+    <string name="settings_performance_ui_fps_overlay_desc">在右上角显示应用实际渲染的帧率；画面静止时显示 -- FPS。关闭后不采样、不绘制。</string>
+
+    <string name="equalizer_title">10 段均衡器</string>
+    <string name="equalizer_entry_desc">自定义音色、选择预设，自动补偿增益</string>
+    <string name="equalizer_reset_settings_note">均衡器设置和已保存的预设也会重置。</string>
+    <string name="equalizer_enabled">启用均衡器</string>
+    <string name="equalizer_enabled_hint">对音乐播放与歌曲过渡均生效</string>
+    <string name="equalizer_disabled_hint">已关闭 · 仍可调整曲线并保存预设</string>
+    <string name="equalizer_reset_curve">重置当前曲线</string>
+    <string name="equalizer_response">频率响应</string>
+    <string name="equalizer_response_description">包含前级增益与自动补偿的频率响应曲线</string>
+    <string name="equalizer_response_active">当前音色</string>
+    <string name="equalizer_response_preview">曲线预览 · 均衡器已关闭</string>
+    <string name="equalizer_auto_headroom">自动增益补偿  %1$s</string>
+    <string name="equalizer_effective_preamp">实际前级增益  %1$s</string>
+    <string name="equalizer_preset">预设</string>
+    <string name="equalizer_choose_preset">选择预设</string>
+    <string name="equalizer_save_preset">另存为预设</string>
+    <string name="equalizer_manage_preset">管理预设</string>
+    <string name="equalizer_preset_deleted">已删除预设</string>
+    <string name="equalizer_undo">撤销</string>
+    <string name="equalizer_preamp">前级增益</string>
+    <string name="equalizer_preamp_hint">音色提升时会自动降低实际增益，为声音预留余量，减少失真。</string>
+    <string name="equalizer_bands">频段调节</string>
+    <string name="equalizer_edit_hint">点按 dB 数值可精确输入，也可单独归零该项。</string>
+    <string name="equalizer_edit_gain">调整 %1$s，当前为 %2$s</string>
+    <string name="equalizer_apply">应用</string>
+    <string name="equalizer_zero">归零至 0 dB</string>
+    <string name="equalizer_gain_placeholder">增益（dB）</string>
+    <string name="equalizer_gain_range">范围：%1$s 至 %2$s</string>
+    <string name="equalizer_invalid_gain">请输入此范围内的有效数值。</string>
+    <string name="equalizer_done">完成</string>
+    <string name="equalizer_builtin_presets">内置预设</string>
+    <string name="equalizer_your_presets">我的预设</string>
+    <string name="equalizer_custom">自定义草稿</string>
+    <string name="equalizer_selected">已选中</string>
+    <string name="equalizer_rename_preset">重命名预设</string>
+    <string name="equalizer_save">保存</string>
+    <string name="equalizer_preset_name">预设名称</string>
+    <string name="equalizer_duplicate_name">已有同名预设，请换一个名称。</string>
+    <string name="equalizer_save_failed">未能保存预设，请换一个名称后重试。</string>
+    <string name="equalizer_name_hint">名称须为 1–40 个字符，且不能与其他预设重名。</string>
+    <string name="equalizer_overwrite_preset">覆盖预设</string>
+    <string name="equalizer_overwrite_message">用当前曲线覆盖“%1$s”？</string>
+    <string name="equalizer_overwrite">覆盖</string>
+    <string name="equalizer_delete_preset">删除预设</string>
+    <string name="equalizer_band_unavailable">此频段超出当前歌曲的范围，调节值会保留用于其他歌曲。</string>
+    <string name="equalizer_flat">平直</string>
+    <string name="equalizer_acoustic">原声</string>
+    <string name="equalizer_bass_boost">低音增强</string>
+    <string name="equalizer_classical">古典</string>
+    <string name="equalizer_dance">舞曲</string>
+    <string name="equalizer_electronic">电子</string>
+    <string name="equalizer_hip_hop">嘻哈</string>
+    <string name="equalizer_jazz">爵士</string>
+    <string name="equalizer_pop">流行</string>
+    <string name="equalizer_rock">摇滚</string>
+    <string name="equalizer_spoken_word">播客与有声书</string>
+    <string name="equalizer_treble_boost">高音增强</string>
+    <string name="equalizer_vocal">人声突出</string>
 </resources>

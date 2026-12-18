@@ -7,6 +7,7 @@ import androidx.compose.runtime.Stable
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
+import yos.music.player.code.usb.UsbExclusiveController
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.objects.MediaViewModelObject.isPlaying
 
@@ -116,6 +117,11 @@ object FadeExo {
         animatorRunning && playbackState == Player.STATE_READY
 
     fun MediaController.fadePause() {
+        if (UsbExclusiveController.enabled) {
+            cancelForOutputChange()
+            pause()
+            return
+        }
         // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
         if (CrossfadeExo.isAutoMixing()) {
             pause()
@@ -130,6 +136,11 @@ object FadeExo {
     }
 
     fun MediaController.fadePlay() {
+        if (UsbExclusiveController.enabled) {
+            cancelForOutputChange()
+            play()
+            return
+        }
         // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
         if (CrossfadeExo.isAutoMixing()) {
             play()
@@ -157,6 +168,11 @@ object FadeExo {
     }
 
     fun ExoPlayer.fadePause() {
+        if (UsbExclusiveController.enabled) {
+            cancelForOutputChange()
+            pause()
+            return
+        }
         // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
         if (CrossfadeExo.isAutoMixing()) {
             pause()
@@ -171,6 +187,11 @@ object FadeExo {
     }
 
     fun ExoPlayer.fadePlay() {
+        if (UsbExclusiveController.enabled) {
+            cancelForOutputChange()
+            play()
+            return
+        }
         // AutoMix already owns both gain envelopes. Let its listener pause/resume both decks.
         if (CrossfadeExo.isAutoMixing()) {
             play()
@@ -208,6 +229,11 @@ object FadeExo {
      * 软件音量滑杆或开关变化时，即时按当前归一化包络乘以新主增益刷新播放器音量。
      */
     fun reapplyMasterGain(player: ExoPlayer) {
+        if (UsbExclusiveController.enabled) {
+            cancelForOutputChange()
+            player.volume = 1f
+            return
+        }
         val env = if (fadeVolumeAnimator?.isRunning == true) {
             currentEnvelope
         } else if (targetStatus != 0 || runCatching { player.isPlaying }.getOrDefault(false)) {
@@ -243,6 +269,14 @@ object FadeExo {
      * 播放出错时立即中止进行中的淡入动画并把状态归零，
      * 避免起播后数十毫秒内触发 `onPlayerError` 时因淡入动画仍在跑导致状态长期谎报在播。
      */
+    fun cancelForOutputChange() {
+        fadeGeneration++
+        fadeVolumeAnimator?.cancel()
+        fadeVolumeAnimator = null
+        currentEnvelope = 1f
+        targetStatus = 0
+    }
+
     fun cancelOnError() {
         fadeGeneration++
         fadeVolumeAnimator?.cancel()

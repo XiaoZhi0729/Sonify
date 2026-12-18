@@ -927,23 +927,80 @@ private fun GalleryTopBar(
     val focusedFavorite = focusedItem?.let { FavoriteRepository.isFavorite(it) } == true
     val favoriteFailedText = stringResource(R.string.song_menu_favorite_failed)
 
+    val leadingActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        if (onBack != null) {
+            yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                actionKey = "navigation-back", visualKey = "navigation-back",
+            ) {
+                GalleryCircleButton(
+                    iconRes = R.drawable.ic_back,
+                    backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                    glassOn = glassOn,
+                    contentDescription = stringResource(R.string.page_music_gallery_back),
+                    iconSize = 18.dp,
+                    iconOffset = DpOffset((-2).dp, 0.dp),
+                    onClick = onBack,
+                    modifier = Modifier.offset(x = (-3).dp),
+                )
+            }
+        }
+    }
+    val trailingActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+            actionKey = "gallery-favorite", visualKey = focusedFavorite,
+        ) {
+            GalleryCircleButton(
+                iconRes = if (focusedFavorite) R.drawable.ic_artist_star_fill else R.drawable.ic_artist_star,
+                backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                glassOn = glassOn,
+                contentDescription = stringResource(
+                    if (focusedFavorite) R.string.song_menu_unfavorite else R.string.song_menu_favorite
+                ),
+                iconTint = Color.White.copy(alpha = if (focusedItem != null) 1f else 0.35f),
+                enabled = focusedItem != null,
+                modifier = Modifier.padding(end = 10.dp),
+                onClick = {
+                    val item = focusedItem
+                    if (item != null) {
+                        Vibrator.click(context)
+                        scope.launch {
+                            val result = if (FavoriteRepository.isFavorite(item)) {
+                                FavoriteRepository.removeFavorite(item)
+                            } else {
+                                FavoriteRepository.addFavorite(item)
+                            }
+                            result.onFailure {
+                                Toast.makeText(context, favoriteFailedText, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+            actionKey = "gallery-settings", visualKey = "gallery-settings",
+        ) {
+            GalleryCircleButton(
+                iconRes = R.drawable.ic_gallery_settings,
+                backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                glassOn = glassOn,
+                contentDescription = stringResource(R.string.page_music_gallery_settings_title),
+                onClick = onOpenSettings,
+            )
+        }
+    }
+    val sharedHeader = yos.music.player.ui.widgets.basic.RegisterSonifyHeader(
+        leading = leadingActions,
+        trailing = trailingActions,
+        trailingInset = 24.dp,
+    )
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            GalleryCircleButton(
-                iconRes = R.drawable.ic_back,
-                backdrop = pageBackdrop,
-                glassOn = glassOn,
-                contentDescription = stringResource(R.string.page_music_gallery_back),
-                iconSize = 18.dp,
-                // 与顶栏返回键同一套光学参数：ic_back 18dp、x -2dp
-                iconOffset = DpOffset((-2).dp, 0.dp),
-                onClick = onBack,
-                // 48dp 热区比 42dp 视觉圆大 3dp，反向位移让圆左缘仍落在 16dp
-                modifier = Modifier.offset(x = (-3).dp)
-            )
+            if (sharedHeader) Spacer(Modifier.size(48.dp)) else leadingActions()
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -969,42 +1026,7 @@ private fun GalleryTopBar(
                 )
             }
         }
-        GalleryCircleButton(
-            // 收藏当前聚焦歌：歌手页同款星形图标，已收藏白色实心（用户定版，非红色）
-            iconRes = if (focusedFavorite) R.drawable.ic_artist_star_fill
-            else R.drawable.ic_artist_star,
-            backdrop = pageBackdrop,
-            glassOn = glassOn,
-            contentDescription = stringResource(
-                if (focusedFavorite) R.string.song_menu_unfavorite
-                else R.string.song_menu_favorite
-            ),
-            iconTint = Color.White.copy(alpha = if (focusedItem != null) 1f else 0.35f),
-            enabled = focusedItem != null,
-            onClick = {
-                val item = focusedItem ?: return@GalleryCircleButton
-                Vibrator.click(context)
-                scope.launch {
-                    val nowFavorite = FavoriteRepository.isFavorite(item)
-                    val result = if (nowFavorite) {
-                        FavoriteRepository.removeFavorite(item)
-                    } else {
-                        FavoriteRepository.addFavorite(item)
-                    }
-                    result.onFailure {
-                        Toast.makeText(context, favoriteFailedText, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        )
-        Spacer(Modifier.width(10.dp))
-        GalleryCircleButton(
-            iconRes = R.drawable.ic_gallery_settings,
-            backdrop = pageBackdrop,
-            glassOn = glassOn,
-            contentDescription = stringResource(R.string.page_music_gallery_settings_title),
-            onClick = onOpenSettings
-        )
+        if (sharedHeader) Spacer(Modifier.width(106.dp)) else trailingActions()
     }
 }
 

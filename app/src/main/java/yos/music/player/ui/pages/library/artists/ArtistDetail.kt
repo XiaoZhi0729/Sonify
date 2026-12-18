@@ -182,6 +182,9 @@ import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.FadeInContent
 import yos.music.player.ui.widgets.basic.LocalTitlePageColor
 import yos.music.player.ui.widgets.basic.LiquidTopBarButton
+import yos.music.player.ui.widgets.basic.RegisterSonifyHeader
+import yos.music.player.ui.widgets.basic.SonifyHeaderAction
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop
 import yos.music.player.ui.widgets.basic.rememberSkeletonShimmerForPage
 import yos.music.player.ui.widgets.liquid.TitleBarFrostedBlurDp
 import yos.music.player.ui.widgets.liquid.frostedBlurScale
@@ -1502,6 +1505,50 @@ fun ArtistDetail(
             darkIcons = statusBarDarkIcons,
         )
         GlasmioBackdropProvider(pageBackdrop) {
+            val backDescription = stringResource(R.string.artist_detail_back)
+            val backControl: @Composable () -> Unit = {
+                SonifyHeaderAction(
+                    actionKey = "navigation-back",
+                    visualKey = "navigation-back",
+                    contentDescription = backDescription,
+                ) {
+                    if (SettingsLibrary.BarBlurEffect) {
+                        LiquidTopBarButton(
+                            onClick = { navController.popBackStackSafely() },
+                            backdrop = LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                            icon = painterResource(id = R.drawable.ic_back),
+                            contentDescription = backDescription,
+                            iconSize = 18.dp,
+                            iconOffset = DpOffset((-2).dp, 0.dp),
+                            backdropAlpha = { 1f },
+                            shadowAlpha = { 1f },
+                            idleIconTint = null,
+                            draggable = true,
+                        )
+                    } else {
+                        Box(
+                            Modifier.size(42.dp).clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { navController.popBackStackSafely() },
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_back),
+                                contentDescription = backDescription,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (!barVisibleNoGlass && statusBarDarkIcons) {
+                                    Color(0xFF161616)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            val sharedHeader = RegisterSonifyHeader(leading = { backControl() })
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1536,40 +1583,9 @@ fun ArtistDetail(
                     // padding 在 height 之前（与 Title.kt 顶栏同构）：若写在 height 之后，
                     // 5dp 内边距会把 48dp 内容区压成 43dp，返回钮整体上浮 2.5dp。
                     Box(Modifier.fillMaxWidth().padding(top = 5.dp).height(48.dp)) {
-                        Box(Modifier.align(Alignment.CenterStart).padding(start = 16.5.dp)) {
-                            if (SettingsLibrary.BarBlurEffect) {
-                                LiquidTopBarButton(
-                                    onClick = { navController.popBackStackSafely() },
-                                    backdrop = pageBackdrop,
-                                    icon = painterResource(id = R.drawable.ic_back),
-                                    contentDescription = stringResource(R.string.artist_detail_back),
-                                    iconSize = 18.dp,
-                                    iconOffset = DpOffset((-2).dp, 0.dp),
-                                    backdropAlpha = { 1f },
-                                    shadowAlpha = { 1f },
-                                    idleIconTint = null,
-                                    draggable = true,
-                                )
-                            } else {
-                                Box(
-                                    Modifier.size(42.dp).clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { navController.popBackStackSafely() }
-                                    ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_back),
-                                        contentDescription = stringResource(R.string.artist_detail_back),
-                                        modifier = Modifier.size(18.dp),
-                                        tint = if (!barVisibleNoGlass && statusBarDarkIcons) {
-                                            Color(0xFF161616)
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        }
-                                    )
-                                }
+                        if (!sharedHeader) {
+                            Box(Modifier.align(Alignment.CenterStart).padding(start = 16.5.dp)) {
+                                backControl()
                             }
                         }
                         val topTabBarActive = yos.music.player.ui.widgets.basic.LocalSonifyTopTabBarActive.current

@@ -289,6 +289,8 @@ interface UI {
             const val ExoplayerSetting = "ExoplayerSetting"
             const val OnlineQualitySetting = "OnlineQualitySetting"
             const val PlaybackAudioSetting = "PlaybackAudioSetting"
+            const val Equalizer = "Equalizer"
+            const val UsbExclusive = "UsbExclusive"
             const val About = "About"
             const val Acknowledgements = "Acknowledgements"
             const val DonateSupport = "DonateSupport"

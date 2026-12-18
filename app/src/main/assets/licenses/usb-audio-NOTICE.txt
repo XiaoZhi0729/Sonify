@@ -1,0 +1,18 @@
+Sonify USB exclusive output
+
+USB protocol parsing and native usbfs transport are adapted from libusbdac v0.3.0,
+commit 7f8fcdc319c5618985feed6a30964dae3f81c44c:
+https://github.com/ostrichbat2k/libusbdac
+GNU GPL version 3 or later. Original file headers and upstream notices are retained
+in usb-audio/LICENSE, usb-audio/UPSTREAM.md and the vendored source headers.
+Sonify modifications provide a Media3 1.4 AudioSink,
+strict PCM routing, resource ownership, application state and UI integration.
+
+Lossless FLAC decoding uses AndroidX Media3's Apache-2.0 decoder extension and
+libFLAC 1.4.3 (BSD-3-Clause). ALAC uses Apple's Apache-2.0 codec sources, with a
+Sonify JNI bridge that retains 16/24-bit packed PCM. Sources, licenses and pins
+are retained in the usb-decoder module. Both modules build native code from source.
+
+The MD3Music 6.5.0 local reference was studied for its Kotlin/JNI USB integration,
+device information and format-chain display. Sonify does not import the Flutter
+application, its just_audio/Media3 fork, or its modified USB driver implementation.

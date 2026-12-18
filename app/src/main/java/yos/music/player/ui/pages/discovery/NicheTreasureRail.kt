@@ -23,9 +23,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,12 +124,11 @@ private fun MusicStoryCard(
     val context = LocalContext.current
     val isDark = isFlamingoInDarkMode()
     val extractedHue = rememberFmHue(song.artworkUrl)
-    val targetAccent = if (extractedHue != null) {
-        musicStoryAccentColorFromHue(extractedHue, isDark)
-    } else {
-        MaterialTheme.colorScheme.primary
+    val themeAccent = MaterialTheme.colorScheme.primary
+    val targetAccent = remember(extractedHue, isDark, themeAccent) {
+        extractedHue?.let { musicStoryAccentColorFromHue(it, isDark) } ?: themeAccent
     }
-    val accentColor by animateColorAsState(
+    val accentColor = animateColorAsState(
         targetValue = targetAccent,
         animationSpec = tween(260),
         label = "musicStoryAccent"
@@ -158,12 +157,7 @@ private fun MusicStoryCard(
         AsyncImage(
             model = remember(song.artworkUrl, context, placeholderRes) {
                 ImageRequest.Builder(context)
-                    .data(song.artworkUrl)
-                    .size(440)
-                    .precision(Precision.INEXACT)
-                    .apply {
-                        song.artworkUrl?.let { memoryCacheKey("music-story-cover:$it") }
-                    }
+                    .discoveryCardCover(song.artworkUrl, story = true)
                     .crossfade(true)
                     .placeholder(placeholderRes)
                     .error(placeholderRes)
@@ -194,13 +188,15 @@ private fun MusicStoryCard(
                 .fillMaxHeight()
                 .padding(top = 4.dp)
         ) {
-            Text(
+            BasicText(
                 text = formatMusicStoryHeader(index),
-                fontWeight = FontWeight.Black,
-                fontSize = 23.sp,
-                lineHeight = 25.sp,
-                letterSpacing = (-0.4).sp,
-                color = accentColor,
+                style = androidx.compose.material3.LocalTextStyle.current.copy(
+                    fontWeight = FontWeight.Black,
+                    fontSize = 23.sp,
+                    lineHeight = 25.sp,
+                    letterSpacing = (-0.4).sp
+                ),
+                color = { accentColor.value },
                 maxLines = 2
             )
 

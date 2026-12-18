@@ -1,0 +1,1 @@
+-keep class org.ostrichbat2k.usbdac.streaming.UsbNative { *; }

@@ -170,6 +170,7 @@ internal fun NowPlayingLandscape(
     onOpenArtist: (String) -> Unit = {},
     // 更多菜单「前往该歌曲专辑」（外壳在当前 Tab 内导航并收回播放页）
     onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
     // 评论页未登录 → 去登录（由外壳在当前 Tab 内 push 登录页）
     onOpenLogin: () -> Unit = {},
     dynamicCoverActive: Boolean = true,
@@ -212,6 +213,7 @@ internal fun NowPlayingLandscape(
             coverState = coverState,
             onOpenArtist = onOpenArtist,
             onOpenAlbum = onOpenAlbum,
+            onOpenEqualizer = onOpenEqualizer,
             onOpenLogin = onOpenLogin,
             dynamicCoverActive = dynamicCoverActive,
             showMiniPlayer = showMiniPlayer
@@ -367,6 +369,7 @@ internal fun NowPlayingLandscape(
                     onCoverClick = onLyrics,
                     onOpenArtist = onOpenArtist,
                     onOpenAlbum = onOpenAlbum,
+                    onOpenEqualizer = onOpenEqualizer,
                     dynamicCoverActive = dynamicCoverActive,
                     showMiniPlayer = showMiniPlayer
                 )
@@ -675,6 +678,7 @@ private fun LandscapeMediaColumn(
     onOpenArtist: (String) -> Unit = {},
     // 更多菜单「前往该歌曲专辑」
     onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
     dynamicCoverActive: Boolean = true,
     showMiniPlayer: Boolean = false
 ) {
@@ -727,7 +731,8 @@ private fun LandscapeMediaColumn(
             page = page,
             interactive = !showMiniPlayer,
             onOpenArtist = onOpenArtist,
-            onOpenAlbum = onOpenAlbum
+            onOpenAlbum = onOpenAlbum,
+            onOpenEqualizer = onOpenEqualizer,
         )
 
         // 进度/时间/传输（五键 shuffle+prev/play/next+repeat）/音量，定高不扩展
@@ -960,7 +965,8 @@ private fun LandscapeTitleBlock(
     // 歌手名点击 → 艺人主页（导航与收回由外壳回调负责）
     onOpenArtist: (String) -> Unit = {},
     // 更多菜单「前往该歌曲专辑」（导航与收回同上）
-    onOpenAlbum: () -> Unit = {}
+    onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
 ) {
     YosWrapper {
         val currentTrack = thisMusicPlayingLambda()
@@ -992,7 +998,8 @@ private fun LandscapeTitleBlock(
                     ActionButtonsRow(
                         thisMusicPlayingLambda,
                         onOpenArtist = onOpenArtist,
-                        onOpenAlbum = onOpenAlbum
+                        onOpenAlbum = onOpenAlbum,
+                        onOpenEqualizer = onOpenEqualizer,
                     )
                 }
             }
@@ -1047,6 +1054,7 @@ private fun NowPlayingLandscapePhone(
     coverState: CoverArtworkState,
     onOpenArtist: (String) -> Unit = {},
     onOpenAlbum: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
     onOpenLogin: () -> Unit = {},
     dynamicCoverActive: Boolean = true,
     showMiniPlayer: Boolean = false
@@ -1190,7 +1198,8 @@ private fun NowPlayingLandscapePhone(
                         page = page,
                         interactive = !showMiniPlayer,
                         onOpenArtist = onOpenArtist,
-                        onOpenAlbum = onOpenAlbum
+                        onOpenAlbum = onOpenAlbum,
+                        onOpenEqualizer = onOpenEqualizer,
                     )
 
                     // 控件区 / 歌词 / 队列 / 评论 + 底部悬浮入口行：

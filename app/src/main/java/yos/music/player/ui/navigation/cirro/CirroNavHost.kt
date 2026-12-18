@@ -1,6 +1,6 @@
 package yos.music.player.ui.navigation.cirro
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -24,7 +25,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -67,12 +67,18 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.LocalOwnersProvider
 import androidx.navigation.createGraph
 import androidx.navigation.get
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import yos.music.player.ui.navigation.ArtistPageAppearance
 import yos.music.player.ui.navigation.NavGuard
+import yos.music.player.ui.navigation.HouseBackDispatcherOwner
 import yos.music.player.ui.navigation.resetBackPopThrottle
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderHost
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderOwner
+import yos.music.player.ui.widgets.basic.SonifyHeaderFrame
+import yos.music.player.ui.widgets.basic.SonifyHeaderOwner
 
 private const val DefaultRevealProgress = 0.995f
 internal const val CirroCallerUnderlayScale = 0.92f
@@ -330,6 +336,7 @@ fun CirroNavHost(
     val direction = LocalLayoutDirection.current
     val deviceCorners = rememberCirroDeviceCornerSpec()
     val sidebarInsetProvider = LocalSonifySidebarInsetPx.current
+    val headerHost = LocalSonifyHeaderHost.current
     val hasStartSidebar by remember(sidebarInsetProvider) {
         derivedStateOf { sidebarInsetProvider() > 0 }
     }
@@ -363,6 +370,7 @@ fun CirroNavHost(
     val saveableStateHolder = rememberSaveableStateHolder()
 
     fun releaseSlot(slot: PageSlot) {
+        headerHost?.releaseSlot(navController, slot.slotId)
         retainedSlots = retainedSlots.filterNot { it.slotId == slot.slotId }
         slotsById.remove(slot.slotId)?.let { removed ->
             removed.boundEntries.forEach { bound ->
@@ -593,6 +601,60 @@ fun CirroNavHost(
         }
     }
 
+    // Publish the retained presentation, rather than currentBackStackEntry alone: a popped
+    // page is still on screen, and a reopened card binds a new entry to the same stable slot.
+    // Only the small header subtree reads the progress State; page composition stays off
+    // the animation clock.
+    val headerSelection = selectCirroHeaderTransition(
+        slots = retainedSlots.map { slot ->
+            CirroHeaderSlot(
+                slotId = slot.slotId,
+                parentSlotId = slot.transition.parentSlotId,
+                transitioning = slot.transition.isTransitioning.value,
+                returning = slot.transition.targetProgress == 0f,
+            )
+        },
+        currentTopSlotId = currentTopSlotId,
+    )
+    val headerTransition = headerSelection?.movingSlotId?.let { slotsById[it]?.transition }
+    val headerProgress = remember(headerTransition, headerSelection?.returning) {
+        derivedStateOf {
+            cirroHeaderTransitionProgress(
+                transitionProgress = headerTransition?.progress?.value ?: 1f,
+                returning = headerSelection?.returning == true,
+                callerSideExitProgress = headerTransition?.callerSideExit?.progress?.value,
+            )
+        }
+    }
+    val headerFrom = headerSelection?.fromSlotId?.let { id ->
+        slotsById[id]?.let { SonifyHeaderOwner(navController, id, it.activeEntry.id) }
+    }
+    val headerTo = headerSelection?.toSlotId?.let { id ->
+        slotsById[id]?.let { SonifyHeaderOwner(navController, id, it.activeEntry.id) }
+    }
+    val headerTracking: () -> Boolean = remember(headerTransition) {
+        { headerTransition?.callerGestureActive == true }
+    }
+    val headerReturning = headerSelection?.returning == true
+    val headerFrame = if (headerFrom != null && headerTo != null) {
+        remember(headerFrom, headerTo, headerProgress, headerReturning, headerTracking) {
+            SonifyHeaderFrame(
+                from = headerFrom,
+                to = headerTo,
+                progress = headerProgress,
+                returning = headerReturning,
+                tracking = headerTracking,
+            )
+        }
+    } else null
+    SideEffect {
+        headerHost?.retainSlots(navController, retainedSlots.mapTo(HashSet()) { it.slotId })
+        if (headerFrame != null) headerHost?.publishFrame(navController, headerFrame)
+        else headerHost?.removeFrame(navController)
+    }
+    DisposableEffect(headerHost, navController) {
+        onDispose { headerHost?.removeFrame(navController) }
+    }
     DisposableEffect(slotsById) {
         onDispose {
             pendingLaunchHolder.value?.snapshot?.dispose()
@@ -669,9 +731,26 @@ fun CirroNavHost(
         }
     }
 
-    // 系统返回键 / 侧滑返回交给当前 house 的 NavHostController
-    BackHandler(enabled = backStack.size > 1) {
-        navController.popBackStack()
+    // Register before page content so page/menu back handlers keep their existing priority.
+    // The house bridge only forwards progress when a consumer explicitly claims it.
+    val houseBackOwner = LocalNavigationEventDispatcherOwner.current as? HouseBackDispatcherOwner
+    val headerPredictiveEnabled = headerHost != null && backStack.size > 1
+    DisposableEffect(houseBackOwner, headerPredictiveEnabled) {
+        if (headerPredictiveEnabled && houseBackOwner != null) houseBackOwner.predictiveClaims++
+        onDispose {
+            if (headerPredictiveEnabled && houseBackOwner != null) {
+                houseBackOwner.predictiveClaims = (houseBackOwner.predictiveClaims - 1).coerceAtLeast(0)
+            }
+        }
+    }
+    PredictiveBackHandler(enabled = backStack.size > 1) { events ->
+        val liveStack = cirroNavigator.backStack.value
+        val sourceId = liveStack.lastOrNull()?.id?.let { entryToSlotId[it] ?: it }
+        events.collect { }
+        val liveTop = cirroNavigator.backStack.value.lastOrNull()?.id?.let { entryToSlotId[it] ?: it }
+        if (liveTop == sourceId && cirroNavigator.backStack.value.size > 1) {
+            navController.popBackStack()
+        }
     }
 
     // 使用普通 Box + 非状态尺寸/坐标持有者替代 BoxWithConstraints：
@@ -1423,6 +1502,9 @@ fun CirroNavHost(
                                 }
                                 CompositionLocalProvider(
                                     LocalLifecycleOwner provides slot.activeEntry,
+                                    LocalSonifyHeaderOwner provides SonifyHeaderOwner(
+                                        navController, slot.slotId, slot.activeEntry.id,
+                                    ),
                                     LocalPageBackground provides transition.background,
                                     LocalNavigationCallers provides transition.callers,
                                     LocalPageTransitionState provides pageTransitionState,
@@ -1473,6 +1555,49 @@ fun CirroNavHost(
                 }
             }
         }
+    }
+}
+
+/** Structural input only; never copy per-frame animation values into this selection. */
+internal data class CirroHeaderSlot(
+    val slotId: String,
+    val parentSlotId: String?,
+    val transitioning: Boolean,
+    val returning: Boolean,
+)
+
+internal data class CirroHeaderSelection(
+    val fromSlotId: String,
+    val toSlotId: String,
+    val movingSlotId: String?,
+    val returning: Boolean,
+)
+
+internal fun cirroHeaderTransitionProgress(
+    transitionProgress: Float,
+    returning: Boolean,
+    callerSideExitProgress: Float?,
+): Float = (if (returning) callerSideExitProgress ?: (1f - transitionProgress) else transitionProgress)
+    .coerceIn(0f, 1f)
+
+internal fun selectCirroHeaderTransition(
+    slots: List<CirroHeaderSlot>,
+    currentTopSlotId: String?,
+): CirroHeaderSelection? {
+    val topIndex = slots.indexOfFirst { it.slotId == currentTopSlotId }
+    if (topIndex < 0) return null
+    val top = slots[topIndex]
+    // A newer live push/reopen is appended after old exits and owns the header immediately.
+    // During a pop (including popTo), the topmost retained exit remains after the live top.
+    val exiting = slots.drop(topIndex + 1).lastOrNull { it.transitioning && it.returning }
+    if (exiting != null) {
+        return CirroHeaderSelection(exiting.slotId, top.slotId, exiting.slotId, returning = true)
+    }
+    val parent = top.parentSlotId?.takeIf { parent -> slots.any { it.slotId == parent } }
+    return if (top.transitioning && !top.returning && parent != null) {
+        CirroHeaderSelection(parent, top.slotId, top.slotId, returning = false)
+    } else {
+        CirroHeaderSelection(top.slotId, top.slotId, movingSlotId = null, returning = false)
     }
 }
 

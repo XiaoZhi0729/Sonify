@@ -11,6 +11,8 @@ import yos.music.player.ui.pages.settings.Settings
 import yos.music.player.ui.pages.settings.account.KugouLogin
 import yos.music.player.ui.pages.settings.account.KugouVipSignIn
 import yos.music.player.ui.pages.settings.audio.PlaybackAudioSetting
+import yos.music.player.ui.pages.settings.audio.EqualizerSettings
+import yos.music.player.ui.pages.settings.audio.UsbExclusiveSettings
 import yos.music.player.ui.pages.settings.audio.exoPlayer.MediaCodec
 import yos.music.player.ui.pages.settings.extend.statusBarLyric.LyricGetter
 import yos.music.player.ui.pages.settings.library.LibraryOverview
@@ -40,6 +42,8 @@ fun NavGraphBuilder.settingsGraph(
     }
     composable(UI.Settings.LyricGetter) { LyricGetter(navController) }
     composable(UI.Settings.PlaybackAudioSetting) { PlaybackAudioSetting(navController) }
+    composable(UI.Settings.Equalizer) { EqualizerSettings(navController) }
+    composable(UI.Settings.UsbExclusive) { UsbExclusiveSettings(navController) }
     composable(UI.Settings.ExoplayerSetting) { PlaybackAudioSetting(navController) }
     composable(UI.Settings.OnlineQualitySetting) { PlaybackAudioSetting(navController) }
     composable(UI.Settings.About) { About(navController) }

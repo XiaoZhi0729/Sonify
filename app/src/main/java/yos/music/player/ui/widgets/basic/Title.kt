@@ -60,6 +60,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.currentCompositeKeyHash
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -88,6 +89,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -1184,14 +1186,13 @@ private fun rememberTitleCollapseImpl(
 }
 
 /**
- * TitleBar 向顶栏图标按钮透传的 Glasmio 玻璃参数：采样源 + 滚动联动的两个透明度。
+ * TitleBar 向顶栏图标按钮透传 Glasmio 玻璃采样源与滚动联动的透明度。
  * TitleBarIcon 在调用方组合（如 NormalMusic 的 rightBarIcon），拿不到 TitleBar
  * 内部作用域，故经 CompositionLocal 透传；TitleBar 调用 rightBarIcon() 时 provide。
  */
 internal class TitleBarGlassContext(
     val backdrop: GlasmioBackdrop,
     val backdropAlpha: () -> Float,
-    val shadowAlpha: () -> Float,
 )
 
 internal val LocalTitleBarGlass = compositionLocalOf<TitleBarGlassContext?> { null }
@@ -1289,8 +1290,23 @@ fun TitleBarIcon(
     onBack: (() -> Unit)? = null,
     // 扁平分支（未开「工具栏液态玻璃」）的图标着色；默认主题红。
     // 玻璃分支无需此参数：LiquidTopBarButton 用固定表面色 + 页面提取色 tint。
-    contentColor: Color? = null
+    contentColor: Color? = null,
+    actionKey: Any? = null,
+    visualKey: Any? = null,
 ) {
+    if (LocalSonifyHeaderActionCollector.current != null) {
+        SonifyHeaderAction(
+            actionKey = actionKey ?: icon?.name ?: contentDescription ?: currentCompositeKeyHash,
+            visualKey = visualKey ?: icon?.name ?: painter ?: "icon",
+            contentDescription = contentDescription,
+        ) {
+            TitleBarIcon(
+                modifier, icon, painter, iconSize, contentDescription, onBack, contentColor,
+                actionKey, visualKey,
+            )
+        }
+        return
+    }
     val resolvedPainter = painter ?: icon?.let { rememberVectorPainter(it) } ?: return
     val glass = LocalTitleBarGlass.current
     if (glass != null) {
@@ -1310,14 +1326,14 @@ fun TitleBarIcon(
                 contentDescription = contentDescription,
                 iconSize = iconSize,
                 backdropAlpha = glass.backdropAlpha,
-                shadowAlpha = glass.shadowAlpha,
                 idleIconTint = null,
                 draggable = true,
             )
         }
     } else {
         val isLightTheme = !isFlamingoInDarkMode()
-        val pageBackdrop: GlasmioBackdrop? = LocalTitlePageGlasmioBackdrop.current
+        val pageBackdrop: GlasmioBackdrop? = LocalSonifyHeaderBackdrop.current
+            ?: LocalTitlePageGlasmioBackdrop.current
         val frostedScale = frostedBlurScale
         val surfaceColor = frostedTopBarSurfaceColor(isLightTheme)
         val borderColor = frostedTopBarBorderColor(isLightTheme)
@@ -1376,6 +1392,56 @@ fun TitleBarIcon(
     }
 }
 
+@Composable
+private fun TitleBarBackButton(
+    onBack: () -> Unit,
+    backdrop: GlasmioBackdrop,
+    glassAlpha: () -> Float,
+    barVisible: State<Boolean>,
+    alwaysShowButtonGlass: Boolean,
+    backIconTint: Color?,
+) {
+    val backIcon = painterResource(R.drawable.ic_back)
+    val description = stringResource(R.string.artist_detail_back)
+    if (SettingsLibrary.BarBlurEffect) {
+        LiquidTopBarButton(
+            onClick = onBack,
+            backdrop = backdrop,
+            icon = backIcon,
+            contentDescription = description,
+            iconSize = 18.dp,
+            iconOffset = DpOffset((-2).dp, 0.dp),
+            backdropAlpha = glassAlpha,
+            idleIconTint = null,
+            draggable = true,
+        )
+    } else {
+        val showFlatPill = alwaysShowButtonGlass && !barVisible.value
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .then(
+                    if (showFlatPill) Modifier.clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f)) else Modifier
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onBack,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = backIcon,
+                contentDescription = description,
+                modifier = Modifier.size(18.dp),
+                tint = if (showFlatPill) Color.White
+                    else (backIconTint ?: MaterialTheme.colorScheme.primary),
+            )
+        }
+    }
+}
+
 /**
  * 顶栏：滚动离屏后浮现小标题（18.5sp Bold）+ Glasmio 渐进模糊/磨砂背景 + 返回按钮。
  * 参考页由 BaseTitleList/BaseTitleGrid 调用；自带滚动列表的详情页可直接复用
@@ -1398,16 +1464,39 @@ fun TitleBar(
     // iOS 27 / Glasmio 1:1 规范：开启液态玻璃时，顶栏圆钮常驻浮起为 GlasmioIconButton
     val buttonGlassVisible = SettingsLibrary.BarBlurEffect || alwaysShowButtonGlass || barVisible.value
     val glassBackdropAlpha = remember { Animatable(if (buttonGlassVisible) 1f else 0f) }
-    val glassShadowAlpha = remember { Animatable(if (buttonGlassVisible) 1f else 0f) }
     LaunchedEffect(buttonGlassVisible) {
         val target = if (buttonGlassVisible) 1f else 0f
-        launch { glassBackdropAlpha.animateTo(target, tween(150)) }
-        launch { glassShadowAlpha.animateTo(target, tween(150)) }
+        glassBackdropAlpha.animateTo(target, tween(150))
     }
     // 1:1 对齐 Glasmio Demo（GlasmioNavigationHeader）：顶栏圆钮直接采样页面内容层 backdrop，
     // 不再通过 exportedBackdrop + CombinedBackdrop 二次导出 1280x406/2800x259 顶栏层，
     // 消除每个顶栏圆钮额外触发的嵌套 RenderNode prepareTree 遍历与整宽 FBO 开销。
-    val backIcon = painterResource(id = R.drawable.ic_back)
+    val sharedButtons = RegisterSonifyHeader(
+        leading = {
+            if (onBack != null) {
+                SonifyHeaderAction(actionKey = "navigation-back", visualKey = "navigation-back") {
+                    TitleBarBackButton(
+                        onBack, backdrop, { glassBackdropAlpha.value }, barVisible,
+                        alwaysShowButtonGlass, backIconTint,
+                    )
+                }
+            } else {
+                leftBarIcon?.invoke(this)
+            }
+        },
+        trailing = {
+            val rowScope = this
+            CompositionLocalProvider(
+                LocalTitleBarGlass provides if (SettingsLibrary.BarBlurEffect) {
+                    TitleBarGlassContext(backdrop) { glassBackdropAlpha.value }
+                } else null,
+                LocalTitleBarMenuBackdrop provides backdrop,
+                LocalTitleBackdropContentEpoch provides backdropContentEpoch,
+            ) {
+                rightBarIcon?.invoke(rowScope)
+            }
+        },
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1475,55 +1564,17 @@ fun TitleBar(
                     .padding(top = 5.dp)
             ) {
                 Box(Modifier.height(48.dp), contentAlignment = Alignment.CenterStart) {
-                    if (onBack != null) {
+                    if (onBack != null && !sharedButtons) {
                         // start 16dp：圆钮左缘与设置页卡片（RoundColumn）左缘对齐。
                         Box(Modifier.padding(start = 16.dp)) {
-                            if (SettingsLibrary.BarBlurEffect) {
-                                LiquidTopBarButton(
-                                    onClick = onBack,
-                                    backdrop = backdrop,
-                                    icon = backIcon,
-                                    contentDescription = null,
-                                    iconSize = 18.dp,
-                                    iconOffset = DpOffset((-2).dp, 0.dp),
-                                    backdropAlpha = { glassBackdropAlpha.value },
-                                    shadowAlpha = { glassShadowAlpha.value },
-                                    idleIconTint = null,
-                                    draggable = true,
-                                )
-                            } else {
-                                // 关闭"工具栏液态玻璃"后不再有玻璃圆底/边缘光，退回纯图标；
-                                // 全屏封面页在未滚动（压在封面上）时补一层半透明护底圆，确保任意封面可读。
-                                val showFlatPill = alwaysShowButtonGlass && !barVisible.value
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .then(
-                                            if (showFlatPill) {
-                                                Modifier
-                                                    .clip(CircleShape)
-                                                    .background(Color.Black.copy(alpha = 0.28f))
-                                            } else Modifier
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = onBack
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = backIcon,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = if (showFlatPill) Color.White else (backIconTint ?: MaterialTheme.colorScheme.primary)
-                                    )
-                                }
-                            }
+                            TitleBarBackButton(
+                                onBack, backdrop, { glassBackdropAlpha.value }, barVisible,
+                                alwaysShowButtonGlass, backIconTint,
+                            )
                         }
                     }
 
-                    if (leftBarIcon != null && onBack == null) {
+                    if (leftBarIcon != null && onBack == null && !sharedButtons) {
                         Row(
                             Modifier.padding(start = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1565,14 +1616,13 @@ fun TitleBar(
                         }
                     }
 
-                    if (rightBarIcon != null) {
+                    if (rightBarIcon != null && !sharedButtons) {
                         Row(Modifier.fillMaxSize().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                             if (SettingsLibrary.BarBlurEffect) {
                                 CompositionLocalProvider(
                                     LocalTitleBarGlass provides TitleBarGlassContext(
                                         backdrop = backdrop,
                                         backdropAlpha = { glassBackdropAlpha.value },
-                                        shadowAlpha = { glassShadowAlpha.value },
                                     ),
                                     LocalTitleBarMenuBackdrop provides backdrop,
                                     LocalTitleBackdropContentEpoch provides backdropContentEpoch,

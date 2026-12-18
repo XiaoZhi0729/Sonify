@@ -1,0 +1,11 @@
+Sonify USB lossless decoders
+
+AndroidX Media3 1.4.0 decoder_flac: Copyright (C) 2016 The Android Open Source Project; Apache-2.0. Java/JNI symbols relocated and source precision validation added.
+
+libFLAC 1.4.3: Copyright (C) 2000-2009 Josh Coalson; Copyright (C) 2011-2023 Xiph.Org Foundation. BSD-3-Clause; see usb-decoder-FLAC-LICENSE.txt. Built statically without Ogg or tools.
+
+Apple ALAC: Copyright (c) 2011 Apple Inc. Apache-2.0 per upstream root LICENSE and compiled codec source headers. Pinned commit c38887c5c5e64a4b31108733bd79ca9b2496d987. Added partial frame bounds checks and Android endian definitions. The upstream codec/APPLE_LICENSE.txt (APSL-2.0) is also retained in source; the compiled files explicitly use the Apache license header.
+
+Sonify integration and ALAC JNI: Copyright 2026 Sonify contributors, GPL-3.0-or-later.
+
+Reference architecture: MD3Music 6.5.0 and decent-player. No MD3Music AGPL-specific implementation is copied into this module.

@@ -1556,8 +1556,16 @@ class MainActivity : BaseActivity() {
                         }
 
 
-                        // 播放页评论「去登录」：与 openArtistFromPlayer 同一套——
-                        // 在当前房子的栈内 push 登录页，再收回播放页，返回时自然回退到原位。
+                        // 均衡器属于当前 Tab 的共享设置图；收回播放页后仍能原地试听。
+                        val openEqualizerFromPlayer: () -> Unit = {
+                            NavGuard.run {
+                                activeHouseController.navigate(UI.Settings.Equalizer) {
+                                    launchSingleTop = true
+                                }
+                            }
+                            animatePlayerTo(0f)
+                        }
+                        // 评论「去登录」同样在当前房子里导航，再收回播放页。
                         val openLoginFromPlayer: () -> Unit = {
                             NavGuard.run {
                                 activeHouseController.navigate(UI.Settings.KugouLogin)
@@ -1759,6 +1767,7 @@ class MainActivity : BaseActivity() {
                         val cleanBackdropHost = remember("MainActivity_cleanBackdropHost") {
                             yos.music.player.ui.widgets.basic.SonifyActiveContentBackdropHost()
                         }
+                        val navigationHeaderHost = yos.music.player.ui.widgets.basic.rememberSonifyHeaderHostState()
                         val anyHouseTransitioning = remember("MainActivity_anyHouseTransitioning") {
                             mutableStateOf(false)
                         }
@@ -2113,6 +2122,12 @@ class MainActivity : BaseActivity() {
                                     backdropSuppressed = playerFullyCoversScreen,
                                     backdropRecordFrozen = mvBackdropRecordFrozen,
                                     backdropBypassed = { activeCleanBackdrop != null },
+                                    headerGlassVisible = {
+                                        !hideAppChromeState.value &&
+                                            searchChromeVisibilityState.value > 0.01f &&
+                                            bottomSheetConfigState.value.progress < 0.99f
+                                    },
+                                    supportsSidebar = isTabletMode,
                                     onNavBackdropRecorded = {
                                         navBackdropRecorded.recorded = true
                                         navBackdropRecorded.epoch++
@@ -2131,6 +2146,7 @@ class MainActivity : BaseActivity() {
                                         LocalBottomChromeScrollHost provides bottomChromeScrollHost,
                                         yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal,
                                         yos.music.player.ui.widgets.basic.LocalSonifyActiveContentBackdropHost provides cleanBackdropHost,
+                                        yos.music.player.ui.widgets.basic.LocalSonifyHeaderHost provides navigationHeaderHost,
                                     ) {
                                         Box(Modifier.fillMaxSize()) {
                                             AppTabsShell(
@@ -2164,6 +2180,40 @@ class MainActivity : BaseActivity() {
                                 }
                                 }
                                 }
+
+                                // Navigation controls live outside the page/caller transform and its
+                                // Glasmio content recording. The player and modal layers stay above them.
+                                yos.music.player.ui.widgets.basic.SonifyNavigationHeader(
+                                    host = navigationHeaderHost,
+                                    activeHostIds = listOf(activeHouseController),
+                                    backdrop = sharedNavBackdrop,
+                                    modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+                                        val inset = if (isTabletMode) sidebarState.contentInsetPx
+                                            .coerceIn(0, (constraints.maxWidth - 1).coerceAtLeast(0)) else 0
+                                        val paneWidth = (constraints.maxWidth - inset).coerceAtLeast(1)
+                                        val placeable = measurable.measure(constraints.copy(
+                                            minWidth = constraints.minWidth.coerceAtMost(paneWidth),
+                                            maxWidth = paneWidth,
+                                        ))
+                                        layout(constraints.maxWidth, placeable.height) {
+                                            placeable.placeRelative(inset, 0)
+                                        }
+                                    },
+                                    visible = {
+                                        !hideAppChromeState.value &&
+                                            !hideChromeForSearchInputState.value &&
+                                            !mvLaunchState.canPop &&
+                                            bottomSheetConfigState.value.progress < 0.99f
+                                    },
+                                    alpha = {
+                                        searchChromeVisibilityState.value *
+                                            (1f - bottomSheetConfigState.value.progress).coerceIn(0f, 1f)
+                                    },
+                                    enabled = {
+                                        bottomSheetConfigState.value.progress <= 0.001f &&
+                                            !dragActive.value && !mvLaunchState.canPop
+                                    },
+                                )
 
                                 // 播放壳门禁与独立阴影层：置于 NavBottomVisual / CompactBottomNavigation 之前，
                                 // 确保底栏层级高于阴影、不被迷你播放器投影压暗上半部分。
@@ -3055,6 +3105,7 @@ class MainActivity : BaseActivity() {
                                                 navController = rootNavController,
                                                 onOpenArtist = openArtistFromPlayer,
                                                 onOpenAlbum = openAlbumFromPlayer,
+                                                onOpenEqualizer = openEqualizerFromPlayer,
                                                 isPlayingStatusLambda = { isPlaying.value },
                                                 isPlayingOnChanged = {
                                                     isPlaying.value = it
@@ -3407,6 +3458,10 @@ class MainActivity : BaseActivity() {
                             )
                         }
 
+                        // 实时帧率 HUD：只有这一个叶子节点订阅开关；关闭时零开销，开启时
+                        // 采样与绘制都在主窗口之外（见 code/fps/FrameRateOverlay.kt）。
+                        yos.music.player.code.fps.FrameRateOverlayEffect(window)
+
                         // 首次启动引导已移至独立页面 OnboardingActivity。
                     }
                     }
@@ -3496,6 +3551,8 @@ class MainActivity : BaseActivity() {
         backdropSuppressed: () -> Boolean = { false },
         backdropRecordFrozen: () -> Boolean = { false },
         backdropBypassed: () -> Boolean = { false },
+        headerGlassVisible: () -> Boolean = { false },
+        supportsSidebar: Boolean,
         contentStartInsetPx: () -> Int = { 0 },
         pageProgress: () -> Float = { 0f },
         onNavBackdropRecorded: () -> Unit = {},
@@ -3510,14 +3567,15 @@ class MainActivity : BaseActivity() {
             backdropSuppressed,
             backdropRecordFrozen,
             backdropBypassed,
+            headerGlassVisible,
             searchChromeVisibility
         ) {
             derivedStateOf {
                 !backdropSuppressed() &&
                     !backdropRecordFrozen() &&
                     !backdropBypassed() &&
-                    bottomScrimHeight > 0.dp &&
-                    searchChromeVisibility.value > 0.01f
+                    (headerGlassVisible() ||
+                        (bottomScrimHeight > 0.dp && searchChromeVisibility.value > 0.01f))
             }
         }
         val cornerShapeCache = remember {
@@ -3599,9 +3657,13 @@ class MainActivity : BaseActivity() {
                             } else {
                                 drawRect(Color.Black)
                             }
-                        } else {
+                        } else if (
+                            supportsSidebar || pageScale.value != 1f ||
+                            pageCorner.value > 0.dp || bg.alpha != 1f
+                        ) {
                             drawRect(bg)
                         }
+                        // 无侧栏的稳态不透明窗格已铺满视口。上屏与玻璃采样复用窗格内绘制的底色。
                         if (navBackdropCaptureEnabled) {
                             onNavBackdropRecorded()
                         }
@@ -3783,21 +3845,20 @@ class MainActivity : BaseActivity() {
     ) {
         YosWrapper {
             val hideBottomBarOnlyState = rememberUpdatedState(hideBottomBarOnly)
-            val applyExitLayer by remember(bottomBarVisibility, searchChromeVisibility) {
+            val applyExitLayer = remember(bottomBarVisibility, searchChromeVisibility) {
                 derivedStateOf {
                     hideBottomBarOnlyState.value ||
                         (bottomBarVisibility.value * searchChromeVisibility.value) < 0.999f
                 }
             }
-            val exitLayerModifier = if (applyExitLayer) {
-                Modifier.graphicsLayer {
+            // 让实时玻璃采样只使底栏自己的绘制层失效，避免重录外层窗口。
+            // 稳态 alpha 为 1，Auto 合成直接绘制。
+            val barLayerModifier = Modifier.graphicsLayer {
+                if (applyExitLayer.value) {
                     val vis = bottomBarVisibility.value * searchChromeVisibility.value
                     alpha = vis
-                    translationX = 0f
                     translationY = (1f - vis) * (height.intValue + navBarBottomInsetPx + 12.dp.toPx())
                 }
-            } else {
-                Modifier
             }
             Box(
                 Modifier
@@ -3865,7 +3926,7 @@ class MainActivity : BaseActivity() {
                         detachTrailingItem = detachTrailing,
                         compactSize = compactButtonSize,
                         backdrop = navBackdrop,
-                        modifier = exitLayerModifier
+                        modifier = barLayerModifier
                             .fillMaxWidth(0.93f)
                             .onSizeChanged {
                                 bottomBarWidthPx.intValue = it.width
@@ -3911,7 +3972,7 @@ class MainActivity : BaseActivity() {
                         tabGlassEnabled = glassProbe.navTabGlass,
                         freezeSample = freezeSample,
                         horizontalTabLayout = true,
-                        modifier = exitLayerModifier
+                        modifier = barLayerModifier
                             .widthIn(max = 520.dp)
                             .fillMaxWidth(0.93f)
                             .onSizeChanged {

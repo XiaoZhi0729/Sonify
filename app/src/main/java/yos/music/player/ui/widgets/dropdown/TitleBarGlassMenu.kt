@@ -4,9 +4,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -33,6 +36,11 @@ import yos.music.player.ui.widgets.basic.LocalTitleBarGlass
 import yos.music.player.ui.widgets.basic.LocalTitleBarMenuBackdrop
 import yos.music.player.ui.widgets.basic.LocalTitleOverlayHost
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderActionActive
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderActionCollector
+import yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop
+import yos.music.player.ui.widgets.basic.SonifyHeaderAction
+import yos.music.player.ui.widgets.basic.DismissSonifyHeaderMenuOnOwnerChange
 
 /**
  * 顶栏「更多」的**本体化玻璃菜单**（照抄 NexioSchedule 1.6.5 CourseScheduleApp.kt:711-914
@@ -70,6 +78,46 @@ fun TitleBarGlassMenu(
     idleIconTint: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalSonifyHeaderActionCollector.current != null) {
+        SonifyHeaderAction(
+            actionKey = "overflow",
+            visualKey = triggerIcon.name,
+            contentDescription = triggerContentDescription,
+        ) {
+            TitleBarGlassMenu(
+                expanded, onExpand, onDismiss, triggerIcon, triggerContentDescription, modifier,
+                fraction, offsetPx, glasmioBackdrop, contentColor, idleIconTint, content,
+            )
+        }
+        return
+    }
+    val actionActive = LocalSonifyHeaderActionActive.current
+    val dismiss = rememberUpdatedState(onDismiss)
+    DismissSonifyHeaderMenuOnOwnerChange(expanded, onDismiss)
+    if (!actionActive) {
+        LaunchedEffect(expanded) { if (expanded) dismiss.value() }
+        // Keep the exact closed native control as the outgoing foreground. Its menu/portal is
+        // intentionally absent; the header layer owns the fade, blur and input suppression.
+        val shadowPadding = LiquidGlassDropdownShadowPadding
+        val glass = LocalTitleBarGlass.current
+        Box(modifier.size(44.dp)) {
+            LiquidGlassDropdownMenu(
+                show = false,
+                modifier = Modifier
+                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                    .offset(-shadowPadding, -shadowPadding),
+                glasmioBackdrop = LocalSonifyHeaderBackdrop.current ?: glasmioBackdrop
+                    ?: LocalTitleBarMenuBackdrop.current ?: LocalTitlePageGlasmioBackdrop.current,
+                triggerIcon = triggerIcon,
+                triggerContentDescription = triggerContentDescription,
+                onExpand = {},
+                materialAlpha = if (isDropdownGlassEnabled()) glass?.backdropAlpha?.invoke() ?: 1f else 1f,
+                contentColor = contentColor,
+                idleIconTint = idleIconTint,
+            ) {}
+        }
+        return
+    }
     // 槽位：收起态按钮应有的位置。同页宿主机（host != null）下优先用 localBoundingBoxOf
     // 相对弹层坐标求值：天然免疫 Cirro 卡片缩放引起的 root 坐标逐帧漂移与状态回写；
     // 仅无宿主走 Popup 子窗口时回退 boundsInRoot()。
@@ -128,7 +176,7 @@ fun TitleBarGlassMenu(
     val barGlass = LocalTitleBarGlass.current
     val materialAlpha = if (!glassOn) 1f else if (barGlass != null) barGlass.backdropAlpha() else 1f
     val pageGlasmioBackdrop: GlasmioBackdrop? = LocalTitlePageGlasmioBackdrop.current
-    val explicitBackdrop: GlasmioBackdrop? = glasmioBackdrop
+    val explicitBackdrop: GlasmioBackdrop? = LocalSonifyHeaderBackdrop.current ?: glasmioBackdrop
     // 采样源优先级（从高到低）：
     // - 液态玻璃开启：调用方显式传的 backdrop > 顶栏玻璃上下文 > 顶栏菜单采样源 > 页面内容层；
     // - 液态玻璃关闭：直接采样页面原始内容层（避免在已模糊的 barSurfaceBackdrop 上二次叠糊，

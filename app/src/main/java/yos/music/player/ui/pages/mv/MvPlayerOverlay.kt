@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -151,6 +152,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import yos.music.player.code.usb.UsbExclusiveController
+import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.code.OnlineProxyHealth
@@ -219,6 +222,20 @@ fun MvPlayerOverlayHost(
     isSettled: Boolean = true,
     onRequestClose: () -> Unit
 ) {
+    val usbState by UsbExclusiveController.state.collectAsState()
+    if (usbState.enabled) {
+        SonifyDialog(
+            title = stringResource(R.string.usb_mv_blocked_title),
+            message = stringResource(R.string.usb_mv_blocked_message),
+            positiveContent = stringResource(R.string.usb_mv_exit_and_play),
+            onPositive = { UsbExclusiveController.setEnabled(false) },
+            negativeContent = stringResource(R.string.usb_cancel),
+            onNegative = onRequestClose,
+            onDismissRequest = onRequestClose,
+            dismissOnBackPress = true,
+        )
+        return
+    }
     MvPlayerTheaterModal(
         activeItem = activeItem,
         isClosing = isClosing,

@@ -2205,10 +2205,12 @@ object KugouRepository {
         artworkUrl = song.artworkUrl
     )
 
+    internal fun onlineMediaId(hash: String): String = "kugou-online-${hash.lowercase()}"
+
     /** 新歌 → 仅展示用 [YosMediaItem]（uri 为空，复用 MusicList Item 视觉规范）。 */
     fun toDisplayMediaItem(song: KugouNewSong): YosMediaItem = YosMediaItem(
         uri = null,
-        mediaId = "kugou-online-${song.hash.lowercase()}",
+        mediaId = onlineMediaId(song.hash),
         mimeType = "audio/mpeg",
         title = song.name,
         writer = null,
@@ -2667,7 +2669,7 @@ object KugouRepository {
         artworkUrl: String?
     ): YosMediaItem = YosMediaItem(
         uri = placeholderUri(hash),
-        mediaId = "kugou-online-${hash.lowercase()}",
+        mediaId = onlineMediaId(hash),
         mimeType = "audio/mpeg",
         title = title,
         writer = null,

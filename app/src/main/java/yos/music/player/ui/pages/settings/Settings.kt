@@ -347,7 +347,8 @@ fun Settings(navController: NavController) =
             OptionDialog(
                 icon = {},
                 title = stringResource(id = R.string.settings_others_reset),
-                subTitle = stringResource(id = R.string.settings_others_reset_confirm),
+                subTitle = stringResource(id = R.string.settings_others_reset_confirm) +
+                    "\n\n" + stringResource(R.string.equalizer_reset_settings_note),
                 content = null,
                 positiveContent = stringResource(id = R.string.settings_others_reset),
                 negativeContent = stringResource(id = R.string.common_cancel),

@@ -84,7 +84,7 @@ fun LiquidTopBarButton(
             val selfCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
             val localOffsetRev = remember { androidx.compose.runtime.mutableIntStateOf(0) }
             val lastLocalPos = remember { IntArray(2) { Int.MIN_VALUE } }
-            val effectiveButtonBackdrop = if (topBandSource != null) {
+            val effectiveButtonBackdrop = LocalSonifyHeaderBackdrop.current ?: if (topBandSource != null) {
                 rememberTitleTopBandCanvasBackdrop(
                     source = topBandSource,
                     selfCoords = { selfCoordsHolder[0] },
@@ -164,7 +164,7 @@ fun LiquidTopBarButton(
             val selfCoordsHolder = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
             val localOffsetRev = remember { androidx.compose.runtime.mutableIntStateOf(0) }
             val lastLocalPos = remember { IntArray(2) { Int.MIN_VALUE } }
-            val effectiveButtonBackdrop = if (topBandSource != null) {
+            val effectiveButtonBackdrop = LocalSonifyHeaderBackdrop.current ?: if (topBandSource != null) {
                 rememberTitleTopBandCanvasBackdrop(
                     source = topBandSource,
                     selfCoords = { selfCoordsHolder[0] },

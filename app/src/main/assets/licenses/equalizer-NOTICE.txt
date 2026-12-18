@@ -1,0 +1,10 @@
+Sonify ten-band equalizer
+
+Adapted from MeiloX 2.0.1 (https://github.com/NEORUAA/MeiloX),
+app/src/main/java/com/ljyh/mei/playback/TenBandEqualizer.kt.
+Licensed under GNU GPL version 3. See the project LICENSE and
+https://www.gnu.org/licenses/gpl-3.0.html.
+
+Sonify changes (2026-12-16): double-precision filtering, smooth live parameter
+changes, automatic gain compensation, linked peak protection, independent
+player state, atomic configuration persistence, named presets, and Sonify UI.

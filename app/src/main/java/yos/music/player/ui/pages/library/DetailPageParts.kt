@@ -296,6 +296,8 @@ fun DetailSongRowWide(
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    // 左滑改为「取消喜爱」外观但保留整行收起动画（由 onSwipeRemove 执行取消喜爱）
+    swipeUnfavoriteRemove: Boolean = false,
     showFavoriteStar: Boolean = true,
     itemClick: () -> Unit
 ) {
@@ -308,6 +310,7 @@ fun DetailSongRowWide(
         enableSwipeRight = enableSwipeRight,
         enableSwipeLeft = enableSwipeLeft && onSwipeRemove != null,
         onSwipeRemove = onSwipeRemove,
+        unfavoriteRemove = swipeUnfavoriteRemove,
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(

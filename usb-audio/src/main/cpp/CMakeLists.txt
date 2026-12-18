@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(usbnative LANGUAGES CXX)
+add_library(usbnative SHARED usb_native.cpp)
+target_compile_features(usbnative PRIVATE cxx_std_17)
+target_link_libraries(usbnative PRIVATE log)
+target_link_options(usbnative PRIVATE -Wl,-z,max-page-size=16384)

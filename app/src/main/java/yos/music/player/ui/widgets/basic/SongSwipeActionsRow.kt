@@ -159,6 +159,12 @@ enum class SwipeLeftActionMode {
     Remove,
     Favorite,
     Unfavorite,
+
+    /** 取消喜爱并移出当前列表：图标/文案同 [Unfavorite]，动画同 [Remove]（收起整行后回调）。 */
+    UnfavoriteRemove;
+
+    /** true = 触发后整行收起并移出列表；false = 弹性复位（收藏切换）。 */
+    val collapsesRow: Boolean get() = this == Remove || this == UnfavoriteRemove
 }
 
 /**
@@ -183,6 +189,9 @@ internal fun resolveSwipeLeftActionMode(
 /**
  * 快捷包装器：把歌曲行的右滑（「下一首播放」+「最后播放」）与左滑（「移除」或在不可移除列表自动切换为
  * 「喜爱 / 取消喜爱」）统一接到 [MediaController]、[FavoriteRepository] 与 Mochi 顶部胶囊提示（[LocalMochiToast]）。
+ *
+ * [unfavoriteRemove] 为 true 时：左滑改为「取消喜爱」外观（灰底空心星），仍按移除的动画收起整行，
+ * 并调用调用方传入的 [onSwipeRemove]（由调用方负责取消喜爱与列表更新，如「我喜欢」页）。
  */
 @Composable
 fun SongSwipeableWrapper(
@@ -190,6 +199,7 @@ fun SongSwipeableWrapper(
     enableSwipeRight: Boolean = true,
     enableSwipeLeft: Boolean = false,
     onSwipeRemove: (() -> Unit)? = null,
+    unfavoriteRemove: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -203,11 +213,14 @@ fun SongSwipeableWrapper(
     val unfavColor = if (isDark) Color(0xFF8E8E93) else Color(0xFF636366)
     val songTitle = music.title ?: defaultTitle
 
-    val hasRemoveAction = enableSwipeLeft && onSwipeRemove != null
+    val hasCustomUnfavoriteRemove = enableSwipeLeft && unfavoriteRemove && onSwipeRemove != null
+    val hasRemoveAction = enableSwipeLeft && onSwipeRemove != null && !unfavoriteRemove
     val hasFavoriteKey = FavoriteRepository.favoriteKey(music) != null
     // 仅在左滑启动瞬间快照一次收藏态：滚动列表零额外订阅，且收起动画期间不闪切底色与文案
     var latchedFavorite by remember(music) { mutableStateOf(false) }
-    val leftMode = resolveSwipeLeftActionMode(
+    val leftMode = if (hasCustomUnfavoriteRemove) {
+        SwipeLeftActionMode.UnfavoriteRemove
+    } else resolveSwipeLeftActionMode(
         hasRemoveAction = hasRemoveAction,
         enableSwipeRight = enableSwipeRight,
         hasFavoriteKey = hasFavoriteKey,
@@ -360,10 +373,12 @@ fun SongSwipeableWrapper(
         },
         onRemove = onSwipeRemove,
         leftActionMode = leftMode ?: SwipeLeftActionMode.Remove,
-        onLeftAction = if (leftMode != null && leftMode != SwipeLeftActionMode.Remove) {
+        onLeftAction = if (leftMode != null && leftMode != SwipeLeftActionMode.Remove &&
+            leftMode != SwipeLeftActionMode.UnfavoriteRemove
+        ) {
             { performFavoriteToggle(wasFavorite = latchedFavorite) }
         } else null,
-        onLeftSwipeStart = if (!hasRemoveAction && hasFavoriteKey) {
+        onLeftSwipeStart = if (!hasRemoveAction && !unfavoriteRemove && hasFavoriteKey) {
             { latchedFavorite = FavoriteRepository.isFavorite(music) }
         } else null,
         modifier = modifier,
@@ -397,7 +412,7 @@ fun SongSwipeActionsRow(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val effectiveLeftCallback = if (leftActionMode == SwipeLeftActionMode.Remove) onRemove else (onLeftAction ?: onRemove)
+    val effectiveLeftCallback = if (leftActionMode.collapsesRow) onRemove else (onLeftAction ?: onRemove)
     val canRight = enableSwipeRight && (onPlayNext != null || onPlayLast != null)
     val canLeft = enableSwipeLeft && effectiveLeftCallback != null
 
@@ -663,7 +678,7 @@ fun SongSwipeActionsRow(
                                 if (currentCanRight && curX > 0f && (runtime.armed || fullRightByVelocity)) {
                                     triggerPlayNextSweep(vx)
                                 } else if (currentCanLeft && curX < 0f && (runtime.armed || fullLeftByVelocity)) {
-                                    if (currentLeftMode == SwipeLeftActionMode.Remove) {
+                                    if (currentLeftMode.collapsesRow) {
                                         triggerRemove(vx)
                                     } else {
                                         triggerLeftActionSweep(vx)
@@ -789,7 +804,7 @@ fun SongSwipeActionsRow(
                             currentPlayLast?.invoke()
                         },
                         onClickLeft = {
-                            if (currentLeftMode == SwipeLeftActionMode.Remove) {
+                            if (currentLeftMode.collapsesRow) {
                                 triggerRemove()
                             } else {
                                 haptics.confirm()
@@ -840,14 +855,16 @@ private fun SwipeActionBackdrop(
     val nextBg = if (isDark) Color(0xFF7357FF) else Color(0xFF6852F5)
     val lastBg = if (isDark) Color(0xFFFF9F0A) else Color(0xFFFF9500)
     val leftBg = when (leftActionMode) {
-        SwipeLeftActionMode.Remove -> if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
+        SwipeLeftActionMode.Remove,
+        SwipeLeftActionMode.UnfavoriteRemove -> if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
         SwipeLeftActionMode.Favorite -> if (isDark) Color(0xFFFF375F) else Color(0xFFFA2D48)
-        SwipeLeftActionMode.Unfavorite -> if (isDark) Color(0xFF636366) else Color(0xFF8E8E93)
+        SwipeLeftActionMode.Unfavorite -> if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
     }
     val leftIconRes = when (leftActionMode) {
         SwipeLeftActionMode.Remove -> R.drawable.ic_song_menu_trash
         SwipeLeftActionMode.Favorite -> R.drawable.ic_song_menu_star
-        SwipeLeftActionMode.Unfavorite -> R.drawable.ic_song_menu_star_outline
+        SwipeLeftActionMode.Unfavorite,
+        SwipeLeftActionMode.UnfavoriteRemove -> R.drawable.ic_song_menu_star_outline
     }
 
     val nextLabel = stringResource(R.string.swipe_action_play_next)
@@ -856,7 +873,8 @@ private fun SwipeActionBackdrop(
         when (leftActionMode) {
             SwipeLeftActionMode.Remove -> R.string.swipe_action_remove
             SwipeLeftActionMode.Favorite -> R.string.swipe_action_favorite
-            SwipeLeftActionMode.Unfavorite -> R.string.swipe_action_unfavorite
+            SwipeLeftActionMode.Unfavorite,
+            SwipeLeftActionMode.UnfavoriteRemove -> R.string.swipe_action_unfavorite
         }
     )
 

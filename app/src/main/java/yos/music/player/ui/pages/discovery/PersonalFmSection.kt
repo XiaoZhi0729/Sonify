@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -182,7 +183,7 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
     // 媒体 ID 与画廊页同构（MusicGalleryPage.kt:450）
     val playingIndex = remember(songs, playingId, isFmQueue) {
         if (!isFmQueue || playingId == null) -1
-        else songs.indexOfFirst { "kugou-online-${it.hash.lowercase()}" == playingId }
+        else songs.indexOfFirst { KugouRepository.onlineMediaId(it.hash) == playingId }
     }
 
     val initialPage = remember { PersonalFmObject.homeFocusIndex.coerceIn(0, (songCount - 1).coerceAtLeast(0)) }
@@ -220,7 +221,7 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
 
     /** 第 [page] 台对应的 mediaId（与画廊页同一套 ID 编码）。 */
     fun mediaIdAt(page: Int): String? =
-        currentSongs.getOrNull(page)?.let { KugouRepository.toQueueMediaItem(it).mediaId }
+        currentSongs.getOrNull(page)?.let { KugouRepository.onlineMediaId(it.hash) }
 
     /**
      * 手势闸门：区分「用户拖」和「程序滑」。
@@ -312,26 +313,24 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
     //  · **只由真实手势触发**（userBrowsing 闸门），外部跟随、进页锚定都不算翻页意图；
     //  · 若该曲已在播（含暂停）→ 什么都不做，不打断、不从头重播。
     LaunchedEffect(pagerState) {
+        // 拖动中只观察滚动开关，停稳才读取页码和歌曲身份。null 也必须流过，
+        // 这样拖走又回到同一页时仍能收到一次新的落位事件。
         snapshotFlow {
-            Triple(
-                pagerState.isScrollInProgress,
-                pagerState.currentPage,
-                pagerState.currentPageOffsetFraction
+            if (pagerState.isScrollInProgress || pagerState.currentPageOffsetFraction != 0f) null
+            else pagerState.currentPage
+        }.collect { page ->
+            if (page == null || !userBrowsing) return@collect
+            val wasUserBrowsing = userBrowsing
+            userBrowsing = false
+            val should = fmShouldFocusOnSettle(
+                userBrowsing = wasUserBrowsing,
+                scrolling = false,
+                offsetFraction = 0f,
+                targetMediaId = mediaIdAt(page),
+                playingMediaId = MediaController.musicPlaying.value?.mediaId
             )
+            if (should) focusSongAt(page)
         }
-            .distinctUntilChanged()
-            .collect { (scrolling, page, offset) ->
-                val should = fmShouldFocusOnSettle(
-                    userBrowsing = userBrowsing,
-                    scrolling = scrolling,
-                    offsetFraction = offset,
-                    targetMediaId = mediaIdAt(page),
-                    playingMediaId = MediaController.musicPlaying.value?.mediaId
-                )
-                if (!should) return@collect
-                userBrowsing = false
-                focusSongAt(page)
-            }
     }
 
     // 聚焦位写回单例（滚出 LazyColumn 再回来还能续上）
@@ -370,7 +369,9 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
      * 键是歌曲 hash（不是 page 下标）：补货/重载会让下标漂移，
      * 但同一首歌的相位应当连续。
      */
-    val rotationPhases = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+    // 每张封面只订阅自身相位，避免一个唱盘旋转使整排图层失效。
+    val rotationPhases = remember { mutableMapOf<String, MutableFloatState>() }
+    fun phaseOf(key: String) = rotationPhases.getOrPut(key) { mutableFloatStateOf(0f) }
 
     /** 当前正在播放那台的 key（没在播 FM 时为 null → 谁都不转）。 */
     val spinningKey = if (playingIndex >= 0) songs.getOrNull(playingIndex)?.hash?.lowercase() else null
@@ -384,14 +385,13 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
      *
      * `label` 里的"音频淡入淡出"是给人看的：改音频时长时这里要一起改。
      */
-    val spinRamp by animateFloatAsState(
+    val spinRamp = animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
         animationSpec = tween(durationMillis = FM_SPIN_FADE_MS, easing = LinearEasing),
         label = "fmSpinRamp"
     )
-    // 时钟协程是长跑的，闭包里必须读"最新值"而不是组合期捕获的那一份
-    val currentSpinRamp by rememberUpdatedState(spinRamp)
-    val currentSpinningKey by rememberUpdatedState(spinningKey)
+    // 速度斜坡只在时钟中读取，起停过程不逐帧重组整个电台。
+    val currentPhase by rememberUpdatedState(spinningKey?.let { phaseOf(it) })
     val occludedProvider = yos.music.player.ui.widgets.basic.LocalOccludedByFullscreenPlayer.current
 
     /**
@@ -402,12 +402,12 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
      * 角度插值在"停止"时会倒着转回去，视觉上像倒带；
      * 速度斜坡则是"转速慢慢降下来停住"，和音量淡出是同一种感觉。
      *
-     * 仅在未播放被停稳（key != null && ramp > 0f）且未被全屏播放页遮挡时推进帧，
+     * 仅在正在播放、尚未停稳且未被全屏播放页遮挡时推进帧，
      * 对齐 ~30fps，避免后台 120Hz 空唤醒主线程 Choreographer。
      */
-    LaunchedEffect(systemAnimated, occludedProvider) {
+    LaunchedEffect(systemAnimated, occludedProvider, spinRamp) {
         if (!systemAnimated) return@LaunchedEffect
-        snapshotFlow { currentSpinningKey != null && currentSpinRamp > 0f && !occludedProvider() }
+        snapshotFlow { currentPhase != null && spinRamp.value > 0f && !occludedProvider() }
             .collectLatest { shouldRun ->
                 if (!shouldRun) return@collectLatest
                 var last = 0L
@@ -416,12 +416,12 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                     withFrameNanos { now ->
                         val deltaMs = if (last != 0L) ((now - last) / 1_000_000f).coerceIn(0f, 100f) else 0f
                         last = now
-                        val key = currentSpinningKey
-                        val ramp = currentSpinRamp
-                        if (key != null && ramp > 0f && deltaMs > 0f) {
+                        val phase = currentPhase
+                        val ramp = spinRamp.value
+                        if (phase != null && ramp > 0f && deltaMs > 0f) {
                             // ★不做 % 360、且按台各自推进（见 fmAdvancePhase 的注释）
-                            rotationPhases[key] = fmAdvancePhase(
-                                prevDegrees = rotationPhases[key],
+                            phase.floatValue = fmAdvancePhase(
+                                prevDegrees = phase.floatValue,
                                 deltaMs = deltaMs * ramp,          // ← 缓冲乘在**时间**上
                                 degreesPerMs = ROTATION_DEG_PER_MS
                             )
@@ -503,7 +503,6 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
     val isDarkState = rememberUpdatedState(isDark)
     val focusedSongState = rememberUpdatedState(focusedSong)
     val smearBrushState = rememberUpdatedState(smearBrush)
-    val spinningKeyState = rememberUpdatedState(spinningKey)
     val coverLoadVersion = remember { mutableIntStateOf(0) }
     val gradientYVersion = remember { mutableFloatStateOf(Float.NaN) }
     val rootView = LocalView.current
@@ -537,17 +536,13 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
         {
             val scrolling = pagerState.isScrollInProgress
             if (scrolling) {
-                // 订阅 pager 连续偏移，确保横滑每一帧实时重录采样层
+                // 订阅 pager 连续偏移，确保横滑每一帧实时重录采样层。
                 pagerState.currentPageOffsetFraction
             }
-            val spinning = spinningKeyState.value
-            if (spinning != null) {
-                // 订阅唱盘旋转相位，确保播放旋转期玻璃内封面实时同步
-                rotationPhases[spinning]
-            }
-            scrolling || spinning != null
+            scrolling
         }
     }
+    // 只在采样输入变化时构造键，相位由当前封面的独立状态驱动画面更新。
     val staticCaptureKey = remember<() -> Any?>(pagerState, pageGradient) {
         {
             val activeGrad = pageGradient?.current()
@@ -562,6 +557,7 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                 activeGrad,
                 gradBucket,
                 coverLoadVersion.intValue,
+                currentPhase?.floatValue
             )
         }
     }
@@ -732,11 +728,12 @@ private fun PersonalFmStage(songs: List<KugouNewSong>) {
                     //   切歌时上一台如果被强制回 0，画面上同样是一次跳变
                     //   （它往往正好还在玻璃左边可见）。
                     val pageKey = song.hash.lowercase()
+                    val phase = phaseOf(pageKey)
                     CircleCover(
                         song = song,
                         rotation = {
                             fmPhaseToDraw(
-                                phaseDegrees = rotationPhases[pageKey],
+                                phaseDegrees = phase.floatValue,
                                 isSpinning = pageKey == spinningKey
                             )
                         },

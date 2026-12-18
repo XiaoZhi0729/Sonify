@@ -96,21 +96,33 @@ val MediaItem.bitrate: Int
 */
 
 fun String.toMultipleArtists(): List<String> {
-    val delimiters = listOf("、", "/", "&", ";", "；", ",")
-    var mostFrequentDelimiter: String? = null
-    var maxCount = 0
-
-    for (delimiter in delimiters) {
-        val count = this.split(delimiter).size - 1
-        if (count > maxCount) {
-            maxCount = count
-            mostFrequentDelimiter = delimiter
+    // 列表行绑定时只扫描计数，不为六种候选分隔符分别 split 出临时列表。
+    // 无分隔符的常见独唱署名不分配计数数组；并列时仍按原来的分隔符优先级选择。
+    val delimiters = "、/&;；,"
+    var counts: IntArray? = null
+    for (char in this) {
+        val index = when (char) {
+            '、' -> 0
+            '/' -> 1
+            '&' -> 2
+            ';' -> 3
+            '；' -> 4
+            ',' -> 5
+            else -> -1
+        }
+        if (index >= 0) {
+            val separatorCounts = counts ?: IntArray(delimiters.length).also { counts = it }
+            separatorCounts[index]++
         }
     }
-
-    return mostFrequentDelimiter?.let { delimiter ->
-        this.split(delimiter).map { it.trim() }
-    } ?: listOf(this.trim())
+    val separatorCounts = counts ?: return listOf(this.trim())
+    var mostFrequentIndex = 0
+    for (index in 1 until separatorCounts.size) {
+        if (separatorCounts[index] > separatorCounts[mostFrequentIndex]) {
+            mostFrequentIndex = index
+        }
+    }
+    return this.split(delimiters[mostFrequentIndex]).map { it.trim() }
 }
 
 fun List<String>.toArtistsString(): String {
