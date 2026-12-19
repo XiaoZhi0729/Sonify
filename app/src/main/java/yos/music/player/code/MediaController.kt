@@ -2332,6 +2332,7 @@ class YosPlaybackService : MediaSessionService() {
     // 绑定的会话外壳。副 player 扶正时两者整体换引用：音频流不断，只换管理层。
     private var currentPlayer: ExoPlayer? = null
     private var forwardingPlayer: ForwardingPlayer? = null
+    private var lyriconProviderController: LyriconProviderController? = null
     private var sessionAudioAttributes: AudioAttributes? = null
     private var primaryPlayerBuilder: (() -> ExoPlayer)? = null
     private var secondaryPlayerBuilder: (() -> ExoPlayer)? = null
@@ -3155,6 +3156,9 @@ class YosPlaybackService : MediaSessionService() {
             }
         playbackListener = listener
         forwardingPlayer!!.addListener(listener)
+        lyriconProviderController = LyriconProviderController(this).also {
+            it.start(forwardingPlayer!!)
+        }
 
         // ---------- 听歌时长心跳上报（对照 md3Music，计时口径已修正） ----------
         // 每 30s 喂一次 ListeningGradeTracker。是否在线播放由播放器回调经
@@ -3904,6 +3908,7 @@ class YosPlaybackService : MediaSessionService() {
         session.setPlayer(newForwarding)
         forwardingPlayer = newForwarding
         currentPlayer = secondary
+        lyriconProviderController?.attachPlayer(newForwarding)
         runCatching { setCustomButtons(newForwarding) }
         // ④' 人声分离与 LiveSort 智能过渡处理器身份随播放器搬迁（不清引擎状态：正在淡入的
         //     新曲必须保持分离与过渡滤波释放效果，否则接缝处会突变）
@@ -4305,6 +4310,8 @@ class YosPlaybackService : MediaSessionService() {
         // 先退过渡：它持有副 player（独立于会话），放在 session 释放前后都会漏，显式收尾
         CrossfadeExo.release()
         AppVolumeController.detachAudioPlayerProvider()
+        lyriconProviderController?.destroy()
+        lyriconProviderController = null
         mediaSession?.run {
             // player 是会话外壳（ForwardingPlayer），release 透传到当前真 player——
             // 无论是否发生过扶正，释放的都是音频真相那一侧

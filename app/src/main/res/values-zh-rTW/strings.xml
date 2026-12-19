@@ -337,6 +337,17 @@
     <string name="settings_others_statusbarlyric_basic_status">Hook 狀態</string>
     <string name="settings_others_statusbarlyric_basic_status_enabled">Sonify 處於 Hook 狀態。</string>
     <string name="settings_others_statusbarlyric_basic_status_disabled">Sonify 處於未 Hook 狀態。</string>
+    <string name="settings_lyricon_provider_switch">啟用 LyricProvider（詞幕）</string>
+    <string name="settings_lyricon_provider_status">連線狀態</string>
+    <string name="settings_lyricon_provider_status_disabled">未啟用</string>
+    <string name="settings_lyricon_provider_status_connecting">正在連線詞幕服務…</string>
+    <string name="settings_lyricon_provider_status_connected">已連線</string>
+    <string name="settings_lyricon_provider_status_disconnected">連線已中斷，請檢查 LyricProvider 與詞幕服務是否正在執行。</string>
+    <string name="settings_lyricon_provider_status_timeout">連線逾時，請關閉再開啟 LyricProvider 以重試。</string>
+    <string name="settings_lyricon_provider_translation">顯示翻譯歌詞</string>
+    <string name="settings_lyricon_provider_roma">顯示羅馬音</string>
+    <string name="settings_lyricon_provider_help_title">使用說明</string>
+    <string name="settings_lyricon_provider_help_desc">在 LyricProvider / 詞幕中啟用 Sonify，再從歌詞展示端訂閱 Sonify。支援同步逐字歌詞、播放狀態、進度和拖曳跳轉。</string>
     <string name="tip_scan_finished">掃描完畢，共 %d 首歌曲。</string>
     <string name="settings_general">一般</string>
     <string name="settings_diagnostics">診斷</string>

@@ -417,6 +417,17 @@
     <string name="settings_others_statusbarlyric_basic_status">Hook Status</string>
     <string name="settings_others_statusbarlyric_basic_status_enabled">Sonify is in Hook status.</string>
     <string name="settings_others_statusbarlyric_basic_status_disabled">Sonify isn\'t in Hook status.</string>
+    <string name="settings_lyricon_provider_switch">Enable LyricProvider</string>
+    <string name="settings_lyricon_provider_status">Connection status</string>
+    <string name="settings_lyricon_provider_status_disabled">Disabled</string>
+    <string name="settings_lyricon_provider_status_connecting">Connecting to Lyricon service…</string>
+    <string name="settings_lyricon_provider_status_connected">Connected</string>
+    <string name="settings_lyricon_provider_status_disconnected">Disconnected. Check that LyricProvider and its central service are running.</string>
+    <string name="settings_lyricon_provider_status_timeout">Connection timed out. Toggle LyricProvider off and on to retry.</string>
+    <string name="settings_lyricon_provider_translation">Show translations</string>
+    <string name="settings_lyricon_provider_roma">Show romanization</string>
+    <string name="settings_lyricon_provider_help_title">How to use</string>
+    <string name="settings_lyricon_provider_help_desc">Enable Sonify in LyricProvider / Lyricon, then subscribe to Sonify from a lyric display. Word-by-word lyrics, playback state, progress and seeking are synchronized.</string>
     <string name="tip_scan_finished">Scan finished, total %d songs.</string>
     <string name="settings_general">General</string>
     <string name="settings_diagnostics">Diagnostics</string>

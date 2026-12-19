@@ -185,6 +185,10 @@ dependencies {
 
     implementation 'com.github.xiaowine:Lyric-Getter-Api:6.0.0'
 
+    // LyricProvider / 词幕：发布整首行级与逐字歌词、播放状态、进度、翻译和罗马音。
+    implementation 'io.github.proify.lyricon:provider:0.1.70'
+    implementation 'io.github.proify.lyricon.lyric:model:0.1.70'
+
     implementation "com.github.Kyant0:taglib:1.0.0-alpha22"
 
     implementation "com.google.accompanist:accompanist-pager:0.20.2"

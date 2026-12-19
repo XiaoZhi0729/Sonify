@@ -68,6 +68,19 @@
         <meta-data
             android:name="io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY"
             android:value="true" />
+        <!-- LyricProvider / Lyricon Provider 声明；能力标签与实际上报的行级、逐字和翻译一致。 -->
+        <meta-data
+            android:name="lyricon_module"
+            android:value="true" />
+        <meta-data
+            android:name="lyricon_module_author"
+            android:value="Sonify" />
+        <meta-data
+            android:name="lyricon_module_description"
+            android:value="Sonify LyricProvider" />
+        <meta-data
+            android:name="lyricon_module_tags"
+            android:resource="@array/lyricon_module_tags" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

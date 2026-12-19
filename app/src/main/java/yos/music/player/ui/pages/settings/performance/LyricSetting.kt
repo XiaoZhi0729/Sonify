@@ -64,6 +64,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
+import yos.music.player.code.LyriconConnectionStatus
+import yos.music.player.code.LyriconProviderState
 import yos.music.player.code.MediaController
 import yos.music.player.code.hdr.LyricHdr
 import yos.music.player.code.hdr.hdrSolidBrush
@@ -76,6 +78,7 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.toUI
 import yos.music.player.ui.pages.settings.Divider
+import yos.music.player.ui.pages.settings.DefaultItem
 import yos.music.player.ui.pages.settings.GroupSpacer
 import yos.music.player.ui.pages.settings.GroupSpacerMedium
 import yos.music.player.ui.pages.settings.LabelItem
@@ -538,6 +541,54 @@ private fun LyricSettingContent(
                     }
                 },
                 checkedLambda = { SettingsLibrary.NotificationLyricEnabled }
+            )
+
+            Divider()
+
+            SwitchItem(
+                title = stringResource(id = R.string.settings_lyricon_provider_switch),
+                desc = stringResource(id = R.string.settings_lyricon_provider_help_desc),
+                onClick = {
+                    SettingsLibrary.LyriconEnabled = !SettingsLibrary.LyriconEnabled
+                },
+                checkedLambda = { SettingsLibrary.LyriconEnabled }
+            )
+
+            Divider()
+
+            DefaultItem(
+                title = stringResource(id = R.string.settings_lyricon_provider_status),
+                onClick = null,
+                desc = stringResource(
+                    id = when (LyriconProviderState.connectionStatus.value) {
+                        LyriconConnectionStatus.DISABLED -> R.string.settings_lyricon_provider_status_disabled
+                        LyriconConnectionStatus.CONNECTING -> R.string.settings_lyricon_provider_status_connecting
+                        LyriconConnectionStatus.CONNECTED -> R.string.settings_lyricon_provider_status_connected
+                        LyriconConnectionStatus.DISCONNECTED -> R.string.settings_lyricon_provider_status_disconnected
+                        LyriconConnectionStatus.TIMEOUT -> R.string.settings_lyricon_provider_status_timeout
+                    }
+                )
+            )
+
+            Divider()
+
+            SwitchItem(
+                title = stringResource(id = R.string.settings_lyricon_provider_translation),
+                onClick = {
+                    SettingsLibrary.LyriconDisplayTranslation =
+                        !SettingsLibrary.LyriconDisplayTranslation
+                },
+                checkedLambda = { SettingsLibrary.LyriconDisplayTranslation }
+            )
+
+            Divider()
+
+            SwitchItem(
+                title = stringResource(id = R.string.settings_lyricon_provider_roma),
+                onClick = {
+                    SettingsLibrary.LyriconDisplayRoma = !SettingsLibrary.LyriconDisplayRoma
+                },
+                checkedLambda = { SettingsLibrary.LyriconDisplayRoma }
             )
         }
 

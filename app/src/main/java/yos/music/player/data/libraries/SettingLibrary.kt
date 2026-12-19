@@ -865,6 +865,27 @@ object SettingsLibrary {
         initialValue = false
     )
 
+    /** LyricProvider / 词幕 Provider 总开关。 */
+    var LyriconEnabled by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "lyriconEnabled",
+        initialValue = false
+    )
+
+    /** 向词幕展示端开放翻译通道。 */
+    var LyriconDisplayTranslation by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "lyriconDisplayTranslation",
+        initialValue = true
+    )
+
+    /** 向词幕展示端开放罗马音通道。 */
+    var LyriconDisplayRoma by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "lyriconDisplayRoma",
+        initialValue = false
+    )
+
     /**
      * ExoPlayer行为 - 音频属性
      */
@@ -1254,6 +1275,9 @@ object SettingsLibrary {
         UploadListeningDuration = true
         StatusBarLyricEnabled = false
         StatusBarLyricHooked = false
+        LyriconEnabled = false
+        LyriconDisplayTranslation = true
+        LyriconDisplayRoma = false
         AudioAttributes = true
         Codec = "Auto"
         HardwareAudioTrackPlayBackParams = false

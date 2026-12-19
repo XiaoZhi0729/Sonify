@@ -330,6 +330,17 @@
     <string name="settings_others_statusbarlyric_basic_status">Hook 状態</string>
     <string name="settings_others_statusbarlyric_basic_status_enabled">Sonify は Hook 状態です。</string>
     <string name="settings_others_statusbarlyric_basic_status_disabled">Sonify は未 Hook 状態です。</string>
+    <string name="settings_lyricon_provider_switch">LyricProvider を有効化</string>
+    <string name="settings_lyricon_provider_status">接続状態</string>
+    <string name="settings_lyricon_provider_status_disabled">無効</string>
+    <string name="settings_lyricon_provider_status_connecting">Lyricon サービスに接続中…</string>
+    <string name="settings_lyricon_provider_status_connected">接続済み</string>
+    <string name="settings_lyricon_provider_status_disconnected">切断されました。LyricProvider と中央サービスを確認してください。</string>
+    <string name="settings_lyricon_provider_status_timeout">接続がタイムアウトしました。LyricProvider を切り替えて再試行してください。</string>
+    <string name="settings_lyricon_provider_translation">翻訳歌詞を表示</string>
+    <string name="settings_lyricon_provider_roma">ローマ字を表示</string>
+    <string name="settings_lyricon_provider_help_title">使用方法</string>
+    <string name="settings_lyricon_provider_help_desc">LyricProvider / Lyricon で Sonify を有効にし、歌詞表示側から Sonify を購読してください。逐字歌詞、再生状態、位置、シークを同期します。</string>
     <string name="tip_scan_finished">スキャン完了、合計 %d 曲。</string>
     <string name="settings_general">一般</string>
     <string name="settings_diagnostics">診断</string>
