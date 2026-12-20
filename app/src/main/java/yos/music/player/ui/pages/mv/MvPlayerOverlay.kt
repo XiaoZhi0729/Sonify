@@ -264,6 +264,11 @@ private fun MvPlayerTheaterModal(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    fun performMvHaptic(constant: Int) {
+        if (SettingsLibrary.HapticsEnabled) {
+            view.performHapticFeedback(constant)
+        }
+    }
     val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val configuration = LocalConfiguration.current
@@ -930,7 +935,7 @@ private fun MvPlayerTheaterModal(
                     toastState.dismiss()
                     isSpeedBoostActive = true
                     exoPlayer?.setPlaybackSpeed(SPEED_BOOST_RATE)
-                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    performMvHaptic(HapticFeedbackConstants.LONG_PRESS)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -960,7 +965,7 @@ private fun MvPlayerTheaterModal(
                                 toggled = true
                                 if (!fillMode) {
                                     fillMode = true
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                     toastState.show(
                                         title = context.getString(R.string.mv_fill),
                                         durationMillis = 1400L
@@ -970,7 +975,7 @@ private fun MvPlayerTheaterModal(
                                 toggled = true
                                 if (fillMode) {
                                     fillMode = false
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                     toastState.show(
                                         title = context.getString(R.string.mv_fit),
                                         durationMillis = 1400L
@@ -1237,7 +1242,7 @@ private fun MvPlayerTheaterModal(
                                 lastNonZeroVolumeFraction = volumeFraction
                                 applyVolume(0f)
                             }
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                             bumpHudTimer()
                         }
                     )
@@ -1268,7 +1273,7 @@ private fun MvPlayerTheaterModal(
                                 interactive = hudInteractive,
                                 onTouchActiveChange = ::onControlTouchChange,
                                 onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                     onPrevious()
                                     bumpHudTimer()
                                 }
@@ -1297,7 +1302,7 @@ private fun MvPlayerTheaterModal(
                                 val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
                                 player.seekTo(target)
                                 positionMsState.longValue = target
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                 bumpHudTimer()
                             }
                         ) {
@@ -1336,7 +1341,7 @@ private fun MvPlayerTheaterModal(
                                     if (mc != null && mc.isPlaying) mc.pause()
                                     player.play()
                                 }
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                 bumpHudTimer()
                             }
                         ) {
@@ -1393,7 +1398,7 @@ private fun MvPlayerTheaterModal(
                                     .coerceAtMost(durationMsState.longValue.coerceAtLeast(0L))
                                 player.seekTo(target)
                                 positionMsState.longValue = target
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                 bumpHudTimer()
                             }
                         ) {
@@ -1416,7 +1421,7 @@ private fun MvPlayerTheaterModal(
                                 interactive = hudInteractive,
                                 onTouchActiveChange = ::onControlTouchChange,
                                 onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                                     onNext()
                                     bumpHudTimer()
                                 }
@@ -1465,7 +1470,7 @@ private fun MvPlayerTheaterModal(
                         isScrubbing = true
                         val safeDur = durationMsState.longValue.coerceAtLeast(1L)
                         scrubPreviewMsState.longValue = (fraction * safeDur).roundToLong()
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                         bumpHudTimer()
                     },
                     onScrubMove = { fraction ->
@@ -1478,7 +1483,7 @@ private fun MvPlayerTheaterModal(
                             val target = (fraction * safeDur).roundToLong()
                             exoPlayer?.seekTo(target)
                             positionMsState.longValue = target
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                         }
                         isScrubbing = false
                         bumpHudTimer()
@@ -1504,7 +1509,7 @@ private fun MvPlayerTheaterModal(
                         } else {
                             forcedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         }
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        performMvHaptic(HapticFeedbackConstants.CLOCK_TICK)
                         bumpHudTimer()
                     },
                     modifier = Modifier.align(Alignment.BottomCenter)

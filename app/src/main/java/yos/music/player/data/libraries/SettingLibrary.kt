@@ -771,6 +771,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 是否开启应用内震动反馈（触感反馈），默认开启。
+     */
+    var HapticsEnabled by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_general_haptics_enabled",
+        initialValue = true
+    )
+
+    /**
      * 滑动页面时自动收缩底栏与迷你播放条（仅手机端生效）。
      */
     var AutoCollapseBottomBar by mutableDataSaverStateOf(
@@ -1346,6 +1355,7 @@ object SettingsLibrary {
         SearchResultClickAction = SEARCH_CLICK_PLAY_SINGLE
         DiagLogEnabled = true
         ColorOsLyricDiagEnabled = false
+        HapticsEnabled = true
         AudioCacheCapMb = 1024
         ImageCacheCapMb = 512
     }

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.cormor.overscroll.core.overScrollVertical
+import yos.music.player.ui.widgets.mochi.mochiScrollFadeMask
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -684,17 +688,31 @@ fun <T : Any> SonifyCascadingSubmenuOverlay(
 
                         // 主体列表区挂载 Glasmio 单一滑动高亮矩形与拖选手势（既不拦截表头点击，又天然裁在列表可视区内）
                         CompositionLocalProvider(LocalDropdownPanelDragSelect provides childDragSelect) {
-                            Column(
+                            val childCanScroll by remember(childScroll, state.isSubmenuExpanded) {
+                                derivedStateOf { state.isSubmenuExpanded && childScroll.maxValue > 0 }
+                            }
+                            Box(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .fillMaxWidth()
                                     .graphicsLayer { alpha = appearanceProgress }
-                                    .then(childDragModifier)
-                                    .dropdownPanelSlidingHighlight(childDragSelect)
-                                    .verticalScroll(childScroll, enabled = state.isSubmenuExpanded && childScroll.maxValue > 0),
+                                    .clipToBounds()
+                                    .mochiScrollFadeMask(state = childScroll, extent = 32.dp),
                             ) {
-                                SonifyCascadingMenuSeparator(horizontalInset = 12.dp)
-                                body(key)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(childDragModifier)
+                                        .dropdownPanelSlidingHighlight(childDragSelect)
+                                        .then(
+                                            if (childCanScroll) Modifier.overScrollVertical(nestedScrollToParent = false)
+                                            else Modifier
+                                        )
+                                        .verticalScroll(childScroll, enabled = childCanScroll),
+                                ) {
+                                    SonifyCascadingMenuSeparator(horizontalInset = 12.dp)
+                                    body(key)
+                                }
                             }
                         }
                     }

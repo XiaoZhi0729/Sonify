@@ -293,6 +293,9 @@ import yos.music.player.ui.widgets.audio.MusicQualityIndicator
 import yos.music.player.ui.widgets.audio.VocalSeparationPill
 import yos.music.player.ui.widgets.audio.VocalSeparationPillHeight
 import yos.music.player.ui.widgets.basic.AddToPlaylistPickerPanel
+import yos.music.player.ui.widgets.basic.ArtistPickerAvatar
+import yos.music.player.ui.widgets.basic.buildArtistPickerItems
+import yos.music.player.ui.widgets.basic.resolveArtistChoices
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.LiquidDropdownColumn
 import yos.music.player.ui.widgets.basic.LiquidDropdownLayout
@@ -663,6 +666,8 @@ internal fun NowPlaying(
     // 控件（音量条/进度条）按下与抬起：true 表示本次手势已由控件占用，
     // 外层 shell 的竖直收起拖拽需要让位。
     onControlGesture: (Boolean) -> Unit = {},
+    // 选择播放设备弹窗展开状态：展开期间禁用外层 shell 的竖直收起拖拽。
+    onAudioOutputPopupExpandedChanged: (Boolean) -> Unit = {},
     // 外壳封面 morph：上报全屏 Album 封面节点的 LayoutCoordinates，
     // 由外壳在绘制阶段换算到外壳坐标系，得到帧间不变量。
     albumCoverCoordsOnChanged: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {},
@@ -726,6 +731,7 @@ internal fun NowPlaying(
     AudioOutputPopupHost(
         state = audioOutputHostState,
         modifier = modifier,
+        onExpandedChanged = onAudioOutputPopupExpandedChanged,
     ) {
     CompositionLocalProvider(
         LocalLyricsShareHost provides lyricsShareHostState,
@@ -2972,7 +2978,7 @@ internal fun ActionButtonsRow(
 }
 
 /** 更多菜单的二级级联子段落。 */
-private enum class MoreSection { Speed, Sleep, Playlists }
+private enum class MoreSection { Artist, Speed, Sleep, Playlists }
 
 /** 倍速候选（与改造前底部弹层的取值逐值一致）。*/
 private val MoreSpeedOptions = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
@@ -3024,8 +3030,15 @@ private fun NowPlayingMoreMenu(
     val sleepTitle = stringResource(id = R.string.nowplaying_menu_sleep_timer)
     // 当前曲：前往艺人 / 前往专辑 / 添加至歌单 的目标（切歌时跟随重组）
     val currentSong = MediaController.musicPlaying.value
-    val artistName = currentSong?.artistsName?.trim().orEmpty()
-    val showArtist = artistName.isNotEmpty() && artistName != defaultArtistsName
+    val goArtistTitle = stringResource(R.string.song_menu_go_artist)
+    val artistChoices = remember(currentSong?.mediaId, currentSong?.artistsName) {
+        resolveArtistChoices(currentSong?.artistsName)
+    }
+    val showArtist = artistChoices.isNotEmpty()
+    val hasMultipleArtists = artistChoices.size > 1
+    val artistItems = remember(currentSong?.mediaId, artistChoices) {
+        if (hasMultipleArtists) buildArtistPickerItems(currentSong, artistChoices) else emptyList()
+    }
     // 专辑标识：在线曲靠 hash（身份表在播放链解析时已登记 albumId），本地曲靠专辑名。
     // 组合期不做任何查询，两条线索任一非空就放行——具体解析与失败提示由外壳回调负责。
     val showAlbum = currentSong != null &&
@@ -3067,6 +3080,11 @@ private fun NowPlayingMoreMenu(
                 enableDragSelect = { sectionKey -> sectionKey != MoreSection.Sleep },
                 header = { sectionKey, headerState ->
                     when (sectionKey) {
+                        MoreSection.Artist -> SonifyCascadingSubmenuHeader(
+                            title = goArtistTitle,
+                            headerState = headerState,
+                            leadingIcon = painterResource(R.drawable.ic_song_recognition),
+                        )
                         MoreSection.Playlists -> SonifyCascadingSubmenuHeader(
                             title = playlistsTitle,
                             headerState = headerState,
@@ -3086,6 +3104,36 @@ private fun NowPlayingMoreMenu(
                 },
                 body = { sectionKey ->
                     when (sectionKey) {
+                        MoreSection.Artist -> {
+                            val rowTextColor = Color.Black withNight Color.White
+                            artistItems.forEachIndexed { index, item ->
+                                LiquidDropdownRow(
+                                    text = item.name,
+                                    selected = false,
+                                    isFirst = index == 0,
+                                    isLast = index == artistItems.lastIndex,
+                                    showSelectedIcon = false,
+                                    verticalPadding = 8.dp,
+                                    marquee = true,
+                                    leading = {
+                                        ArtistPickerAvatar(item = item, size = 28.dp)
+                                    },
+                                    trailing = {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_action_next),
+                                            contentDescription = null,
+                                            modifier = Modifier.height(9.dp),
+                                            tint = rowTextColor.copy(alpha = 0.45f),
+                                        )
+                                    },
+                                    onClick = {
+                                        Vibrator.click(context)
+                                        onOpenArtist(item.name)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
                         MoreSection.Playlists -> {
                             currentSong?.let { song ->
                                 AddToPlaylistPickerPanel(
@@ -3134,19 +3182,41 @@ private fun NowPlayingMoreMenu(
             onFitsOnScreen = { fits -> dragSelect.fitsOnScreen = fits }
         ) {
             if (showArtist) {
-                LiquidDropdownRow(
-                    text = stringResource(R.string.song_menu_go_artist),
-                    selected = false,
-                    isFirst = true,
-                    showSelectedIcon = false,
-                    leadingIcon = painterResource(R.drawable.ic_song_recognition),
-                    modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
-                    onClick = {
-                        Vibrator.click(context)
-                        onOpenArtist(artistName)
-                        onDismiss()
+                if (hasMultipleArtists) {
+                    CompositionLocalProvider(LocalMenuEntryAutoNavigateDelayMillis provides 500L) {
+                        MoreEntryRow(
+                            title = goArtistTitle,
+                            value = null,
+                            leadingIcon = painterResource(R.drawable.ic_song_recognition),
+                            isFirst = true,
+                            modifier = Modifier
+                                .cascadingSourceRowBounds(
+                                    state = cascading,
+                                    key = MoreSection.Artist,
+                                    isFirst = true,
+                                )
+                                .graphicsLayer { alpha = cascading.parentRowAlpha(MoreSection.Artist) },
+                            onClick = {
+                                Vibrator.click(context)
+                                cascading.toggle(MoreSection.Artist)
+                            }
+                        )
                     }
-                )
+                } else {
+                    LiquidDropdownRow(
+                        text = goArtistTitle,
+                        selected = false,
+                        isFirst = true,
+                        showSelectedIcon = false,
+                        leadingIcon = painterResource(R.drawable.ic_song_recognition),
+                        modifier = Modifier.graphicsLayer { alpha = cascading.parentContentAlpha() },
+                        onClick = {
+                            Vibrator.click(context)
+                            onOpenArtist(artistChoices.first())
+                            onDismiss()
+                        }
+                    )
+                }
             }
             if (showAlbum) {
                 LiquidDropdownRow(

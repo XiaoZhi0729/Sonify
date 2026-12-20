@@ -1,108 +1,169 @@
 package yos.music.player.ui.widgets.audiooutput
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import kotlin.math.roundToInt
 import yos.music.player.R
 import yos.music.player.code.usb.UsbExclusiveController
-import yos.music.player.ui.pages.settings.audio.UsbFixedVolumeConfirmation
-import yos.music.player.ui.widgets.liquid.YosSwitch
+import yos.music.player.code.usb.UsbExclusiveState
 import yos.music.player.ui.widgets.liquid.YosSlider
-import androidx.compose.material3.Text
+import yos.music.player.ui.widgets.liquid.YosSwitch
+import yos.music.player.ui.widgets.mochi.mochiPressDeform
 
 @Composable
-internal fun UsbExclusiveQuickControls(contentColor: Color, secondaryColor: Color) {
-    val context = LocalContext.current
-    val state by UsbExclusiveController.state.collectAsState()
-    LaunchedEffect(context) { UsbExclusiveController.init(context) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(stringResource(R.string.usb_exclusive_title), color = contentColor, fontSize = 15.sp)
-                Text(usbExclusiveStatusText(state), color = secondaryColor, fontSize = 12.sp)
-            }
-            YosSwitch(
-                checked = state.enabled,
-                onCheckedChange = { UsbExclusiveController.setEnabled(it) },
-                checkedState = { state.enabled },
-                switchHeight = 25.dp,
-            )
-        }
-        if (state.enabled) {
+internal fun UsbExclusiveHeaderRow(
+    state: UsbExclusiveState,
+    contentColor: Color,
+    secondaryColor: Color,
+    backdrop: GlasmioBackdrop,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
-                text = state.deviceName ?: stringResource(R.string.usb_no_device),
-                color = contentColor, fontSize = 14.sp,
+                text = stringResource(R.string.usb_exclusive_title),
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
             )
-            state.outputFormat?.let {
-                Text(usbOutputFormatWithBadgeText(state), color = secondaryColor, fontSize = 12.sp)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.usb_effective_volume),
-                    color = secondaryColor,
-                    fontSize = 12.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(usbVolumeDisplayText(state), color = contentColor, fontSize = 12.sp)
-            }
             Text(
-                stringResource(
-                    when (state.volumeControlPath) {
-                        yos.music.player.code.usb.UsbVolumeControlPath.HARDWARE -> R.string.usb_volume_path_hardware
-                        yos.music.player.code.usb.UsbVolumeControlPath.SOFTWARE -> R.string.usb_volume_path_software
-                        null -> R.string.usb_volume_path_waiting
-                    },
-                ),
+                text = usbExclusiveStatusText(state),
                 color = secondaryColor,
                 fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        }
+        YosSwitch(
+            checked = state.enabled,
+            onCheckedChange = { UsbExclusiveController.setEnabled(it) },
+            checkedState = { state.enabled },
+            switchHeight = 25.dp,
+            glasmioBackdrop = backdrop,
+        )
+    }
+}
+
+@Composable
+internal fun UsbExclusiveActiveControls(
+    state: UsbExclusiveState,
+    contentColor: Color,
+    secondaryColor: Color,
+    backdrop: GlasmioBackdrop,
+) {
+    val volumePercent = (state.softwareVolume * 100f).roundToInt()
+    val reconnectShape = remember { Capsule() }
+    val reconnectInteraction = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                stringResource(R.string.usb_software_volume),
+                    text = stringResource(R.string.usb_software_volume),
                     color = secondaryColor,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     modifier = Modifier.weight(1f),
                 )
-                Text("${(state.softwareVolume * 100f).roundToInt()}%", color = secondaryColor, fontSize = 12.sp)
+                Text(
+                    text = "$volumePercent%",
+                    color = contentColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
             }
             YosSlider(
                 value = { state.softwareVolume },
                 onValueChange = UsbExclusiveController::setUsbAttenuation,
                 valueRange = 0f..1f,
+                glasmioBackdrop = backdrop,
             )
-            state.devices.forEach { device ->
-                if (device.id != state.selectedDeviceId) Text(
-                    text = device.name, color = contentColor, fontSize = 14.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { UsbExclusiveController.selectDevice(device.id) }.padding(vertical = 8.dp),
-                )
-            }
-            if (state.volumeControlPath == yos.music.player.code.usb.UsbVolumeControlPath.SOFTWARE && state.outputFormat != null) {
-                Text(stringResource(R.string.usb_fixed_volume_hint), color = secondaryColor, fontSize = 12.sp)
-            }
-            Text(
-                text = stringResource(R.string.usb_retry), color = contentColor, fontSize = 14.sp,
-                modifier = Modifier.fillMaxWidth().clickable(onClick = UsbExclusiveController::retry).padding(vertical = 10.dp),
-            )
-            Text(stringResource(R.string.usb_exclusive_effects_note), color = secondaryColor, fontSize = 12.sp)
         }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .mochiPressDeform(scale = 0.97f)
+                .clip(reconnectShape)
+                .background(contentColor.copy(alpha = 0.12f))
+                .clickable(
+                    role = Role.Button,
+                    interactionSource = reconnectInteraction,
+                    indication = null,
+                    onClick = UsbExclusiveController::retry,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.usb_retry),
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
         usbExclusiveErrorText(state)?.let { error ->
-            Text(error, color = secondaryColor, fontSize = 12.sp)
+            Text(
+                text = error,
+                color = secondaryColor,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
-    UsbFixedVolumeConfirmation(state)
 }

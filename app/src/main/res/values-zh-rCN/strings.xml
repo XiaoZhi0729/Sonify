@@ -1350,4 +1350,6 @@
     <string name="equalizer_spoken_word">播客与有声书</string>
     <string name="equalizer_treble_boost">高音增强</string>
     <string name="equalizer_vocal">人声突出</string>
+    <string name="settings_general_haptics_title">震动反馈</string>
+    <string name="settings_general_haptics_desc">开启或关闭应用内的点击、长按与滑动震动反馈</string>
 </resources>

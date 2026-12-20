@@ -57,6 +57,7 @@ import com.kyant.capsule.path.toPath
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import kotlin.math.PI
 import kotlin.math.abs
@@ -182,7 +183,7 @@ internal class MochiHaptics(private val view: View, private val profile: MochiHa
     private fun caps(): MochiVibratorCaps = MochiVibratorCaps.get(view.context)
 
     fun tick() {
-        if (profile == MochiHapticProfile.Off) return
+        if (profile == MochiHapticProfile.Off || !SettingsLibrary.HapticsEnabled) return
         val now = SystemClock.uptimeMillis()
         if (now - lastTickAt < TickGapMillis) return
         lastTickAt = now
@@ -202,7 +203,7 @@ internal class MochiHaptics(private val view: View, private val profile: MochiHa
 
     /** 确认一个选择（开关拨动、松手选中）：一下轻 click。IosLike 和 Rich 都震 */
     fun confirm() {
-        if (profile == MochiHapticProfile.Off) return
+        if (profile == MochiHapticProfile.Off || !SettingsLibrary.HapticsEnabled) return
         val c = caps()
         if (!primitive(c.vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, c.clickOk)) {
             perform(
@@ -217,7 +218,7 @@ internal class MochiHaptics(private val view: View, private val profile: MochiHa
 
     /** 越过阈值（下拉刷新触发）：一下轻 click */
     fun threshold() {
-        if (profile == MochiHapticProfile.Off) return
+        if (profile == MochiHapticProfile.Off || !SettingsLibrary.HapticsEnabled) return
         val c = caps()
         if (!primitive(c.vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.6f, c.clickOk)) {
             perform(

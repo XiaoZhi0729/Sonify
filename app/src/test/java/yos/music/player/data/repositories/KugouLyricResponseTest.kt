@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import yos.music.player.native.buildSearchLyricParams
 
 class KugouLyricResponseTest {
     @Test
@@ -42,5 +43,12 @@ class KugouLyricResponseTest {
         )
 
         assertNull(response.translation)
+    }
+
+    @Test
+    fun searchLyricParamsIncludeManYesAndLowercaseHash() {
+        val params = buildSearchLyricParams("AbCdEf0123")
+
+        assertEquals(mapOf("hash" to "abcdef0123", "man" to "yes"), params)
     }
 }

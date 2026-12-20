@@ -738,4 +738,31 @@ class YosLrcFactoryTest {
 
         assertEquals(listOf(false, false, true, true, false, false), MediaViewModelObject.otherSideForLines.toList())
     }
+
+    @Test
+    fun extractTranslationLrcSkipsMetadataRowWhenSlotsAreOmitted() {
+        val languageJson = """{"content":[{"language":0,"lyricContent":[["译文一"],["译文二"]]}]}"""
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val lrc = factory.extractTranslationLrcFromKrc(
+            """
+                [language:$encoded]
+                [0,500]原曲歌手：歌手名
+                [1000,1000]<0,500,0>First<500,500,0>line
+                [3000,1000]<0,500,0>Second<500,500,0>line
+            """.trimIndent()
+        )
+
+        assertEquals("[00:01.000]译文一\n[00:03.000]译文二\n", lrc)
+    }
+
+    @Test
+    fun extractTranslationLrcHandlesLeadingBom() {
+        val languageJson = """{"content":[{"language":0,"lyricContent":[["你好"]]}]}"""
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val lrc = factory.extractTranslationLrcFromKrc(
+            "\uFEFF[language:$encoded]\n[1000,2000]<0,500,0>H<500,500,0>i"
+        )
+
+        assertEquals("[00:01.000]你好\n", lrc)
+    }
 }

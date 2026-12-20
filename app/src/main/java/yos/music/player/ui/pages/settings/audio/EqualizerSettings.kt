@@ -1,6 +1,16 @@
 package yos.music.player.ui.pages.settings.audio
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,15 +19,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +48,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -52,12 +72,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.kyant.capsule.ContinuousRoundedRectangle
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.equalizer.EqualizerBands
+import yos.music.player.code.equalizer.EqualizerConfiguration
 import yos.music.player.code.equalizer.EqualizerPreset
 import yos.music.player.code.equalizer.EqualizerResponse
 import yos.music.player.code.equalizer.EqualizerRuntime
@@ -67,7 +89,6 @@ import yos.music.player.data.libraries.SavedEqualizerPreset
 import yos.music.player.ui.navigation.popBackStackSafely
 import yos.music.player.ui.pages.settings.Divider
 import yos.music.player.ui.pages.settings.GroupSpacer
-import yos.music.player.ui.pages.settings.LabelItem
 import yos.music.player.ui.pages.settings.ListFooter
 import yos.music.player.ui.pages.settings.ListHeader
 import yos.music.player.ui.pages.settings.SettingBackground
@@ -103,6 +124,7 @@ internal fun EqualizerSettingsContent(onBack: () -> Unit) {
             EqualizerSettingsStore.flush()
         }
     }
+    val isFlat by equalizerValue("is-flat") { it.config.isFlat }
     var showPresets by remember { mutableStateOf(false) }
     var gainEdit by remember { mutableStateOf<GainEdit?>(null) }
     var nameEdit by remember { mutableStateOf<PresetNameEdit?>(null) }
@@ -114,12 +136,16 @@ internal fun EqualizerSettingsContent(onBack: () -> Unit) {
             title = stringResource(R.string.equalizer_title),
             onBack = onBack,
             titleHorizontalPadding = 34.5.dp,
-            rightBarIcon = {
-                TitleBarIcon(
-                    icon = Icons.Rounded.RestartAlt,
-                    contentDescription = stringResource(R.string.equalizer_reset_curve),
-                    onBack = EqualizerSettingsStore::resetCurve,
-                )
+            rightBarIcon = if (!isFlat) {
+                {
+                    TitleBarIcon(
+                        icon = Icons.Rounded.RestartAlt,
+                        contentDescription = stringResource(R.string.equalizer_reset_curve),
+                        onBack = EqualizerSettingsStore::resetCurve,
+                    )
+                }
+            } else {
+                null
             },
         ) {
             item("equalizer-enabled") { EqualizerEnabledSection() }
@@ -179,7 +205,9 @@ private fun EqualizerEnabledSection() {
             title = stringResource(R.string.equalizer_enabled),
             desc = stringResource(if (enabled) R.string.equalizer_enabled_hint else R.string.equalizer_disabled_hint),
             checkedLambda = { enabled },
-            onClick = { EqualizerSettingsStore.setEnabled(!enabled) },
+            onClick = {
+                EqualizerSettingsStore.setEnabled(!EqualizerSettingsStore.state.value.config.enabled)
+            },
         )
     }
 }
@@ -193,6 +221,7 @@ private fun EqualizerOutputCard(onEdit: (GainEdit) -> Unit) {
             EqualizerResponse.compensationDb(config, sampleRate)
         }
     }
+    val compensationActive = config.enabled && compensation > 0.05
     Column(Modifier.fillMaxWidth()) {
         EqualizerPreampRow(onEdit)
         Divider()
@@ -203,28 +232,37 @@ private fun EqualizerOutputCard(onEdit: (GainEdit) -> Unit) {
             OutputReadout(
                 label = stringResource(R.string.equalizer_auto_headroom),
                 value = formatDb(-compensation.toFloat()),
+                emphasized = false,
             )
             OutputReadout(
                 label = stringResource(R.string.equalizer_effective_preamp),
                 value = formatDb(config.preampDb - compensation.toFloat()),
+                emphasized = compensationActive,
             )
         }
     }
 }
 
 @Composable
-private fun OutputReadout(label: String, value: String) {
+private fun OutputReadout(label: String, value: String, emphasized: Boolean) {
+    val foreground = MaterialTheme.colorScheme.onBackground
+    val valueColor by animateColorAsState(
+        targetValue = if (emphasized) MaterialTheme.colorScheme.primary else foreground.copy(alpha = 0.80f),
+        animationSpec = tween(220),
+        label = "eq-output-readout-color",
+    )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             label,
             modifier = Modifier.weight(1f),
             fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+            color = foreground.copy(alpha = 0.65f),
         )
         Text(
             value,
             fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.80f),
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+            color = valueColor,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         )
     }
@@ -233,19 +271,89 @@ private fun OutputReadout(label: String, value: String) {
 @Composable
 private fun EqualizerPreampRow(onEdit: (GainEdit) -> Unit) {
     val value by equalizerValue("preamp") { it.config.preampDb }
+    val enabled by equalizerValue("preamp-enabled") { it.config.enabled }
+    val isDark = isFlamingoInDarkMode()
+    val foreground = MaterialTheme.colorScheme.onBackground
+    val primary = MaterialTheme.colorScheme.primary
     val title = stringResource(R.string.equalizer_preamp)
+    val zeroLabel = stringResource(R.string.equalizer_zero_band)
     val valueLabel = formatDb(value)
     val editLabel = stringResource(R.string.equalizer_edit_gain, title, valueLabel)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.5.dp).padding(top = 9.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    val neutralPillBg = foreground.copy(alpha = if (isDark) 0.11f else 0.07f)
+    val valuePillBg by animateColorAsState(
+        targetValue = if (enabled) primary.copy(alpha = if (isDark) 0.18f else 0.11f) else neutralPillBg,
+        animationSpec = tween(220),
+        label = "eq-preamp-pill-bg",
+    )
+    val valueColor by animateColorAsState(
+        targetValue = if (enabled) primary else foreground.copy(alpha = if (isDark) 0.56f else 0.48f),
+        animationSpec = tween(220),
+        label = "eq-preamp-pill-color",
+    )
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.5.dp).padding(top = 12.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                title,
+                Modifier.weight(1f),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            AnimatedVisibility(
+                visible = abs(value) >= 0.05f,
+                enter = fadeIn(tween(180)) + expandHorizontally(expandFrom = Alignment.End),
+                exit = fadeOut(tween(140)) + shrinkHorizontally(shrinkTowards = Alignment.End),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                        .mochiPressDeform()
+                        .clip(ContinuousRoundedRectangle(999.dp))
+                        .background(neutralPillBg)
+                        .clickable(role = Role.Button) {
+                            EqualizerSettingsStore.setPreamp(0f)
+                            EqualizerSettingsStore.flush()
+                        }
+                        .semantics { contentDescription = zeroLabel }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        zeroLabel,
+                        color = foreground.copy(alpha = 0.85f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
             Box(
-                Modifier.defaultMinSize(minHeight = 44.dp).mochiPressDeform()
+                Modifier
+                    .defaultMinSize(minWidth = 76.dp, minHeight = 36.dp)
+                    .mochiPressDeform()
+                    .clip(ContinuousRoundedRectangle(999.dp))
+                    .background(valuePillBg)
                     .clickable(role = Role.Button) { onEdit(GainEdit(null, value)) }
                     .semantics { contentDescription = editLabel }
-                    .testTag("equalizer-value-preamp").padding(start = 16.dp),
+                    .testTag("equalizer-value-preamp")
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(valueLabel, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp) }
+            ) {
+                Text(
+                    valueLabel,
+                    color = valueColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+            }
         }
         YosSlider(
             value = { value },
@@ -253,7 +361,11 @@ private fun EqualizerPreampRow(onEdit: (GainEdit) -> Unit) {
             valueRange = -12f..6f,
             origin = 0f,
             onValueChangeFinished = EqualizerSettingsStore::flush,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }.testTag("equalizer-slider-preamp"),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .semantics { contentDescription = title }
+                .testTag("equalizer-slider-preamp"),
         )
     }
 }
@@ -271,25 +383,93 @@ private fun EqualizerPresetSection(onChoose: () -> Unit, onSave: () -> Unit, onM
         PresetSummary(it.selectedPresetId, it.savedPresets, it.editingPresetId, it.canUndoDelete)
     }
     val managed = summary.saved.firstOrNull { it.id == (summary.editingId ?: summary.selectedId) }
+    val primary = MaterialTheme.colorScheme.primary
+    val foreground = MaterialTheme.colorScheme.onBackground
+
     EqualizerCard {
-        LabelItem(
-            title = selectedPresetLabel(summary.selectedId, summary.saved),
-            desc = stringResource(R.string.equalizer_choose_preset),
-            showArrow = false,
-            onClick = onChoose,
-        )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.5.dp).padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            EqualizerButton(stringResource(R.string.equalizer_save_preset), Modifier.weight(1f), primary = true, onClick = onSave)
-            if (managed != null) EqualizerButton(stringResource(R.string.equalizer_manage_preset), Modifier.weight(1f), onClick = { onManage(managed.id) })
-        }
-        if (summary.canUndo) {
-            Divider()
-            LabelItem(
-                title = stringResource(R.string.equalizer_preset_deleted),
-                trailingValue = { stringResource(R.string.equalizer_undo) },
-                showArrow = false,
-                onClick = EqualizerSettingsStore::undoDelete,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .mochiPressDeform()
+                .clickable(role = Role.Button, onClick = onChoose)
+                .padding(horizontal = 18.5.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = selectedPresetLabel(summary.selectedId, summary.saved),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.equalizer_choose_preset),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.UnfoldMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(20.dp),
             )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.5.dp)
+                .padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            EqualizerButton(
+                stringResource(R.string.equalizer_save_preset),
+                Modifier.weight(1f),
+                primary = true,
+                onClick = onSave,
+            )
+            if (managed != null) {
+                EqualizerButton(
+                    stringResource(R.string.equalizer_manage_preset),
+                    Modifier.weight(1f),
+                    onClick = { onManage(managed.id) },
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = summary.canUndo,
+            enter = fadeIn(tween(200)) + expandVertically(),
+            exit = fadeOut(tween(150)) + shrinkVertically(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Divider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mochiPressDeform()
+                        .clickable(role = Role.Button, onClick = EqualizerSettingsStore::undoDelete)
+                        .padding(horizontal = 18.5.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.equalizer_preset_deleted),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 15.sp,
+                        color = foreground,
+                    )
+                    Text(
+                        text = stringResource(R.string.equalizer_undo),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primary,
+                    )
+                }
+            }
         }
     }
 }
@@ -341,9 +521,18 @@ internal fun parseEqualizerGain(text: String, range: ClosedFloatingPointRange<Fl
     text.trim().replace('−', '-').replace('，', ',').replace(',', '.').toFloatOrNull()
         ?.takeIf { it.isFinite() && it in range }
 
+private data class PresetPickerState(
+    val selectedId: String,
+    val saved: List<SavedEqualizerPreset>,
+    val draftGains: List<Float>,
+)
+
 @Composable
 private fun EqualizerPresetPicker(onDismiss: () -> Unit) {
-    val summary by equalizerValue("preset-picker") { it.selectedPresetId to it.savedPresets }
+    val summary by equalizerValue("preset-picker") {
+        PresetPickerState(it.selectedPresetId, it.savedPresets, it.draft.gainsDb)
+    }
+    val sampleRate by EqualizerRuntime.sampleRate.collectAsState()
     SonifyDialog(
         title = stringResource(R.string.equalizer_choose_preset),
         onDismissRequest = onDismiss,
@@ -356,18 +545,33 @@ private fun EqualizerPresetPicker(onDismiss: () -> Unit) {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                 PresetGroupLabel(stringResource(R.string.equalizer_builtin_presets))
                 EqualizerPreset.entries.filter { it != EqualizerPreset.Custom }.forEach { preset ->
-                    EqualizerPresetRow(stringResource(presetLabel(preset.id)), summary.first == preset.id) {
+                    EqualizerPresetRow(
+                        label = stringResource(presetLabel(preset.id)),
+                        selected = summary.selectedId == preset.id,
+                        gainsDb = preset.gainsDb,
+                        sampleRate = sampleRate,
+                    ) {
                         EqualizerSettingsStore.selectPreset(preset.id)
                         onDismiss()
                     }
                 }
                 PresetGroupLabel(stringResource(R.string.equalizer_your_presets))
-                EqualizerPresetRow(stringResource(R.string.equalizer_custom), summary.first == "custom") {
+                EqualizerPresetRow(
+                    label = stringResource(R.string.equalizer_custom),
+                    selected = summary.selectedId == "custom",
+                    gainsDb = summary.draftGains,
+                    sampleRate = sampleRate,
+                ) {
                     EqualizerSettingsStore.selectPreset("custom")
                     onDismiss()
                 }
-                summary.second.forEach { preset ->
-                    EqualizerPresetRow(preset.name, summary.first == preset.id) {
+                summary.saved.forEach { preset ->
+                    EqualizerPresetRow(
+                        label = preset.name,
+                        selected = summary.selectedId == preset.id,
+                        gainsDb = preset.gainsDb,
+                        sampleRate = sampleRate,
+                    ) {
                         EqualizerSettingsStore.selectPreset(preset.id)
                         onDismiss()
                     }
@@ -383,16 +587,103 @@ private fun PresetGroupLabel(text: String) {
 }
 
 @Composable
-private fun EqualizerPresetRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun EqualizerPresetRow(
+    label: String,
+    selected: Boolean,
+    gainsDb: List<Float>,
+    sampleRate: Int,
+    onClick: () -> Unit,
+) {
     val primary = MaterialTheme.colorScheme.primary
+    val foreground = MaterialTheme.colorScheme.onBackground
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) primary.copy(alpha = 0.09f) else Color.Transparent,
+        animationSpec = tween(160),
+        label = "eq-preset-row-bg",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) primary else foreground,
+        animationSpec = tween(160),
+        label = "eq-preset-row-label",
+    )
     Row(
-        Modifier.fillMaxWidth().mochiPressDeform().clickable(role = Role.RadioButton, onClick = onClick)
-            .background(if (selected) primary.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Transparent, ContinuousRoundedRectangle(12.dp))
-            .padding(horizontal = 12.dp, vertical = 13.dp),
+        Modifier
+            .fillMaxWidth()
+            .mochiPressDeform()
+            .clip(ContinuousRoundedRectangle(12.dp))
+            .background(rowBg)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(label, Modifier.weight(1f), fontSize = 16.sp, color = if (selected) primary else MaterialTheme.colorScheme.onBackground)
-        if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.equalizer_selected), tint = primary)
+        Text(
+            label,
+            Modifier.weight(1f),
+            fontSize = 15.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        PresetSparkline(
+            gainsDb = gainsDb,
+            sampleRate = sampleRate,
+            accent = if (selected) primary else foreground.copy(alpha = 0.42f),
+        )
+        Box(modifier = Modifier.width(20.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+            ) {
+                Icon(
+                    Icons.Rounded.Check,
+                    stringResource(R.string.equalizer_selected),
+                    tint = primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetSparkline(
+    gainsDb: List<Float>,
+    sampleRate: Int,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val curve = remember(gainsDb, sampleRate) {
+        EqualizerResponse.bandResponseCurve(
+            config = EqualizerConfiguration(enabled = true, preampDb = 0f, gainsDb = gainsDb),
+            sampleRate = sampleRate,
+            sampleCount = 32,
+        )
+    }
+    val baselineColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
+    Canvas(modifier = modifier.width(38.dp).height(18.dp)) {
+        val midY = size.height / 2f
+        drawLine(
+            color = baselineColor,
+            start = Offset(0f, midY),
+            end = Offset(size.width, midY),
+            strokeWidth = 0.75.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        if (curve.isEmpty()) return@Canvas
+        val path = Path()
+        curve.forEachIndexed { index, db ->
+            val x = size.width * index / curve.lastIndex
+            val y = EqualizerCurveGeometry.gainToYFraction(db, minDb = -14f, maxDb = 14f) * size.height
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = accent,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
@@ -510,7 +801,7 @@ private fun presetLabel(id: String): Int = when (id) {
 internal fun formatDb(value: Float): String = String.format(
     LocalConfiguration.current.locales[0],
     "%+.1f dB",
-    if (kotlin.math.abs(value) < 0.05f) 0f else value,
+    if (abs(value) < 0.05f) 0f else value,
 )
 
 internal fun formatFrequency(hz: Double): String = if (hz >= 1_000) {

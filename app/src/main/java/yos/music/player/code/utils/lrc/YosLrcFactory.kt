@@ -112,10 +112,11 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         val entries = mutableListOf<LyricEntry>()
         val lineRegex = Regex("^\\[(-?\\d+),(-?\\d+)\\](.*)$")
         val wordRegex = Regex("<(-?\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)")
-        val numericRowCount = krcText.lineSequence().count { lineRegex.matches(it.trim()) }
+        val cleanedKrcText = krcText.removePrefix("\uFEFF")
+        val numericRowCount = cleanedKrcText.lineSequence().count { lineRegex.matches(it.trim()) }
         var sourceRowOrdinal = 0
         var lyricRowOrdinal = 0
-        krcText.lineSequence().forEach { rawLine ->
+        cleanedKrcText.lineSequence().forEach { rawLine ->
             val match = lineRegex.find(rawLine.trim()) ?: return@forEach
             val rowOrdinal = sourceRowOrdinal++
             val start = match.groupValues[1].toFloat()
@@ -162,10 +163,25 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         val translationEntry = embeddedLanguageEntries(krcText)
             .firstOrNull { it.language != 1 && !it.syllableStyle && it.hasText }
             ?: return null
-        val timestampRegex = Regex("^\\[(-?\\d+),(-?\\d+)]")
-        val timestamps = krcText.lineSequence()
-            .mapNotNull { timestampRegex.find(it.trim())?.groupValues?.get(1)?.toLongOrNull() }
-            .toList()
+        val lineRegex = Regex("^\\[(-?\\d+),(-?\\d+)](.*)$")
+        val wordRegex = Regex("<(-?\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)")
+        val numericTimestamps = mutableListOf<Long>()
+        val lyricTimestamps = mutableListOf<Long>()
+        krcText.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
+            val match = lineRegex.find(rawLine.trim()) ?: return@forEach
+            val startMs = match.groupValues[1].toLongOrNull() ?: return@forEach
+            numericTimestamps += startMs
+            val words = wordRegex.findAll(match.groupValues[3]).toList()
+            val lineText = words.joinToString("") { it.groupValues[3] }
+            if (words.isNotEmpty() && !lineText.isNonLyricMetadata()) {
+                lyricTimestamps += startMs
+            }
+        }
+        val timestamps = if (translationEntry.rows.size >= numericTimestamps.size) {
+            numericTimestamps
+        } else {
+            lyricTimestamps
+        }
         val sb = StringBuilder()
         translationEntry.rows.forEachIndexed { index, row ->
             val text = row.joinToString(" ").trim()
@@ -352,9 +368,10 @@ class YosLrcFactory(private val formatText: Boolean = true) {
      * `"language":0` 子串，按对象抽取会把外层当条目、取到第一个 lyricContent。
      */
     private fun embeddedLanguageEntries(krcText: String): List<EmbeddedLanguageEntry> {
-        val encoded = krcText.lineSequence()
-            .mapNotNull { Regex("^\\[language:([^]]+)]$").find(it.trim())?.groupValues?.get(1) }
-            .firstOrNull() ?: return emptyList()
+        val encoded = Regex("\\[language:([^\\]]+)]")
+            .find(krcText.removePrefix("\uFEFF"))
+            ?.groupValues?.get(1)
+            ?: return emptyList()
         val decoded = Base64Codec.decode(encoded)?.toString(Charsets.UTF_8) ?: return emptyList()
         val contentKey = decoded.indexOf("\"content\"")
         if (contentKey == -1) return emptyList()

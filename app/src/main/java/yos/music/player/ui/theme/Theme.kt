@@ -22,7 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import io.github.neoruaa.glasmio.core.GlassAppearance
@@ -32,6 +35,7 @@ import io.github.neoruaa.glasmio.core.LocalGlasmioDisplayCutoutFixEnabled
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.ui.widgets.basic.ArtistPickerPopoverHost
 import yos.music.player.ui.widgets.basic.SongNameCopyPopoverHost
 import yos.music.player.ui.widgets.basic.SonifyDialogHost
 import yos.music.player.ui.widgets.basic.YosWrapper
@@ -314,6 +318,13 @@ fun YosMusicTheme(
         )
     }
     val glasmioShapes = remember { GlasmioShapes() }
+    val baseHapticFeedback = LocalHapticFeedback.current
+    val gatedHapticFeedback = remember(baseHapticFeedback) {
+        GatedHapticFeedback(
+            delegate = baseHapticFeedback,
+            isEnabled = { SettingsLibrary.HapticsEnabled },
+        )
+    }
 
     // 关闭 Glasmio 自动刘海/Insets 修复：Sonify 已由 MainActivity.enableEdgeToEdge() +
     // ProvideRawWindowInsets + StatusBarTopPin 统一接管，避免覆盖宿主 WindowInsetsAnimation 回调。
@@ -333,10 +344,25 @@ fun YosMusicTheme(
                     LocalTextSelectionColors provides TransparentSelectionColors,
                     LocalOverscrollFactory provides null,
                     LocalMonetThemeStatus provides monetStatus,
+                    LocalHapticFeedback provides gatedHapticFeedback,
                 ) {
-                    SonifyDialogHost { SongNameCopyPopoverHost(content) }
+                    SonifyDialogHost {
+                        SongNameCopyPopoverHost {
+                            ArtistPickerPopoverHost(content)
+                        }
+                    }
                 }
             }
         )
+    }
+}
+
+internal class GatedHapticFeedback(
+    private val delegate: HapticFeedback,
+    private val isEnabled: () -> Boolean,
+) : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+        if (!isEnabled()) return
+        delegate.performHapticFeedback(hapticFeedbackType)
     }
 }

@@ -1220,4 +1220,6 @@
     <string name="equalizer_spoken_word">Podcast 與有聲書</string>
     <string name="equalizer_treble_boost">高音增強</string>
     <string name="equalizer_vocal">人聲突出</string>
+    <string name="settings_general_haptics_title">震動回饋</string>
+    <string name="settings_general_haptics_desc">開啟或關閉應用程式內的點擊、長按與滑動震動回饋</string>
 </resources>

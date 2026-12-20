@@ -7,11 +7,13 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.runtime.Stable
+import yos.music.player.data.libraries.SettingsLibrary
 
 @Stable
 class Vibrator {
     companion object {
         fun tick(context: Context) {
+            if (!SettingsLibrary.HapticsEnabled) return
             runCatching {
                 val vibrator =
                     context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
@@ -32,6 +34,7 @@ class Vibrator {
         }
 
         fun click(context: Context) {
+            if (!SettingsLibrary.HapticsEnabled) return
             val vibrator =
                 context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -46,6 +49,7 @@ class Vibrator {
         }
 
         fun longClick(context: Context) {
+            if (!SettingsLibrary.HapticsEnabled) return
             val vibrator =
                 context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -60,6 +64,7 @@ class Vibrator {
         }
 
         fun doubleClick(context: Context) {
+            if (!SettingsLibrary.HapticsEnabled) return
             val vibrator =
                 context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

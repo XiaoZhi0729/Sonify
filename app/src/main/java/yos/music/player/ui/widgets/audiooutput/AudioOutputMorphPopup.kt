@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -313,6 +314,7 @@ internal fun AudioOutputPopupHost(
     state: AudioOutputPopupHostState,
     modifier: Modifier = Modifier,
     scrimColor: Color = Color.Black.copy(alpha = 0.2f),
+    onExpandedChanged: (Boolean) -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
 ) {
     CompositionLocalProvider(LocalAudioOutputPopupHost provides state) {
@@ -325,6 +327,7 @@ internal fun AudioOutputPopupHost(
             AudioOutputPopupOverlaySlot(
                 state = state,
                 scrimColor = scrimColor,
+                onExpandedChanged = onExpandedChanged,
             )
         }
     }
@@ -334,12 +337,21 @@ internal fun AudioOutputPopupHost(
 private fun AudioOutputPopupOverlaySlot(
     state: AudioOutputPopupHostState,
     scrimColor: Color,
+    onExpandedChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val window = remember(context) { context.findActivity()?.window }
     val view = LocalView.current
     val menuExpanded = state.expanded
+    val currentOnExpandedChanged by rememberUpdatedState(onExpandedChanged)
     var hadExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(menuExpanded) {
+        currentOnExpandedChanged(menuExpanded)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnExpandedChanged(false) }
+    }
 
     // Defer hiding the nav bar slightly so frame 0 of the spring launches immediately without
     // colliding with HyperOS's WindowInsets relayout pass.
@@ -546,6 +558,28 @@ private fun AudioBottomPopupLayer(
                             translationX = delta.x
                             translationY = delta.y
                         }
+                        .then(
+                            if (host.expanded) {
+                                Modifier.pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Main,
+                                        )
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Main)
+                                            event.changes.forEach { change ->
+                                                if (!change.isConsumed && change.positionChanged()) {
+                                                    change.consume()
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .semantics {
                             paneTitle = "音频输出"
                             isTraversalGroup = true

@@ -27,7 +27,7 @@ object LyricDiskCache {
      * 旧版本条目整体淘汰重取，避免旧逻辑落下的残缺数据（如 translation=null 的
      * 负缓存）被当健康条目永久短路网络。v2 起带此字段。
      */
-    private const val SCHEMA_VERSION = 2
+    private const val SCHEMA_VERSION = 3
 
     private val gson = Gson()
 

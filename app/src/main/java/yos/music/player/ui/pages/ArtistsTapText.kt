@@ -39,6 +39,7 @@ internal fun ArtistsTapText(
     enabled: Boolean = true,
     textModifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
+    onWholeTap: (() -> Unit)? = null,
     gestureKey: Any? = null,
     onArtistClick: (String) -> Unit = {}
 ) {
@@ -47,11 +48,17 @@ internal fun ArtistsTapText(
     var layoutResult by remember(annotated) { mutableStateOf<TextLayoutResult?>(null) }
     val artistClick by rememberUpdatedState(onArtistClick)
     val longPress by rememberUpdatedState(onLongPress)
+    val wholeTap by rememberUpdatedState(onWholeTap)
     val gesture = if (enabled && !artistsName.isNullOrBlank() && artistsName != placeholder) {
-        Modifier.pointerInput(annotated, gestureKey, onLongPress != null) {
+        Modifier.pointerInput(annotated, gestureKey, onLongPress != null, onWholeTap != null) {
             detectTapGestures(
                 onLongPress = if (onLongPress != null) ({ longPress?.invoke() }) else null,
                 onTap = { pos ->
+                    val customTap = wholeTap
+                    if (customTap != null) {
+                        customTap()
+                        return@detectTapGestures
+                    }
                     val result = layoutResult ?: return@detectTapGestures
                     val offset = result.getOffsetForPosition(pos)
                     val hit = annotated.getStringAnnotations(ARTIST_TAG, offset, offset)

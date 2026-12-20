@@ -3610,15 +3610,20 @@ object KugouRepository {
     // ---------- 第三阶段：在线歌词 ----------
 
     /**
-     * 获取在线歌词。复用 POC 已真机验证的两步链（KugouApiService.getLyric）：
-     *   GET /search/lyric?hash → candidates[0].id/accesskey
+     * 获取在线歌词。复用 POC 已真机验证的两步链（KugouApiService）：
+     *   GET /search/lyric?hash&man=yes → candidates[]（只查一次，供主版本与翻译回退共用）
      *   GET /lyric?id&accesskey&fmt=lrc|krc&decode=true → data.decodeContent
      * LRC 为必备回退；KRC 逐字数据失败/缺失时为 null，不影响 LRC 与播放。
      */
     suspend fun getLyrics(songHash: String): Result<KugouLyrics> = withContext(Dispatchers.IO) {
         try {
             val api = KugouApiService.getInstance()
-            val lrcResponse = api.getLyric(songHash, "lrc").fold(
+            val candidates = api.getLyricCandidates(songHash).getOrElse { e ->
+                return@withContext Result.failure<KugouLyrics>(e)
+            }
+            val primary = candidates.firstOrNull()
+                ?: return@withContext Result.failure(IllegalStateException("No lyric candidates in /search/lyric response"))
+            val lrcResponse = api.getLyricByCandidate(primary.id, primary.accesskey, "lrc").fold(
                 onSuccess = { parseKugouLyricResponse(it, krcResponse = false) },
                 onFailure = { e -> return@withContext Result.failure<KugouLyrics>(e) }
             )
@@ -3628,14 +3633,15 @@ object KugouRepository {
             }
             // KRC 挂一次不算数（瞬时抖动会把翻译一起拖下水），重试一次；
             // 仍失败则带 krcFetchFailed 回去，调用方不上盘，下次播放自然重取。
-            val krcParsed = api.getLyric(songHash, "krc").getOrNull()
+            val krcParsed = api.getLyricByCandidate(primary.id, primary.accesskey, "krc").getOrNull()
                 ?.let { parseKugouLyricResponse(it, krcResponse = true) }
                 ?: run {
-                    api.getLyric(songHash, "krc").getOrNull()
+                    api.getLyricByCandidate(primary.id, primary.accesskey, "krc").getOrNull()
                         ?.let { parseKugouLyricResponse(it, krcResponse = true) }
                 }
             val krcFetchFailed = krcParsed == null
-            var translation = lrcResponse.translation ?: krcParsed?.translation
+            var translation = lrcResponse.translation?.takeIf { it.isNotBlank() }
+                ?: krcParsed?.translation?.takeIf { it.isNotBlank() }
             if (translation.isNullOrBlank()) {
                 // 主候选 KRC 内嵌翻译合成为 LRC：时间戳取自同一 KRC 原文行，
                 // 后续 formatKrcEntries 的 nearestText 按近 0ms 差精确命中。
@@ -3646,7 +3652,7 @@ object KugouRepository {
             if (translation.isNullOrBlank()) {
                 // 主候选（含 KRC 内嵌）仍无翻译：酷狗中文翻译（TME 翻译版）是独立候选 id，
                 // 遍历其余候选找翻译（对齐 md3Music _resolveTranslationFallback）。
-                translation = resolveTranslationFallback(songHash)
+                translation = resolveTranslationFallback(songHash, candidates)
             }
             Result.success(
                 KugouLyrics(
@@ -3670,9 +3676,11 @@ object KugouRepository {
      * 提取第一个带整行翻译的候选并合成带时间戳的 LRC，供与主歌词按时间戳合并。
      * 单个候选失败不影响继续扫描；全部无翻译返回 null。
      */
-    private suspend fun resolveTranslationFallback(songHash: String): String? {
+    private suspend fun resolveTranslationFallback(
+        songHash: String,
+        candidates: List<KugouApiService.LyricCandidate>
+    ): String? {
         val api = KugouApiService.getInstance()
-        val candidates = api.getLyricCandidates(songHash).getOrNull() ?: return null
         if (candidates.size < 2) return null
         val seen = mutableSetOf<String>()
         val factory = YosLrcFactory()
@@ -3680,8 +3688,9 @@ object KugouRepository {
             if (!seen.add(candidate.id)) continue
             try {
                 val krcJson = api.getLyricByCandidate(candidate.id, candidate.accesskey, "krc").getOrNull() ?: continue
-                val krc = parseKugouLyricResponse(krcJson, krcResponse = true).krc ?: continue
-                val extracted = factory.extractTranslationLrcFromKrc(krc)
+                val parsed = parseKugouLyricResponse(krcJson, krcResponse = true)
+                val extracted = parsed.translation?.takeIf { it.isNotBlank() }
+                    ?: parsed.krc?.let { factory.extractTranslationLrcFromKrc(it) }
                 if (!extracted.isNullOrBlank()) {
                     Log.d(TAG, "翻译回退命中候选 id=${candidate.id} hash=$songHash")
                     return extracted

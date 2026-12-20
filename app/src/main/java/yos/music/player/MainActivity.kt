@@ -744,6 +744,10 @@ class MainActivity : BaseActivity() {
                     val controlGestureActive = remember("MainActivity_controlGestureActive") {
                         mutableStateOf(false)
                     }
+                    // 选择播放设备弹窗展开期间：禁止整页下拉收起，必须先关闭弹窗。
+                    val audioOutputPopupOpen = remember("MainActivity_audioOutputPopupOpen") {
+                        mutableStateOf(false)
+                    }
                     // 迷你播放器歌名/歌手横向滑动切歌进行中：阻止外壳竖直拖拽抢占斜向手势。
                     val miniTrackSwipeActive = remember("MainActivity_miniTrackSwipeActive") {
                         mutableStateOf(false)
@@ -2616,7 +2620,7 @@ class MainActivity : BaseActivity() {
                                     // 触摸 slop（px）：壳起步时要先"等"过这一段才开始跟手。
                                     val touchSlopPx = LocalViewConfiguration.current.touchSlop
                                     val playerDragState = rememberDraggableState { delta ->
-                                        if (gestureVetoed.value || controlGestureActive.value) {
+                                        if (gestureVetoed.value || controlGestureActive.value || audioOutputPopupOpen.value) {
                                             dragSkipFirstDelta.value = false
                                             return@rememberDraggableState
                                         }
@@ -2901,6 +2905,7 @@ class MainActivity : BaseActivity() {
                                                 // 否则它会先吃掉画廊的横向手势（竖直 slop 被 shell 认领后
                                                 // 横向位移才到画廊，手感是"拖一下没反应"）。
                                                 enabled = !controlGestureActive.value &&
+                                                        !audioOutputPopupOpen.value &&
                                                         !miniTrackSwipeActive.value &&
                                                         !suppressMiniTouch &&
                                                         !hideAppChromeState.value,
@@ -2913,7 +2918,7 @@ class MainActivity : BaseActivity() {
                                                             )
                                                         )
                                                     }
-                                                    if (controlGestureActive.value) {
+                                                    if (controlGestureActive.value || audioOutputPopupOpen.value) {
                                                         // 手势起点在控件上：本次由控件独占，
                                                         // shell 不位移，也不置 dragActive。
                                                         gestureVetoed.value = true
@@ -3178,6 +3183,9 @@ class MainActivity : BaseActivity() {
                                                 showMiniPlayer = miniPlayerVisible.value,
                                                 onControlGesture = {
                                                     controlGestureActive.value = it
+                                                },
+                                                onAudioOutputPopupExpandedChanged = {
+                                                    audioOutputPopupOpen.value = it
                                                 },
                                                 nowPageOnChanged = {
                                                     nowPageNowPlaying.value = it

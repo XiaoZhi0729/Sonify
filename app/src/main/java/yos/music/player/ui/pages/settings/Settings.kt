@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yos.music.player.R
 import yos.music.player.code.MediaController
+import yos.music.player.code.utils.others.Vibrator
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.code.utils.player.AppVolumeController
 import yos.music.player.data.libraries.LibraryDisplayMode
@@ -289,6 +290,20 @@ fun Settings(navController: NavController) =
                         GroupSpacer()
                         ListHeader(stringResource(id = R.string.settings_general))
                         RoundColumn {
+                            SwitchItem(
+                                title = stringResource(id = R.string.settings_general_haptics_title),
+                                desc = stringResource(id = R.string.settings_general_haptics_desc),
+                                vibrateOnToggle = false,
+                                onClick = {
+                                    val newValue = !SettingsLibrary.HapticsEnabled
+                                    SettingsLibrary.HapticsEnabled = newValue
+                                    if (newValue) {
+                                        Vibrator.click(context)
+                                    }
+                                },
+                                checkedLambda = { SettingsLibrary.HapticsEnabled }
+                            )
+                            Divider()
                             LabelItem(title = stringResource(id = R.string.settings_storage_data_storage)) {
                                 navController.toUI(UI.Settings.DataStorage)
                             }

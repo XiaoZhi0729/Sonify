@@ -1351,4 +1351,6 @@
     <string name="equalizer_spoken_word">Podcasts &amp; Spoken Word</string>
     <string name="equalizer_treble_boost">Treble Boost</string>
     <string name="equalizer_vocal">Vocal</string>
+    <string name="settings_general_haptics_title">Haptic feedback</string>
+    <string name="settings_general_haptics_desc">Enable or disable in-app vibration for taps, long presses, and gestures</string>
 </resources>

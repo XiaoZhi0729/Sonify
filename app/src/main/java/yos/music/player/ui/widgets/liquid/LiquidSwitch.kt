@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -20,6 +23,7 @@ import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import yos.music.player.data.libraries.SettingsLibrary
+import yos.music.player.ui.widgets.mochi.MochiHapticProfile
 import yos.music.player.ui.widgets.mochi.MochiSwitch
 import kotlin.math.abs
 
@@ -52,18 +56,32 @@ fun LiquidSwitch(
 
     val interactive = onCheckedChange != null
     val currentChecked = checkedState?.invoke() ?: checked
+    val currentCheckedLatest by rememberUpdatedState(currentChecked)
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val currentCheckedState by rememberUpdatedState(checkedState)
     var reconcileEpoch by remember { mutableIntStateOf(0) }
+    var pendingExpectation by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
 
     val handleCheckedChange: (Boolean) -> Unit = remember {
         { next ->
             currentOnCheckedChange?.invoke(next)
-            val actualAfter = currentCheckedState?.invoke()
-            if (actualAfter != null && actualAfter != next) {
-                reconcileEpoch++
+            if (currentCheckedState != null) {
+                val nextId = (pendingExpectation?.first ?: 0) + 1
+                pendingExpectation = nextId to next
             }
         }
+    }
+
+    LaunchedEffect(pendingExpectation) {
+        val (_, expected) = pendingExpectation ?: return@LaunchedEffect
+        // 允许 Flow / collectAsState 与 Compose 重组在 2 帧内完成新状态回推，
+        // 避免误判“状态未变”而重建 GlasmioSwitch 掐断原生弹簧与透镜动画。
+        repeat(2) { withFrameNanos { } }
+        val actual = currentCheckedState?.invoke() ?: currentCheckedLatest
+        if (actual != expected) {
+            reconcileEpoch++
+        }
+        pendingExpectation = null
     }
 
     val scale = (switchHeight / GlasmioSwitchBaseHeight).coerceAtLeast(0.5f)
@@ -117,6 +135,7 @@ fun YosSwitch(
     switchHeight: Dp = GlasmioSwitchBaseHeight,
     checkedState: (() -> Boolean)? = null,
     glasmioBackdrop: GlasmioBackdrop? = null,
+    hapticProfile: MochiHapticProfile = MochiHapticProfile.IosLike,
 ) {
     if (SettingsLibrary.BarBlurEffect) {
         LiquidSwitch(
@@ -134,6 +153,7 @@ fun YosSwitch(
             onCheckedChange = onCheckedChange,
             modifier = modifier,
             switchHeight = switchHeight,
+            hapticProfile = hapticProfile,
         )
     }
 }

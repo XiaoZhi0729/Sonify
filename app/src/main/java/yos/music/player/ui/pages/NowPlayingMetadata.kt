@@ -17,6 +17,7 @@ import yos.music.player.data.libraries.artistsName
 import yos.music.player.data.libraries.defaultArtistsName
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.ui.widgets.basic.SongNameField
+import yos.music.player.ui.widgets.basic.rememberArtistPickerTrigger
 import yos.music.player.ui.widgets.basic.rememberSongNameCopyTrigger
 
 @Composable
@@ -40,6 +41,7 @@ internal fun NowPlayingMetadata(
     val sourceKey = remember(track?.mediaId, track?.uri, title, artists, page) { Any() }
     val titleCopy = rememberSongNameCopyTrigger(title, SongNameField.Title, interactive, sourceKey)
     val artistCopy = rememberSongNameCopyTrigger(artists, SongNameField.Artist, interactive, sourceKey)
+    val artistPicker = rememberArtistPickerTrigger(track, interactive, sourceKey, onArtistClick)
 
     Column(modifier = modifier, verticalArrangement = verticalArrangement) {
         FadingMarqueeText(
@@ -60,13 +62,17 @@ internal fun NowPlayingMetadata(
             artistsName = artists,
             placeholder = defaultArtistsName,
             fontSize = artistFontSize,
-            modifier = artistModifier.then(artistCopy?.viewportModifier ?: Modifier),
+            modifier = artistModifier
+                .then(artistCopy?.viewportModifier ?: Modifier)
+                .then(artistPicker?.viewportModifier ?: Modifier),
             marqueeEnabled = marqueeEnabled,
             leftFadeWidth = leftFadeWidth,
             rightFadeWidth = rightFadeWidth,
             enabled = interactive,
-            textModifier = artistCopy?.anchorModifier ?: Modifier,
+            textModifier = (artistCopy?.anchorModifier ?: Modifier)
+                .then(artistPicker?.anchorModifier ?: Modifier),
             onLongPress = artistCopy?.let { { it.open() } },
+            onWholeTap = artistPicker?.let { picker -> { picker.handleTap() } },
             gestureKey = sourceKey,
             onArtistClick = onArtistClick,
         )

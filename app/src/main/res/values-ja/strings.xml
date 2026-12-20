@@ -1190,4 +1190,6 @@
     <string name="equalizer_spoken_word">ポッドキャスト・朗読</string>
     <string name="equalizer_treble_boost">高音ブースト</string>
     <string name="equalizer_vocal">ボーカル</string>
+    <string name="settings_general_haptics_title">触覚フィードバック</string>
+    <string name="settings_general_haptics_desc">アプリ内のタップ、長押し、ジェスチャーの振動フィードバックを有効または無効にします</string>
 </resources>

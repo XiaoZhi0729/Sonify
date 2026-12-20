@@ -6,6 +6,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +16,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -28,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -66,6 +76,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -91,6 +102,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +123,7 @@ import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.objects.MediaViewModelObject
 import yos.music.player.ui.navigation.cirro.CirroCornerSpec
 import yos.music.player.ui.navigation.cirro.CirroSprings
+import yos.music.player.ui.pages.settings.audio.UsbFixedVolumeConfirmation
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
 import java.util.concurrent.ConcurrentHashMap
 
@@ -423,6 +436,9 @@ private fun PlayerAudioOutputPanel(
     LaunchedEffect(active, context) {
         if (active) bluetoothAllowed = hasOutputRoutingPermission(context)
     }
+    LaunchedEffect(context) {
+        UsbExclusiveController.init(context)
+    }
     DisposableEffect(outputs, active, bluetoothAllowed) {
         onDispose { outputs.stop() }
     }
@@ -495,65 +511,119 @@ private fun PlayerAudioOutputPanel(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Column(
+        val popupBackdrop = rememberCanvasBackdrop {
+            drawRect(colors.container())
+        }
+        val slideOffsetPx = with(LocalDensity.current) { 10.dp.roundToPx() }
+
+        UsbExclusiveHeaderRow(
+            state = usbState,
+            contentColor = colors.content(),
+            secondaryColor = colors.contentVariant(),
+            backdrop = popupBackdrop,
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        AnimatedContent(
+            targetState = usbState.enabled,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            UsbExclusiveQuickControls(colors.content(), colors.contentVariant())
-            val useAppVolume = SettingsLibrary.UseAppSoftwareVolume && !usbState.enabled
-            val appVolumeLevel = AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
-            devices.filter { !usbState.enabled }.forEach { device ->
-                androidx.compose.runtime.key(device.id) {
-                    AudioOutputRow(
-                        device = device,
-                        useAppVolume = useAppVolume,
-                        appVolumeLevel = appVolumeLevel,
-                        tint = colors.content,
-                        selectedColor = colors.selectedColor,
-                        selectedTint = colors.selectedTint,
-                        onSelect = outputs::select,
-                        onVolume = { id, level ->
-                            if (SettingsLibrary.UseAppSoftwareVolume) {
-                                AppVolumeController.setSliderVolume(level)
-                            } else {
-                                outputs.setVolume(id, level)
-                            }
-                        },
+                .weight(1f),
+            transitionSpec = {
+                val enterOffset = if (targetState) -slideOffsetPx else slideOffsetPx
+                val exitOffset = if (targetState) slideOffsetPx else -slideOffsetPx
+                val enter = fadeIn(
+                    animationSpec = CirroSprings.smooth(durationMillis = 280, extraBounce = 0.0),
+                ) + scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = CirroSprings.smooth(durationMillis = 320, extraBounce = 0.0),
+                ) + slideInVertically(
+                    animationSpec = CirroSprings.smooth(durationMillis = 320, extraBounce = 0.0),
+                ) { enterOffset }
+
+                val exit = fadeOut(
+                    animationSpec = tween(durationMillis = 150),
+                ) + scaleOut(
+                    targetScale = 0.96f,
+                    animationSpec = tween(durationMillis = 180),
+                ) + slideOutVertically(
+                    animationSpec = tween(durationMillis = 180),
+                ) { exitOffset }
+
+                (enter togetherWith exit) using SizeTransform(clip = false)
+            },
+            label = "audioOutputModeTransition",
+        ) { usbEnabled ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (usbEnabled) {
+                    UsbExclusiveActiveControls(
+                        state = usbState,
+                        contentColor = colors.content(),
+                        secondaryColor = colors.contentVariant(),
+                        backdrop = popupBackdrop,
                     )
-                }
-            }
-            if (!bluetoothAllowed && !usbState.enabled) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clickable {
-                            val perms = outputRoutingPermissions()
-                            if (perms.isNotEmpty()) permissionLauncher.launch(perms)
+                } else {
+                    val useAppVolume = SettingsLibrary.UseAppSoftwareVolume
+                    val appVolumeLevel = AppVolumePolicy.sanitizeSliderVolume(SettingsLibrary.AppSoftwareVolume)
+                    devices.forEach { device ->
+                        androidx.compose.runtime.key(device.id) {
+                            AudioOutputRow(
+                                device = device,
+                                useAppVolume = useAppVolume,
+                                appVolumeLevel = appVolumeLevel,
+                                tint = colors.content,
+                                selectedColor = colors.selectedColor,
+                                selectedTint = colors.selectedTint,
+                                onSelect = outputs::select,
+                                onVolume = { id, level ->
+                                    if (SettingsLibrary.UseAppSoftwareVolume) {
+                                        AppVolumeController.setSliderVolume(level)
+                                    } else {
+                                        outputs.setVolume(id, level)
+                                    }
+                                },
+                            )
                         }
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_output_hifispeaker),
-                        contentDescription = null,
-                        tint = colors.content(),
-                        modifier = Modifier.size(24.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "允许访问蓝牙设备",
-                        color = colors.content(),
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    }
+                    if (!bluetoothAllowed) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .clickable {
+                                    val perms = outputRoutingPermissions()
+                                    if (perms.isNotEmpty()) permissionLauncher.launch(perms)
+                                }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_output_hifispeaker),
+                                contentDescription = null,
+                                tint = colors.content(),
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "允许访问蓝牙设备",
+                                color = colors.content(),
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
+
+        UsbFixedVolumeConfirmation(usbState)
     }
 }
 

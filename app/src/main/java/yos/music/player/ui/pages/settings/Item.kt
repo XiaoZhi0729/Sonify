@@ -52,6 +52,7 @@ import yos.music.player.ui.widgets.basic.LiquidDropdownRow
 import yos.music.player.ui.widgets.basic.LocalTitlePageGlasmioBackdrop
 import yos.music.player.ui.widgets.basic.YosWrapper
 import yos.music.player.ui.widgets.liquid.YosSwitch
+import yos.music.player.ui.widgets.mochi.MochiHapticProfile
 import yos.music.player.ui.widgets.mochi.MochiSegmentedControl
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
 import yos.music.player.ui.widgets.dropdown.LiquidOverlayDropdownPopup
@@ -322,6 +323,7 @@ fun SwitchItem(
     enabled: Boolean = true,
     title: String,
     desc: String? = null,
+    vibrateOnToggle: Boolean = true,
     onClick: (() -> Unit)?,
     checkedLambda: () -> Boolean
 ) {
@@ -337,13 +339,14 @@ fun SwitchItem(
         YosSwitch(
             checked = checkedLambda(),
             onCheckedChange = { _ ->
-                if (onClick != null) {
+                if (onClick != null && vibrateOnToggle) {
                     Vibrator.click(context)
                 }
                 onClick?.invoke()
             },
             switchHeight = 25.dp,
-            checkedState = checkedLambda
+            checkedState = checkedLambda,
+            hapticProfile = if (vibrateOnToggle) MochiHapticProfile.IosLike else MochiHapticProfile.Off,
         )
     }
 }
