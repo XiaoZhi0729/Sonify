@@ -738,7 +738,16 @@ internal object UsbAudioController {
     data class VolumeRange(val min: Int, val max: Int, val res: Int) {
         /** Safe upper ceiling: never boost above 0 dB unity unless the DAC's own min > 0. */
         val ceilingRaw: Int get() = maxOf(min, minOf(max, 0))
+        /**
+         * Lowest audible hardware step: stays 1 step above [min] when possible because
+         * many USB DAC chips (e.g. KT02H20 at -50 dB / -12800) hard-mute at exact [min].
+         */
+        val safeMinRaw: Int get() {
+            val step = res.coerceAtLeast(1)
+            return if (min + step < ceilingRaw) min + step else min
+        }
         val minDb: Float get() = min / 256f
+        val safeMinDb: Float get() = safeMinRaw / 256f
         val maxDb: Float get() = max / 256f
         val ceilingDb: Float get() = ceilingRaw / 256f
     }

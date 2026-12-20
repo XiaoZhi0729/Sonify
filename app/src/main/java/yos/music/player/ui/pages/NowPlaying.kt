@@ -132,7 +132,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
@@ -679,6 +681,8 @@ internal fun NowPlaying(
     // 评论页未登录时点「去登录」：由外壳在当前 Tab 的房子内 push 登录页并收回播放页
     // （播放页的 rootNavController 只挂 SharedNavHost，不能直接 navigate）。
     onOpenLogin: () -> Unit = {},
+    // 队列内联头部滚动位移与可见度：供外壳全屏静态渐进模糊封面同步移动/淡出 69dp 小封面卡片。
+    onQueueHeaderStateChanged: (offsetPx: Float, opacity: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     // 控件区"焦点占用"观察层：任一指针按住（点击/长按/拖拽）期间为 true。
@@ -1491,7 +1495,10 @@ internal fun NowPlaying(
                     KeepAliveSubPageHost(
                         isSelected = page == Lyric,
                         isVisible = { page == Lyric || lyricAlpha.value > 0.001f },
-                        modifier = Modifier.graphicsLayer { alpha = lyricAlpha.value }
+                        modifier = Modifier.graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = lyricAlpha.value
+                        }
                     ) {
                                 val usePortraitOcclusionMask = !isBottomHeaderLyricLayout
                                 Box(
@@ -1587,11 +1594,56 @@ internal fun NowPlaying(
                                 }
                     }
 
-                    // 播放列表页：懒加载 + 保活常驻
+                    // 提升外壳封面接管状态与队列内联头部交接状态：
+                    // 经典顶栏竖屏下，队列落定后由队列内联 PlayingBar 接管绘制与滚动（上滑收起/下拉看历史/三档吸附），
+                    // 外壳常驻 PlayingBar 在此期间退隐让出交互但保持挂载以维持 SharedElement 端点。
+                    val coverLayerActiveNow = remember {
+                        derivedStateOf { albumCoverSuppressed() }
+                    }
+                    var queueHeaderPosState by remember { mutableStateOf<State<PlayerQueueHeaderPosition>?>(null) }
+                    val queueOwnsTopHeader by remember(page, showMiniPlayer, isBottomHeaderLyricLayout) {
+                        derivedStateOf {
+                            !isBottomHeaderLyricLayout &&
+                                !showMiniPlayer &&
+                                page == PlayingList &&
+                                !coverLayerActiveNow.value &&
+                                !this@SharedTransitionLayout.isTransitionActive &&
+                                listSlide.value <= 0.001f &&
+                                listPresence.value >= 0.999f &&
+                                listAlpha.value >= 0.999f &&
+                                titleFontProgress.value <= 0.001f
+                        }
+                    }
+                    val queueHeaderCallback by rememberUpdatedState(onQueueHeaderStateChanged)
+                    val queueHeaderHeightPx = with(pageDensity) { 70.dp.toPx() }
+                    LaunchedEffect(queueOwnsTopHeader, queueHeaderPosState) {
+                        if (!queueOwnsTopHeader) {
+                            queueHeaderCallback(0f, 1f)
+                            return@LaunchedEffect
+                        }
+                        val posState = queueHeaderPosState
+                        if (posState == null) {
+                            queueHeaderCallback(0f, 1f)
+                            return@LaunchedEffect
+                        }
+                        snapshotFlow { posState.value }.collect { pos ->
+                            val target = computeQueueArtworkTarget(
+                                headerTop = pos.top,
+                                headerHeight = queueHeaderHeightPx,
+                                viewportHeight = pos.viewportHeight,
+                            )
+                            queueHeaderCallback(target.topOffset, target.opacity)
+                        }
+                    }
+
+                    // 播放列表页：懒加载 + 保活常驻；页面透明度直传队列内部叶子 .overlayEffect { alpha }，
+                    // 宿主绝不挂 alpha < 1f 离屏层，彻底消除动画途中歌手/副标题/4 颗模式胶囊变暗、结束闪亮。
+                    val queueLeafAlpha: () -> Float = {
+                        listAlpha.value * (1f - listSlide.value).coerceIn(0f, 1f)
+                    }
                     KeepAliveSubPageHost(
                         isSelected = page == PlayingList,
                         isVisible = { page == PlayingList || listAlpha.value > 0.001f },
-                        modifier = Modifier.graphicsLayer { alpha = listAlpha.value }
                     ) {
                                 YosWrapper {
                                     if (isBottomHeaderLyricLayout) {
@@ -1630,18 +1682,15 @@ internal fun NowPlaying(
                                                     Box(
                                                         Modifier
                                                             .fillMaxSize()
-                                                            .slideEdgeFadeMask(slideProvider = { listSlide.value })
+                                                            .clipToBounds()
                                                             .graphicsLayer {
                                                                 val s = 0.9f + 0.1f * listPresence.value
                                                                 scaleX = s
                                                                 scaleY = s
-                                                                val slide = listSlide.value
-                                                                translationY = size.height * slide
-                                                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                                                                alpha = (1f - slide).coerceIn(0f, 1f)
+                                                                translationY = size.height * listSlide.value
                                                             }
                                                     ) {
-                                                        PlayingList(
+                                                        PlayerQueuePage(
                                                             shuffleModeEnabledLambda = { shuffleModeEnabled.value },
                                                             shuffleModeOnChanged = { shuffleModeSet ->
                                                                 shuffleModeEnabled.value = shuffleModeSet
@@ -1651,42 +1700,52 @@ internal fun NowPlaying(
                                                                 repeatMode.intValue = repeatModeSet
                                                             },
                                                             thisMusicPlayingLambda = { thisMusicPlaying.value },
+                                                            horizontalPadding = BottomPlayingBarHorizontalPadding,
                                                             heightFraction = 1f,
                                                             active = !showMiniPlayer && page == PlayingList,
+                                                            selected = !showMiniPlayer && page == PlayingList,
+                                                            inlineCurrent = false,
+                                                            contentAlpha = queueLeafAlpha,
                                                         )
                                                     }
                                                 }
                                             }
                                         }
                                     } else {
-                                        Column(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .statusBarsPadding()
-                                                .padding(top = 22.dp)
-                                                .clickable(enabled = false, onClick = {})
-                                        ) {
-                                            // 顶部 PlayingBar 已提升到页面宿主外常驻，此处只留等高占位
-                                            Spacer(modifier = Modifier.height(70.dp))
-                                            // 列表态下仅歌曲列表下移；顶部 PlayingBar 行（小封面/歌名/按钮）保持原位。
-                                            // 内容块（列表头+歌曲列表）挂静止边缘渐隐遮罩 + ModulateAlpha 淡入淡出，
-                                            // 消除滑入/滑出时被硬裁剪盒生硬切边的观感。
-                                            YosWrapper {
+                                        // 经典顶部信息栏模式（深度跟进 MeiloX）：
+                                        // 队列视口从顶栏实际顶边（statusBars + 44dp）直达进度条上方，
+                                        // 内联当前歌曲头与外壳 PlayingBar 像素级重合，支持上滑收起吸顶、下拉历史记录与三档吸附。
+                                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                                            val navBottom = rawNavigationBarsBottomDp()
+                                            val bandHeight =
+                                                playerControlBandHeight(
+                                                    (maxHeight - rawStatusBarsTopDp() - navBottom).coerceAtLeast(0.dp),
+                                                    controlBandFraction
+                                                )
+                                            val shift =
+                                                if (isPhonePortrait) PhonePortraitContentShift else 0.dp
+                                            val progressTop = progressTopFromBottom.value
+                                                ?: (navBottom + bandHeight - 52.dp - shift - volumeHiddenShift)
+                                            val bottomReserve = (progressTop + 8.dp).coerceAtLeast(0.dp)
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .statusBarsPadding()
+                                                    .padding(top = 44.dp, bottom = bottomReserve)
+                                                    .clickable(enabled = false, onClick = {})
+                                            ) {
                                                 Box(
                                                     Modifier
-                                                        .then(phonePortraitShift)
-                                                        .slideEdgeFadeMask(slideProvider = { listSlide.value })
+                                                        .fillMaxSize()
+                                                        .clipToBounds()
                                                         .graphicsLayer {
                                                             val s = 0.9f + 0.1f * listPresence.value
                                                             scaleX = s
                                                             scaleY = s
-                                                            val slide = listSlide.value
-                                                            translationY = size.height * slide
-                                                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                                                            alpha = (1f - slide).coerceIn(0f, 1f)
+                                                            translationY = size.height * listSlide.value
                                                         }
                                                 ) {
-                                                    PlayingList(
+                                                    PlayerQueuePage(
                                                         shuffleModeEnabledLambda = { shuffleModeEnabled.value },
                                                         shuffleModeOnChanged = { shuffleModeSet ->
                                                             shuffleModeEnabled.value = shuffleModeSet
@@ -1696,8 +1755,44 @@ internal fun NowPlaying(
                                                             repeatMode.intValue = repeatModeSet
                                                         },
                                                         thisMusicPlayingLambda = { thisMusicPlaying.value },
-                                                        heightFraction = playingListFraction,
+                                                        horizontalPadding = BottomPlayingBarHorizontalPadding,
+                                                        heightFraction = 1f,
                                                         active = !showMiniPlayer && page == PlayingList,
+                                                        selected = !showMiniPlayer && page == PlayingList,
+                                                        inlineCurrent = true,
+                                                        currentHeaderHeight = 70.dp,
+                                                        contentAlpha = queueLeafAlpha,
+                                                        onHeaderPositionChanged = { queueHeaderPosState = it },
+                                                        currentHeader = {
+                                                            Box(
+                                                                Modifier
+                                                                    .fillMaxWidth()
+                                                                    .drawWithContent {
+                                                                        if (queueOwnsTopHeader) drawContent()
+                                                                    }
+                                                                    .graphicsLayer {
+                                                                        alpha = if (queueOwnsTopHeader) 1f else 0f
+                                                                    }
+                                                            ) {
+                                                                PlayingBar(
+                                                                    modifier = Modifier,
+                                                                    page = page,
+                                                                    topPadding = 0.dp,
+                                                                    rowHeight = 70.dp,
+                                                                    coverSuppressed = { !queueOwnsTopHeader },
+                                                                    coverInteractive = queueOwnsTopHeader,
+                                                                    interactive = queueOwnsTopHeader,
+                                                                    coverState = coverState,
+                                                                    albumUrlLambda = { thisMusicPlaying.value?.thumb },
+                                                                    musicPlayingLambda = { thisMusicPlaying.value },
+                                                                    marqueeEnabled = queueOwnsTopHeader,
+                                                                    onAlbumClick = { nowPageOnChanged(Album) },
+                                                                    onArtistClick = onOpenArtist,
+                                                                    onOpenAlbum = onOpenAlbum,
+                                                                    onOpenEqualizer = onOpenEqualizer,
+                                                                )
+                                                            }
+                                                        },
                                                     )
                                                 }
                                             }
@@ -1710,7 +1805,10 @@ internal fun NowPlaying(
                     KeepAliveSubPageHost(
                         isSelected = page == Comment,
                         isVisible = { page == Comment || commentAlpha.value > 0.001f },
-                        modifier = Modifier.graphicsLayer { alpha = commentAlpha.value }
+                        modifier = Modifier.graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = commentAlpha.value
+                        }
                     ) {
                                 YosWrapper {
                                     BoxWithConstraints(
@@ -1787,9 +1885,6 @@ internal fun NowPlaying(
                     // 省去常态下第二套整屏 BoxWithConstraints(SubcomposeLayout) + PlayingBar + MoreMenu 节点，
                     // 并把预热与 coverLayerActiveNow 收口到 derivedStateOf / 叶子驱动，杜绝展开首帧触发 PlayingBar 重组。
                     YosWrapper {
-                        val coverLayerActiveNow = remember {
-                            derivedStateOf { albumCoverSuppressed() }
-                        }
                         val barWarm = remember(isBottomHeaderLyricLayout) { mutableStateOf(false) }
                         val barWarmed = remember(isBottomHeaderLyricLayout) { mutableStateOf(false) }
                         val isBarPage = isPlayingBarPage(page)
@@ -1819,14 +1914,18 @@ internal fun NowPlaying(
                                     )
                                 }
                             }
+                            val shellTopBarInteractive = !showMiniPlayer && isTopBarPage && !queueOwnsTopHeader
                             Box(
                                 Modifier
-                                    .zIndex(if (isTopBarPage) 2f else -1f)
+                                    .zIndex(if (isTopBarPage && !queueOwnsTopHeader) 2f else -1f)
                                     .fillMaxWidth()
                                     .statusBarsPadding()
                                     .padding(top = 22.dp)
+                                    .graphicsLayer {
+                                        alpha = if (queueOwnsTopHeader) 0f else 1f
+                                    }
                                     .then(
-                                        if (isTopBarPage) {
+                                        if (isTopBarPage && !queueOwnsTopHeader) {
                                             Modifier.clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
@@ -1841,10 +1940,10 @@ internal fun NowPlaying(
                                     modifier = Modifier,
                                     page = page,
                                     coverSuppressed = {
-                                        coverLayerActiveNow.value || !isTopBarPage
+                                        coverLayerActiveNow.value || !isTopBarPage || queueOwnsTopHeader
                                     },
-                                    coverInteractive = isTopBarPage,
-                                    interactive = !showMiniPlayer && isTopBarPage,
+                                    coverInteractive = isTopBarPage && !queueOwnsTopHeader,
+                                    interactive = shellTopBarInteractive,
                                     coverCoordsOnChanged = barCoverCoordsOnChanged,
                                     coverState = coverState,
                                     albumUrlLambda = {
@@ -1867,7 +1966,7 @@ internal fun NowPlaying(
                                     ),
                                     titleScaleProvider = { (16.5f + 3f * titleFontProgress.value) / 16.5f },
                                     artistScaleProvider = { (15f + 3.5f * titleFontProgress.value) / 15f },
-                                    marqueeEnabled = !showMiniPlayer && isTopBarPage,
+                                    marqueeEnabled = shellTopBarInteractive,
                                     onAlbumClick = {
                                         nowPageOnChanged(Album)
                                     },
@@ -2488,1099 +2587,6 @@ private fun ColumnScope.Album(
 }
 
 
-private val QueueRowShape = RoundedCornerShape(12.dp)
-private val QueueCircleShape = RoundedCornerShape(50)
-private val QueuePlayingRowHighlightColor = Color.White.copy(alpha = 0.12f)
-
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
-@Composable
-internal fun PlayingList(
-    shuffleModeEnabledLambda: () -> Boolean,
-    shuffleModeOnChanged: (Boolean) -> Unit,
-    repeatModeLambda: () -> Int,
-    repeatModeOnChanged: (Int) -> Unit,
-    thisMusicPlayingLambda: () -> YosMediaItem?,
-    heightFraction: Float = 0.545f,
-    modifier: Modifier = Modifier,
-    active: Boolean = true,
-) {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    val musicList = remember("PlayingList_musicList") {
-        playingMusicList
-    }
-    val roomSession = ListenTogetherObject.activeSession?.takeIf { !it.closed }
-    val inRoom = roomSession != null
-    @Suppress("UNUSED_VARIABLE")
-    val roomTick = if (inRoom) ListenTogetherObject.sessionTick else 0L
-    val roomPlaylist = roomSession?.playlist.orEmpty()
-
-    // 队列编辑模式：多选删除 / 拖拽重排 / 排序（长按行也可进入编辑；一起听房间内禁用一切编辑）
-    var editMode by remember { mutableStateOf(false) }
-    val selectedIds = remember { mutableStateSetOf<String>() }
-    var editControlsHold by remember { mutableStateOf(false) }
-    var animateEditEnter by remember { mutableStateOf(false) }
-    LaunchedEffect(editMode) {
-        if (editMode) {
-            editControlsHold = true
-            animateEditEnter = true
-            delay(460)
-            animateEditEnter = false
-        } else {
-            animateEditEnter = false
-            if (editControlsHold) {
-                delay(240)
-                editControlsHold = false
-            }
-        }
-    }
-    val editControlsMounted = !inRoom && (editMode || editControlsHold)
-    var showSortMenu by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var sortScrollNonce by remember { mutableIntStateOf(0) }
-    val queueScope = rememberCoroutineScope()
-
-    var dragGeometry by remember { mutableStateOf<QueueDragGeometryState?>(null) }
-    var dragKey by remember { mutableStateOf<String?>(null) }
-    var dragActive by remember { mutableStateOf(false) }
-    var dragLatched by remember { mutableStateOf(false) }
-    val itemHeightPx = remember { mutableIntStateOf(0) }
-    val currentPlayingForQueue = thisMusicPlayingLambda() ?: musicPlaying.value
-    val rawQueueItems = musicList.value ?: emptyList()
-    val queueItems = remember(inRoom, roomPlaylist, rawQueueItems, currentPlayingForQueue) {
-        if (inRoom && roomPlaylist.isNotEmpty()) {
-            val curRoom = currentPlayingForQueue?.toRoomSong()
-            roomPlaylist.map { song ->
-                val playable = song.toPlayableYosMediaItem()
-                if (currentPlayingForQueue != null && curRoom != null && curRoom.hash.isNotEmpty() && song.sameAs(curRoom)) {
-                    currentPlayingForQueue.copy(
-                        title = currentPlayingForQueue.title?.takeIf { it.isNotBlank() } ?: playable.title,
-                        artists = currentPlayingForQueue.artists?.takeIf { it.isNotBlank() } ?: playable.artists,
-                        thumb = currentPlayingForQueue.thumb ?: playable.thumb,
-                    )
-                } else {
-                    playable
-                }
-            }
-        } else {
-            rawQueueItems
-        }
-    }
-    val queueKeys = remember(queueItems) {
-        val occurrences = mutableMapOf<String, Int>()
-        queueItems.mapIndexed { _, music ->
-            val base = music.mediaId?.let { "media:$it" }
-                ?: "object:${System.identityHashCode(music)}"
-            val occurrence = occurrences.merge(base, 1, Int::plus)!! - 1
-            "$base#$occurrence"
-        }
-    }
-    // 落手到列表真正重排之间保留冻结几何；重排那一帧 fromIndex 处的 key 已换人，
-    // displayGeometry 在同一组合内失效，让位位移与 animateItem 位移动画同帧抵消，
-    // 避免"先弹回旧位、再跳到新位"的两次跳变
-    val displayGeometry = dragGeometry
-        ?.takeIf { dragKey != null && queueKeys.getOrNull(it.fromIndex) == dragKey }
-
-    fun clearDrag() {
-        dragActive = false
-        dragLatched = false
-        dragGeometry = null
-        dragKey = null
-    }
-
-    LaunchedEffect(inRoom, active) {
-        if (inRoom || !active) {
-            editMode = false
-            clearDrag()
-            selectedIds.clear()
-            showSortMenu = false
-            confirmDelete = false
-        }
-    }
-
-    fun commitDrag(viewportStartPx: Int, viewportEndPx: Int) {
-        val geometry = dragGeometry ?: run {
-            clearDrag()
-            return
-        }
-        // 停掉自动滚动，但保留几何进入"落定"阶段，等列表重排同帧交接
-        dragActive = false
-        // 落点按浮层实际显示位置计算，手指伸出可视区外的部分不计入目标行数
-        val displacement = QueueDragMath.displayedDisplacementPx(
-            draggedTopPx = geometry.draggedTopPx,
-            untransformedTopPx = geometry.untransformedTopPx,
-            itemHeightPx = itemHeightPx.intValue,
-            viewportStartPx = viewportStartPx,
-            viewportEndPx = viewportEndPx
-        )
-        val target = QueueDragMath.targetIndex(
-            fromIndex = geometry.fromIndex,
-            logicalOffsetPx = displacement,
-            itemHeightPx = itemHeightPx.intValue,
-            itemCount = musicList.value?.size ?: 0
-        )
-        if (target != null && target != geometry.fromIndex) {
-            queueScope.launch { MediaController.moveQueueItem(geometry.fromIndex, target) }
-        } else {
-            clearDrag()
-        }
-    }
-
-    fun toggleSelect(index: Int, music: YosMediaItem) {
-        val id = music.mediaId ?: "index:$index"
-        if (id in selectedIds) selectedIds.remove(id) else selectedIds.add(id)
-    }
-
-    YosWrapper {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .fillMaxHeight(heightFraction),
-        ) {
-            val hide = remember("PlayingList_hide", inRoom, queueItems) {
-                derivedStateOf {
-                    if (inRoom) queueItems.isEmpty()
-                    else (musicList.value.isNullOrEmpty() || shuffleModeEnabledLambda())
-                }
-            }
-
-            // 标题栏交叉淡化动画（修复问题1：标题切换闪现）；
-            // snap 瞬换：任何 alpha 交叉淡化都对本页半透明内容产生亮度脉冲
-            AnimatedContent(
-                targetState = editMode,
-                transitionSpec = {
-                    fadeIn(snap()) togetherWith fadeOut(snap())
-                },
-                label = "titleBarCrossfade"
-            ) { isEditMode ->
-                PlayerPageHeaderRow {
-                    if (isEditMode) {
-                        // 编辑模式顶栏：✕ / 已选 N / 全选 / 删除（对齐上游 player_playlist_view）
-                        Text(
-                            text = "✕",
-                            fontSize = 19.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        editMode = false
-                                        clearDrag()
-                                        selectedIds.clear()
-                                    }
-
-                                .padding(6.dp)
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Text(
-                            text = stringResource(id = R.string.queue_selected_count, selectedIds.size),
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = stringResource(id = R.string.queue_select_all),
-                            fontSize = 15.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val all = musicList.value ?: emptyList()
-                                    if (selectedIds.size >= all.size) selectedIds.clear()
-                                    else {
-                                        selectedIds.clear()
-                                        all.forEachIndexed { i, m -> selectedIds.add(m.mediaId ?: "index:$i") }
-                                    }
-                                }
-                                .padding(6.dp)
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Text(
-                            text = stringResource(id = R.string.queue_delete),
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { if (selectedIds.isNotEmpty()) confirmDelete = true }
-                                .padding(6.dp)
-                        )
-                    } else {
-                        PlayerPageHeaderText(
-                            title = if (inRoom) "房间歌单" else stringResource(id = R.string.page_library_playlists),
-                            subtitle = stringResource(
-                                id = R.string.page_library_playlists_music_total,
-                                queueItems.size
-                            )
-                        )
-
-                        if (!inRoom) Row(
-                            modifier = Modifier
-                                .overlayEffect()
-                                .alpha(0.6f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // 排序（破坏性重排，语义对齐上游 sortPlaylist）
-                            // 走 1.6.5 玻璃弹窗引擎：与音质/「更多」菜单同材质同动画
-                            val sortTrigger = rememberDropdownTriggerState(showSortMenu)
-                            // 跟手滑选：图标与面板共享同一份状态（长按展开后不停手滑选）
-                            val sortDragSelect = remember { DropdownPanelDragSelectState() }
-                            val sortTriggerGesture = rememberDropdownTriggerGestureState(sortDragSelect)
-                            val openSortMenu: () -> Unit = { showSortMenu = true }
-                            Box(modifier = Modifier.dropdownTriggerMeasure(sortTrigger)) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_sort),
-                                    contentDescription = stringResource(id = R.string.queue_sort),
-                                    // 点按与长按由同一个手势仲裁；不再叠 clickable
-                                    //（它会无条件消费 down，且长按抬手会二次触发点击）
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .dropdownTriggerAlpha(sortTrigger)
-                                        .dropdownTriggerGesture(
-                                            state = sortTriggerGesture,
-                                            expanded = { showSortMenu },
-                                            onTap = openSortMenu,
-                                            onExpand = openSortMenu,
-                                        )
-                                        .semantics {
-                                            role = Role.Button
-                                            onSemanticsClick {
-                                                openSortMenu()
-                                                true
-                                            }
-                                        }
-                                        .padding(3.dp)
-                                )
-                                LiquidOverlayDropdownPopup(
-                                    show = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                    onDismissFinished = sortTrigger::onDismissFinished,
-                                    glasmioBackdrop = LocalTitlePageGlasmioBackdrop.current,
-                                    collapseSize = sortTrigger.size,
-                                    dragSelectState = sortDragSelect,
-                                    sourcePortal = sortTrigger.portal,
-                                ) {
-                                    val sortOptions = listOf(
-                                        R.string.queue_sort_title_asc to { descending: Boolean ->
-                                            queueScope.launch {
-                                                MediaController.sortQueue(compareBy { it.title ?: "" }, descending = descending)
-                                                sortScrollNonce++
-                                            }
-                                        },
-                                        R.string.queue_sort_title_desc to { descending: Boolean ->
-                                            queueScope.launch {
-                                                MediaController.sortQueue(compareBy { it.title ?: "" }, descending = descending)
-                                                sortScrollNonce++
-                                            }
-                                        },
-                                        R.string.queue_sort_duration_asc to { descending: Boolean ->
-                                            queueScope.launch {
-                                                MediaController.sortQueue(compareBy { it.duration ?: 0L }, descending = descending)
-                                                sortScrollNonce++
-                                            }
-                                        },
-                                        R.string.queue_sort_duration_desc to { descending: Boolean ->
-                                            queueScope.launch {
-                                                MediaController.sortQueue(compareBy { it.duration ?: 0L }, descending = descending)
-                                                sortScrollNonce++
-                                            }
-                                        },
-                                    )
-                                    sortOptions.forEachIndexed { index, (labelRes, action) ->
-                                        LiquidDropdownRow(
-                                            text = stringResource(id = labelRes),
-                                            selected = false,
-                                            showSelectedIcon = false,
-                                            isFirst = index == 0,
-                                            isLast = index == sortOptions.lastIndex,
-                                            onClick = {
-                                                showSortMenu = false
-                                                action(index == 1 || index == 3)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Text(
-                                text = stringResource(id = R.string.queue_edit),
-                                fontSize = 14.sp,
-                                modifier = Modifier
-                                    .padding(start = 2.dp, end = 8.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        animateEditEnter = true
-                                        editControlsHold = true
-                                        editMode = true
-                                        selectedIds.clear()
-                                    }
-                                    .padding(6.dp)
-                            )
-
-                            ShuffleToggleButton(
-                                shuffleModeEnabledLambda = shuffleModeEnabledLambda,
-                                onShuffleChanged = shuffleModeOnChanged,
-                                useOverlayEffect = false,
-                            )
-                            RepeatToggleButton(
-                                repeatModeLambda = repeatModeLambda,
-                                onRepeatChanged = repeatModeOnChanged,
-                                startPadding = 10.dp,
-                                useOverlayEffect = false,
-                            )
-                        }
-                    }
-                }
-            }
-
-
-            if (hide.value) {
-                Column(
-                    Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_uitabbar_library),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .overlayEffect()
-                            .size(70.dp)
-                            .alpha(0.6f)
-                    )
-                    Text(
-                        text = stringResource(id = R.string.playlist_unavailable_title),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)
-                    )
-                    YosWrapper {
-                        val msg = remember("PlayingList_msg") {
-                            derivedStateOf {
-                                if (musicList.value.isNullOrEmpty()) {
-                                    R.string.playlist_unavailable_desc
-                                } else {
-                                    R.string.playlist_shuffle_desc
-                                }
-                            }
-                        }
-                        Text(
-                            text = stringResource(id = msg.value),
-                            fontSize = 16.sp,
-                            color = Color.White,
-                            modifier = Modifier
-                                .overlayEffect()
-                                .alpha(0.4f)
-                        )
-                    }
-                }
-            } else {
-                val currentPlaying = thisMusicPlayingLambda() ?: musicPlaying.value
-                val musicIndex = remember(queueItems, currentPlaying) {
-                    // 当前歌不能直接 indexOf(equals)：冷启动恢复/媒体条目重建路径给出的
-                    // musicPlaying 是重建实例（如 PlayStatus 存的 duration=0），与队列里
-                    // 同一首的完整条目全字段不等，equals 必失配（酷狗在线歌单实测命中的
-                    // 就是这条）——当前歌以 mediaId 为稳定身份优先按 mediaId 找。
-                    if (queueItems.isEmpty() || currentPlaying == null) -1
-                    else if (currentPlaying.mediaId != null) {
-                        val idx = queueItems.indexOfFirst { it.mediaId == currentPlaying.mediaId }
-                        if (idx >= 0) idx else queueItems.indexOf(currentPlaying)
-                    } else {
-                        queueItems.indexOf(currentPlaying)
-                    }
-                }
-                val scope = rememberCoroutineScope()
-                val state = rememberLazyListState(
-                    initialFirstVisibleItemIndex = musicIndex.coerceAtLeast(0),
-                    initialFirstVisibleItemScrollOffset = 0
-                )
-                // 每次打开列表都直接定位（把当前歌的上一项滚到视口顶部，当前歌落在第二行）；
-                // 列表保持打开期间切换歌曲或对队列排序后，平滑滚动跟随当前曲，确保时刻看到当前歌曲。
-                // 不在编辑/拖拽中触发，且仅删除其他歌曲时保持当前滚动位置不跳动。
-                var hasPositionedInitial by remember { mutableStateOf(false) }
-                var lastScrolledTrackKey by remember { mutableStateOf<Any?>(null) }
-                var lastHandledSortNonce by remember { mutableIntStateOf(0) }
-                val currentTrackKey = currentPlaying?.mediaId ?: currentPlaying?.uri?.toString() ?: currentPlaying
-                LaunchedEffect(musicIndex, currentTrackKey, sortScrollNonce, editMode, active) {
-                    if (musicIndex < 0) return@LaunchedEffect
-                    if (!hasPositionedInitial) {
-                        hasPositionedInitial = true
-                        lastScrolledTrackKey = currentTrackKey
-                        lastHandledSortNonce = sortScrollNonce
-                        state.scrollToItem(index = musicIndex)
-                        return@LaunchedEffect
-                    }
-                    val trackChanged = currentTrackKey != null && currentTrackKey != lastScrolledTrackKey
-                    val sortTriggered = sortScrollNonce != lastHandledSortNonce
-                    if ((trackChanged || sortTriggered) && !editMode && !dragActive && !dragLatched) {
-                        lastScrolledTrackKey = currentTrackKey
-                        lastHandledSortNonce = sortScrollNonce
-                        if (active) {
-                            state.animateScrollToItem(index = musicIndex)
-                        } else {
-                            // 后台切歌时静默对齐，下次切进播放列表时直接落在当前歌曲位置
-                            state.scrollToItem(index = musicIndex)
-                        }
-                    }
-                }
-                val density = LocalDensity.current
-
-                LaunchedEffect(queueKeys) {
-                    if (dragActive && dragKey != null) {
-                        val sourceIndex = queueKeys.indexOf(dragKey)
-                        val geometry = dragGeometry
-                        if (sourceIndex < 0 || geometry == null || sourceIndex != geometry.fromIndex) {
-                            clearDrag()
-                        }
-                    }
-                }
-
-                // 落定阶段兜底：移动失败或列表迟迟未更新时，避免浮层和隐藏状态永久残留
-                LaunchedEffect(dragActive) {
-                    if (!dragActive && dragLatched) {
-                        delay(800)
-                        if (!dragActive) clearDrag()
-                    }
-                }
-
-                LaunchedEffect(dragActive, itemHeightPx.intValue) {
-                    if (dragActive && itemHeightPx.intValue > 0) {
-                        val edgeThresholdPx = with(density) { 80.dp.toPx() }
-                        val maxSpeedPxPerSecond = with(density) { 480.dp.toPx() }
-                        var lastFrameNanos = 0L
-                        while (dragActive) {
-                            val geometry = dragGeometry ?: break
-                            val layoutInfo = state.layoutInfo
-                            val draggedCenter = geometry.draggedTopPx + itemHeightPx.intValue / 2f
-                            val now = withFrameNanos { it }
-                            val elapsedSeconds = if (lastFrameNanos == 0L) 0f
-                            else ((now - lastFrameNanos).coerceIn(0L, 100_000_000L) / 1_000_000_000f)
-                            lastFrameNanos = now
-                            val delta = QueueDragMath.edgeScrollDelta(
-                                draggedCenterPx = draggedCenter,
-                                viewportStartPx = layoutInfo.viewportStartOffset.toFloat(),
-                                viewportEndPx = layoutInfo.viewportEndOffset.toFloat(),
-                                edgeThresholdPx = edgeThresholdPx,
-                                maxDeltaPx = maxSpeedPxPerSecond * elapsedSeconds,
-                                canScrollBackward = state.canScrollBackward,
-                                canScrollForward = state.canScrollForward
-                            )
-                            if (delta != 0f) {
-                                var consumed = 0f
-                                state.scroll { consumed = scrollBy(delta) }
-                                if (consumed != 0f && dragActive) {
-                                    dragGeometry = dragGeometry?.afterScroll(consumed)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                YosWrapper {
-                    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
-                        var listWidthPx by remember { mutableIntStateOf(0) }
-                        val dragLayoutTargetState = remember(queueKeys, musicList, itemHeightPx) {
-                            derivedStateOf {
-                                val g = if (dragLatched) {
-                                    dragGeometry?.takeIf { dragKey != null && queueKeys.getOrNull(it.fromIndex) == dragKey }
-                                } else {
-                                    null
-                                }
-                                if (g == null || itemHeightPx.intValue <= 0) {
-                                    null
-                                } else {
-                                    val info = state.layoutInfo
-                                    val disp = QueueDragMath.displayedDisplacementPx(
-                                        draggedTopPx = g.draggedTopPx,
-                                        untransformedTopPx = g.untransformedTopPx,
-                                        itemHeightPx = itemHeightPx.intValue,
-                                        viewportStartPx = info.viewportStartOffset,
-                                        viewportEndPx = info.viewportEndOffset
-                                    )
-                                    val target = QueueDragMath.targetIndex(
-                                        fromIndex = g.fromIndex,
-                                        logicalOffsetPx = disp,
-                                        itemHeightPx = itemHeightPx.intValue,
-                                        itemCount = musicList.value?.size ?: 0
-                                    )
-                                    Triple(g.fromIndex, disp, target)
-                                }
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .onSizeChanged { listWidthPx = it.width }
-                                // queueKeys 必须作为 key：否则闭包固化的还是上一次顺序的映射，
-                                // 重排一次后 dragKey 与当前队列对不上，拖拽全程无视觉反馈
-                                .pointerInput(inRoom, editMode, queueKeys) {
-                                    if (inRoom) return@pointerInput
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        if (!editMode || listWidthPx <= 0) return@awaitEachGesture
-
-                                        val handleStart = listWidthPx - with(density) { 64.dp.toPx() }
-                                        if (down.position.x < handleStart) return@awaitEachGesture
-
-                                        val viewportTop = state.layoutInfo.viewportStartOffset
-                                        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                            info.index > 0 &&
-                                                down.position.y >= info.offset - viewportTop &&
-                                                down.position.y < info.offset - viewportTop + info.size
-                                        } ?: return@awaitEachGesture
-                                        val liveIndex = item.index - 1
-                                        if (liveIndex !in (musicList.value ?: emptyList()).indices) {
-                                            return@awaitEachGesture
-                                        }
-
-                                        val longPress = awaitLongPressOrCancellation(down.id)
-                                        if (longPress == null) return@awaitEachGesture
-
-                                        dragGeometry = QueueDragGeometryState(
-                                            fromIndex = liveIndex,
-                                            originTopPx = item.offset.toFloat()
-                                        )
-                                        dragKey = queueKeys[liveIndex]
-                                        val completed = drag(longPress.id) { change ->
-                                            val geometry = dragGeometry?.afterFingerMove(
-                                                change.position.y - change.previousPosition.y
-                                            )
-                                            dragGeometry = geometry
-                                            if (!dragActive && geometry != null &&
-                                                QueueDragMath.hasCrossedTouchSlop(
-                                                    geometry.fingerOffsetPx,
-                                                    viewConfiguration.touchSlop
-                                                )
-                                            ) {
-                                                dragActive = true
-                                                dragLatched = true
-                                            }
-                                            change.consume()
-                                        }
-                                        try {
-                                            if (completed && dragActive) {
-                                                commitDrag(
-                                                    state.layoutInfo.viewportStartOffset,
-                                                    state.layoutInfo.viewportEndOffset
-                                                )
-                                            } else clearDrag()
-                                        } finally {
-                                            dragActive = false
-                                        }
-                                    }
-                                }
-                        ) {
-                            LazyColumn(
-                                state = state,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    // 分区渐隐：中间 86.7% 清晰区直绘主帧缓冲（零离屏 FBO），
-                                    // 仅上下各 1/15（约 6.7%）渐隐带建局部 saveLayer + DstIn 渐变，
-                                    // 像素输出与原全视口 Offscreen + 16 段渐变逐像素等价，离屏填充量减少 ~87%。
-                                    .drawWithCache {
-                                        val fadeH = (size.height / 15f).roundToInt().toFloat()
-                                        val bottomStartY = size.height - fadeH
-                                        val layerPaint = androidx.compose.ui.graphics.Paint()
-                                        val topRect = androidx.compose.ui.geometry.Rect(0f, 0f, size.width, fadeH)
-                                        val bottomRect = androidx.compose.ui.geometry.Rect(0f, bottomStartY, size.width, size.height)
-                                        val topBrush = Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, Color.Black),
-                                            startY = 0f,
-                                            endY = fadeH,
-                                        )
-                                        val bottomBrush = Brush.verticalGradient(
-                                            colors = listOf(Color.Black, Color.Transparent),
-                                            startY = bottomStartY,
-                                            endY = size.height,
-                                        )
-                                        val bandSize = Size(size.width, fadeH)
-                                        val bottomTopLeft = Offset(0f, bottomStartY)
-
-                                        onDrawWithContent {
-                                            if (fadeH <= 0.5f || size.height <= fadeH * 2f) {
-                                                drawContent()
-                                                return@onDrawWithContent
-                                            }
-                                            clipRect(0f, fadeH, size.width, bottomStartY) {
-                                                this@onDrawWithContent.drawContent()
-                                            }
-                                            val canvas = drawContext.canvas
-                                            canvas.saveLayer(topRect, layerPaint)
-                                            clipRect(0f, 0f, size.width, fadeH) {
-                                                this@onDrawWithContent.drawContent()
-                                            }
-                                            drawRect(
-                                                brush = topBrush,
-                                                topLeft = Offset.Zero,
-                                                size = bandSize,
-                                                blendMode = BlendMode.DstIn,
-                                            )
-                                            canvas.restore()
-
-                                            canvas.saveLayer(bottomRect, layerPaint)
-                                            clipRect(0f, bottomStartY, size.width, size.height) {
-                                                this@onDrawWithContent.drawContent()
-                                            }
-                                            drawRect(
-                                                brush = bottomBrush,
-                                                topLeft = bottomTopLeft,
-                                                size = bandSize,
-                                                blendMode = BlendMode.DstIn,
-                                            )
-                                            canvas.restore()
-                                        }
-                                    }/*, contentPadding = PaddingValues(vertical = 12.dp)*/
-                            ) {
-                            item("blank_before", contentType = "queue_spacer") {
-                                Spacer(modifier = Modifier.height(12.dp))
-                            }
-                            itemsIndexed(
-                                queueItems,
-                                key = { index, _ -> queueKeys.getOrNull(index) ?: "index:$index" },
-                                contentType = { _, _ -> "queue_item" }
-                            ) { index, music ->
-                                val dragInfo = dragLayoutTargetState.value
-                                val currentDragIndex = dragInfo?.first
-                                val targetDisplacement = if (dragInfo != null && itemHeightPx.intValue > 0) {
-                                    val (fromIdx, displayedDisplacement, currentTarget) = dragInfo
-                                    when {
-                                        index == fromIdx -> displayedDisplacement
-                                        currentTarget != null &&
-                                            ((currentTarget > fromIdx && index > fromIdx && index <= currentTarget) ||
-                                                (currentTarget < fromIdx && index >= currentTarget && index < fromIdx)) ->
-                                            if (currentTarget > fromIdx) -itemHeightPx.intValue.toFloat()
-                                            else itemHeightPx.intValue.toFloat()
-                                        else -> 0f
-                                    }
-                                } else {
-                                    0f
-                                }
-
-                                val swipeContext = LocalContext.current
-                                val swipeToast = LocalMochiToast.current
-                                SongSwipeActionsRow(
-                                    enableSwipeRight = false,
-                                    enableSwipeLeft = !inRoom && !editMode && !dragLatched,
-                                    onRemove = {
-                                        val removedIndex = index
-                                        val removedSong = music
-                                        val songTitle = music.title ?: defaultTitle
-                                        queueScope.launch { MediaController.removeQueueItems(listOf(removedIndex)) }
-                                        swipeToast?.show(
-                                            title = swipeContext.getString(R.string.swipe_toast_removed_queue),
-                                            subtitle = songTitle,
-                                            icon = { _ ->
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_song_menu_trash),
-                                                    contentDescription = null,
-                                                    tint = Color(0xFFFF453A),
-                                                    modifier = Modifier.size(19.dp),
-                                                )
-                                            },
-                                            durationMillis = 3600L,
-                                            actionLabel = swipeContext.getString(R.string.swipe_action_undo),
-                                            onAction = {
-                                                queueScope.launch {
-                                                    MediaController.insertQueueItem(removedIndex, removedSong)
-                                                }
-                                                swipeToast.show(
-                                                    title = swipeContext.getString(R.string.swipe_toast_restored),
-                                                    subtitle = songTitle,
-                                                )
-                                            },
-                                        )
-                                    },
-                                    // 仅在编辑态（拖拽落定 / 批量删除）挂载 animateItem：
-                                    // 常规态切歌自动滚动若同时挂载 placementSpec，Compose 在快速滚动+重组时
-                                    // 会给已可见行叠上一帧错位偏移，导致首行空出、末两行短暂重叠。
-                                    modifier = if (editControlsMounted) {
-                                        Modifier.animateItem(
-                                            fadeInSpec = tween(durationMillis = 120),
-                                            placementSpec = tween(durationMillis = 120)
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                ) {
-                                    SmallMusicListItem(
-                                        music = music,
-                                        index = index,
-                                        totalCount = queueItems.size,
-                                        editMode = editMode && !inRoom,
-                                        copyNamesEnabled = active && !editMode && !dragLatched,
-                                        editControlsMounted = editControlsMounted,
-                                        animateEditEnter = animateEditEnter,
-                                        isPlaying = index == musicIndex && index != currentDragIndex,
-                                        showPlayingWaveform = inRoom,
-                                        isSelected = { (music.mediaId ?: "index:$index") in selectedIds },
-                                        dragging = index == currentDragIndex,
-                                        hideWhenDragging = true,
-                                        displacementPx = targetDisplacement,
-                                        density = density,
-                                        onRowMeasured = { if (itemHeightPx.intValue == 0) itemHeightPx.intValue = it },
-                                        itemClick = {
-                                            if (inRoom) {
-                                                if (roomSession != null && roomSession.isOwner) {
-                                                    roomPlaylist.getOrNull(index)?.let { roomSession.ownerSwitchSong(it) }
-                                                }
-                                            } else if (editMode) {
-                                                toggleSelect(index, music)
-                                            } else {
-                                                scope.launch(Dispatchers.IO) {
-                                                    MediaController.prepare(
-                                                        music,
-                                                        musicList.value ?: emptyList()
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onLongClick = {
-                                            if (inRoom) return@SmallMusicListItem
-                                            if (!editMode) {
-                                                animateEditEnter = true
-                                                editControlsHold = true
-                                                editMode = true
-                                                selectedIds.clear()
-                                            }
-                                            toggleSelect(index, music)
-                                        }
-                                    )
-                                }
-                            }
-                            item("blank_after", contentType = "queue_spacer") {
-                                Spacer(modifier = Modifier.height(12.dp))
-                            }
-                        }
-
-                        val floatingDrag = displayGeometry?.takeIf { dragLatched }
-                        val floatingIndex = floatingDrag?.fromIndex
-                        val floatingMusic = floatingIndex?.let { queueItems.getOrNull(it) }
-                        if (floatingDrag != null && floatingMusic != null && itemHeightPx.intValue > 0) {
-                            SmallMusicListItem(
-                                music = floatingMusic,
-                                index = floatingIndex,
-                                totalCount = queueItems.size,
-                                editMode = editMode,
-                                copyNamesEnabled = false,
-                                editControlsMounted = editControlsMounted,
-                                animateEditEnter = animateEditEnter,
-                                isSelected = { (floatingMusic.mediaId ?: "index:$floatingIndex") in selectedIds },
-                                dragging = true,
-                                hideWhenDragging = false,
-                                displacementPx = 0f,
-                                density = density,
-                                onRowMeasured = {},
-                                itemClick = {},
-                                onLongClick = {},
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset {
-                                        val info = state.layoutInfo
-                                        val top = QueueDragMath.clampDraggedTop(
-                                            floatingDrag.draggedTopPx,
-                                            itemHeightPx.intValue,
-                                            info.viewportStartOffset,
-                                            info.viewportEndOffset
-                                        )
-                                        IntOffset(0, top.roundToInt())
-                                    }
-                                    .zIndex(10f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 多选删除二次确认
-            if (confirmDelete) {
-                OptionDialog(
-                    icon = {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_trash),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(52.dp)
-                        )
-                    },
-                    title = stringResource(id = R.string.queue_delete_confirm, selectedIds.size),
-                    content = null,
-                    positiveContent = stringResource(id = R.string.queue_delete),
-                    destructive = true,
-                    negativeContent = stringResource(id = R.string.common_cancel),
-                    onPositive = {
-                        confirmDelete = false
-                        val list = musicList.value ?: emptyList()
-                        val indices = list.indices.filter { i ->
-                            (list[i].mediaId ?: "index:$i") in selectedIds
-                        }
-                        selectedIds.clear()
-                        editMode = false
-                        queueScope.launch { MediaController.removeQueueItems(indices) }
-                    },
-                    onNegative = { confirmDelete = false },
-                    onDismissRequest = { confirmDelete = false }
-                )
-            }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-
-@Composable
-private fun SmallMusicListItem(
-    music: YosMediaItem,
-    index: Int,
-    totalCount: Int,
-    editMode: Boolean = false,
-    copyNamesEnabled: Boolean = true,
-    editControlsMounted: Boolean = editMode,
-    animateEditEnter: Boolean = false,
-    isPlaying: Boolean = false,
-    showPlayingWaveform: Boolean = false,
-    isSelected: () -> Boolean = { false },
-    dragging: Boolean = false,
-    hideWhenDragging: Boolean = false,
-    displacementPx: Float = 0f,
-    density: androidx.compose.ui.unit.Density = LocalDensity.current,
-    onRowMeasured: (Int) -> Unit = {},
-    itemClick: () -> Unit,
-    onLongClick: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val floating = dragging && !hideWhenDragging
-    val artists = music.artistsName
-    val sourceKey = music.mediaId ?: music.uri
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val selectionBgColor = primaryColor.copy(alpha = 0.16f)
-
-    // 仅在编辑态或拖拽偏移期间激活让位/缩放动画，常规滚动零动画节点分配。
-    val dragAnimationActive = editControlsMounted || dragging || displacementPx != 0f
-    val displacementState = if (dragAnimationActive) {
-        animateFloatAsState(
-            targetValue = displacementPx,
-            animationSpec = if (dragging) snap() else tween(durationMillis = 120),
-            label = "itemDisplacement_$index"
-        )
-    } else null
-    val dragScaleState = if (editControlsMounted || dragging) {
-        animateFloatAsState(
-            targetValue = if (dragging) 1.015f else 1f,
-            animationSpec = tween(durationMillis = 100),
-            label = "dragScale"
-        )
-    } else null
-
-    // 修复问题2：逐行延迟出现，上限240ms
-    val itemDelay = minOf(index * 20, 240)
-
-    Row(
-        modifier = modifier
-            .height(64.dp)
-            .fillMaxWidth()
-            .onSizeChanged { onRowMeasured(it.height) }
-            .zIndex(if (dragging) 1f else 0f)
-            .graphicsLayer {
-                alpha = if (dragging && hideWhenDragging) 0f else 1f
-                translationY = displacementState?.value ?: displacementPx
-                val scale = dragScaleState?.value ?: 1f
-                scaleX = scale
-                scaleY = scale
-                shape = QueueRowShape
-                clip = false
-            }
-            .drawBehind {
-                if (isSelected()) {
-                    val radiusPx = 12.dp.toPx()
-                    drawRoundRect(
-                        color = selectionBgColor,
-                        cornerRadius = CornerRadius(radiusPx, radiusPx)
-                    )
-                } else if (isPlaying) {
-                    drawRect(color = QueuePlayingRowHighlightColor)
-                }
-            }
-            .combinedClickable(
-                onClick = itemClick,
-                onLongClick = if (editMode) null else onLongClick
-            )
-            .padding(horizontal = BottomPlayingBarHorizontalPadding),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // 左侧选择区：仅在编辑态或退出过渡期间挂载，常规滚动零动画节点分配
-        if (editControlsMounted) {
-            val checkboxVisibility = remember {
-                androidx.compose.animation.core.MutableTransitionState(if (animateEditEnter) false else editMode)
-            }.apply { targetState = editMode }
-            AnimatedVisibility(
-                visibleState = checkboxVisibility,
-                enter = fadeIn(tween(200, delayMillis = itemDelay)) +
-                        expandHorizontally(tween(220, delayMillis = itemDelay, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180)) +
-                        shrinkHorizontally(tween(200, easing = FastOutSlowInEasing))
-            ) {
-                Row {
-                    // 选择圆点从封面位置出现（修复问题3：从封面右侧24dp处开始）
-                    val checkboxOffsetX by animateFloatAsState(
-                        targetValue = if (editMode) 0f else 24f,
-                        animationSpec = tween(durationMillis = 220, delayMillis = itemDelay, easing = FastOutSlowInEasing),
-                        label = "checkboxOffset_$index"
-                    )
-                    val checkboxScale by animateFloatAsState(
-                        targetValue = if (editMode) 1f else 0.86f,
-                        animationSpec = tween(durationMillis = 220, delayMillis = itemDelay, easing = FastOutSlowInEasing),
-                        label = "checkboxScale_$index"
-                    )
-                    val checkboxBlurPx by transition.animateFloat(
-                        transitionSpec = { tween(220, delayMillis = if (targetState == EnterExitState.Visible) itemDelay else 0) },
-                        label = "checkboxBlur"
-                    ) { state ->
-                        if (state == EnterExitState.Visible) 0f else with(density) { 6.dp.toPx() }
-                    }
-                    val checkboxBlur = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && checkboxBlurPx > 0.01f) {
-                        AndroidRenderEffect.createBlurEffect(checkboxBlurPx, checkboxBlurPx, android.graphics.Shader.TileMode.DECAL)
-                            .asComposeRenderEffect()
-                    } else null
-
-                    val rowSelected = isSelected()
-                    Box(
-                        modifier = Modifier
-                            .size(21.dp)
-                            .graphicsLayer {
-                                translationX = checkboxOffsetX
-                                scaleX = checkboxScale
-                                scaleY = checkboxScale
-                                if (checkboxBlur != null) {
-                                    renderEffect = checkboxBlur
-                                }
-                            }
-                            .clip(QueueCircleShape)
-                            .background(
-                                color = if (rowSelected) primaryColor else Color.Transparent,
-                                shape = QueueCircleShape
-                            )
-                            .border(
-                                width = 1.5.dp,
-                                color = if (rowSelected) primaryColor
-                                else Color.White.copy(alpha = 0.4f),
-                                shape = QueueCircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (rowSelected) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_checkmark),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                }
-            }
-        }
-
-        // 封面 + 歌曲信息：整体向右让位（修复问题6：文本省略）
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ShadowImageWithCache(
-                dataLambda = { music.thumb },
-                contentDescription = null,
-                modifier = Modifier
-                    .size(48.dp)
-                    .then(if (dragging && floating) Modifier.shadow(4.dp, RoundedCornerShape(4.dp)) else Modifier),
-                cornerRadius = 4.dp,
-                shadowAlpha = 0f,
-                imageQuality = ImageQuality.LOW
-            )
-
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(start = 14.dp, end = 8.dp)
-            ) {
-                Text(
-                    text = music.title ?: defaultTitle,
-                    modifier = Modifier.padding(bottom = 1.dp).copySongName(
-                        music.title, SongNameField.Title, itemClick, copyNamesEnabled, sourceKey,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 16.sp,
-                    lineHeight = 16.sp,
-                    style = if (dragging && floating) TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 3f)) else LocalTextStyle.current,
-                )
-
-                Text(
-                    text = artists ?: defaultArtistsName,
-                    modifier = Modifier.alpha(0.5f).copySongName(
-                        artists, SongNameField.Artist, itemClick, copyNamesEnabled, sourceKey,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 11.5.sp,
-                    lineHeight = 11.5.sp,
-                    style = if (dragging && floating) TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 1f), 2f)) else LocalTextStyle.current,
-                )
-            }
-        }
-
-        // 右侧声纹动画（一起听当前正在播放的歌曲）
-        if (showPlayingWaveform && isPlaying && !editControlsMounted) {
-            AnimatedWaveformBars(
-                color = Color.White.copy(alpha = 0.88f),
-                active = true,
-                modifier = Modifier.padding(end = 6.dp),
-            )
-        }
-
-        // 右侧拖拽区：仅在编辑态或退出过渡期间挂载
-        if (editControlsMounted) {
-            val handleVisibility = remember {
-                androidx.compose.animation.core.MutableTransitionState(if (animateEditEnter) false else editMode)
-            }.apply { targetState = editMode }
-            AnimatedVisibility(
-                visibleState = handleVisibility,
-                enter = fadeIn(tween(200, delayMillis = 80)) +
-                        expandHorizontally(tween(220, delayMillis = 80, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180)) +
-                        shrinkHorizontally(tween(200, easing = FastOutSlowInEasing))
-            ) {
-                // 修复问题10：把手从屏幕右侧32dp外进入
-                val handleOffsetX by animateFloatAsState(
-                    targetValue = if (editMode) 0f else 32f,
-                    animationSpec = tween(durationMillis = 220, delayMillis = 80, easing = FastOutSlowInEasing),
-                    label = "handleOffset_$index"
-                )
-                val handleBlurPx = if (editMode) 0f else with(density) { 5.dp.toPx() }
-                val handleBlur = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && handleBlurPx > 0f) {
-                    AndroidRenderEffect.createBlurEffect(handleBlurPx, handleBlurPx, android.graphics.Shader.TileMode.DECAL)
-                        .asComposeRenderEffect()
-                } else null
-
-                Text(
-                    text = "≡",
-                    fontSize = 26.sp,
-                    lineHeight = 26.sp,
-                    modifier = Modifier
-                        .graphicsLayer {
-                            translationX = handleOffsetX
-                            if (handleBlur != null) {
-                                renderEffect = handleBlur
-                            }
-                        }
-                        .alpha(0.45f)
-                        .padding(4.dp)
-                )
-            }
-        }
-    }
-}
-
 @Composable
 internal fun Lyric(
     lyricState: YosLyricScrollState,
@@ -3791,9 +2797,14 @@ internal fun ActionButtonsRow(
     Row(
         modifier = modifier
             .overlayEffect(),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val dp = 28.dp
+        val favoriteSlotWidth = 34.dp
+        val moreSlotWidth = 30.dp
+        val favoriteIconSize = 24.dp
+        val moreIconSize = 22.dp
+        val iconTint = Color.White.copy(alpha = 0.8f)
 
         val context = LocalContext.current
         // 点按/长按共用同一入口（Context 在上面才取到，故声明在此）
@@ -3803,8 +2814,14 @@ internal fun ActionButtonsRow(
             moreMenuOpen = true
         }
         val scope = rememberCoroutineScope()
+        val currentTrack = musicPlayingLambda()
+        val isFavorited = currentTrack?.let { FavoriteRepository.isFavorite(it) } ?: false
+        val favoriteMotion = rememberPlayerFavoriteMotion(
+            isFavorite = isFavorited,
+            trackKey = currentTrack?.mediaId ?: currentTrack?.uri,
+        )
 
-        // 纵向扩展命中槽位至 44dp（视觉图标仍保持 28dp，水平宽度与右缘 26dp 对齐不变），
+        // 纵向扩展命中槽位至 44dp，视觉去圆罩（对齐 MeiloX Title.kt），
         // 且非活跃 PlayingBar 不挂 clickable 指针节点——Compose 中 clickable(enabled = false)
         // 仍会参与 HitTest 截走下方大封面页按钮点击。
         val hitHeight = 44.dp
@@ -3815,14 +2832,12 @@ internal fun ActionButtonsRow(
                     if (interactive) {
                         Modifier.clickable(
                             onClick = {
-                                //println("收藏 开始")
                                 val musicPlaying = musicPlayingLambda()
-                                //println("收藏 $musicPlaying")
                                 if (musicPlaying != null) {
                                     Vibrator.click(context)
-                                    //println("收藏 切换状态
                                     // 统一收藏门面：本地 → FavPlayListLibrary；在线 → 酷狗「我喜欢」（乐观更新，失败回滚）
                                     val nowFavorite = FavoriteRepository.isFavorite(musicPlaying)
+                                    favoriteMotion.trigger(wasFavorite = nowFavorite)
                                     scope.launch {
                                         val result = if (nowFavorite) {
                                             FavoriteRepository.removeFavorite(musicPlaying)
@@ -3838,45 +2853,48 @@ internal fun ActionButtonsRow(
                                             ).show()
                                         }
                                     }
-                                    //println("收藏 完毕")
                                 }
                             },
                             indication = null,
-                            interactionSource = remember { MutableInteractionSource() }
+                            interactionSource = remember { MutableInteractionSource() },
+                            role = Role.Button,
                         )
                     } else {
                         Modifier
                     }
                 )
-                .width(dp)
-                .height(hitHeight),
+                .width(favoriteSlotWidth)
+                .height(hitHeight)
+                .offset(x = 1.dp),
             contentAlignment = Alignment.Center
         ) {
-            AnimatedContent(
-                targetState = musicPlayingLambda()?.let { FavoriteRepository.isFavorite(it) }
-                    ?: false,
-                transitionSpec = {
-                    fadeIn(snap()) togetherWith fadeOut(snap())
-                }) {
-                if (it) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = favoriteMotion.scale.value
+                    scaleY = favoriteMotion.scale.value
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isFavorited && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Icon(
-                        painterResource(id = R.drawable.ic_nowplaying_favorited),
+                        painter = painterResource(id = R.drawable.ic_nowplaying_favorited),
                         contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.28f),
                         modifier = Modifier
-                            .size(dp)
-                    )
-                } else {
-                    Icon(
-                        painterResource(id = R.drawable.ic_nowplaying_favorite),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(dp)
+                            .size(favoriteIconSize)
+                            .blur(2.dp, BlurredEdgeTreatment.Unbounded),
                     )
                 }
+                Icon(
+                    painter = painterResource(
+                        id = if (isFavorited) R.drawable.ic_nowplaying_favorited else R.drawable.ic_nowplaying_favorite
+                    ),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(favoriteIconSize),
+                )
             }
         }
-
-        Spacer(modifier = Modifier.width(14.dp))
 
         Box(
             modifier = Modifier
@@ -3907,14 +2925,14 @@ internal fun ActionButtonsRow(
                         Modifier
                     }
                 )
-                .width(dp)
+                .width(moreSlotWidth)
                 .height(hitHeight),
             contentAlignment = Alignment.Center
         ) {
-            // 锚点测量仍严格挂在 28dp 图标本体上，确保更多菜单的右缘对齐与缩放原点不变。
+            // 锚点测量挂在内层稳定视觉盒上，确保更多菜单右缘对齐与缩放原点稳定。
             Box(
                 modifier = Modifier
-                    .size(dp)
+                    .size(30.dp)
                     .onGloballyPositioned { coords ->
                         moreAnchorCoordsRef.coords = coords
                         if (moreMenuOpen) {
@@ -3923,37 +2941,14 @@ internal fun ActionButtonsRow(
                     },
                 contentAlignment = Alignment.Center
             ) {
-            // 图标原本是竖排三点，旋转写在 drawable 里（ic_nowplaying_more*）。
-            // 真机逐点探测曾发现：图标中心 ~60x60px 不吃点击（只有外圈能触发），
-            // 而结构完全相同的收藏★中心正常；换过三种写法（graphicsLayer 在容器上 /
-            // 在图标上 / 点击层改成最上层 Spacer）死区形状一模一样——拦截发生在本
-            // 子树之外。根因是控制带顶部铺着一个指针节点，而控制带（0.437f）与
-            // 封面页标题行（0.595f）本就重叠 ≈80px，于是它压住了本按钮下半部分。
-            // 已把该指针节点上移到 Surface 根（见 NowPlaying 顶部注释）；若死区再现，
-            // 先查是否有新的指针/覆盖节点又落回控制带顶部这条重叠带。
-            AnimatedContent(
-                targetState = moreMenuOpen,
-                transitionSpec = {
-                    fadeIn(snap()) togetherWith fadeOut(snap())
-                },
-                modifier = Modifier.liquidDropdownAnchorFollow(moreFollow)
-            ) {
-                if (it) {
-                    Icon(
-                        painterResource(id = R.drawable.ic_nowplaying_more_fill),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(dp)
-                    )
-                } else {
-                    Icon(
-                        painterResource(id = R.drawable.ic_nowplaying_more),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(dp)
-                    )
-                }
-            }
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_nowplaying_more),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier
+                        .size(moreIconSize)
+                        .liquidDropdownAnchorFollow(moreFollow),
+                )
             }
         }
     }

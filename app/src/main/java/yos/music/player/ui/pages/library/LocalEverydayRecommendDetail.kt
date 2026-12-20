@@ -91,7 +91,7 @@ fun LocalEverydayRecommendDetail(navController: NavController) {
         if (index !in songItems.indices) return
         val queue = songItems
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(queue[index], queue)
+            MediaController.prepare(queue[index], queue, queueTitle = "每日推荐")
         }
     }
 

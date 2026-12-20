@@ -1250,7 +1250,7 @@ fun SearchPage(
             if (SettingsLibrary.isSearchClickPlaySingle()) {
                 MediaController.playSingleInQueue(target)
             } else {
-                MediaController.prepare(target, list)
+                MediaController.prepare(target, list, queueTitle = "搜索结果")
             }
         }
     }
@@ -1265,7 +1265,7 @@ fun SearchPage(
             if (SettingsLibrary.isSearchClickPlaySingle()) {
                 MediaController.playSingleInQueue(target)
             } else {
-                MediaController.prepare(target, list)
+                MediaController.prepare(target, list, queueTitle = "搜索结果")
             }
         }
     }

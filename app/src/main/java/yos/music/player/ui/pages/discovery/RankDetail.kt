@@ -147,7 +147,7 @@ fun RankDetail(
         val list = queue.value
         if (index !in list.indices) return
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(list[index], list)
+            MediaController.prepare(list[index], list, queueTitle = rank.name)
         }
     }
 

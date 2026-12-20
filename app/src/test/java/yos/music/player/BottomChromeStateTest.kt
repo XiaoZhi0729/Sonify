@@ -1,10 +1,15 @@
 package yos.music.player
 
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -256,5 +261,73 @@ class BottomChromeStateTest {
             ),
             0f,
         )
+    }
+
+    @Test
+    fun settleToTargetIfBusySnapsMidFlightCollapseWithoutResumingAfterRelease() = runBlocking {
+        class SteppingFrameClock : MonotonicFrameClock {
+            private var currentNanos = 0L
+            private var waiter: CompletableDeferred<Long>? = null
+
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                val gate = CompletableDeferred<Long>()
+                waiter = gate
+                val nanos = gate.await()
+                return onFrame(nanos)
+            }
+
+            suspend fun stepMs(deltaMs: Long) {
+                repeat(20) {
+                    val gate = waiter
+                    if (gate != null) {
+                        waiter = null
+                        currentNanos += deltaMs * 1_000_000L
+                        gate.complete(currentNanos)
+                        yield()
+                        return
+                    }
+                    yield()
+                }
+            }
+        }
+
+        val clock = SteppingFrameClock()
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined + clock)
+        try {
+            val state = BottomChromeState(scope, HouseId.Home)
+            val events = mutableListOf<Pair<String, Boolean>>()
+            state.onDiagnostic = { phase, collapsed -> events += phase to collapsed }
+
+            // Not busy -> settleToTargetIfBusy does nothing.
+            assertFalse(state.settleToTargetIfBusy())
+
+            // Start scroll collapse and step partway through the spring (0 < progress < 1).
+            state.setCollapsedFromScroll(true)
+            clock.stepMs(0L)
+            clock.stepMs(64L)
+            assertTrue("Expected mid-flight progress, got ${state.progress}", state.progress > 0f && state.progress < 1f)
+
+            // Queue a conflicting scroll intent during cooldown, then open the player (busy = true).
+            state.setCollapsedFromScroll(false)
+            state.setPlayerBusy(true)
+            val frozenProgress = state.progress
+
+            // Once full player covers screen, settle silently to the committed target (1f).
+            assertTrue(state.settleToTargetIfBusy())
+            assertEquals(1f, state.progress, 0f)
+            assertTrue("Frozen progress should have advanced to 1f", frozenProgress < 1f)
+            assertTrue(events.any { it.first == "settled_while_busy" && it.second })
+
+            // Calling again when already settled returns false.
+            assertFalse(state.settleToTargetIfBusy())
+
+            // Releasing busy after closing player must not launch another spring or replay stale scroll intent.
+            state.setPlayerBusy(false)
+            yield()
+            assertEquals(1f, state.progress, 0f)
+            assertFalse(state.describe().contains("chromeMotion=true"))
+        } finally {
+            scope.cancel()
+        }
     }
 }

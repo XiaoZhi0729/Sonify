@@ -844,7 +844,11 @@ fun OnlinePlaylistDetail(
         val list = currentQueue()
         if (index !in list.indices) return
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(list[index], list)
+            MediaController.prepare(
+                list[index],
+                list,
+                queueTitle = userEntry.value?.name?.takeIf { it.isNotBlank() } ?: selected.name,
+            )
         }
     }
 

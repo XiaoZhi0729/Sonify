@@ -162,6 +162,28 @@ class BottomChromeState(private val scope: CoroutineScope, initialHouse: HouseId
         busyChanged(wasBusy)
     }
 
+    /**
+     * 当全屏播放器已完全盖住底栏时，将中途被打断并冻结的折叠/展开进度静默落定到目标端点，
+     * 避免关闭播放器后底栏与迷你条再次续播残留的半截动画（对齐 MeiloX 中段落定语义）。
+     *
+     * @return 若实际修改了 [animation] 的值则返回 `true`。
+     */
+    suspend fun settleToTargetIfBusy(): Boolean {
+        if (!playerBusy) return false
+        scrollRetarget?.cancel()
+        scrollRetarget = null
+        pendingScrollTarget = null
+        val target = if (collapsed) 1f else 0f
+        if (animation.value == target) return false
+        generation++
+        motion?.cancel()
+        motion = null
+        retainedVelocity = 0f
+        animation.snapTo(target)
+        onDiagnostic?.invoke("settled_while_busy", collapsed)
+        return true
+    }
+
     private val isBusy: Boolean get() = playerBusy || miniSwipeBusy
 
     private fun busyChanged(wasBusy: Boolean) {

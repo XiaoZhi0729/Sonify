@@ -72,7 +72,7 @@ class UsbAudioSinkTest {
         }
         override fun signalEnd() {}
         override fun stop(releaseToSystem: Boolean): Boolean { closed = true; stopCount++; return true }
-        override fun setVolume(effectiveLevel: Float): Boolean = false
+        override fun setVolume(effectiveLevel: Float, targetAttenuationDb: Float?): Boolean = false
         override fun diagnosticSummary(): String = "fake"
     }
 
@@ -201,5 +201,36 @@ class UsbAudioSinkTest {
         assertEquals(4800.0, driver.acceptedFrames.toDouble(), 4.0)
         driver.completedFrames = 4800L
         assertEquals(100_000L, sink.getCurrentPositionUs(false))
+    }
+
+    @Test
+    fun freshOpenAppliesSoftFadeInThenReturnsToFullScale() {
+        val host = FakeHost { input -> FakeDriver(input) }
+        val sink = UsbAudioSink(host)
+        sink.configure(pcm16Stereo(48000), 0, null)
+        sink.play()
+
+        // First buffer (10ms = 480 frames, within 25ms start fade-in): sample 0 should be ramped near 0
+        val first = ByteBuffer.allocate(480 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(480 * 2) { first.putShort(20000) }
+        first.flip()
+        assertTrue(sink.handleBuffer(first, 0L, 1))
+        val driver = host.openedDriver!!
+        val firstSample = (driver.writtenBytes[0].toInt() and 0xFF) or (driver.writtenBytes[1].toInt() shl 8)
+        assertEquals(0, firstSample.toShort().toInt())
+
+        // Feed another 30ms (1440 frames) to finish fade-in, then a steady-state buffer should be bit-exact 20000
+        val second = ByteBuffer.allocate(1440 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(1440 * 2) { second.putShort(20000) }
+        second.flip()
+        assertTrue(sink.handleBuffer(second, 10_000L, 1))
+
+        driver.writtenBytes.clear()
+        val steady = ByteBuffer.allocate(240 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(240 * 2) { steady.putShort(20000) }
+        steady.flip()
+        assertTrue(sink.handleBuffer(steady, 40_000L, 1))
+        val steadySample = (driver.writtenBytes[0].toInt() and 0xFF) or (driver.writtenBytes[1].toInt() shl 8)
+        assertEquals(20000, steadySample.toShort().toInt())
     }
 }

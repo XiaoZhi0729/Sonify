@@ -27,8 +27,8 @@
     <string name="usb_volume_path_hardware">DAC ハードウェア音量</string>
     <string name="usb_volume_path_software">PCM ソフトウェア音量</string>
     <string name="usb_volume_path_waiting">USB 再生待ち</string>
-    <string name="usb_software_volume">USB 減衰</string>
-    <string name="usb_software_volume_hint">実効出力音量 = Android メディア音量 × USB 減衰。音量キーと再生画面の音量バーは Android メディア音量を操作します。100%% は減衰なし、0%% はミュートです。</string>
+    <string name="usb_software_volume">USB 音量</string>
+    <string name="usb_software_volume_hint">実効音量 = システムメディア音量 × USB 音量。100%% で通常再生と同じ音量（推奨）、下げると高感度イヤホン向けに個別減衰できます。0%% はミュートです。</string>
     <string name="usb_fixed_volume_confirmation">このデバイスのハードウェア音量制御は確認できません。大きな音が出る場合があります。イヤホンを外し、外部デバイスの音量が安全であることを確認してから続けてください。アプリ内のソフトウェア音量で調節できます。</string>
     <string name="usb_volume_continue">続ける</string>
     <string name="usb_volume_cancel">一時停止のままにする</string>

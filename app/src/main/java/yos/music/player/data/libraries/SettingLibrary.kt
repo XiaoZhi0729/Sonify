@@ -1095,6 +1095,41 @@ object SettingsLibrary {
         dataSaverInterface = SettingsSaver, key = "settings_play_automix_max_tempo", initialValue = 8
     )
 
+    fun isAutoMixActive(): Boolean = CrossfadeEnabled && CrossfadeMode == CROSSFADE_MODE_AUTOMIX
+
+    fun toggleAutoMixFromQueue(): Boolean {
+        return if (isAutoMixActive()) {
+            CrossfadeEnabled = false
+            yos.music.player.code.utils.player.CrossfadeExo.abort("queue_automix_off")
+            false
+        } else {
+            CrossfadeMode = CROSSFADE_MODE_AUTOMIX
+            CrossfadeEnabled = true
+            true
+        }
+    }
+
+    /** 播放队列自动连播 (∞)：接近队尾自动追加相似推荐歌曲。 */
+    var QueueAutoplayEnabled by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_queue_autoplay",
+        initialValue = false,
+    )
+
+    /** 播放列表首次播放模式介绍气泡是否已关闭。 */
+    var QueueModesIntroDismissed by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_queue_modes_intro_dismissed",
+        initialValue = false,
+    )
+
+    /** 上次播放队列来源标题（冷启动恢复「来自 xxx」副标题用）。 */
+    var LastQueueTitle by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "settings_play_last_queue_title",
+        initialValue = "",
+    )
+
     fun isSmartCrossfade(): Boolean = CrossfadeMode == CROSSFADE_MODE_SMART
 
     /**
@@ -1302,6 +1337,9 @@ object SettingsLibrary {
         AutoMixTailBars = 0
         AutoMixTempo = true
         AutoMixMaxTempo = 8
+        QueueAutoplayEnabled = false
+        QueueModesIntroDismissed = false
+        LastQueueTitle = ""
         SmartTransitionFxIntensity = 1
         AutoPlayOnColdStart = false
         AutoPlayOnBluetoothConnect = false

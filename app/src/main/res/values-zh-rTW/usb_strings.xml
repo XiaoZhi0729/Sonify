@@ -27,8 +27,8 @@
     <string name="usb_volume_path_hardware">DAC 硬體音量</string>
     <string name="usb_volume_path_software">PCM 模擬音量</string>
     <string name="usb_volume_path_waiting">等待 USB 播放</string>
-    <string name="usb_software_volume">USB 衰減</string>
-    <string name="usb_software_volume_hint">有效輸出音量 = Android 媒體音量 × USB 衰減。音量鍵與播放頁音量條控制 Android 媒體音量。100%% 不衰減，0%% 靜音。</string>
+    <string name="usb_software_volume">USB 音量</string>
+    <string name="usb_software_volume_hint">實際音量 = 系統媒體音量 × USB 音量。100%% 與一般模式音量一致（預設推薦），調低可為高靈敏度耳機或大推力小尾巴單獨降壓，0%% 靜音。</string>
     <string name="usb_fixed_volume_confirmation">此裝置沒有經過驗證的硬體音量控制，可能以較高音量播放。請先取下耳機，確認外接裝置音量安全後再繼續。應用程式內模擬音量仍可調整。</string>
     <string name="usb_volume_continue">繼續</string>
     <string name="usb_volume_cancel">保持暫停</string>

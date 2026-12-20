@@ -21,6 +21,10 @@ internal data class NegotiatedUsbDevice(
     val volumeChannels: List<Int>,
     val volumeRange: UsbAudioController.VolumeRange?,
     val currentVolume: Float?,
+    val initialHardwareRaw: Int? = null,
+    val initialHardwareMuted: Boolean = false,
+    val initialResidualGain: Float = 1f,
+    val initialHardwareVolumeApplied: Boolean = false,
 )
 
 /**
@@ -37,6 +41,7 @@ internal object UsbNegotiator {
         input: UsbPcmFormat,
         adaptiveCompatibility: Boolean = false,
         initialEffectiveVolume: Float? = null,
+        initialTargetDb: Float? = null,
     ): NegotiatedUsbDevice {
         val usb = context.getSystemService(UsbManager::class.java)
         val probe = usb.openDevice(device) ?: throw UsbDriverException("USB_OPEN_FAILED", "Cannot open USB device")
@@ -73,6 +78,11 @@ internal object UsbNegotiator {
                 )
             }
 
+            // Mute all playback Feature Unit channels FIRST (before selecting active alt-setting,
+            // locking clock, or probing volume) so the DAC never emits a full-scale pop or blast.
+            val muteChannels = maxOf(input.channels, 2)
+            UsbAudioController.setMuteAllPlaybackChannels(session, muted = true, muteChannels)
+
             val selection = selectTargetFormat(session, descriptors, topology, input, speed, ranges, adaptiveCompatibility)
                 ?: throw UsbDriverException(
                     "USB_UNSUPPORTED_FORMAT",
@@ -105,12 +115,16 @@ internal object UsbNegotiator {
             val selectedControls = discovered.filter { it.first > 0 }.takeIf { it.size == targetChannels }
                 ?: discovered.firstOrNull { it.first == 0 }?.let { listOf(it) }.orEmpty()
 
-            // Verify hardware setter with RES-aligned tolerance (eliminates false fallback to software volume!)
+            // Verify hardware setter using the SAFE attenuated target (NEVER probing with 0 dB!)
             val verifiedControls = selectedControls.takeIf { controls ->
                 controls.isNotEmpty() &&
                     controls.map { it.third.min to it.third.max }.distinct().size == 1 &&
-                    controls.all { (ch, currentVal, range) ->
-                        val probeVal = UsbAudioController.snapVolumeToRange(currentVal, range)
+                    controls.all { (ch, _, range) ->
+                        val probeVal = UsbVolumePolicy.computeSafeProbeRaw(
+                            initialEffectiveVolume = initialEffectiveVolume,
+                            hardwareRange = range,
+                            targetAttenDbOverride = initialTargetDb,
+                        )
                         val writeOk = UsbAudioController.setVolume(session, probeVal, ch) == UsbAudioController.ControlWriteOutcome.Success
                         if (!writeOk) return@all false
                         val readBack = UsbAudioController.getVolume(session, ch) ?: return@all false
@@ -125,20 +139,27 @@ internal object UsbNegotiator {
                 ((value - r.min).toFloat() / span).coerceIn(0f, 1f)
             }
 
-            // Apply initial safe volume BEFORE unmuting so there is zero full-blast pop on stream start!
+            // Compute initial target hardware volume & keep DAC MUTED until UsbDeviceDriver finishes
+            // silent pre-roll (so sample-clocked DAC gain ramps settle in complete silence).
+            var initialHardwareRaw: Int? = null
+            var initialHardwareMuted = false
+            var initialResidualGain = 1f
+            var initialHardwareApplied = false
             if (range != null && verifiedControls.isNotEmpty() && initialEffectiveVolume != null) {
                 val split = UsbVolumePolicy.computeVolumeSplit(
-                    UsbVolumeControlPath.HARDWARE, initialEffectiveVolume, range,
+                    path = UsbVolumeControlPath.HARDWARE,
+                    effectiveVolume = initialEffectiveVolume,
+                    hardwareRange = range,
+                    targetAttenDbOverride = initialTargetDb,
                 )
-                split.hardwareRaw?.let { raw ->
-                    for ((ch, _, _) in verifiedControls) {
-                        UsbAudioController.setVolume(session, raw, ch)
-                    }
+                initialHardwareRaw = split.hardwareRaw
+                initialHardwareMuted = split.hardwareMuted
+                initialResidualGain = split.pcmGain
+                initialHardwareApplied = true
+                // Probe already wrote split.hardwareRaw on every verified channel; only ensure mute if 0%.
+                if (split.hardwareMuted) {
+                    UsbAudioController.setMuteAllPlaybackChannels(session, muted = true, targetChannels)
                 }
-                UsbAudioController.setMuteAllPlaybackChannels(session, split.hardwareMuted, targetChannels)
-            } else {
-                // Explicitly unmute all playback Feature Unit channels so the DAC is never stuck muted
-                UsbAudioController.setMuteAllPlaybackChannels(session, muted = false, targetChannels)
             }
 
             val resamplingRequired = targetRate != input.sampleRate || targetChannels != input.channels
@@ -148,6 +169,7 @@ internal object UsbNegotiator {
                     "ep=0x${target.endpointAddress.toString(16)}, fb=${target.feedbackEndpoint?.let { "0x${it.address.toString(16)}(${it.maxPacketSize}B)" } ?: "none"}, " +
                     "speed=$speed, bInterval=${target.bInterval}, pps=${pacing.packetsPerSecond}, " +
                     "hwVol=${range?.let { "[${it.minDb}..${it.maxDb}dB,res=${it.res / 256f}dB]" } ?: "none"}, " +
+                    "initHwRaw=${initialHardwareRaw ?: "none"}, muted=$initialHardwareMuted, " +
                     "mode=${if (resamplingRequired || ditherRequired) "adaptive" else "bit-exact"}",
             )
             return NegotiatedUsbDevice(
@@ -163,9 +185,14 @@ internal object UsbNegotiator {
                 volumeChannels = verifiedControls.map { it.first },
                 volumeRange = range,
                 currentVolume = currentLevel,
+                initialHardwareRaw = initialHardwareRaw,
+                initialHardwareMuted = initialHardwareMuted,
+                initialResidualGain = initialResidualGain,
+                initialHardwareVolumeApplied = initialHardwareApplied,
             )
         } catch (error: Throwable) {
             UsbAudioController.selectZeroBandwidth(session)
+            UsbAudioController.setMuteAllPlaybackChannels(session, muted = false, maxOf(input.channels, 2))
             UsbAudioController.release(session)
             throw error
         }

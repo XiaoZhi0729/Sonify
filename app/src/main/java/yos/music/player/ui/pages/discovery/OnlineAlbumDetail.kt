@@ -349,7 +349,7 @@ fun OnlineAlbumDetail(
     fun playSortedAt(index: Int) {
         if (index !in sortedQueue.indices) return
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(sortedQueue[index], sortedQueue)
+            MediaController.prepare(sortedQueue[index], sortedQueue, queueTitle = album.name)
         }
     }
     // 搜索时渲染过滤结果，但每行带着在 sortedQueue 中的位置（按当前排序队列播放）与原始音轨号。

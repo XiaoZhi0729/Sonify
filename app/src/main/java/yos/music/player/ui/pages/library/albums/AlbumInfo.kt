@@ -278,7 +278,7 @@ fun AlbumInfo(
                             if (songs.isNotEmpty()) {
                                 MediaController.mediaControl?.shuffleModeEnabled = true
                                 scope.launch(Dispatchers.IO) {
-                                    MediaController.prepare(songs.random(), songs)
+                                    MediaController.prepare(songs.random(), songs, queueTitle = albumName.value)
                                 }
                             }
                         },
@@ -286,7 +286,7 @@ fun AlbumInfo(
                             if (songs.isNotEmpty()) {
                                 MediaController.mediaControl?.shuffleModeEnabled = false
                                 scope.launch(Dispatchers.IO) {
-                                    MediaController.prepare(songs.first(), songs)
+                                    MediaController.prepare(songs.first(), songs, queueTitle = albumName.value)
                                 }
                             }
                         },
@@ -312,7 +312,7 @@ fun AlbumInfo(
                             if (isWideScreen) {
                                 DetailSongRowWide(music = music) {
                                     scope.launch(Dispatchers.IO) {
-                                        MediaController.prepare(music, songs)
+                                        MediaController.prepare(music, songs, queueTitle = albumName.value)
                                     }
                                 }
                             } else {
@@ -322,7 +322,7 @@ fun AlbumInfo(
                                     mainArtists = mainArtists.value
                                 ) {
                                     scope.launch(Dispatchers.IO) {
-                                        MediaController.prepare(music, songs)
+                                        MediaController.prepare(music, songs, queueTitle = albumName.value)
                                     }
                                 }
                             }

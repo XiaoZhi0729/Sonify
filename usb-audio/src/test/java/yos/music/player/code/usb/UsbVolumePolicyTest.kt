@@ -68,7 +68,7 @@ class UsbVolumePolicyTest {
 
     @Test
     fun shallowHardwareRangeUsesSoftwareResidualTrimOnlyBelowFloor() {
-        // Shallow DAC: -30 dB .. 0 dB with 1 dB (256) steps
+        // Shallow DAC: -30 dB .. 0 dB with 1 dB (256) steps -> safeMinDb = -29 dB (avoids min hard-mute)
         val range = UsbAudioController.VolumeRange(min = -30 * 256, max = 0, res = 256)
 
         // At 50% (-20.3 dB): inside hardware range -> PCM stays bit-perfect 1.0f
@@ -76,10 +76,39 @@ class UsbVolumePolicyTest {
         assertEquals(-20 * 256, mid.hardwareRaw)
         assertEquals(1f, mid.pcmGain, 1e-6f)
 
-        // At 10% (-43.45 dB): hardware bottoms out at -30 dB, software trims remaining ~-13.45 dB (~0.212)
+        // At 10% (-43.45 dB): hardware stops safely at -29 dB, software trims remaining ~-14.45 dB (~0.189)
         val low = UsbVolumePolicy.computeVolumeSplit(UsbVolumeControlPath.HARDWARE, 0.1f, range)
-        assertEquals(-30 * 256, low.hardwareRaw)
-        assertEquals(0.212f, low.pcmGain, 0.01f)
+        assertEquals(-29 * 256, low.hardwareRaw)
+        assertEquals(0.189f, low.pcmGain, 0.01f)
+    }
+
+    @Test
+    fun kt02h20MinRawHardMuteIsAvoidedWhileAudible() {
+        // KT02H20: -50.0 dB (-12800) .. 0 dB (0), res = 0.5 dB (128). Exact -12800 hard-mutes!
+        val kt02h20 = UsbAudioController.VolumeRange(min = -12800, max = 0, res = 128)
+        assertEquals(-12672, kt02h20.safeMinRaw) // -49.5 dB
+
+        // Requesting -50.0 dB or -56.0 dB while still audible (>0%) MUST keep hardware at -12672
+        // and use smooth software residual gain rather than tripping -12800 hard-mute!
+        val atFloor = UsbVolumePolicy.computeVolumeSplit(
+            path = UsbVolumeControlPath.HARDWARE,
+            effectiveVolume = 0.2f,
+            hardwareRange = kt02h20,
+            targetAttenDbOverride = -50.0f,
+        )
+        assertEquals(-12672, atFloor.hardwareRaw)
+        assertFalse(atFloor.hardwareMuted)
+        assertEquals(UsbVolumePolicy.gainFromDb(-0.5f), atFloor.pcmGain, 0.01f)
+
+        val deep = UsbVolumePolicy.computeVolumeSplit(
+            path = UsbVolumeControlPath.HARDWARE,
+            effectiveVolume = 0.05f,
+            hardwareRange = kt02h20,
+            targetAttenDbOverride = -56.0f,
+        )
+        assertEquals(-12672, deep.hardwareRaw)
+        assertFalse(deep.hardwareMuted)
+        assertEquals(UsbVolumePolicy.gainFromDb(-6.5f), deep.pcmGain, 0.01f)
     }
 
     @Test
@@ -135,5 +164,88 @@ class UsbVolumePolicyTest {
     @Test
     fun missingControlPathUsesPerceptualPlayerGainWhileStreamIsOpening() {
         assertEquals(UsbVolumePolicy.perceptualGain(0.5f), UsbVolumePolicy.pcmGain(null, 0.2f, 0.5f), 1e-6f)
+    }
+
+    @Test
+    fun safeProbeRawNeverWritesZeroDbWhenAttenuatedOrUnknown() {
+        val kt02h20 = UsbAudioController.VolumeRange(min = -12800, max = 0, res = 128) // -50..0 dB, 0.5 dB step
+        val attenuatedProbe = UsbVolumePolicy.computeSafeProbeRaw(
+            initialEffectiveVolume = 0.225f,
+            hardwareRange = kt02h20,
+            targetAttenDbOverride = -35.0f,
+        )
+        assertEquals(-35 * 256, attenuatedProbe)
+        assertTrue(attenuatedProbe < 0)
+
+        val unknownProbe = UsbVolumePolicy.computeSafeProbeRaw(
+            initialEffectiveVolume = null,
+            hardwareRange = kt02h20,
+        )
+        assertEquals(-25 * 256, unknownProbe)
+        assertTrue(unknownProbe < 0)
+    }
+
+    @Test
+    fun resolveSystemAttenuationDbUsesValidOemCurveAndFallsBackCleanly() {
+        // Valid negative OEM dB from AudioManager.getStreamVolumeDb is honored directly
+        assertEquals(-31.5f, UsbVolumePolicy.resolveSystemAttenuationDb(0.25f, -31.5f), 1e-4f)
+        // Bogus 0 dB at 25% volume falls back to AOSP curve
+        assertEquals(
+            UsbVolumePolicy.perceptualAttenuationDb(0.25f),
+            UsbVolumePolicy.resolveSystemAttenuationDb(0.25f, 0f),
+            1e-4f,
+        )
+        // NaN or null falls back to AOSP curve
+        assertEquals(
+            UsbVolumePolicy.perceptualAttenuationDb(0.5f),
+            UsbVolumePolicy.resolveSystemAttenuationDb(0.5f, Float.NaN),
+            1e-4f,
+        )
+        // 0% always mutes, 100% always 0 dB
+        assertTrue(UsbVolumePolicy.resolveSystemAttenuationDb(0f, -10f).isInfinite())
+        assertEquals(0f, UsbVolumePolicy.resolveSystemAttenuationDb(1f, -5f), 1e-4f)
+    }
+
+    @Test
+    fun combineAttenuationDbMatchesSystemAtUnitySliderAndScalesProportionally() {
+        // At 100% USB volume slider, total attenuation matches system dB 1:1
+        assertEquals(-35.0f, UsbVolumePolicy.combineAttenuationDb(-35.0f, 1f), 1e-4f)
+        // At 50% USB volume slider, proportional acoustic scaling is -6.02 dB
+        assertEquals(-41.02f, UsbVolumePolicy.combineAttenuationDb(-35.0f, 0.5f), 0.1f)
+        // At 0% slider, mutes
+        assertTrue(UsbVolumePolicy.combineAttenuationDb(-35.0f, 0f).isInfinite())
+    }
+
+    @Test
+    fun resolveProportionalAttenuationDbInterpolatesOemStepsSmoothly() {
+        // Simulate ColorOS 160-step OEM curve around index 36 (-46.5 dB) down to index 1 (-60 dB)
+        fun oemStepDb(step: Int): Float = -60f + (step / 160f) * 60f
+
+        // 100% slider at index 36 matches exact OEM dB at step 36
+        assertEquals(oemStepDb(36), UsbVolumePolicy.resolveProportionalAttenuationDb(36, 160, 1f, ::oemStepDb), 1e-4f)
+        // 91% slider at index 36 -> effIndex = 32.76, only ~1.2 dB quieter (NOT -50 dB cutoff!)
+        val at91 = UsbVolumePolicy.resolveProportionalAttenuationDb(36, 160, 0.91f, ::oemStepDb)
+        assertEquals(oemStepDb(36) - 1.215f, at91, 0.05f)
+        // 50% slider at index 36 -> exact OEM dB at step 18
+        assertEquals(oemStepDb(18), UsbVolumePolicy.resolveProportionalAttenuationDb(36, 160, 0.5f, ::oemStepDb), 1e-4f)
+        // 1% slider at index 36 -> effIndex = 0.36 (< 1), smoothly fades below step 1 instead of muting
+        val at1 = UsbVolumePolicy.resolveProportionalAttenuationDb(36, 160, 0.01f, ::oemStepDb)
+        assertTrue(at1.isFinite() && at1 < oemStepDb(1))
+        // 0% slider mutes cleanly
+        assertTrue(UsbVolumePolicy.resolveProportionalAttenuationDb(36, 160, 0f, ::oemStepDb).isInfinite())
+    }
+
+    @Test
+    fun computeVolumeSplitHonorsTargetAttenDbOverride() {
+        val kt02h20 = UsbAudioController.VolumeRange(min = -12800, max = 0, res = 128)
+        val split = UsbVolumePolicy.computeVolumeSplit(
+            path = UsbVolumeControlPath.HARDWARE,
+            effectiveVolume = 0.225f,
+            hardwareRange = kt02h20,
+            targetAttenDbOverride = -32.0f,
+        )
+        assertEquals(-32 * 256, split.hardwareRaw)
+        assertEquals(1f, split.pcmGain, 1e-6f)
+        assertEquals(-32.0f, split.effectiveDb, 1e-4f)
     }
 }

@@ -86,7 +86,7 @@ fun NicheTreasureDetail(navController: NavController) {
         if (index !in list.indices) return
         val queue = list.map { KugouRepository.toQueueMediaItem(it) }
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(queue[index], queue)
+            MediaController.prepare(queue[index], queue, queueTitle = "小众宝藏")
         }
     }
 

@@ -177,4 +177,39 @@ class ShuffleNavigationHistoryTest {
         val next = h.next(ids, "e")
         assertTrue(next != null && next != "e" && next in ids)
     }
+
+    @Test
+    fun peekDoesNotAdvanceCursorAndMatchesSubsequentSkip() {
+        val h = history()
+        val peekedNext1 = h.peekNext(ids, "a")
+        val peekedNext2 = h.peekNext(ids, "a")
+        assertEquals(peekedNext1, peekedNext2)
+        assertEquals(peekedNext1, h.next(ids, "a"))
+
+        val current = peekedNext1!!
+        val peekedPrev = h.peekPrevious(ids, current)
+        assertEquals("a", peekedPrev)
+        assertEquals("a", h.previous(ids, current))
+    }
+
+    @Test
+    fun peekAtBoundariesExtendsRoundCleanly() {
+        val h = history()
+        val peekedPrevFromStart = h.peekPrevious(ids, "a")
+        assertTrue(peekedPrevFromStart != null && peekedPrevFromStart != "a" && peekedPrevFromStart in ids)
+        assertEquals(peekedPrevFromStart, h.previous(ids, "a"))
+
+        val visited = listOf("a") + forward(h, ids, "a", ids.size - 1)
+        val atEnd = visited.last()
+        val peekedNextAtEnd = h.peekNext(ids, atEnd)
+        assertTrue(peekedNextAtEnd != null && peekedNextAtEnd != atEnd && peekedNextAtEnd in ids)
+        assertEquals(peekedNextAtEnd, h.next(ids, atEnd))
+    }
+
+    @Test
+    fun peekOnSingleSongQueueReturnsNull() {
+        val h = history()
+        assertNull(h.peekNext(listOf("a"), "a"))
+        assertNull(h.peekPrevious(listOf("a"), "a"))
+    }
 }

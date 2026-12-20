@@ -20,6 +20,9 @@ internal interface UsbOutputDriver {
     val volumeRange: UsbAudioController.VolumeRange?
     val currentVolume: Float?
 
+    /** True when the initial target hardware volume was already verified & applied during open(). */
+    val initialHardwareVolumeApplied: Boolean get() = false
+
     /** Residual software gain (1.0f when DAC hardware covers target dB; < 1.0f only below DAC floor). */
     val softwareResidualGain: Float
 
@@ -43,6 +46,6 @@ internal interface UsbOutputDriver {
     fun flush()
     fun signalEnd()
     fun stop(releaseToSystem: Boolean = false): Boolean
-    fun setVolume(effectiveLevel: Float): Boolean
+    fun setVolume(effectiveLevel: Float, targetAttenuationDb: Float? = null): Boolean
     fun diagnosticSummary(): String
 }

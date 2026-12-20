@@ -175,6 +175,8 @@ fun BottomNavigator(
     onExpandedNavigationBounds: (Rect) -> Unit = {},
     /** 手机横屏紧凑横排模式（图标在左、文字在右，46dp 胶囊高度）。 */
     horizontalTabLayout: Boolean = false,
+    /** 底栏下沉等非静止位移期冻结展开态坐标采集，避免偏移坐标污染折叠圆钮基准。 */
+    freezeBounds: () -> Boolean = { false },
 ) {
     if (items.isEmpty()) return
 
@@ -217,6 +219,7 @@ fun BottomNavigator(
     val expandedBoundsRef = remember { BoundsRef() }
     val latestBoundsCallback = rememberUpdatedState(onExpandedNavigationBounds)
     val latestCompactTargetBounds = rememberUpdatedState(compactTargetBounds)
+    val latestFreezeBounds = rememberUpdatedState(freezeBounds)
     val endpointPhase = remember(chromeProgress) {
         derivedStateOf(structuralEqualityPolicy()) {
             val p = chromeProgress()
@@ -260,6 +263,7 @@ fun BottomNavigator(
             .fillMaxWidth()
             .testTag("bottom_chrome_full")
             .onGloballyPositioned { coordinates ->
+                if (latestFreezeBounds.value()) return@onGloballyPositioned
                 val position = coordinates.positionInWindow()
                 val bounds = Rect(
                     position.x,
@@ -401,6 +405,7 @@ fun CompactBottomNavigation(
     freezeSample: (() -> Boolean)? = null,
     selectedIndex: () -> Int = compactOriginIndex,
     compactRightIndex: () -> Int = { items.lastIndex },
+    freezeBounds: () -> Boolean = { false },
 ) {
     if (items.isEmpty()) return
     val dark = isFlamingoInDarkMode()
@@ -423,6 +428,7 @@ fun CompactBottomNavigation(
         Modifier.bottomChromeFade { chromeProgress().coerceIn(0f, 1f) }
     }
     var overlayBounds by remember { mutableStateOf<Rect?>(null) }
+    val latestFreezeBounds = rememberUpdatedState(freezeBounds)
     val interactive by remember(chromeProgress, enabled) {
         derivedStateOf { enabled && chromeProgress() >= 0.5f }
     }
@@ -433,6 +439,7 @@ fun CompactBottomNavigation(
             .height(compactButtonSize)
             .testTag("bottom_chrome_compact")
             .onGloballyPositioned { coordinates ->
+                if (latestFreezeBounds.value()) return@onGloballyPositioned
                 val position = coordinates.positionInWindow()
                 overlayBounds = Rect(
                     position.x,

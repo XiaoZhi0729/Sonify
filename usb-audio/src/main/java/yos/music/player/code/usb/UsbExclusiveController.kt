@@ -9,8 +9,10 @@ import android.database.ContentObserver
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -19,6 +21,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +63,13 @@ object UsbExclusiveController {
         val systemVolume: Float,
         val attenuation: Float,
         val effectiveVolume: Float,
+        val targetAttenuationDb: Float,
+    )
+
+    private data class EffectiveVolumeSnapshot(
+        val systemRatio: Float,
+        val effectiveRatio: Float,
+        val totalAttenuationDb: Float,
     )
 
     @Synchronized fun init(applicationContext: Context) {
@@ -73,16 +83,15 @@ object UsbExclusiveController {
         val savedAdaptive = preferences.getBoolean("adaptive_compatibility", false)
         val savedSoftwareVolume = preferences.getFloat("software_volume", 1f)
             .takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
-        val systemVolume = readSystemVolume()
-        val effective = UsbVolumePolicy.effectiveVolume(systemVolume, savedSoftwareVolume)
+        val snap = readEffectiveVolumeSnapshot(savedSoftwareVolume)
         mutableState.value = UsbExclusiveState(
             enabled = saved,
             status = if (saved) UsbExclusiveStatus.WAITING_DEVICE else UsbExclusiveStatus.OFF,
             adaptiveCompatibility = savedAdaptive,
             softwareVolume = savedSoftwareVolume,
-            systemVolume = systemVolume,
-            effectiveVolume = effective,
-            volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(effective),
+            systemVolume = snap.systemRatio,
+            effectiveVolume = snap.effectiveRatio,
+            volumeAttenuationDb = snap.totalAttenuationDb,
         )
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -103,12 +112,29 @@ object UsbExclusiveController {
         this.onPlaybackReady = onPlaybackReady
     }
 
+    /**
+     * Detaches the playback service host and performs a bounded synchronous teardown
+     * so the DAC's hardware volume is restored to 0 dB and USB interfaces are returned
+     * to the Linux kernel before the service process exits.
+     */
     fun detachHost() {
         onModeChanged = null
         onPlaybackBlocked = null
         onPlaybackReady = null
-        releaseStream("service_detached", releaseToSystem = true)
+        setPlaybackAuthorized(false)
+        invalidateVolumeUpdates()
+        permissionGeneration = null
+        generation.incrementAndGet()
+        releaseGeneration.incrementAndGet()
+        UsbDiagnosticLog.i("Release requested: service_detached (releaseToSystem=true, sync)")
+        val future = worker.submit { synchronized(driverLock) { closeDriver(releaseToSystem = true) } }
+        runCatching { future.get(800, TimeUnit.MILLISECONDS) }
+            .onFailure { UsbDiagnosticLog.w("detachHost sync release timed out or interrupted: ${it.message}") }
     }
+
+    /** Returns true if any USB audio playback device is currently physically attached. */
+    fun hasConnectedPlaybackDevice(): Boolean =
+        ::usb.isInitialized && usb.deviceList.values.any(::isPlaybackDevice)
 
     fun setEnabled(value: Boolean) {
         check(::context.isInitialized)
@@ -250,16 +276,20 @@ object UsbExclusiveController {
         main.post { onPlaybackReady?.invoke() }
     }
 
-    /** USB-specific attenuation, independent from the Android media volume key and slider. */
+    /** USB-specific volume multiplier (0..1), independent from Android media volume. */
     fun setUsbAttenuation(level: Float) {
         if (!level.isFinite()) return
         val volume = level.coerceIn(0f, 1f)
+        val snap = if (::audioManager.isInitialized) readEffectiveVolumeSnapshot(volume) else null
         mutableState.update { old ->
-            val effective = UsbVolumePolicy.effectiveVolume(old.systemVolume, volume)
+            val sysRatio = snap?.systemRatio ?: old.systemVolume
+            val effective = snap?.effectiveRatio ?: UsbVolumePolicy.effectiveVolume(sysRatio, volume)
+            val totalDb = snap?.totalAttenuationDb ?: UsbVolumePolicy.perceptualAttenuationDb(effective)
             old.copy(
+                systemVolume = sysRatio,
                 softwareVolume = volume,
                 effectiveVolume = effective,
-                volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(effective),
+                volumeAttenuationDb = totalDb,
             )
         }
         if (::context.isInitialized) {
@@ -377,31 +407,43 @@ object UsbExclusiveController {
                     main.post { requestPermission(device) }
                     return@synchronized null
                 }
-                refreshSystemVolume()
+                // Snapshot system USB headset volume BEFORE evicting the kernel driver so we
+                // never accidentally read a different output device's (e.g. speaker) volume!
+                refreshSystemVolume(syncDriver = false)
                 val adaptive = state.value.adaptiveCompatibility
                 val targetInitialEffective = state.value.effectiveVolume
+                val targetInitialDb = state.value.volumeAttenuationDb
                 mutableState.update {
                     it.copy(status = UsbExclusiveStatus.CONNECTING, decodedFormat = input, errorCode = null, errorDetail = null)
                 }
-                UsbDiagnosticLog.i("Opening unified USB exclusive driver (adaptive=$adaptive, in=$input)")
+                UsbDiagnosticLog.i(
+                    "Opening unified USB exclusive driver (adaptive=$adaptive, in=$input, " +
+                        "initEff=${"%.3f".format(targetInitialEffective)}, initDb=${targetInitialDb?.let { "%.1f".format(it) } ?: "auto"})",
+                )
                 val opened: UsbOutputDriver = UsbDeviceDriver.open(
                     context = context,
                     device = device,
                     input = input,
                     adaptiveCompatibility = adaptive,
                     initialEffectiveVolume = targetInitialEffective,
+                    initialTargetDb = targetInitialDb,
                     failure = { reportPlaybackError(it) },
                 )
                 if (!enabled || generation.get() != token) {
                     opened.stop(releaseToSystem = !enabled)
                     return@synchronized null
                 }
-                refreshSystemVolume()
-                val initialVolume = UsbVolumePolicy.initializeControlPath(
-                    effectiveVolume = state.value.effectiveVolume,
-                    hardwareVolumeAvailable = opened.currentVolume != null,
-                    writeHardwareVolume = opened::setVolume,
-                )
+                // Reuse the exact verified volume already applied & pre-rolled inside UsbDeviceDriver.open()
+                // (avoids redundant 4x SET_CUR bursts and protects against post-eviction speaker volume reads).
+                val initialVolume = if (opened.initialHardwareVolumeApplied) {
+                    UsbVolumePolicy.InitialControl(UsbVolumeControlPath.HARDWARE, targetInitialEffective)
+                } else {
+                    UsbVolumePolicy.initializeControlPath(
+                        effectiveVolume = targetInitialEffective,
+                        hardwareVolumeAvailable = opened.currentVolume != null,
+                        writeHardwareVolume = { level -> opened.setVolume(level, targetInitialDb) },
+                    )
+                }
                 if (opened.currentVolume != null && initialVolume.path == UsbVolumeControlPath.SOFTWARE) {
                     UsbDiagnosticLog.w("Initial hardware volume write failed; using perceptual PCM attenuation")
                 }
@@ -426,14 +468,13 @@ object UsbExclusiveController {
                         hardwareVolumeRangeDb = opened.volumeRange?.let { r -> r.minDb to r.ceilingDb },
                         fixedVolumeAcknowledged = acknowledged,
                         volumeControlPath = initialVolume.path,
-                        volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(it.effectiveVolume),
+                        volumeAttenuationDb = targetInitialDb ?: UsbVolumePolicy.perceptualAttenuationDb(it.effectiveVolume),
                         uacVersion = opened.session.topology.uacVersion,
                         usbSpeed = opened.speed,
                         errorCode = if (needsAck) "USB_FIXED_VOLUME_CONFIRMATION" else null,
                         errorDetail = null,
                     )
                 }
-                scheduleVolumeSync()
                 startVolumeObservation(volumeEpoch.get())
                 if (needsAck) main.post { onPlaybackBlocked?.invoke("USB_FIXED_VOLUME_CONFIRMATION") }
                 opened
@@ -544,23 +585,68 @@ object UsbExclusiveController {
         main.postDelayed(::pollPermission, 500L)
     }
 
+    private fun lookupUsbHeadsetStepDb(stepIndex: Int): Float? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        val headsetDb = runCatching {
+            audioManager.getStreamVolumeDb(AudioManager.STREAM_MUSIC, stepIndex, AudioDeviceInfo.TYPE_USB_HEADSET)
+        }.getOrNull()
+        if (headsetDb != null && headsetDb.isFinite() && headsetDb < -0.01f) return headsetDb
+        return runCatching {
+            audioManager.getStreamVolumeDb(AudioManager.STREAM_MUSIC, stepIndex, AudioDeviceInfo.TYPE_USB_DEVICE)
+        }.getOrNull()
+    }
+
+    private fun readEffectiveVolumeSnapshot(usbVolume: Float): EffectiveVolumeSnapshot = runCatching {
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maximum = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val sysRatio = UsbVolumePolicy.systemVolumeRatio(current, maximum)
+        val effRatio = UsbVolumePolicy.effectiveVolume(sysRatio, usbVolume)
+        val totalDb = UsbVolumePolicy.resolveProportionalAttenuationDb(
+            currentIndex = current,
+            maximumIndex = maximum,
+            usbVolume = usbVolume,
+            lookupStepDb = ::lookupUsbHeadsetStepDb,
+        )
+        EffectiveVolumeSnapshot(
+            systemRatio = sysRatio,
+            effectiveRatio = effRatio,
+            totalAttenuationDb = totalDb,
+        )
+    }.getOrDefault(
+        EffectiveVolumeSnapshot(
+            systemRatio = 1f,
+            effectiveRatio = usbVolume.coerceIn(0f, 1f),
+            totalAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(usbVolume.coerceIn(0f, 1f)),
+        ),
+    )
+
     private fun readSystemVolume(): Float = runCatching {
         val maximum = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         UsbVolumePolicy.systemVolumeRatio(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC), maximum)
     }.getOrDefault(1f)
 
-    private fun refreshSystemVolume() {
+    fun refreshSystemVolumeNow() {
+        refreshSystemVolume(syncDriver = true)
+    }
+
+    private fun refreshSystemVolume(syncDriver: Boolean = true) {
         if (!::audioManager.isInitialized) return
-        val systemVolume = readSystemVolume()
+        val usbVol = state.value.softwareVolume
+        val snap = readEffectiveVolumeSnapshot(usbVol)
         mutableState.update { old ->
-            val effective = UsbVolumePolicy.effectiveVolume(systemVolume, old.softwareVolume)
+            val effective = UsbVolumePolicy.effectiveVolume(snap.systemRatio, old.softwareVolume)
+            val totalDb = if (old.softwareVolume == usbVol) {
+                snap.totalAttenuationDb
+            } else {
+                readEffectiveVolumeSnapshot(old.softwareVolume).totalAttenuationDb
+            }
             old.copy(
-                systemVolume = systemVolume,
+                systemVolume = snap.systemRatio,
                 effectiveVolume = effective,
-                volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(effective),
+                volumeAttenuationDb = totalDb,
             )
         }
-        scheduleVolumeSync()
+        if (syncDriver) scheduleVolumeSync()
     }
 
     private fun scheduleVolumeSync() {
@@ -571,13 +657,16 @@ object UsbExclusiveController {
         val epoch = volumeEpoch.get()
         val systemVolume = current.systemVolume
         val attenuation = current.softwareVolume
+        val effective = UsbVolumePolicy.effectiveVolume(systemVolume, attenuation)
+        val targetDb = current.volumeAttenuationDb ?: UsbVolumePolicy.perceptualAttenuationDb(effective)
         volumeUpdates.submit(
             VolumeUpdate(
                 epoch = epoch,
                 deviceId = current.selectedDeviceId,
                 systemVolume = systemVolume,
                 attenuation = attenuation,
-                effectiveVolume = UsbVolumePolicy.effectiveVolume(systemVolume, attenuation),
+                effectiveVolume = effective,
+                targetAttenuationDb = targetDb,
             ),
         )
     }
@@ -591,12 +680,12 @@ object UsbExclusiveController {
             if (current.systemVolume != update.systemVolume || current.softwareVolume != update.attenuation) return
             val path = state.value.volumeControlPath
             if (path == UsbVolumeControlPath.HARDWARE) {
-                if (active.setVolume(update.effectiveVolume)) {
+                if (active.setVolume(update.effectiveVolume, update.targetAttenuationDb)) {
                     mutableState.update {
                         if (volumeEpoch.get() == update.epoch) {
                             it.copy(
                                 hardwareVolume = update.effectiveVolume,
-                                volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(update.effectiveVolume),
+                                volumeAttenuationDb = update.targetAttenuationDb,
                             )
                         } else it
                     }
@@ -649,7 +738,6 @@ object UsbExclusiveController {
                     volumeObserverRegistered = true
                 }.onFailure { UsbDiagnosticLog.w("Could not register volume observer: ${it.message}") }
             }
-            refreshSystemVolume()
         }
     }
 
@@ -667,7 +755,10 @@ object UsbExclusiveController {
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == "android.media.VOLUME_CHANGED_ACTION" && enabled && volumeSyncActive && driver != null) {
-                refreshSystemVolume()
+                val streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                if (streamType == -1 || streamType == AudioManager.STREAM_MUSIC) {
+                    refreshSystemVolume()
+                }
             }
         }
     }
@@ -708,7 +799,18 @@ object UsbExclusiveController {
                     }
                     refreshDevices()
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> refreshDevices()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    if (enabled && state.value.status in setOf(UsbExclusiveStatus.ERROR, UsbExclusiveStatus.UNSUPPORTED, UsbExclusiveStatus.WAITING_DEVICE)) {
+                        mutableState.update {
+                            it.copy(
+                                status = UsbExclusiveStatus.WAITING_DEVICE,
+                                errorCode = null,
+                                errorDetail = null,
+                            )
+                        }
+                    }
+                    refreshDevices()
+                }
             }
         }
     }

@@ -27,8 +27,8 @@
     <string name="usb_volume_path_hardware">DAC hardware volume</string>
     <string name="usb_volume_path_software">PCM simulated volume</string>
     <string name="usb_volume_path_waiting">Waiting for USB playback</string>
-    <string name="usb_software_volume">USB attenuation</string>
-    <string name="usb_software_volume_hint">Effective output = Android media volume × USB attenuation. The volume keys and playback-page bar control Android media volume. 100%% adds no attenuation; 0%% mutes.</string>
+    <string name="usb_software_volume">USB volume</string>
+    <string name="usb_software_volume_hint">Effective output = system media volume × USB volume. 100%% matches normal playback loudness (recommended); lower it to scale down high-gain dongles or sensitive earphones. 0%% mutes.</string>
     <string name="usb_fixed_volume_confirmation">This device has no verified hardware volume control and may play at a high level. Remove your headphones and confirm a safe level on the external device before continuing. Simulated volume in the app remains available.</string>
     <string name="usb_volume_continue">Continue</string>
     <string name="usb_volume_cancel">Keep paused</string>

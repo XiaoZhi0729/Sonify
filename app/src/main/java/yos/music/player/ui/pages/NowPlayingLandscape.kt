@@ -493,24 +493,29 @@ internal fun NowPlayingLandscape(
                 )
             }
 
-            // 从 Album 打开队列时水平滑入；从歌词/评论切到队列时只淡入淡出。
+            // 从 Album 打开队列时水平滑入；从歌词/评论切到队列时淡入淡出。
+            // 透明度直传叶子 .overlayEffect { alpha }，宿主仅做水平位移不建离屏层，杜绝动画中变暗、结束闪亮。
             KeepAliveSubPageHost(
                 isSelected = outerPage == PlayingList,
                 isVisible = { outerPage == PlayingList || listAlpha.value > 0.001f },
                 modifier = Modifier.graphicsLayer {
                     translationX = size.width * listSlideX.value
-                    alpha = listAlpha.value
                 }
             ) {
-                PlayingList(
+                PlayerQueuePage(
                     shuffleModeEnabledLambda = { shuffleModeEnabled.value },
                     shuffleModeOnChanged = { shuffleModeEnabled.value = it },
                     repeatModeLambda = { repeatMode.intValue },
                     repeatModeOnChanged = { repeatMode.intValue = it },
                     thisMusicPlayingLambda = thisMusicPlayingLambda,
+                    horizontalPadding = 20.dp,
                     heightFraction = 1f,
                     modifier = Modifier.fillMaxSize(),
                     active = !showMiniPlayer && outerPage == PlayingList,
+                    selected = !showMiniPlayer && outerPage == PlayingList,
+                    inlineCurrent = true,
+                    landscapeHeader = true,
+                    contentAlpha = { listAlpha.value },
                 )
             }
 
@@ -519,6 +524,7 @@ internal fun NowPlayingLandscape(
                 isSelected = outerPage == Comment,
                 isVisible = { outerPage == Comment || commentAlpha.value > 0.001f },
                 modifier = Modifier.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
                     translationX = size.width * commentSlideX.value
                     alpha = commentAlpha.value
                 }
@@ -1273,15 +1279,19 @@ private fun NowPlayingLandscapePhone(
                                 isVisible = { page == PlayingList || phoneListAlpha.value > 0.001f },
                                 modifier = Modifier.graphicsLayer { alpha = phoneListAlpha.value }
                             ) {
-                                PlayingList(
+                                PlayerQueuePage(
                                     shuffleModeEnabledLambda = { shuffleModeEnabled.value },
                                     shuffleModeOnChanged = { shuffleModeEnabled.value = it },
                                     repeatModeLambda = { repeatMode.intValue },
                                     repeatModeOnChanged = { repeatMode.intValue = it },
                                     thisMusicPlayingLambda = thisMusicPlayingLambda,
+                                    horizontalPadding = 16.dp,
                                     heightFraction = 1f,
                                     modifier = Modifier.fillMaxSize(),
                                     active = !showMiniPlayer && page == PlayingList,
+                                    selected = !showMiniPlayer && page == PlayingList,
+                                    inlineCurrent = false,
+                                    landscapeHeader = false,
                                 )
                             }
 

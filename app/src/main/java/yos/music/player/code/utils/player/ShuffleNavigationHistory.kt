@@ -12,6 +12,12 @@ internal class ShuffleNavigationHistory(
 
     fun previous(queue: List<String>, currentId: String): String? = move(queue, currentId, forward = false)
 
+    /** 预览下一首随机曲目但不移动游标，供迷你播放器左右滑动展示使用。 */
+    fun peekNext(queue: List<String>, currentId: String): String? = peek(queue, currentId, forward = true)
+
+    /** 预览上一首随机曲目但不移动游标，供迷你播放器左右滑动展示使用。 */
+    fun peekPrevious(queue: List<String>, currentId: String): String? = peek(queue, currentId, forward = false)
+
     fun clear() {
         queueIds = emptyList()
         path.clear()
@@ -47,6 +53,22 @@ internal class ShuffleNavigationHistory(
             return
         }
         reset(ids, currentId)
+    }
+
+    private fun peek(queue: List<String>, currentId: String, forward: Boolean): String? {
+        val ids = normalized(queue)
+        if (ids.size < 2 || currentId !in ids) {
+            clear()
+            return null
+        }
+        align(ids, currentId)
+        return if (forward) {
+            if (cursor == path.lastIndex) appendRound(ids)
+            path.getOrNull(cursor + 1)
+        } else {
+            if (cursor == 0) prependRound(ids)
+            path.getOrNull(cursor - 1)
+        }
     }
 
     private fun move(queue: List<String>, currentId: String, forward: Boolean): String? {

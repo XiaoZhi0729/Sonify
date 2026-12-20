@@ -52,7 +52,7 @@ fun RecentPlayedDetail(navController: NavController) {
     fun playAt(index: Int) {
         if (index !in songs.indices) return
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(songs[index], songs)
+            MediaController.prepare(songs[index], songs, queueTitle = "最近播放")
         }
     }
 

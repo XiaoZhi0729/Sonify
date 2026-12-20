@@ -34,6 +34,9 @@ internal class UsbDeviceDriver private constructor(
     override val volumeChannels: List<Int>,
     override val volumeRange: UsbAudioController.VolumeRange?,
     override val currentVolume: Float?,
+    override val initialHardwareVolumeApplied: Boolean,
+    initialResidualGain: Float,
+    initialPrerollFrames: Long,
     override val speed: Int,
     private val stream: UsbAudioStream,
     private val onFailure: (String) -> Unit,
@@ -45,7 +48,8 @@ internal class UsbDeviceDriver private constructor(
     @Volatile override var paused = true
     @Volatile override var closed = false
     @Volatile override var acceptedFrames = 0L
-    @Volatile override var softwareResidualGain = 1f
+    @Volatile override var softwareResidualGain = initialResidualGain
+    @Volatile private var prerollFrames = initialPrerollFrames
     @Volatile private var ended = false
     @Volatile private var eosDrained = false
     @Volatile private var threadRunning = true
@@ -55,7 +59,7 @@ internal class UsbDeviceDriver private constructor(
     private val writerThread: Thread
 
     override val completedFrames: Long
-        get() = stream.framesCompleted.coerceAtMost(acceptedFrames)
+        get() = (stream.framesCompleted - prerollFrames).coerceIn(0L, acceptedFrames)
 
     override val pending: Boolean
         get() {
@@ -85,6 +89,7 @@ internal class UsbDeviceDriver private constructor(
             if (pendingFlush != null) {
                 queue.clear()
                 stream.flushAndDrain()
+                prerollFrames = 0L
                 wasStreaming = false
                 eosDrained = false
                 flushLatch = null
@@ -231,11 +236,11 @@ internal class UsbDeviceDriver private constructor(
         queue.clear()
         stream.release()
         UsbAudioController.selectZeroBandwidth(session)
-        val fd = session.connection.fileDescriptor
         if (releaseToSystem) {
-            // Release streaming before control so snd-usb-audio reprobes cleanly; fallback reconfigure if needed.
+            restoreHardwareAudioStateForSystem()
+            // Release streaming before control so Linux snd-usb-audio reprobes cleanly ONCE
+            // (without redundant nativeUsbReconfigure double-disconnect/re-attach).
             UsbAudioController.releaseToKernel(session)
-            runCatching { UsbAudioStream.nativeUsbReconfigure(fd) }
             session.connection.close()
         } else {
             UsbAudioController.release(session)
@@ -243,7 +248,29 @@ internal class UsbDeviceDriver private constructor(
         return true
     }
 
-    @Synchronized override fun setVolume(effectiveLevel: Float): Boolean {
+    /**
+     * Restores the DAC Feature Unit back to 0 dB unity (ceilingRaw) and unmuted while
+     * streaming is silent (alt=0), so Android's AudioFlinger does not apply software
+     * attenuation on top of leftover USB exclusive hardware attenuation.
+     */
+    private fun restoreHardwareAudioStateForSystem() {
+        val range = volumeRange
+        if (range != null && volumeChannels.isNotEmpty()) {
+            val restoreRaw = UsbAudioController.snapVolumeToRange(range.ceilingRaw, range)
+            var restoredAll = true
+            for (channel in volumeChannels) {
+                if (UsbAudioController.setVolume(session, restoreRaw, channel) != UsbAudioController.ControlWriteOutcome.Success) {
+                    restoredAll = false
+                }
+            }
+            UsbDiagnosticLog.i(
+                "Restored DAC hardware volume to ${restoreRaw / 256f} dB (raw=$restoreRaw, ok=$restoredAll) before kernel handoff",
+            )
+        }
+        UsbAudioController.setMuteAllPlaybackChannels(session, muted = false, targetChannels)
+    }
+
+    @Synchronized override fun setVolume(effectiveLevel: Float, targetAttenuationDb: Float?): Boolean {
         val range = volumeRange
         if (closed || range == null || volumeChannels.isEmpty()) return false
 
@@ -251,6 +278,7 @@ internal class UsbDeviceDriver private constructor(
             path = UsbVolumeControlPath.HARDWARE,
             effectiveVolume = effectiveLevel,
             hardwareRange = range,
+            targetAttenDbOverride = targetAttenuationDb,
         )
         softwareResidualGain = split.pcmGain
 
@@ -288,6 +316,8 @@ internal class UsbDeviceDriver private constructor(
         private const val QUEUE_CAPACITY = 128
         private const val BACKPRESSURE_THRESHOLD = 16
         private const val STOP_JOIN_TIMEOUT_MS = 1500L
+        private const val PREROLL_SETTLE_MS = 80
+        private const val PREROLL_RAMP_MS = 60
 
         /** Chooses optimal write-driven URB geometry based on real bus speed + endpoint bInterval. */
         internal fun chooseRingGeometry(packetsPerSecond: Int): Pair<Int, Int> {
@@ -307,9 +337,17 @@ internal class UsbDeviceDriver private constructor(
             input: UsbPcmFormat,
             adaptiveCompatibility: Boolean,
             initialEffectiveVolume: Float?,
+            initialTargetDb: Float? = null,
             failure: (String) -> Unit,
         ): UsbDeviceDriver {
-            val n = UsbNegotiator.negotiate(context, device, input, adaptiveCompatibility, initialEffectiveVolume)
+            val n = UsbNegotiator.negotiate(
+                context = context,
+                device = device,
+                input = input,
+                adaptiveCompatibility = adaptiveCompatibility,
+                initialEffectiveVolume = initialEffectiveVolume,
+                initialTargetDb = initialTargetDb,
+            )
             try {
                 // Re-evict any audio interfaces the kernel may have bound asynchronously after attach.
                 UsbAudioController.reassertKernelEviction(
@@ -339,6 +377,32 @@ internal class UsbDeviceDriver private constructor(
                     throw UsbDriverException("USB_STREAM_START_FAILED", "Failed to start native USB ISO stream")
                 }
 
+                // Silent pre-roll while STILL MUTED:
+                // 1) Clock 80ms of zero PCM so the DAC PLL & amp wake up silently.
+                // 2) Re-write target hardware volume (guards against DAC firmware that resets
+                //    Feature Unit gain upon receiving initial ISO packets).
+                // 3) Clock 60ms of zero PCM so sample-clocked hardware volume ramps slew from
+                //    0 dB down to the attenuated target in complete silence.
+                // 4) Unmute only after the DAC's internal gain has settled.
+                val frameBytes = n.targetChannels * n.target.subslotSize
+                val phase1Bytes = ByteArray(((n.targetSampleRate.toLong() * PREROLL_SETTLE_MS) / 1000L).toInt().coerceAtLeast(1) * frameBytes)
+                stream.writePacked(phase1Bytes, 0, phase1Bytes.size)
+
+                n.initialHardwareRaw?.let { raw ->
+                    for (channel in n.volumeChannels) {
+                        UsbAudioController.setVolume(n.session, raw, channel)
+                    }
+                }
+
+                val phase2Bytes = ByteArray(((n.targetSampleRate.toLong() * PREROLL_RAMP_MS) / 1000L).toInt().coerceAtLeast(1) * frameBytes)
+                stream.writePacked(phase2Bytes, 0, phase2Bytes.size)
+                val prerollFrames = stream.framesSubmitted
+
+                if (!n.initialHardwareMuted) {
+                    UsbAudioController.setMuteAllPlaybackChannels(n.session, muted = false, n.targetChannels)
+                }
+                UsbDiagnosticLog.i("Silent pre-roll complete: frames=$prerollFrames, unmuted=${!n.initialHardwareMuted}")
+
                 return UsbDeviceDriver(
                     session = n.session,
                     target = n.target,
@@ -350,12 +414,16 @@ internal class UsbDeviceDriver private constructor(
                     volumeChannels = n.volumeChannels,
                     volumeRange = n.volumeRange,
                     currentVolume = n.currentVolume,
+                    initialHardwareVolumeApplied = n.initialHardwareVolumeApplied,
+                    initialResidualGain = n.initialResidualGain,
+                    initialPrerollFrames = prerollFrames,
                     speed = n.speed,
                     stream = stream,
                     onFailure = failure,
                 )
             } catch (error: Throwable) {
                 UsbAudioController.selectZeroBandwidth(n.session)
+                UsbAudioController.setMuteAllPlaybackChannels(n.session, muted = false, n.targetChannels)
                 UsbAudioController.release(n.session)
                 throw error
             }

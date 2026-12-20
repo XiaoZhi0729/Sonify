@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SF Symbols: circlebadge.2 (Medium) - AutoMix -->
+<!-- SF Symbols: circlebadge.2 (Medium, 88% optical fit) - AutoMix -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24.0"
     android:viewportHeight="24.0">
+    <!-- Back crescent ring (clipped cleanly against front outer boundary) -->
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="nonZero"
-        android:pathData="M14.160,17.859C17.392,17.859 20.019,15.232 20.019,12.000C20.019,8.768 17.392,6.141 14.160,6.141C10.927,6.141 8.300,8.768 8.300,12.000C8.300,15.232 10.927,17.859 14.160,17.859ZM14.160,16.325C11.766,16.325 9.837,14.388 9.837,12.000C9.837,9.612 11.766,7.675 14.160,7.675C16.549,7.675 18.485,9.612 18.485,12.000C18.485,14.388 16.549,16.325 14.160,16.325ZM9.840,17.859C13.073,17.859 15.700,15.232 15.700,12.000C15.700,8.768 13.073,6.141 9.840,6.141C6.608,6.141 3.981,8.768 3.981,12.000C3.981,15.232 6.608,17.859 9.840,17.859ZM9.840,16.325C7.452,16.325 5.515,14.388 5.515,12.000C5.515,9.612 7.452,7.675 9.840,7.675C12.228,7.675 14.165,9.612 14.165,12.000C14.165,14.388 12.228,16.325 9.840,16.325Z" />
+        android:pathData="M12.000,4.828A7.716,7.716 0 1,1 12.000,19.172A7.716,7.716 0 0,0 14.382,17.675A5.694,5.694 0 1,0 14.382,6.325A7.716,7.716 0 0,0 12.000,4.828Z" />
+    <!-- Front full ring -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M9.156,4.284A7.716,7.716 0 1,1 9.155,4.284ZM9.156,6.306A5.694,5.694 0 1,0 9.157,6.306Z" />
 </vector>

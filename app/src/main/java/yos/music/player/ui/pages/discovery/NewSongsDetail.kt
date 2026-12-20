@@ -61,7 +61,7 @@ fun NewSongsDetail(navController: NavController) {
         if (index !in songs.indices) return
         val queue = songs.map { KugouRepository.toQueueMediaItem(it) }
         scope.launch(Dispatchers.IO) {
-            MediaController.prepare(queue[index], queue)
+            MediaController.prepare(queue[index], queue, queueTitle = "新歌速递")
         }
     }
 

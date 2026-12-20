@@ -191,6 +191,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import uk.akane.libphonograph.hasScopedStorageWithMediaTypes
 import androidx.media3.common.Player.REPEAT_MODE_OFF
@@ -285,6 +286,8 @@ import yos.music.player.ui.widgets.basic.SonifyTabletSidebarContent
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.basic.houseGlasmioTabItem
 import yos.music.player.ui.widgets.basic.rememberHouseNavItems
+import yos.music.player.ui.widgets.player.MiniPlayerMarqueeTitleLines
+import yos.music.player.ui.widgets.player.MiniPlayerTrackSwipe
 import yos.music.player.ui.widgets.basic.rememberSonifyAdaptiveSidebarState
 import yos.music.player.ui.widgets.effects.CoverArtworkCameraDistance
 import yos.music.player.ui.widgets.effects.CoverArtworkPressScaleDrop
@@ -739,6 +742,10 @@ class MainActivity : BaseActivity() {
                     // 否则手指先上下移动（触发收起判定）再左右移动时，
                     // 调音量与关闭播放器会同时生效。
                     val controlGestureActive = remember("MainActivity_controlGestureActive") {
+                        mutableStateOf(false)
+                    }
+                    // 迷你播放器歌名/歌手横向滑动切歌进行中：阻止外壳竖直拖拽抢占斜向手势。
+                    val miniTrackSwipeActive = remember("MainActivity_miniTrackSwipeActive") {
                         mutableStateOf(false)
                     }
                     // 迷你条高度 = 收起态壳高度，是壳几何的源头（collapsedTopPx / 胶囊圆角 /
@@ -1278,6 +1285,24 @@ class MainActivity : BaseActivity() {
                             snapshotFlow {
                                 dragActive.value || playerMotionJob.value != null || offsetY.value > 0.5f
                             }.collect { bottomChrome.setPlayerBusy(it) }
+                        }
+                        LaunchedEffect(bottomChrome) {
+                            snapshotFlow {
+                                val cfg = bottomSheetConfigState.value
+                                cfg.progress >= 0.99f && !dragActive.value && playerMotionJob.value == null
+                            }.distinctUntilChanged().collect { fullyExpanded ->
+                                if (fullyExpanded && bottomChrome.settleToTargetIfBusy()) {
+                                    // 等一帧让 miniRectState 按落定后的 bottomChromeProgress 重算新锚点，
+                                    // 再无跳变地重锚 offsetY 与 expandedAnchorPxSnapshot，确保后续下拉/点关从精确 1.0 起步。
+                                    withFrameNanos { }
+                                    val settledAnchor = yosBottomSheetConfig.expandedAnchorPx
+                                    if (settledAnchor > 0f && !dragActive.value && playerMotionJob.value == null) {
+                                        expandedAnchorPxSnapshot.floatValue = settledAnchor
+                                        offsetY.updateBounds(0f, settledAnchor)
+                                        offsetY.snapTo(settledAnchor)
+                                    }
+                                }
+                            }
                         }
 
                         suspend fun waitForMorphHandoff(target: Float) {
@@ -2306,6 +2331,13 @@ class MainActivity : BaseActivity() {
                                     LocalGlassContentColor provides if (galleryVisible) Color.White else LocalGlassContentColor.current,
                                 ) {
                                 val hideBottomBarFully = hideAppChrome || hideBottomBarFullyByAnim
+                                val playerBlocksBottomBarTouch by remember {
+                                    derivedStateOf {
+                                        dragActive.value ||
+                                            playerMotionJob.value != null ||
+                                            bottomSheetConfigState.value.progress > 0.001f
+                                    }
+                                }
                                 if (!isTabletMode) {
                                     NavBottomVisual(
                                         bottomChrome = bottomChrome,
@@ -2334,7 +2366,10 @@ class MainActivity : BaseActivity() {
                                             .zIndex(if (hideBottomBarFully) -1f else 0f)
                                             .appChromeGate(hideBottomBarFully),
                                         chromePointerGate = Modifier.appChromePointerGate(
-                                            hideAppChrome || hideBottomBarOnly || hideChromeForSearchInput
+                                            hideAppChrome ||
+                                                hideBottomBarOnly ||
+                                                hideChromeForSearchInput ||
+                                                playerBlocksBottomBarTouch
                                         ),
                                         navBackdrop = sharedNavBackdrop,
                                         visibleHouses = visibleHouses,
@@ -2351,6 +2386,7 @@ class MainActivity : BaseActivity() {
                                         isPhonePortrait = isPhonePortrait,
                                         compactButtonSize = compactMiniHeight,
                                         glassProbe = glassProbe,
+                                        playerProgress = { bottomSheetConfigState.value.progress },
                                         occluded = playerFullyCoversScreen,
                                         freezeSample = searchChromeGlassFrozen,
                                     )
@@ -2732,9 +2768,36 @@ class MainActivity : BaseActivity() {
                                                 enabled = compactNavigationInteractive.value,
                                                 containerGlassEnabled = glassProbe.navContainerGlass,
                                                 freezeSample = searchChromeGlassFrozen,
+                                                freezeBounds = { bottomSheetConfigState.value.progress > 0.001f },
                                                 modifier = compactAlignModifier
                                                     .zIndex(if (hidePlayerChromeFully) -1f else 0f)
                                                     .appChromeGate(hidePlayerChromeFully)
+                                                    .layout { measurable, constraints ->
+                                                        val placeable = measurable.measure(constraints)
+                                                        val extraClearancePx = 16.dp.toPx()
+                                                        val detachClearancePx = 2.dp.roundToPx()
+                                                        layout(placeable.width, placeable.height) {
+                                                            val hidden = playerFullyCoversScreen() ||
+                                                                !navigationContentVisible.value ||
+                                                                hideBottomBarFullyByAnim
+                                                            if (!hidden) {
+                                                                val slidePx = bottomBarPlayerSinkOffsetPx(
+                                                                    progress = bottomSheetConfigState.value.progress,
+                                                                    barHeightPx = placeable.height.toFloat(),
+                                                                    extraClearancePx = extraClearancePx,
+                                                                ).roundToInt()
+                                                                if (shouldPlaceSinkingBottomBar(
+                                                                        slidePx = slidePx,
+                                                                        barHeightPx = placeable.height,
+                                                                        detachClearancePx = detachClearancePx,
+                                                                        occluded = false,
+                                                                    )
+                                                                ) {
+                                                                    placeable.place(0, slidePx)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                     .navigationBarsPadding()
                                                     .fillMaxWidth(0.93f)
                                                     .graphicsLayer {
@@ -2838,6 +2901,7 @@ class MainActivity : BaseActivity() {
                                                 // 否则它会先吃掉画廊的横向手势（竖直 slop 被 shell 认领后
                                                 // 横向位移才到画廊，手感是"拖一下没反应"）。
                                                 enabled = !controlGestureActive.value &&
+                                                        !miniTrackSwipeActive.value &&
                                                         !suppressMiniTouch &&
                                                         !hideAppChromeState.value,
                                                 onDragStarted = {
@@ -3136,7 +3200,11 @@ class MainActivity : BaseActivity() {
                                                     coverLayerActive.value
                                                 },
                                                 coverState = coverArtworkState,
-                                                onOpenLogin = openLoginFromPlayer
+                                                onOpenLogin = openLoginFromPlayer,
+                                                onQueueHeaderStateChanged = { offsetPx, opacity ->
+                                                    coverGeometry.queueHeaderOffsetPx.floatValue = offsetPx
+                                                    coverGeometry.queueHeaderAlpha.floatValue = opacity
+                                                },
                                             )
                                             }
                                         }
@@ -3208,7 +3276,8 @@ class MainActivity : BaseActivity() {
                                                         coverGeometry.mini = coords
                                                         coverGeometry.refreshReady()
                                                     },
-                                                    coverSuppressed = { coverLayerActive.value }
+                                                    coverSuppressed = { coverLayerActive.value },
+                                                    onSwipeActiveChanged = { miniTrackSwipeActive.value = it }
                                                 )
                                             } else {
                                                 // 手机/竖屏：紧凑迷你条（43dp），尺寸按参考图实测值定。
@@ -3271,33 +3340,52 @@ class MainActivity : BaseActivity() {
                                                                 )
                                                             }
                                                         }
-                                                        Column(
-                                                            // 封面右缘到文字：参考图 19/923 屏宽 = 8.1dp（原版 10dp）
-                                                            Modifier.padding(start = 8.dp, end = 5.dp),
-                                                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
-                                                        ) {
-                                                            val adaptiveMiniColor =
-                                                                LocalGlassContentColor.current
-                                                                    ?: (Color.Black withNight Color.White)
-                                                            Text(
-                                                                text = MediaController.musicPlaying.value?.title
-                                                                    ?: defaultTitle,
-                                                                fontWeight = FontWeight.Medium,
-                                                                fontSize = 12.sp,
-                                                                lineHeight = 12.sp,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                color = adaptiveMiniColor
-                                                            )
-                                                            Text(
-                                                                text = MediaController.musicPlaying.value?.artists ?: "",
-                                                                fontWeight = FontWeight.Normal,
-                                                                fontSize = 11.sp,
-                                                                lineHeight = 11.sp,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                color = adaptiveMiniColor.copy(alpha = 0.6f)
-                                                            )
+                                                        val adaptiveMiniColor =
+                                                            LocalGlassContentColor.current
+                                                                ?: (Color.Black withNight Color.White)
+                                                        val currentTrack = MediaController.musicPlaying.value
+                                                        if (currentTrack != null) {
+                                                            MiniPlayerTrackSwipe(
+                                                                track = currentTrack,
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    // 封面右缘到文字：参考图 19/923 屏宽 = 8.1dp（原版 10dp）
+                                                                    .padding(start = 8.dp, end = 5.dp),
+                                                                edgeInset = 8.dp,
+                                                                enabled = miniContentInteractive.value,
+                                                                onSwipeActiveChanged = { miniTrackSwipeActive.value = it },
+                                                            ) { visibleTrack, allowMarquee ->
+                                                                MiniPlayerMarqueeTitleLines(
+                                                                    track = visibleTrack,
+                                                                    defaultTitle = defaultTitle,
+                                                                    titleFontSize = 12.sp,
+                                                                    titleLineHeight = 12.sp,
+                                                                    artistFontSize = 11.sp,
+                                                                    artistLineHeight = 11.sp,
+                                                                    titleColor = adaptiveMiniColor,
+                                                                    artistColor = adaptiveMiniColor.copy(alpha = 0.6f),
+                                                                    marqueeEnabled = miniContentInteractive.value,
+                                                                    allowMarquee = allowMarquee,
+                                                                    fadeWidth = 8.dp,
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Column(
+                                                                Modifier
+                                                                    .weight(1f)
+                                                                    .padding(start = 8.dp, end = 5.dp),
+                                                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = defaultTitle,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    fontSize = 12.sp,
+                                                                    lineHeight = 12.sp,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    color = adaptiveMiniColor
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                     Row(
@@ -3785,6 +3873,7 @@ class MainActivity : BaseActivity() {
                                     // the artist's existing color animation directly drives each frame.
                                     val effectiveAlpha = scrimAlpha *
                                         scrimVisibility.value *
+                                        bottomScrimPlayerAlpha(pageProgress()) *
                                         yos.music.player.ui.navigation.ArtistPageAppearance.bottomScrimAlphaScale()
                                     if (effectiveAlpha > 0.002f) {
                                         val scrimColor = scrimColorProvider()
@@ -3840,6 +3929,7 @@ class MainActivity : BaseActivity() {
         isPhonePortrait: Boolean,
         compactButtonSize: Dp,
         glassProbe: yos.music.player.code.utils.others.GlassProbe,
+        playerProgress: () -> Float = { 0f },
         occluded: () -> Boolean = { false },
         freezeSample: (() -> Boolean)? = null,
     ) {
@@ -3863,15 +3953,37 @@ class MainActivity : BaseActivity() {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .drawWithContent {
-                        if (!occluded()) {
-                            drawContent()
-                        }
-                    }
-                    .then(chromeGate)
-                    .navigationBarsPadding(),
+                    .then(chromeGate),
                 contentAlignment = Alignment.BottomCenter,
             ) {
+                // 对齐 MeiloX 底栏下沉：仅在 placement 阶段读取 playerProgress，零逐帧重组/重测量；
+                // 底栏完全滑出屏幕底部（+2dp 余量）或被全屏播放器遮挡时跳过 place，立即脱离 HWUI prepareTree。
+                Box(
+                    Modifier
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val extraClearancePx = 16.dp.toPx()
+                            val detachClearancePx = 2.dp.roundToPx()
+                            layout(placeable.width, placeable.height) {
+                                val slidePx = bottomBarPlayerSinkOffsetPx(
+                                    progress = playerProgress(),
+                                    barHeightPx = placeable.height.toFloat(),
+                                    extraClearancePx = extraClearancePx,
+                                ).roundToInt()
+                                if (shouldPlaceSinkingBottomBar(
+                                        slidePx = slidePx,
+                                        barHeightPx = placeable.height,
+                                        detachClearancePx = detachClearancePx,
+                                        occluded = occluded(),
+                                    )
+                                ) {
+                                    placeable.place(0, slidePx)
+                                }
+                            }
+                        }
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
                 if (isPhonePortrait) {
                     val detachTrailing = SettingsLibrary.BottomBarDetachSearch
                     val trailingHouse = remember(visibleHouses, detachTrailing) {
@@ -3972,6 +4084,7 @@ class MainActivity : BaseActivity() {
                         tabGlassEnabled = glassProbe.navTabGlass,
                         freezeSample = freezeSample,
                         horizontalTabLayout = true,
+                        freezeBounds = { playerProgress() > 0.001f },
                         modifier = barLayerModifier
                             .widthIn(max = 520.dp)
                             .fillMaxWidth(0.93f)
@@ -3983,6 +4096,7 @@ class MainActivity : BaseActivity() {
                             .then(yos.music.player.ui.launch.launchRevealModifier(7)),
                         backdrop = navBackdrop,
                     )
+                }
                 }
             }
         }
@@ -4238,6 +4352,9 @@ private class CoverMorphGeometry {
     val ready = mutableStateOf(false)
     val barInPageRect = mutableStateOf<Rect?>(null)
     val bottomBarInPageRect = mutableStateOf<Rect?>(null)
+    // 队列内联当前歌曲头滚动偏移（px）与可见度：全屏静态渐进模糊封面模式下用于同步位移 69dp 小封面卡片。
+    val queueHeaderOffsetPx = mutableFloatStateOf(0f)
+    val queueHeaderAlpha = mutableFloatStateOf(1f)
 
     fun refreshReady() {
         ready.value = shell != null && page != null && mini != null &&
@@ -4463,11 +4580,21 @@ private fun ProgressivePlayerShellBackground(
             else -> null
         }
         if (rawBar != null && rawBar.width > 1f && rawBar.height > 1f) {
+            val queueOff = if (nowPage == yos.music.player.ui.pages.NowPlayingPage.PlayingList && barStyleT < 0.5f) {
+                coverGeometry.queueHeaderOffsetPx.floatValue
+            } else 0f
+            val shiftedTop = if (queueOff < 0f) {
+                val exitSpan = (rawBar.top + rawBar.height).coerceAtLeast(rawBar.height)
+                rawBar.top + queueOff * (exitSpan / rawBar.height.coerceAtLeast(1f))
+            } else {
+                rawBar.top + queueOff
+            }
+            val shiftedBottom = shiftedTop + rawBar.height
             Rect(
                 left = (rawBar.left / viewportW).coerceIn(0f, 1f),
-                top = (rawBar.top / viewportH).coerceIn(0f, 1f),
+                top = shiftedTop / viewportH,
                 right = (rawBar.right / viewportW).coerceIn(0f, 1f),
-                bottom = (rawBar.bottom / viewportH).coerceIn(0f, 1f),
+                bottom = shiftedBottom / viewportH,
             )
         } else {
             val leftPx = with(density) { 28.5.dp.toPx() }
@@ -5329,7 +5456,8 @@ private fun TabletMiniContent(
     // 封面 morph：上报本迷你封面节点的坐标；suppressed 为 true 时在图层面隐藏，
     // 由外壳单封面层接管，避免与全屏封面同时画出两张图。
     coverCoordsOnChanged: (LayoutCoordinates) -> Unit = {},
-    coverSuppressed: () -> Boolean = { false }
+    coverSuppressed: () -> Boolean = { false },
+    onSwipeActiveChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     // 与迷你条玻璃面（withNight）同源判定应用内主题，避免系统/应用主题不一致时副标题反色
@@ -5426,33 +5554,49 @@ private fun TabletMiniContent(
             }
         }
         Spacer(modifier = Modifier.width(10.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
-        ) {
-            // 自适应内容色（迷你条收起态由 MainActivity provide）：null 回退主题色
-            val adaptiveMiniColor =
-                LocalGlassContentColor.current ?: (Color.Black withNight Color.White)
-            val adaptiveSubColor =
-                LocalGlassContentColor.current?.copy(alpha = 0.6f) ?: subTitleColor
-            Text(
-                text = MediaController.musicPlaying.value?.title ?: defaultTitle,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                lineHeight = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = adaptiveMiniColor
-            )
-            Text(
-                text = MediaController.musicPlaying.value?.artists ?: "",
-                fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
-                lineHeight = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = adaptiveSubColor
-            )
+        // 自适应内容色（迷你条收起态由 MainActivity provide）：null 回退主题色
+        val adaptiveMiniColor =
+            LocalGlassContentColor.current ?: (Color.Black withNight Color.White)
+        val adaptiveSubColor =
+            LocalGlassContentColor.current?.copy(alpha = 0.6f) ?: subTitleColor
+        val currentTrack = MediaController.musicPlaying.value
+        if (currentTrack != null) {
+            MiniPlayerTrackSwipe(
+                track = currentTrack,
+                modifier = Modifier.weight(1f),
+                edgeInset = 8.dp,
+                enabled = progressGate,
+                onSwipeActiveChanged = onSwipeActiveChanged,
+            ) { visibleTrack, allowMarquee ->
+                MiniPlayerMarqueeTitleLines(
+                    track = visibleTrack,
+                    defaultTitle = defaultTitle,
+                    titleFontSize = 14.sp,
+                    titleLineHeight = 16.sp,
+                    artistFontSize = 12.sp,
+                    artistLineHeight = 12.sp,
+                    titleColor = adaptiveMiniColor,
+                    artistColor = adaptiveSubColor,
+                    marqueeEnabled = progressGate,
+                    allowMarquee = allowMarquee,
+                    fadeWidth = 8.dp,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+            ) {
+                Text(
+                    text = defaultTitle,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = adaptiveMiniColor
+                )
+            }
         }
         Spacer(modifier = Modifier.width(10.dp))
 

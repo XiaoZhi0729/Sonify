@@ -80,6 +80,13 @@ internal class UsbAudioSink(
     private var receivedInput = false
     @Volatile private var playerVolume = 1f
     private var lastAppliedGain: Float? = null
+    private var pendingFadeInFrames = 0
+    private var fadeInTotalFrames = 0
+
+    private companion object {
+        private const val START_FADE_IN_MS = 25
+        private const val RESUME_FADE_IN_MS = 10
+    }
 
     override fun setListener(listener: AudioSink.Listener) { this.listener = listener }
 
@@ -170,12 +177,19 @@ internal class UsbAudioSink(
             host.open(pcm ?: return null)?.also { opened ->
                 device = opened
                 ensureResampler(opened)
+                armFadeIn(pcm?.sampleRate ?: opened.targetSampleRate, START_FADE_IN_MS)
                 if (playing && host.outputAllowed()) opened.play()
             }
         } catch (error: Exception) {
             host.fail(error)
             null
         }
+    }
+
+    private fun armFadeIn(sampleRate: Int, durationMs: Int) {
+        val frames = ((sampleRate.toLong() * durationMs) / 1000L).toInt().coerceAtLeast(1)
+        pendingFadeInFrames = frames
+        fadeInTotalFrames = frames
     }
 
     private fun ensureResampler(output: UsbOutputDriver) {
@@ -192,7 +206,11 @@ internal class UsbAudioSink(
     }
 
     override fun play() {
+        val wasPaused = !playing
         playing = true
+        if (wasPaused && device != null && pendingFadeInFrames <= 0) {
+            armFadeIn(pcm?.sampleRate ?: device!!.targetSampleRate, RESUME_FADE_IN_MS)
+        }
         if (host.outputAllowed()) {
             device?.play()
             host.markPlaying()
@@ -262,17 +280,32 @@ internal class UsbAudioSink(
             effectiveVolume = currentState.effectiveVolume,
             playerVolume = playerVolume,
             hardwareResidualGain = output.softwareResidualGain,
+            targetAttenDbOverride = currentState.volumeAttenuationDb,
         )
-        val startGain = lastAppliedGain ?: targetGain
+        val inputFrameBytes = input.channels * input.containerBytes
+        val bufferFrames = if (inputFrameBytes > 0) mediaSize / inputFrameBytes else 0
+        val startGain: Float
+        val endGain: Float
+        if (pendingFadeInFrames > 0 && bufferFrames > 0) {
+            val total = fadeInTotalFrames.coerceAtLeast(1).toFloat()
+            val progressBefore = (1f - pendingFadeInFrames / total).coerceIn(0f, 1f)
+            pendingFadeInFrames = (pendingFadeInFrames - bufferFrames).coerceAtLeast(0)
+            val progressAfter = (1f - pendingFadeInFrames / total).coerceIn(0f, 1f)
+            startGain = targetGain * progressBefore
+            endGain = targetGain * progressAfter
+        } else {
+            startGain = lastAppliedGain ?: targetGain
+            endGain = targetGain
+        }
         val packed = packMediaBytes(
             media = combined,
             mediaSize = mediaSize,
             input = input,
             output = output,
             startGain = startGain,
-            targetGain = targetGain,
+            targetGain = endGain,
         )
-        lastAppliedGain = targetGain
+        lastAppliedGain = endGain
 
         if (!packed.hasRemaining()) return true
 

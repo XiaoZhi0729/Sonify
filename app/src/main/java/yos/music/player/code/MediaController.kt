@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFocusRequest
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -105,7 +106,10 @@ import yos.music.player.code.utils.player.OnlineSkipPolicy
 import yos.music.player.code.utils.player.SinglePlayQueueAction
 import yos.music.player.code.utils.player.resolveSinglePlayQueueAction
 import yos.music.player.code.utils.player.OnlineSkipState
+import yos.music.player.code.utils.player.QueueAutoplayController
 import yos.music.player.code.utils.player.ShuffleNavigationHistory
+import yos.music.player.code.utils.player.buildRawQueueKeys
+import yos.music.player.code.utils.player.playbackOrderIndices
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.coverCacheKey
 import yos.music.player.ui.widgets.basic.hiresCoverUrl
@@ -166,6 +170,21 @@ object MediaController {
      */
     @Stable
     var isFmQueue = mutableStateOf(false)
+
+    /** 当前播放队列的来源名称（如歌单名、专辑名、每日推荐等；为空时 UI 回退为「播放队列」）。 */
+    @Stable
+    var queueTitle = mutableStateOf<String?>(SettingsLibrary.LastQueueTitle.takeIf { it.isNotBlank() })
+
+    /** 队列真实顺序或时间线变化的版本号，驱动播放列表页重算顺序/随机映射。 */
+    @Stable
+    val queueOrderVersion = mutableIntStateOf(0)
+
+    /** 播放器当前激活曲目的原始 timeline 索引，供播放列表页稳定定位当前曲。 */
+    @Stable
+    val currentRawIndex = mutableIntStateOf(-1)
+
+    internal const val CMD_SET_SHUFFLE_ORDER = "yos.music.player.SET_SHUFFLE_ORDER"
+    internal const val EXTRA_SHUFFLE_ORDER = "shuffle_order"
 
     @Stable
     var mediaControl: MediaController? = null
@@ -626,7 +645,60 @@ object MediaController {
             (known[rebuilt.mediaId] ?: library[rebuilt.mediaId] ?: rebuilt).withPlayableUri()
         }
         playingMusicList.value = newList
+        currentRawIndex.intValue = controller.currentMediaItemIndex
+        queueOrderVersion.intValue++
+        QueueAutoplayController.onQueueEntriesChanged(buildRawQueueKeys(newList))
         MusicLibrary.updatePlayList(PlayListV1(mainMusicList, newList))
+    }
+
+    /**
+     * 读取当前播放器真实的播放顺序索引（顺序模式下为 `0 until n`，随机模式下为 Media3 实际随机顺序）。
+     */
+    fun currentPlaybackOrder(): List<Int> {
+        val list = playingMusicList.value.orEmpty()
+        if (list.isEmpty()) return emptyList()
+        val controller = mediaControl ?: return list.indices.toList()
+        val indices = runCatching { controller.playbackOrderIndices() }.getOrNull()
+        return if (indices != null && indices.size == list.size) indices else list.indices.toList()
+    }
+
+    /** 随机模式下拖拽重排：通过自定义会话命令直接改写底层 ExoPlayer 的 ShuffleOrder。 */
+    suspend fun setShuffleOrder(order: IntArray) = withContext(Dispatchers.Main) {
+        val controller = mediaControl ?: return@withContext
+        if (order.isEmpty() || order.size != controller.mediaItemCount) return@withContext
+        CrossfadeExo.abort("queue_shuffle_move")
+        val args = Bundle().apply { putIntArray(EXTRA_SHUFFLE_ORDER, order) }
+        controller.sendCustomCommand(SessionCommand(CMD_SET_SHUFFLE_ORDER, Bundle.EMPTY), args)
+        queueOrderVersion.intValue++
+    }
+
+    /** 清空历史记录：移除当前曲之前（按真实播放顺序）的全部已播曲目，不影响当前曲与待播列表。 */
+    suspend fun clearQueueHistory() = withContext(Dispatchers.Main) {
+        val controller = mediaControl ?: return@withContext
+        val order = currentPlaybackOrder()
+        val curRaw = controller.currentMediaItemIndex
+        val curPos = order.indexOf(curRaw)
+        if (curPos <= 0) return@withContext
+        val toRemove = order.take(curPos)
+            .filter { it in 0 until controller.mediaItemCount }
+            .sortedDescending()
+        if (toRemove.isEmpty()) return@withContext
+        CrossfadeExo.abort("queue_clear_history")
+        toRemove.forEach { controller.removeMediaItem(it) }
+        syncQueueSnapshot()
+    }
+
+    /** 在当前队列中直接跳播到指定原始索引（避免走 prepare 的全表比对）。 */
+    suspend fun seekToQueueRawIndex(rawIndex: Int) = withContext(Dispatchers.Main) {
+        val controller = mediaControl ?: return@withContext
+        val list = playingMusicList.value.orEmpty()
+        if (rawIndex !in 0 until controller.mediaItemCount) return@withContext
+        CrossfadeExo.abort("queue_seek")
+        list.getOrNull(rawIndex)?.let { ensureOnlineLyric(it) }
+        controller.seekToDefaultPosition(rawIndex)
+        controller.fadePlay()
+        currentRawIndex.intValue = rawIndex
+        queueOrderVersion.intValue++
     }
 
     /**
@@ -1074,6 +1146,90 @@ object MediaController {
     /** 见 [userSkipNext]。 */
     fun userSkipPrevious() = skipInternal(forward = false)
 
+    internal data class TrackSwipeSnapshot(
+        val capturedIndex: Int,
+        val capturedMediaId: String?,
+        val previous: YosMediaItem?,
+        val current: YosMediaItem,
+        val next: YosMediaItem?,
+    )
+
+    internal fun canUserControlSkip(): Boolean {
+        val session = ListenTogetherObject.activeSession ?: return true
+        return session.closed || session.isOwner || session.playbackDetached
+    }
+
+    internal fun captureTrackSwipeSnapshot(current: YosMediaItem): TrackSwipeSnapshot {
+        val controller = mediaControl
+        if (controller == null || !canUserControlSkip()) {
+            return TrackSwipeSnapshot(
+                capturedIndex = -1,
+                capturedMediaId = current.mediaId,
+                previous = null,
+                current = current,
+                next = null,
+            )
+        }
+        val capturedIndex = runCatching { controller.currentMediaItemIndex }.getOrDefault(C.INDEX_UNSET)
+        val capturedMediaId = runCatching { controller.currentMediaItem?.mediaId }.getOrNull() ?: current.mediaId
+        fun neighbor(forward: Boolean): YosMediaItem? {
+            val targetIndex = resolveSwipeTargetIndex(controller, forward) ?: return null
+            val item = runCatching { controller.getMediaItemAt(targetIndex) }.getOrNull() ?: return null
+            return resolveYosMediaItem(item)
+        }
+        return TrackSwipeSnapshot(
+            capturedIndex = capturedIndex,
+            capturedMediaId = capturedMediaId,
+            previous = neighbor(forward = false),
+            current = current,
+            next = neighbor(forward = true),
+        )
+    }
+
+    internal fun resolveSwipeTarget(forward: Boolean): Pair<Int, String?>? {
+        if (!canUserControlSkip()) return null
+        val controller = mediaControl ?: return null
+        val index = resolveSwipeTargetIndex(controller, forward) ?: return null
+        val mediaId = runCatching { controller.getMediaItemAt(index).mediaId }.getOrNull()
+        return index to mediaId
+    }
+
+    private fun resolveSwipeTargetIndex(controller: Player, forward: Boolean): Int? {
+        val count = runCatching { controller.mediaItemCount }.getOrDefault(0)
+        val currentIndex = runCatching { controller.currentMediaItemIndex }.getOrDefault(C.INDEX_UNSET)
+        if (count <= 1 || currentIndex !in 0 until count) return null
+        val candidateIndex = if (runCatching { controller.shuffleModeEnabled }.getOrDefault(false)) {
+            val queueIds = (0 until count).mapNotNull {
+                runCatching { controller.getMediaItemAt(it).mediaId }.getOrNull()
+            }
+            val currentId = runCatching { controller.currentMediaItem?.mediaId }.getOrNull()
+                ?: return null
+            val targetId = if (forward) {
+                shuffleNavigationHistory.peekNext(queueIds, currentId)
+            } else {
+                shuffleNavigationHistory.peekPrevious(queueIds, currentId)
+            } ?: return null
+            (0 until count).firstOrNull {
+                runCatching { controller.getMediaItemAt(it).mediaId }.getOrNull() == targetId
+            } ?: return null
+        } else {
+            if (forward) {
+                runCatching { controller.nextMediaItemIndex }.getOrDefault(C.INDEX_UNSET)
+            } else {
+                runCatching { controller.previousMediaItemIndex }.getOrDefault(C.INDEX_UNSET)
+            }
+        }
+        if (candidateIndex == C.INDEX_UNSET || candidateIndex == currentIndex || candidateIndex !in 0 until count) {
+            return null
+        }
+        return candidateIndex
+    }
+
+    private fun resolveYosMediaItem(item: MediaItem): YosMediaItem =
+        playingMusicList.value?.firstOrNull { it.mediaId == item.mediaId }
+            ?: MusicLibrary.songs.firstOrNull { it.mediaId == item.mediaId }
+            ?: item.toYosMediaItem()
+
     private fun skipInternal(forward: Boolean) {
         val fn = if (forward) "ui_next" else "ui_prev"
         if (Looper.myLooper() == Looper.getMainLooper()) skipOnMain(fn, forward) else
@@ -1352,7 +1508,8 @@ object MediaController {
         repeatMode: Int = REPEAT_MODE_ALL,
         play: Boolean = true,
         fmQueue: Boolean = false,
-        bypassRoomGuard: Boolean = false
+        bypassRoomGuard: Boolean = false,
+        queueTitle: String? = null,
     ) {
         if (!bypassRoomGuard && play) {
             val session = ListenTogetherObject.activeSession
@@ -1390,6 +1547,7 @@ object MediaController {
                                         play = true,
                                         fmQueue = fmQueue,
                                         bypassRoomGuard = true,
+                                        queueTitle = queueTitle,
                                     )
                                 }
                             },
@@ -1440,10 +1598,17 @@ object MediaController {
 
             withContext(Dispatchers.Main) {
                 val wasEmpty = playingMusicList.value == null
+                QueueAutoplayController.onQueueReplaced()
+                val resolvedTitle = queueTitle?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (fmQueue) "私人电台" else null
+                this@MediaController.queueTitle.value = resolvedTitle
+                SettingsLibrary.LastQueueTitle = resolvedTitle.orEmpty()
                 // 必须在 Main 线程写入:IO 线程写 snapshot state 会让主线程
                 // measure 中的 LazyColumn 当帧读到新列表,而 key 快照还是旧的(越界崩溃)；
                 // 且先于 setMediaItems 写入，确保 onMediaItemTransition 回调里能命中完整条目。
                 playingMusicList.value = normalizedList
+                currentRawIndex.intValue = index
+                queueOrderVersion.intValue++
                 mediaControl?.setMediaItems(itemList, index, position)
                 if (!play && wasEmpty) {
                     mediaControl?.shuffleModeEnabled = shuffleModeEnabled
@@ -1495,8 +1660,15 @@ object MediaController {
             }
             ensureOnlineLyric(music)
             withContext(Dispatchers.Main) {
+                if (!queueTitle.isNullOrBlank()) {
+                    val trimmed = queueTitle.trim()
+                    this@MediaController.queueTitle.value = trimmed
+                    SettingsLibrary.LastQueueTitle = trimmed
+                }
                 mediaControl?.seekToDefaultPosition(index)
                 mediaControl?.fadePlay()
+                currentRawIndex.intValue = index
+                queueOrderVersion.intValue++
             }
         }
     }
@@ -3009,12 +3181,21 @@ class YosPlaybackService : MediaSessionService() {
                     }
                 }
 
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    super.onTimelineChanged(timeline, reason)
+                    currentPlayer?.let { p ->
+                        yos.music.player.code.MediaController.currentRawIndex.intValue = p.currentMediaItemIndex
+                    }
+                    yos.music.player.code.MediaController.queueOrderVersion.intValue++
+                }
+
                 override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                     super.onShuffleModeEnabledChanged(shuffleModeEnabled)
                     CrossfadeExo.abort("shuffle_mode")
                     // 随机关闭后手动切歌回到 Media3 原语义：旧轮次路径不再有意义
                     if (!shuffleModeEnabled) yos.music.player.code.MediaController.clearShuffleHistory()
                     MediaViewModelObject.shuffleModeEnabled.value = shuffleModeEnabled
+                    yos.music.player.code.MediaController.queueOrderVersion.intValue++
                     yos.music.player.widget.SonifyWidgetUpdater.requestSync(applicationContext)
                     val session = ListenTogetherObject.activeSession
                     if (session != null && !session.closed && session.isOwner && !ListenTogetherPlayerAdapter.isRoomNotifySuppressed()) {
@@ -3198,6 +3379,7 @@ class YosPlaybackService : MediaSessionService() {
                         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(SessionCommand(playbackMode, Bundle.EMPTY))
                         .add(SessionCommand(favoriteToggle, Bundle.EMPTY))
+                        .add(SessionCommand(yos.music.player.code.MediaController.CMD_SET_SHUFFLE_ORDER, Bundle.EMPTY))
                         .build()
 
                 val resultBuilder = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -3283,6 +3465,15 @@ class YosPlaybackService : MediaSessionService() {
                     // 收藏键：异步（在线曲要走云端），图标刷新由 toggleNotificationFavorite
                     // 内部在完成/回滚后再补一次。
                     favoriteToggle -> toggleNotificationFavorite()
+
+                    // 随机模式下拖拽重排：同步改写底层 ExoPlayer 的 ShuffleOrder
+                    yos.music.player.code.MediaController.CMD_SET_SHUFFLE_ORDER -> {
+                        val order = args.getIntArray(yos.music.player.code.MediaController.EXTRA_SHUFFLE_ORDER)
+                        if (p != null && order != null && order.size == p.mediaItemCount) {
+                            p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, 0L))
+                            yos.music.player.code.MediaController.queueOrderVersion.intValue++
+                        }
+                    }
 
                     else -> return super.onCustomCommand(session, controller, customCommand, args)
                 }
@@ -3655,7 +3846,41 @@ class YosPlaybackService : MediaSessionService() {
             return
         }
         if (switched && resume && (currentPlayer?.mediaItemCount ?: 0) > 0) {
-            if (enabled) requestUsbPlayback() else currentPlayer?.fadePlay()
+            if (enabled) {
+                requestUsbPlayback()
+            } else {
+                val expected = currentPlayer ?: return
+                resumeNormalPlaybackWhenUsbRouteReady(
+                    expectedPlayer = expected,
+                    deadlineMs = android.os.SystemClock.elapsedRealtime() + 350L,
+                )
+            }
+        }
+    }
+
+    /**
+     * When leaving USB exclusive mode while a USB audio device is still attached, Linux
+     * `snd-usb-audio` and Android's `UsbAlsaManager` take ~80-200ms to expose the USB
+     * headset route again. Poll briefly (non-blocking) so normal playback resumes directly
+     * onto the USB headset instead of leaking to the speaker or mismatched route.
+     */
+    private fun resumeNormalPlaybackWhenUsbRouteReady(expectedPlayer: ExoPlayer, deadlineMs: Long) {
+        if (serviceDestroyed || switchingOutput || UsbExclusiveController.enabled || currentPlayer !== expectedPlayer) return
+        val usbAttached = UsbExclusiveController.hasConnectedPlaybackDevice()
+        if (!usbAttached || hasAndroidUsbAudioOutputRoute() || android.os.SystemClock.elapsedRealtime() >= deadlineMs) {
+            expectedPlayer.fadePlay()
+            return
+        }
+        usbHandler.postDelayed(
+            { resumeNormalPlaybackWhenUsbRouteReady(expectedPlayer, deadlineMs) },
+            40L,
+        )
+    }
+
+    private fun hasAndroidUsbAudioOutputRoute(): Boolean {
+        val audio = getSystemService(AudioManager::class.java) ?: return false
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { info ->
+            info.type == AudioDeviceInfo.TYPE_USB_HEADSET || info.type == AudioDeviceInfo.TYPE_USB_DEVICE
         }
     }
 
@@ -3971,6 +4196,10 @@ class YosPlaybackService : MediaSessionService() {
             // UNKNOWN/MANUAL），拿记忆里的表去翻译会把 auto/repeat 说成别的
             "reason" to transitionReason
         )
+        currentPlayer?.let { player ->
+            yos.music.player.code.MediaController.currentRawIndex.intValue = player.currentMediaItemIndex
+            yos.music.player.code.MediaController.queueOrderVersion.intValue++
+        }
         // FM 队列边播边补：换曲接近队尾即拉新批追加进**活动队列**——普通播放页
         // 听 FM 也能无限续（不再"播完 prepare 时的 20 首就停"）。是否补、补多少
         // 由 PersonalFmObject 内部判（剩余 < 阈值才拉，自带节流守卫）。
@@ -3980,6 +4209,16 @@ class YosPlaybackService : MediaSessionService() {
                 CoroutineScope(Dispatchers.IO).launch {
                     PersonalFmObject.ensureQueueAhead(idx)
                 }
+            }
+        } else if (QueueAutoplayController.enabled.value) {
+            currentPlayer?.let { player ->
+                val order = player.playbackOrderIndices()
+                val curPos = order.indexOf(player.currentMediaItemIndex)
+                val remaining = if (curPos >= 0) (order.size - 1 - curPos).coerceAtLeast(0) else 0
+                val track = mediaItem?.mediaId?.let { id ->
+                    yos.music.player.code.MediaController.playingMusicList.value?.firstOrNull { it.mediaId == id }
+                } ?: yos.music.player.code.MediaController.musicPlaying.value
+                QueueAutoplayController.onTrackPositionChanged(remaining, track)
             }
         }
         // 换曲瞬间清掉上一首的实测规格：这两个值是全局态且只在 handleTracksChanged 里
@@ -4279,8 +4518,8 @@ class YosPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         serviceDestroyed = true
         usbPlayRequested = false
+        usbHandler.removeCallbacksAndMessages(null)
         UsbExclusiveController.detachHost()
-        UsbExclusiveController.releaseStream("service_destroyed")
         abandonUsbFocus()
         primaryPlayerBuilder = null
         secondaryPlayerBuilder = null

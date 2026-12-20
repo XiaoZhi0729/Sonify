@@ -253,7 +253,8 @@ fun NormalMusic(
                                 scope.launch(Dispatchers.IO) {
                                     MediaController.prepare(
                                         currentItems.first(),
-                                        currentItems
+                                        currentItems,
+                                        queueTitle = pageTitle,
                                     )
                                 }
                             }
@@ -268,7 +269,8 @@ fun NormalMusic(
                                 scope.launch(Dispatchers.IO) {
                                     MediaController.prepare(
                                         currentItems.random(),
-                                        currentItems
+                                        currentItems,
+                                        queueTitle = pageTitle,
                                     )
                                 }
                             }
@@ -325,7 +327,8 @@ fun NormalMusic(
                             scope.launch(Dispatchers.IO) {
                                 MediaController.prepare(
                                     music,
-                                    currentItems
+                                    currentItems,
+                                    queueTitle = pageTitle,
                                 )
                             }
                         }
