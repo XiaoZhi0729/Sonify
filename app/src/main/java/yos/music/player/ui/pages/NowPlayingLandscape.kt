@@ -84,8 +84,10 @@ import yos.music.player.ui.pages.NowPlayingPage.Comment
 import yos.music.player.ui.pages.NowPlayingPage.Lyric
 import yos.music.player.ui.pages.NowPlayingPage.PlayingList
 import yos.music.player.ui.pages.comments.SongCommentsPanel
+import yos.music.player.ui.widgets.TranslationToggleWithPopover
 import yos.music.player.ui.widgets.YosLyricScrollState
 import yos.music.player.ui.widgets.audio.VocalSeparationPill
+import yos.music.player.ui.widgets.dropdown.PopupPositionProvider
 import yos.music.player.ui.widgets.basic.ImageQuality
 import yos.music.player.ui.widgets.basic.ShadowImageWithCache
 import yos.music.player.ui.widgets.basic.YosWrapper
@@ -140,6 +142,7 @@ internal fun NowPlayingLandscape(
     showControl: MutableState<Boolean>,
     lastClickTime: MutableLongState,
     translation: MutableState<Boolean>,
+    translationMenuOpen: MutableState<Boolean> = remember { mutableStateOf(false) },
     lrcEntries: () -> List<LyricEntry>,
     thisMusicPlayingLambda: () -> YosMediaItem?,
     shuffleModeEnabled: MutableState<Boolean>,
@@ -558,17 +561,18 @@ internal fun NowPlayingLandscape(
                     expandDownward = true
                 )
 
-                TranslationToggleButton(
+                TranslationToggleWithPopover(
                     modifier = pillMask.translationButton,
                     translation = translation,
-                    enabled = !showMiniPlayer && outerPage == Lyric
-                ) {
-                    yos.music.player.code.utils.others.Vibrator.click(context)
-                    translation.value = !translation.value
-                    showControl.value = true
-                    lastClickTime.longValue = TimeUtils.getNowMills()
-                    SettingsLibrary.NowPlayingTranslation = translation.value
-                }
+                    enabled = !showMiniPlayer && outerPage == Lyric,
+                    menuOpen = translationMenuOpen,
+                    alignment = PopupPositionProvider.Align.End,
+                    preferAbove = false,
+                    onInteraction = {
+                        showControl.value = true
+                        lastClickTime.longValue = TimeUtils.getNowMills()
+                    },
+                )
             }
         }
 

@@ -1,0 +1,158 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "url": "../../lyrics-ui/2.0.0-rc.2-patched29/lyrics-ui-2.0.0-rc.2-patched29.module",
+    "group": "com.mocharealm.accompanist",
+    "module": "lyrics-ui",
+    "version": "2.0.0-rc.2-patched29",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.5.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "androidApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "src.aar",
+          "url": "lyrics-ui-android-2.0.0-rc.2-patched29.aar",
+          "size": 864674,
+          "sha512": "5223ca3be3a513ff5d8eeaf785ffba8f67668dc86021969aa8717882ed413f57a08bfcc12d75649d4f3103865d3deb7ba60fe22c38364c60918a19d3f6b6a072",
+          "sha256": "084da49aafbf73c45de4560c2124636a513a4fed1385af35280c26ccf1dfea1f",
+          "sha1": "1d23ceef8520c9767ebd884353271cabc4c0e68e",
+          "md5": "871eefd3d4870f9ec9333b93e4266da8"
+        }
+      ]
+    },
+    {
+      "name": "androidRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.runtime",
+          "module": "runtime",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.foundation",
+          "module": "foundation",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.material3",
+          "module": "material3",
+          "version": {
+            "requires": "1.9.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.ui",
+          "module": "ui",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.components",
+          "module": "components-ui-tooling-preview",
+          "version": {
+            "requires": "1.12.0"
+          }
+        },
+        {
+          "group": "com.mocharealm.gaze",
+          "module": "capsule",
+          "version": {
+            "requires": "2.1.1-patch2"
+          }
+        },
+        {
+          "group": "com.mocharealm.accompanist",
+          "module": "lyrics-core",
+          "version": {
+            "requires": "0.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.compose.components",
+          "module": "components-resources",
+          "version": {
+            "requires": "1.12.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "src.aar",
+          "url": "lyrics-ui-android-2.0.0-rc.2-patched29.aar",
+          "size": 864674,
+          "sha512": "5223ca3be3a513ff5d8eeaf785ffba8f67668dc86021969aa8717882ed413f57a08bfcc12d75649d4f3103865d3deb7ba60fe22c38364c60918a19d3f6b6a072",
+          "sha256": "084da49aafbf73c45de4560c2124636a513a4fed1385af35280c26ccf1dfea1f",
+          "sha1": "1d23ceef8520c9767ebd884353271cabc4c0e68e",
+          "md5": "871eefd3d4870f9ec9333b93e4266da8"
+        }
+      ]
+    },
+    {
+      "name": "androidSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "files": [
+        {
+          "name": "src-android-sources.jar",
+          "url": "lyrics-ui-android-2.0.0-rc.2-patched29-sources.jar",
+          "size": 165344,
+          "sha512": "3914c6112afe35959f6c7e0fe601bc125b63f8e31e7841dcead26c5e66608f0fd8a610d4d78fb888370f7d7cff15fb7fdc2eab2fcb15be3fe144995226924d6e",
+          "sha256": "23638202eefb7d4bb33fa7b466b96e4d34f884a8e5a3618274b4339976153654",
+          "sha1": "05651ae6c8c6efb6c97cc4de10891992baa91be7",
+          "md5": "3b581cf9b037332cc127a962a527a134"
+        }
+      ]
+    }
+  ]
+}

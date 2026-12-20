@@ -17,6 +17,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -200,7 +202,7 @@ internal fun LoginScreen(
                     }
                 }
 
-                Spacer(Modifier.height(Ob.S12))
+                Spacer(Modifier.height(Ob.StageToControlGap))
 
                 ScreenTitle(
                     title = stringResource(id = R.string.onboarding_login_title),
@@ -208,13 +210,13 @@ internal fun LoginScreen(
                     colors = colors,
                 )
 
-                Spacer(Modifier.height(Ob.S24))
+                Spacer(Modifier.height(Ob.TitleToContentGap))
 
                 // ── 手机号输入行 ──
                 PhoneField(colors = colors, state = state, onSend = onSend)
 
                 if (state.error != null) {
-                    Spacer(Modifier.height(Ob.S8))
+                    Spacer(Modifier.height(Ob.FootnoteGap))
                     Text(
                         text = state.error!!,
                         color = ErrorRed,
@@ -223,7 +225,7 @@ internal fun LoginScreen(
                     )
                 }
 
-                Spacer(Modifier.height(Ob.S20))
+                Spacer(Modifier.height(Ob.ScreenBottomGap))
             }
         }
     }
@@ -249,7 +251,7 @@ private fun PhoneField(
             .height(Ob.FieldHeight)
             .clip(shape)
             .background(colors.card)
-            .border(1.5.dp, colors.cardStroke, shape)
+            .border(Ob.CardStrokeWidth, colors.cardStroke, shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -562,7 +564,7 @@ internal fun OnboardingQrSheet(
                     indication = null,
                 ) { }
                 .padding(top = Ob.S12, bottom = Ob.S20)
-                .padding(horizontal = Ob.S24),
+                .padding(horizontal = Ob.Gutter),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // 抓手
@@ -574,7 +576,7 @@ internal fun OnboardingQrSheet(
                     .background(colors.ink.copy(alpha = 0.25f))
             )
 
-            Spacer(Modifier.height(Ob.S20))
+            Spacer(Modifier.height(Ob.StageToControlGap))
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -609,18 +611,17 @@ internal fun OnboardingQrSheet(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // 关闭键也用搜索框那个清空图标：同一个"×"，同一个尺寸口径，
-                    // 不要为同一个符号维护第二个自绘实现。
+                    // 使用纯矢量 Close 图标而非实心圆底的 ic_search_clear，避免“圆中套圆”的嵌套视觉问题。
                     Icon(
-                        painter = painterResource(id = R.drawable.ic_search_clear),
-                        contentDescription = stringResource(id = R.string.onboarding_qr_sheet_title),
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(id = android.R.string.cancel),
                         modifier = Modifier.size(18.dp),
-                        tint = colors.ink2.copy(alpha = 0.55f),
+                        tint = colors.ink2,
                     )
                 }
             }
 
-            Spacer(Modifier.height(Ob.S20))
+            Spacer(Modifier.height(Ob.TitleToContentGap))
 
             // ── 二维码板 ──
             Box(contentAlignment = Alignment.Center) {

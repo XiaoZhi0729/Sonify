@@ -56,6 +56,24 @@ internal object Ob {
     val S40 = 40.dp
     val S48 = 48.dp
 
+    // ── 统一排版节奏 ────────────────────────────────────────────────
+    /** 顶栏下方统一留白（顶对齐各屏共用）。 */
+    val ScreenTopGap = S8
+    /** 屏标题到首块主内容的统一间隙。 */
+    val TitleToContentGap = S20
+    /** 预览舞台到下方第一块控件的统一间隙。 */
+    val StageToControlGap = S16
+    /** 同级卡片 / 控件行 / 状态与次操作的统一间隙。 */
+    val CardGap = S12
+    /** 卡片 / 输入框到脚注或错误提示的统一间隙。 */
+    val FootnoteGap = S10
+    /** 完成页等大段落之间的统一间隙。 */
+    val SectionGap = S24
+    /** 滚动内容区底部与底栏（含 Footer top=S12）之间的统一留白。 */
+    val ScreenBottomGap = S24
+    /** 卡片与输入框统一描边宽度。 */
+    val CardStrokeWidth = 1.dp
+
     // ── 顶栏 / 底栏 ────────────────────────────────────────────────
     /** 顶栏高度。返回键 44dp 触摸区装在这里。 */
     val TopBarHeight = 44.dp

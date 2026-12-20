@@ -264,7 +264,7 @@ internal fun OtpScreen(
                     .fillMaxWidth()
                     .heightIn(min = availableH)
             ) {
-                Spacer(Modifier.height(Ob.S8))
+                Spacer(Modifier.height(Ob.ScreenTopGap))
 
                 ScreenTitle(
                     title = stringResource(id = R.string.onboarding_otp_title),
@@ -276,7 +276,7 @@ internal fun OtpScreen(
                 )
 
                 // 直接排在标题下方（靠上布局，不再居中悬空）
-                Spacer(Modifier.height(Ob.S28))
+                Spacer(Modifier.height(Ob.TitleToContentGap))
 
                 // ── 6 个格子 + 底层透明输入框 ──
                 OtpCells(
@@ -299,7 +299,7 @@ internal fun OtpScreen(
                     },
                 )
 
-                Spacer(Modifier.height(Ob.S16))
+                Spacer(Modifier.height(Ob.StageToControlGap))
 
                 // 核验态或错误提示（紧跟输入框下方，样式克制）
                 val err = localError ?: state.error
@@ -312,7 +312,7 @@ internal fun OtpScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(Ob.S12))
+                    Spacer(Modifier.height(Ob.CardGap))
                 } else if (err != null) {
                     Text(
                         text = err,
@@ -322,7 +322,7 @@ internal fun OtpScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(Ob.S12))
+                    Spacer(Modifier.height(Ob.CardGap))
                 }
 
                 // 重新发送放在验证码框正下方，紧随状态区

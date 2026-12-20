@@ -3,6 +3,7 @@ package yos.music.player.code.utils.lrc
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
 import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,5 +92,41 @@ class LyricRenderCacheTest {
             listOf(KaraokeAlignment.Start, KaraokeAlignment.Start),
             leftLines.map { (it as KaraokeLine.MainKaraokeLine).alignment },
         )
+    }
+
+    @Test
+    fun romanizationDoesNotFallbackIntoTranslationWhenTranslationMissing() {
+        val entry = LyricEntry(
+            mainLyric = listOf(1000f to "", 2000f to "夢", 2500f to ""),
+            translation = null,
+            romanization = "yume",
+        )
+        val hiddenPhonetic = buildSyncedLyrics(listOf(entry), emptyList(), showPhonetic = false).lines.single()
+            as KaraokeLine.MainKaraokeLine
+        val shownPhonetic = buildSyncedLyrics(listOf(entry), emptyList(), showPhonetic = true).lines.single()
+            as KaraokeLine.MainKaraokeLine
+
+        assertNull(hiddenPhonetic.translation)
+        assertEquals("yume", hiddenPhonetic.phonetic)
+        assertNull(shownPhonetic.translation)
+        assertEquals("yume", shownPhonetic.phonetic)
+    }
+
+    @Test
+    fun resolveSyncedLyricsPreservesBothTranslationAndPhoneticForInPlaceReveal() {
+        val entry = LyricEntry(
+            mainLyric = listOf(1000f to "", 2000f to "夢", 2500f to ""),
+            translation = "梦",
+            romanization = "yume",
+        )
+        val line = resolveSyncedLyrics(
+            entries = listOf(entry),
+            otherSideForLines = emptyList(),
+            duetAlignment = true,
+            showPhonetic = true,
+        ).lines.single() as KaraokeLine.MainKaraokeLine
+
+        assertEquals("梦", line.translation)
+        assertEquals("yume", line.phonetic)
     }
 }

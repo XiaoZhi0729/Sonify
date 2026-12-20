@@ -182,9 +182,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick as onSemanticsClick
+import androidx.compose.ui.semantics.onLongClick as onSemanticsLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
@@ -325,11 +328,14 @@ import yos.music.player.ui.widgets.vinyl.VinylDiscArtwork
 import yos.music.player.ui.widgets.basic.LocalBottomOverlayHeight
 import io.github.neoruaa.glasmio.core.LocalGlassContentColor
 import yos.music.player.ui.widgets.dropdown.DropdownPanelDragSelectState
+import yos.music.player.ui.widgets.dropdown.DropdownTriggerGestureState
 import yos.music.player.ui.widgets.dropdown.DropdownTriggerState
 import yos.music.player.ui.widgets.dropdown.LiquidDropdownLayout
 import yos.music.player.ui.widgets.dropdown.LiquidOverlayDropdownPopup
 import yos.music.player.ui.widgets.dropdown.LocalCascadingSubmenuChild
 import yos.music.player.ui.widgets.dropdown.LocalMenuEntryAutoNavigateDelayMillis
+import yos.music.player.ui.widgets.dropdown.PopupPositionProvider
+import yos.music.player.ui.widgets.TranslationToggleWithPopover
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingHeaderState
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuHeader
 import yos.music.player.ui.widgets.dropdown.SonifyCascadingSubmenuOverlay
@@ -927,9 +933,15 @@ internal fun NowPlaying(
         // 只要按住或有面板展开，就不该自动隐藏，因此把这两路信号并入计时条件。
         // controlPointerPressed 由挂在 Surface 根节点上的观察层写入（见函数顶部），此处只读。
         val qualityMenuOpen = remember { mutableStateOf(false) }
+        val translationMenuOpen = remember { mutableStateOf(false) }
 
         val translation = rememberSaveable(key = "NowPlaying_translation") {
             mutableStateOf(SettingsLibrary.NowPlayingTranslation)
+        }
+        LaunchedEffect(SettingsLibrary.NowPlayingTranslation) {
+            if (translation.value != SettingsLibrary.NowPlayingTranslation) {
+                translation.value = SettingsLibrary.NowPlayingTranslation
+            }
         }
 
         val shuffleModeEnabled = MediaViewModelObject.shuffleModeEnabled
@@ -952,7 +964,7 @@ internal fun NowPlaying(
             lyricsPage = page == Lyric,
             playing = isPlayingStatusLambda,
             landscape = isTabletLandscape,
-            interacting = { controlPointerPressed.value || qualityMenuOpen.value },
+            interacting = { controlPointerPressed.value || qualityMenuOpen.value || translationMenuOpen.value },
             lastInteractionMs = { lastClickTime.longValue },
             playerVisible = !showMiniPlayer,
             keepVisible = !isLandscape && isBottomHeaderLyricActive,
@@ -1067,6 +1079,7 @@ internal fun NowPlaying(
                     showControl = showControl,
                     lastClickTime = lastClickTime,
                     translation = translation,
+                    translationMenuOpen = translationMenuOpen,
                     lrcEntries = { lrcEntries.value },
                     thisMusicPlayingLambda = { thisMusicPlaying.value },
                     shuffleModeEnabled = shuffleModeEnabled,
@@ -2189,19 +2202,19 @@ internal fun NowPlaying(
                                         )
                                 ) {
                                     YosWrapper {
-                                        TranslationToggleButton(
+                                        TranslationToggleWithPopover(
                                             modifier = pillMask.translationButton,
                                             translation = translation,
-                                            enabled = translationButtonEnabled.value
-                                        ) {
-                                            Vibrator.click(context)
-                                            translation.value = !translation.value
-                                            showControl.value = true
-                                            lastClickTime.longValue =
-                                                TimeUtils.getNowMills()
-                                            SettingsLibrary.NowPlayingTranslation =
-                                                translation.value
-                                        }
+                                            enabled = translationButtonEnabled.value,
+                                            menuOpen = translationMenuOpen,
+                                            alignment = PopupPositionProvider.Align.Start,
+                                            preferAbove = true,
+                                            onInteraction = {
+                                                showControl.value = true
+                                                lastClickTime.longValue =
+                                                    TimeUtils.getNowMills()
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -4257,22 +4270,73 @@ internal fun TranslationToggleButton(
     translation: MutableState<Boolean>,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    isActive: Boolean = translation.value,
+    isMenuOpen: () -> Boolean = { false },
+    triggerGesture: DropdownTriggerGestureState? = null,
+    contentDescription: String? = null,
+    stateDescription: String? = null,
+    onLongPress: (() -> Unit)? = null,
     onPress: () -> Unit
 ) {
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (triggerGesture?.pressed == true && enabled) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 700f),
+        label = "translationPillScale"
+    )
+    val interactionModifier = if (triggerGesture != null && onLongPress != null && enabled) {
+        Modifier.dropdownTriggerGesture(
+            state = triggerGesture,
+            expanded = isMenuOpen,
+            onTap = onPress,
+            onExpand = onLongPress,
+        )
+    } else {
+        Modifier.clickable(
+            enabled = enabled,
+            onClick = onPress,
+            indication = null,
+            interactionSource = remember { MutableInteractionSource() }
+        )
+    }
+    val semanticsModifier = if (contentDescription != null || stateDescription != null || onLongPress != null) {
+        Modifier.semantics {
+            role = Role.Button
+            if (contentDescription != null) {
+                this.contentDescription = contentDescription
+            }
+            if (stateDescription != null) {
+                this.stateDescription = stateDescription
+            }
+            if (enabled) {
+                onSemanticsClick {
+                    onPress()
+                    true
+                }
+                if (onLongPress != null) {
+                    onSemanticsLongClick {
+                        onLongPress()
+                        true
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     NowPlayingPillBox(
-        isOn = translation.value,
+        isOn = isActive,
         iconRes = R.drawable.ic_translate_glyph,
         modifier = modifier
             // overlayEffect 在最外层：它的 saveLayer 包住后面全部绘制（含底衬），
-            // 与旧实现把底衬烘在 drawable 里时的加性提亮范围一致。
-            .overlayEffect()
+            // 与旧实现把底衬烘在 drawable 里时的加性提亮范围一致；按压缩放时扩边 12dp 避免裁切。
+            .overlayEffect(expand = if (pressScaleState.value > 1.001f) 12.dp else 0.dp)
+            .graphicsLayer {
+                scaleX = pressScaleState.value
+                scaleY = pressScaleState.value
+            }
             .alpha(TranslateContentAlpha)
-            .clickable(
-                enabled = enabled,
-                onClick = onPress,
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() }
-            )
+            .then(interactionModifier)
+            .then(semanticsModifier)
     )
 }
 

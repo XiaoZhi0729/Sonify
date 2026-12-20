@@ -119,9 +119,8 @@ fun buildSyncedLyrics(
     showPhonetic: Boolean = false,
 ): SyncedLyrics = SyncedLyrics(
     entries.mapIndexed { index, entry ->
-        val effectiveTranslation = entry.translation ?: if (!showPhonetic) entry.romanization else null
         entry.mainLyric.toKaraokeLine(
-            translation = effectiveTranslation,
+            translation = entry.translation,
             phonetic = entry.romanization,
             otherSide = if (duetAlignment) otherSideForLines.getOrElse(index) { false } else false,
             nextLineStart = entries.getOrNull(index + 1)?.startTime,
@@ -546,7 +545,6 @@ object LyricRenderWarmup {
         val isLandscape = appContext.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val activeScale = effectiveLyricFontScale(isLandscape)
         val duetAlignment = SettingsLibrary.LyricDuetAlignment
-        val showPhonetic = SettingsLibrary.LyricShowPhonetic
         val widthPx = widthDp * density
         val key = lyricRenderKey(
             mediaIdKey = mediaIdKey,
@@ -557,7 +555,7 @@ object LyricRenderWarmup {
             fontScaleSetting = activeScale,
             customFontPath = SettingsLibrary.LyricCustomFontPath,
             duetAlignment = duetAlignment,
-            showPhonetic = showPhonetic,
+            showPhonetic = true,
             hasRichSyncedLyrics = syncedLyrics != null,
         )
 
@@ -591,7 +589,7 @@ object LyricRenderWarmup {
                         otherSideForLines = otherSideForLines,
                         syncedLyrics = syncedLyrics,
                         duetAlignment = duetAlignment,
-                        showPhonetic = showPhonetic,
+                        showPhonetic = true,
                     ),
                     profiles = DefaultLyricsProfiles,
                     measurer = TextMeasurer(
@@ -604,7 +602,7 @@ object LyricRenderWarmup {
                     phoneticStyle = styles.phonetic,
                     width = widthPx,
                     density = density,
-                    showPhonetic = showPhonetic,
+                    showPhonetic = true,
                     fontScale = fontScale,
                     translationStyle = styles.translation,
                     lineBalance = SettingsLibrary.LyricLineBalance,

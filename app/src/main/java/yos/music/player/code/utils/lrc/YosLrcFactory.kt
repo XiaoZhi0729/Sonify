@@ -90,6 +90,77 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         return formatLrcEntries(synthesized.toString())
     }
 
+    private enum class RowAlignment { NUMERIC, NON_EMPTY, LYRIC }
+
+    private data class KrcParsedRow(
+        val startMs: Long,
+        val durationMs: Long,
+        val words: List<MatchResult>,
+        val hasWordText: Boolean,
+        val isLyric: Boolean,
+        val numericOrdinal: Int,
+        val nonEmptyOrdinal: Int,
+        val lyricOrdinal: Int,
+    ) {
+        fun ordinalFor(alignment: RowAlignment): Int = when (alignment) {
+            RowAlignment.NUMERIC -> numericOrdinal
+            RowAlignment.NON_EMPTY -> nonEmptyOrdinal
+            RowAlignment.LYRIC -> lyricOrdinal
+        }
+    }
+
+    private data class KrcRowTable(
+        val rows: List<KrcParsedRow>,
+        val numericCount: Int,
+        val nonEmptyCount: Int,
+        val lyricCount: Int,
+    )
+
+    private val krcLineRegex = Regex("^\\[(-?\\d+),(-?\\d+)](.*)$")
+    private val krcWordRegex = Regex("<(-?\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)")
+
+    private fun parseKrcRows(krcText: String): KrcRowTable {
+        val rows = mutableListOf<KrcParsedRow>()
+        var numericCount = 0
+        var nonEmptyCount = 0
+        var lyricCount = 0
+        krcText.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
+            val match = krcLineRegex.find(rawLine.trim()) ?: return@forEach
+            val startMs = match.groupValues[1].toLongOrNull() ?: return@forEach
+            val durationMs = match.groupValues[2].toLongOrNull() ?: return@forEach
+            val words = krcWordRegex.findAll(match.groupValues[3]).toList()
+            val lineText = words.joinToString("") { it.groupValues[3] }
+            val hasWordText = words.any { it.groupValues[3].isNotEmpty() }
+            val isLyric = hasWordText && !lineText.isNonLyricMetadata()
+            val numericOrdinal = numericCount++
+            val nonEmptyOrdinal = if (hasWordText) nonEmptyCount++ else -1
+            val lyricOrdinal = if (isLyric) lyricCount++ else -1
+            rows += KrcParsedRow(
+                startMs = startMs,
+                durationMs = durationMs,
+                words = words,
+                hasWordText = hasWordText,
+                isLyric = isLyric,
+                numericOrdinal = numericOrdinal,
+                nonEmptyOrdinal = nonEmptyOrdinal,
+                lyricOrdinal = lyricOrdinal,
+            )
+        }
+        return KrcRowTable(
+            rows = rows,
+            numericCount = numericCount,
+            nonEmptyCount = nonEmptyCount,
+            lyricCount = lyricCount,
+        )
+    }
+
+    /** 按单一内嵌轨道的行槽位数独立选择对齐档位，避免翻译与音译相互串行。 */
+    private fun chooseRowAlignment(slotCount: Int, table: KrcRowTable): RowAlignment = when {
+        slotCount >= table.numericCount -> RowAlignment.NUMERIC
+        slotCount >= table.nonEmptyCount -> RowAlignment.NON_EMPTY
+        else -> RowAlignment.LYRIC
+    }
+
     fun formatKrcEntries(krcText: String, translationText: String? = null): List<LyricEntry> {
         // 内嵌翻译/罗马音分类对齐 md3Music `_extractTranslationFromKrc`：按数组结构分类，
         // 不把 language==0 作为翻译的硬门槛——实测部分歌曲（如 恋してる自分すら愛せるんだ）
@@ -103,47 +174,39 @@ class YosLrcFactory(private val formatText: Boolean = true) {
             ?.rows
             ?.map { row -> row.joinToString(" ").trim().takeIf(String::isNotBlank) }
         val embeddedRomanizations = languageEntries
-            .firstOrNull { it.language == 1 || it.syllableStyle }
+            .firstOrNull { (it.language == 1 || it.syllableStyle) && it.hasText }
             ?.rows
             ?.map { row -> row.joinToString(" ").trim().takeIf(String::isNotBlank) }
         val explicitTranslations = translationText?.let {
             runCatching { parseLrcRows(it) }.getOrDefault(emptyList())
         }.orEmpty()
+        val table = parseKrcRows(krcText)
+        val translationAlignment = embeddedTranslations?.let { chooseRowAlignment(it.size, table) }
+        val romanizationAlignment = embeddedRomanizations?.let { chooseRowAlignment(it.size, table) }
         val entries = mutableListOf<LyricEntry>()
-        val lineRegex = Regex("^\\[(-?\\d+),(-?\\d+)\\](.*)$")
-        val wordRegex = Regex("<(-?\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)")
-        val cleanedKrcText = krcText.removePrefix("\uFEFF")
-        val numericRowCount = cleanedKrcText.lineSequence().count { lineRegex.matches(it.trim()) }
-        var sourceRowOrdinal = 0
-        var lyricRowOrdinal = 0
-        cleanedKrcText.lineSequence().forEach { rawLine ->
-            val match = lineRegex.find(rawLine.trim()) ?: return@forEach
-            val rowOrdinal = sourceRowOrdinal++
-            val start = match.groupValues[1].toFloat()
-            val duration = match.groupValues[2].toFloat()
-            val words = wordRegex.findAll(match.groupValues[3]).toList()
-            val lineText = words.joinToString("") { it.groupValues[3] }
-            if (words.isEmpty() || lineText.isNonLyricMetadata()) return@forEach
-            val translationOrdinal = lyricRowOrdinal++
-            val embeddedOrdinal = if ((embeddedTranslations?.size ?: 0) >= numericRowCount) {
-                rowOrdinal
-            } else {
-                translationOrdinal
-            }
+        table.rows.forEach { row ->
+            if (!row.isLyric) return@forEach
+            val start = row.startMs.toFloat()
+            val duration = row.durationMs.toFloat()
             val timedWords = mutableListOf(start to "")
-            words.forEach { word ->
+            row.words.forEach { word ->
                 val end = start + word.groupValues[1].toFloat() + word.groupValues[2].toFloat()
                 val text = word.groupValues[3]
                 if (text.isNotEmpty()) timedWords += end to text
             }
             if (timedWords.size > 1) {
                 timedWords += (start + duration) to ""
-                val translation = nearestText(explicitTranslations, start)
-                    ?: embeddedTranslations?.getOrNull(embeddedOrdinal)
+                val embeddedTranslation = translationAlignment?.let {
+                    embeddedTranslations.getOrNull(row.ordinalFor(it))
+                }
+                val translation = nearestText(explicitTranslations, start) ?: embeddedTranslation
+                val romanization = romanizationAlignment?.let {
+                    embeddedRomanizations.getOrNull(row.ordinalFor(it))
+                }
                 entries += LyricEntry(
                     mainLyric = timedWords,
                     translation = translation?.takeIf { it.isNotBlank() },
-                    romanization = embeddedRomanizations?.getOrNull(embeddedOrdinal)?.takeIf { it.isNotBlank() }
+                    romanization = romanization?.takeIf { it.isNotBlank() }
                 )
             }
         }
@@ -163,24 +226,11 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         val translationEntry = embeddedLanguageEntries(krcText)
             .firstOrNull { it.language != 1 && !it.syllableStyle && it.hasText }
             ?: return null
-        val lineRegex = Regex("^\\[(-?\\d+),(-?\\d+)](.*)$")
-        val wordRegex = Regex("<(-?\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)")
-        val numericTimestamps = mutableListOf<Long>()
-        val lyricTimestamps = mutableListOf<Long>()
-        krcText.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
-            val match = lineRegex.find(rawLine.trim()) ?: return@forEach
-            val startMs = match.groupValues[1].toLongOrNull() ?: return@forEach
-            numericTimestamps += startMs
-            val words = wordRegex.findAll(match.groupValues[3]).toList()
-            val lineText = words.joinToString("") { it.groupValues[3] }
-            if (words.isNotEmpty() && !lineText.isNonLyricMetadata()) {
-                lyricTimestamps += startMs
-            }
-        }
-        val timestamps = if (translationEntry.rows.size >= numericTimestamps.size) {
-            numericTimestamps
-        } else {
-            lyricTimestamps
+        val table = parseKrcRows(krcText)
+        val timestamps = when (chooseRowAlignment(translationEntry.rows.size, table)) {
+            RowAlignment.NUMERIC -> table.rows.map { it.startMs }
+            RowAlignment.NON_EMPTY -> table.rows.filter { it.hasWordText }.map { it.startMs }
+            RowAlignment.LYRIC -> table.rows.filter { it.isLyric }.map { it.startMs }
         }
         val sb = StringBuilder()
         translationEntry.rows.forEachIndexed { index, row ->
@@ -196,13 +246,13 @@ class YosLrcFactory(private val formatText: Boolean = true) {
         return sb.toString().ifBlank { null }
     }
 
-    private fun String.isNonLyricMetadata(): Boolean {
-        val value = trim()
-        return value.startsWith("原曲歌手") ||
-            value.startsWith("作词") || value.startsWith("作曲") ||
-            value.startsWith("编曲") || value.startsWith("制作") ||
-            value.startsWith("演唱") || value.startsWith("出品")
-    }
+    /**
+     * 仅过滤非歌词的翻唱归属头（`原曲歌手：`）。
+     * `作词`/`作曲`/`编曲`/`制作`/`演唱`/`出品` 等制作署名与 `词：`/`曲：` 一致保留展示，
+     * 与原版酷狗歌词行数保持一致；对唱分栏由 [singerLabelOf] 的结构判据单独隔离。
+     */
+    private fun String.isNonLyricMetadata(): Boolean =
+        trim().startsWith("原曲歌手")
 
     private val lineRegex = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\]([^\\[]*)")
 

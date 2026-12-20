@@ -778,6 +778,10 @@
     <string name="onboarding_login_desc">電話番号を入力して認証コードを受け取ると、お気に入りとプレイリストが同期されます。</string>
     <string name="onboarding_login_skip">あとで</string>
     <string name="onboarding_login_next">ログインせずに次へ</string>
+    <string name="onboarding_skip_login_dialog_title">Kugou にログインせずに進みますか？</string>
+    <string name="onboarding_skip_login_dialog_message">ログインしないとオンラインの曲を聴くことができず、お気に入りやプレイリストも同期されません。あとで設定からいつでもログインできます。</string>
+    <string name="onboarding_skip_login_dialog_confirm">このままスキップ</string>
+    <string name="onboarding_skip_login_dialog_cancel">ログインする</string>
     <string name="onboarding_login_card_title">クラウドのライブラリをそのまま</string>
     <string name="onboarding_login_card_desc">番号は Kugou の本人確認にのみ使われ、端末には保存されません。</string>
     <string name="onboarding_login_use_qr">Kugou アプリでスキャンしてログイン</string>
@@ -1088,6 +1092,11 @@
     <string name="lyrics_share_format_png">PNG</string>
     <string name="lyrics_share_toggle_translation">翻訳</string>
     <string name="lyrics_share_toggle_phonetic">ルビ</string>
+    <string name="lyric_caption_button_desc">歌詞の翻訳とルビ</string>
+    <string name="lyric_caption_state_both">翻訳とルビを表示中</string>
+    <string name="lyric_caption_state_translation">翻訳のみ表示中</string>
+    <string name="lyric_caption_state_phonetic">ルビのみ表示中</string>
+    <string name="lyric_caption_state_off">オフ</string>
     <string name="lyrics_share_save">画像を保存</string>
     <string name="lyrics_share_share">カードを共有</string>
     <string name="lyrics_share_saved">写真に保存しました</string>

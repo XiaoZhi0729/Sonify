@@ -79,6 +79,7 @@ import yos.music.player.ui.theme.HelloFontFamily
 import yos.music.player.ui.theme.HelloTextFeatures
 import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
+import yos.music.player.ui.widgets.effects.pearmesh.isPearMeshSupported
 import yos.music.player.ui.widgets.liquid.YosSwitch
 
 /*
@@ -178,7 +179,7 @@ internal fun HelloScreen(colors: OnboardingColors) {
                     }
             )
 
-            Spacer(Modifier.height(Ob.S28))
+            Spacer(Modifier.height(Ob.S24))
 
             // 「欢迎使用」：比品牌名小一号，是"问候"不是"标题"。
             HandwriteLine(
@@ -380,7 +381,7 @@ internal fun ThemeScreen(colors: OnboardingColors) {
             .verticalScroll(scrollState)
             .padding(horizontal = Ob.Gutter)
     ) {
-        Spacer(Modifier.height(Ob.S8))
+        Spacer(Modifier.height(Ob.ScreenTopGap))
 
         ScreenTitle(
             title = stringResource(id = R.string.onboarding_theme_title),
@@ -388,7 +389,7 @@ internal fun ThemeScreen(colors: OnboardingColors) {
             colors = colors,
         )
 
-        Spacer(Modifier.height(Ob.S24))
+        Spacer(Modifier.height(Ob.TitleToContentGap))
 
         ControlCard(colors = colors) {
             CompositionLocalProvider(LocalContentColor provides colors.ink) {
@@ -420,7 +421,7 @@ internal fun ThemeScreen(colors: OnboardingColors) {
         }
 
         if (theme == "Auto") {
-            Spacer(Modifier.height(Ob.S10))
+            Spacer(Modifier.height(Ob.FootnoteGap))
             val currentLabel = stringResource(
                 id = if (systemDark) R.string.settings_performance_ui_theme_dark
                 else R.string.settings_performance_ui_theme_light
@@ -431,7 +432,7 @@ internal fun ThemeScreen(colors: OnboardingColors) {
             )
         }
 
-        Spacer(Modifier.height(Ob.S40))
+        Spacer(Modifier.height(Ob.ScreenBottomGap))
     }
 }
 
@@ -452,8 +453,26 @@ internal fun ThemeScreen(colors: OnboardingColors) {
  */
 @Composable
 internal fun SettingsScreen(colors: OnboardingColors) {
+    val context = LocalContext.current
+    val meshSupported = remember(context) { isPearMeshSupported(context) }
     val backgroundEffect = SettingsLibrary.NowplayingBackgroundEffect
+    val backgroundMode = SettingsLibrary.NowplayingBackgroundMode
     val fontScale = SettingsLibrary.LyricFontScale.coerceIn(0.8f, 1.2f)
+
+    // 映射为 YosFloatingLight.overrideBackgroundMode 口径：0=关闭，1=慢速漂移，2=流体网格。
+    val overrideBackgroundMode = when {
+        !backgroundEffect -> 0
+        backgroundMode == SettingsLibrary.BACKGROUND_MODE_MESH && meshSupported -> 2
+        else -> 1
+    }
+
+    val offLabel = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_off)
+    val driftLabel = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_drift)
+    val meshLabel = stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_mesh)
+    val modeOptions = remember(meshSupported, offLabel, driftLabel, meshLabel) {
+        if (meshSupported) listOf(offLabel, driftLabel, meshLabel)
+        else listOf(offLabel, driftLabel)
+    }
 
     val scrollState = rememberScrollState()
 
@@ -474,7 +493,7 @@ internal fun SettingsScreen(colors: OnboardingColors) {
                 .verticalScroll(scrollState)
                 .padding(horizontal = Ob.Gutter)
         ) {
-            Spacer(Modifier.height(Ob.S8))
+            Spacer(Modifier.height(Ob.ScreenTopGap))
 
             ScreenTitle(
                 title = stringResource(id = R.string.onboarding_settings_title),
@@ -482,36 +501,65 @@ internal fun SettingsScreen(colors: OnboardingColors) {
                 colors = colors,
             )
 
-            Spacer(Modifier.height(Ob.S16))
+            Spacer(Modifier.height(Ob.TitleToContentGap))
 
             LyricStage(
                 colors = colors,
                 fontScale = fontScale,
+                overrideBackgroundMode = overrideBackgroundMode,
                 availableHeight = availableH,
             )
 
-            Spacer(Modifier.height(Ob.S20))
+            Spacer(Modifier.height(Ob.StageToControlGap))
 
-            // ── 偏好 1：背景动态效果 ──
+            // ── 偏好 1：背景动态效果（关闭 / 慢速漂移 / 流体网格）──
             ControlCard(colors = colors) {
-                ControlRow(
+                Text(
+                    text = stringResource(id = R.string.settings_performance_ui_nowplaying_background_effect),
+                    color = colors.ink,
+                    fontSize = Ob.RowSize,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(Ob.S2))
+                Text(
+                    text = when (overrideBackgroundMode) {
+                        0 -> stringResource(id = R.string.onboarding_settings_motion_desc)
+                        2 -> stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_mesh_desc)
+                        else -> stringResource(id = R.string.settings_performance_ui_nowplaying_background_mode_drift)
+                    },
+                    color = colors.ink3,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(Ob.CardGap))
+                OnboardingTextSegmented(
+                    options = modeOptions,
+                    selected = overrideBackgroundMode.coerceIn(0, modeOptions.lastIndex),
                     colors = colors,
-                    title = stringResource(id = R.string.settings_performance_ui_nowplaying_background_effect),
-                    subtitle = stringResource(id = R.string.onboarding_settings_motion_desc),
-                ) {
-                    YosSwitch(
-                        checked = backgroundEffect,
-                        onCheckedChange = { on ->
-                            SettingsLibrary.NowplayingBackgroundEffect = on
-                        },
-                        checkedState = { SettingsLibrary.NowplayingBackgroundEffect },
-                    )
-                }
+                    onSelect = { index ->
+                        when (modeOptions.getOrNull(index)) {
+                            offLabel -> {
+                                SettingsLibrary.NowplayingBackgroundEffect = false
+                            }
+                            meshLabel -> {
+                                SettingsLibrary.NowplayingBackgroundEffect = true
+                                SettingsLibrary.NowplayingBackgroundMode =
+                                    SettingsLibrary.BACKGROUND_MODE_MESH
+                            }
+                            else -> {
+                                SettingsLibrary.NowplayingBackgroundEffect = true
+                                SettingsLibrary.NowplayingBackgroundMode =
+                                    SettingsLibrary.BACKGROUND_MODE_DRIFT
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
-            Spacer(Modifier.height(Ob.S12))
+            Spacer(Modifier.height(Ob.CardGap))
 
-            // ── 偏好 3：歌词字号 ──
+            // ── 偏好 2：歌词字号 ──
             ControlCard(colors = colors) {
                 ControlRow(
                     colors = colors,
@@ -541,7 +589,7 @@ internal fun SettingsScreen(colors: OnboardingColors) {
                 }
             }
 
-            Spacer(Modifier.height(Ob.S40))
+            Spacer(Modifier.height(Ob.ScreenBottomGap))
         }
     }
 }
@@ -573,7 +621,7 @@ internal fun DoneScreen(colors: OnboardingColors) {
                     .heightIn(min = availableH),
                 verticalArrangement = Arrangement.Center,
             ) {
-                Spacer(Modifier.height(Ob.S12))
+                Spacer(Modifier.height(Ob.ScreenTopGap))
 
                 // 手写体品牌名：全页最后一处手写字，位置是"出品人落款"。
                 // ★必须显式声明 overflow = Visible & softWrap = false，并给外扩边界后折叠，否则 "y"/"f" 降部或左右连笔会被裁剪。
@@ -605,7 +653,7 @@ internal fun DoneScreen(colors: OnboardingColors) {
                         .padding(vertical = Ob.HandwriteVPad, horizontal = Ob.HandwriteHPad),
                 )
 
-                Spacer(Modifier.height(Ob.S12))
+                Spacer(Modifier.height(Ob.S8))
 
                 Text(
                     text = stringResource(id = R.string.onboarding_done_title),
@@ -635,7 +683,7 @@ internal fun DoneScreen(colors: OnboardingColors) {
                         .padding(vertical = Ob.HandwriteVPad, horizontal = Ob.HandwriteHPad),
                 )
 
-                Spacer(Modifier.height(Ob.S12))
+                Spacer(Modifier.height(Ob.FootnoteGap))
 
                 Text(
                     text = stringResource(id = R.string.onboarding_done_desc),
@@ -644,7 +692,7 @@ internal fun DoneScreen(colors: OnboardingColors) {
                     lineHeight = Ob.LeadLine,
                 )
 
-                Spacer(Modifier.height(Ob.S28))
+                Spacer(Modifier.height(Ob.SectionGap))
 
                 // ── 两行能力清单（图标 + 文字，无序号、无底色遮罩）──
                 CapabilityLine(
@@ -653,7 +701,7 @@ internal fun DoneScreen(colors: OnboardingColors) {
                     title = stringResource(id = R.string.onboarding_done_cap_1),
                     desc = stringResource(id = R.string.onboarding_done_cap_1_desc),
                 )
-                Spacer(Modifier.height(Ob.S20))
+                Spacer(Modifier.height(Ob.StageToControlGap))
                 CapabilityLine(
                     colors = colors,
                     icon = { MicGlyph(color = colors.brand) },
@@ -661,12 +709,12 @@ internal fun DoneScreen(colors: OnboardingColors) {
                     desc = stringResource(id = R.string.onboarding_done_cap_2_desc),
                 )
 
-                Spacer(Modifier.height(Ob.S24))
+                Spacer(Modifier.height(Ob.SectionGap))
 
                 // ── 本机扫描卡 ──
                 LocalScanCard(colors = colors)
 
-                Spacer(Modifier.height(Ob.S16))
+                Spacer(Modifier.height(Ob.ScreenBottomGap))
             }
         }
     }

@@ -356,6 +356,7 @@ fun YosLyricViewLib(
     val lineBalanceSetting = SettingsLibrary.LyricLineBalance
     val duetAlignmentSetting = SettingsLibrary.LyricDuetAlignment
     val showPhoneticSetting = SettingsLibrary.LyricShowPhonetic
+    val showTranslationSetting = translationLambda()
     val customFontPathSetting = SettingsLibrary.LyricCustomFontPath
     val style = remember(
         renderStyleRevision,
@@ -427,13 +428,13 @@ fun YosLyricViewLib(
         if (hdrBoost > 1.001f) hdrSolidBrush(textColor.copy(alpha = 1f), hdrBoost) else null
     }
 
-    val lyrics = remember(entries, richSyncedLyrics, duetAlignmentSetting, showPhoneticSetting) {
+    val lyrics = remember(entries, richSyncedLyrics, duetAlignmentSetting) {
         resolveSyncedLyrics(
             entries = entries,
             otherSideForLines = otherSideForLines,
             syncedLyrics = richSyncedLyrics,
             duetAlignment = duetAlignmentSetting,
-            showPhonetic = showPhoneticSetting,
+            showPhonetic = true,
         )
     }
 
@@ -599,7 +600,6 @@ fun YosLyricViewLib(
                     fontWeightSetting,
                     lineBalanceSetting,
                     duetAlignmentSetting,
-                    showPhoneticSetting,
                     richSyncedLyrics != null,
                     customFontPathSetting,
                     localDensity.fontScale,
@@ -615,7 +615,7 @@ fun YosLyricViewLib(
                         lineBalance = lineBalanceSetting,
                         customFontPath = customFontPathSetting,
                         duetAlignment = duetAlignmentSetting,
-                        showPhonetic = showPhoneticSetting,
+                        showPhonetic = true,
                         hasRichSyncedLyrics = richSyncedLyrics != null,
                     )
                 }
@@ -778,7 +778,7 @@ fun YosLyricViewLib(
                         val lineText = line.shareText().trim()
                         if (lineText.isBlank()) return@KaraokeLyricsView
                         Vibrator.longClick(context)
-                        val showTrans = translationLambda()
+                        val showTrans = showTranslationSetting
                         val hasTrans = showTrans && !line.shareTranslation().isNullOrBlank()
                         val hasPhonetic = showPhoneticSetting && !line.sharePhonetic().isNullOrBlank()
                         val isRightAligned = (line as? KaraokeLine)?.alignment == KaraokeAlignment.End
@@ -880,7 +880,7 @@ fun YosLyricViewLib(
                     useBlurEffect = blurLambda(),
                     blurDelta = focusBlurDeltaPx,
                     maxBlurRadius = focusBlurMaxPx,
-                    showTranslation = translationLambda(),
+                    showTranslation = showTranslationSetting,
                     showPhonetic = showPhoneticSetting,
                     anchor = LyricsAnchor.Fraction(activeAnchorFraction),
                     topFade = LyricsFade.ToAnchor(topFadeInset),

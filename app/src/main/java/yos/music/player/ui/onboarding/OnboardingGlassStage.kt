@@ -56,7 +56,7 @@ internal fun GlassSettingsScreen(colors: OnboardingColors) {
             .fillMaxSize()
             .padding(horizontal = Ob.Gutter)
     ) {
-        Spacer(Modifier.height(Ob.S8))
+        Spacer(Modifier.height(Ob.ScreenTopGap))
 
         ScreenTitle(
             title = stringResource(id = R.string.onboarding_glass_title),
@@ -64,7 +64,7 @@ internal fun GlassSettingsScreen(colors: OnboardingColors) {
             colors = colors,
         )
 
-        Spacer(Modifier.height(Ob.S16))
+        Spacer(Modifier.height(Ob.TitleToContentGap))
 
         Column(
             Modifier
@@ -78,7 +78,7 @@ internal fun GlassSettingsScreen(colors: OnboardingColors) {
                 frostedScale = frostedScale,
             )
 
-            Spacer(Modifier.height(Ob.S14))
+            Spacer(Modifier.height(Ob.StageToControlGap))
 
             OnboardingTextSegmented(
                 options = listOf(
@@ -93,7 +93,7 @@ internal fun GlassSettingsScreen(colors: OnboardingColors) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(Modifier.height(Ob.S14))
+            Spacer(Modifier.height(Ob.CardGap))
 
             ControlCard(colors = colors) {
                 Column(
@@ -163,14 +163,14 @@ internal fun GlassSettingsScreen(colors: OnboardingColors) {
                 }
             }
 
-            Spacer(Modifier.height(Ob.S10))
+            Spacer(Modifier.height(Ob.FootnoteGap))
 
             StageFootnote(
                 text = stringResource(id = R.string.onboarding_glass_footnote),
                 colors = colors,
             )
 
-            Spacer(Modifier.height(Ob.S40))
+            Spacer(Modifier.height(Ob.ScreenBottomGap))
         }
     }
 }

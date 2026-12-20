@@ -421,13 +421,13 @@ class YosLrcFactoryTest {
         """.trimIndent()
         val entries = factory.formatLrcEntriesWithFallback(sample, 210_000)
 
-        // 制作信息行（`作词:`）与 KRC 路径一致地被过滤，不上屏
-        assertEquals(3, entries.size)
-        assertEquals(listOf("12.31 - 郑润泽", "欠你还没走的路", "就这样结束"),
+        // 与 KRC/原版歌词一致保留制作信息行（`作词:`）
+        assertEquals(4, entries.size)
+        assertEquals(listOf("12.31 - 郑润泽", "作词: 郑润泽", "欠你还没走的路", "就这样结束"),
             entries.map { it.mainLyric.joinToString("") { pair -> pair.second }.trim() })
         assertTrue(entries.all { entry -> entry.mainLyric.all { !it.second.contains('<') } })
         // 词级形状（行起点锚点 + 逐词 + 尾部空锚点），走逐字卡拉OK渲染
-        assertTrue(entries[1].mainLyric.size > 4)
+        assertTrue(entries[2].mainLyric.size > 4)
     }
 
     @Test
@@ -453,17 +453,17 @@ class YosLrcFactoryTest {
 
         val entries = factory.formatLrcEntriesWithFallback(sample, 262_320)
 
-        assertEquals(3, entries.size)
+        assertEquals(4, entries.size)
         assertEquals(
-            listOf("陈瑞 - 秋天的玫瑰", "夜深了人静了", "为何你还没有睡"),
+            listOf("陈瑞 - 秋天的玫瑰", "作词：绿柳", "夜深了人静了", "为何你还没有睡"),
             entries.map { it.mainLyric.joinToString("") { pair -> pair.second } }
         )
         assertTrue(entries.all { entry -> entry.mainLyric.none { '[' in it.second || '<' in it.second } })
-        assertEquals(22660f, entries[1].startTime, 0f)
+        assertEquals(22660f, entries[2].startTime, 0f)
         // 行尾 [00:25.95] 作为末词结束时间，不被下一行 [00:27.36] 覆盖
-        assertEquals(25950f, entries[1].mainLyric.last().first, 0f)
+        assertEquals(25950f, entries[2].mainLyric.last().first, 0f)
         // 末行句尾 [00:30.90] 也直接生效，不走 +3000ms 兜底
-        assertEquals(30900f, entries[2].mainLyric.last().first, 0f)
+        assertEquals(30900f, entries[3].mainLyric.last().first, 0f)
     }
 
     @Test
@@ -540,9 +540,9 @@ class YosLrcFactoryTest {
         )
 
         assertTrue(MediaViewModelObject.otherSideForLines.all { !it })
-        // `编曲：` 属既有 isNonLyricMetadata 过滤范围，与 KRC 路径一致地被移除
+        // 与原版歌词一致保留 `编曲：` 等制作署名，且不触发左右对唱分栏
         assertEquals(
-            listOf("万里长风 - 周深", "词：毕磊", "曲：钱雷", "我们会到哪里", "曾经有人问起"),
+            listOf("万里长风 - 周深", "词：毕磊", "曲：钱雷", "编曲：钱雷", "我们会到哪里", "曾经有人问起"),
             entries.map { it.mainLyric.joinToString("") { pair -> pair.second }.trim() }
         )
     }
@@ -657,13 +657,15 @@ class YosLrcFactoryTest {
         val entries = factory.formatLrcEntries(
             """
                 [00:01.00]歌名 - 歌手
-                [00:02.00]作词: 某人
-                [00:03.00]作曲: 某人
-                [00:04.00]真正的歌词
+                [00:02.00]原曲歌手: 翻唱原唱
+                [00:03.00]作词: 某人
+                [00:04.00]作曲: 某人
+                [00:05.00]编曲: 某人
+                [00:06.00]真正的歌词
             """.trimIndent()
         )
 
-        assertEquals(listOf("歌名 - 歌手", "真正的歌词"),
+        assertEquals(listOf("歌名 - 歌手", "作词: 某人", "作曲: 某人", "编曲: 某人", "真正的歌词"),
             entries.map { it.mainLyric.joinToString("") { pair -> pair.second }.trim() })
     }
 
@@ -764,5 +766,130 @@ class YosLrcFactoryTest {
         )
 
         assertEquals("[00:01.000]你好\n", lrc)
+    }
+
+    @Test
+    fun romanizationOnlyKrcKeepsArrangementAndSkipsFilteredHeaderWithoutShift() {
+        // 粤语歌（无内嵌翻译、仅 language=1 音译）：`编曲：` 保留上屏，
+        // 被过滤的 `原曲歌手：`（带词级标签）同步跳过其音译槽位，避免整首错位
+        val languageJson = """
+            {"content":[
+              {"language":1,"lyricContent":[
+                ["jyun","kuk"],
+                ["hei","fun","nei"],
+                ["ci","wong","gaa","keoi"],
+                ["bin","kuk","Beyond"],
+                ["sai","jyu","daai","fung"]
+              ]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val entries = factory.formatKrcEntries(
+            """
+                [language:$encoded]
+                [0,500]<0,200,0>原曲歌手：<200,300,0>Beyond
+                [500,500]<0,200,0>喜欢你 - Beyond
+                [1000,500]<0,200,0>词：<200,300,0>黄家驹
+                [1500,500]<0,200,0>编曲：<200,300,0>Beyond
+                [2000,1000]<0,250,0>细雨带风
+            """.trimIndent()
+        )
+
+        assertEquals(
+            listOf("喜欢你 - Beyond", "词：黄家驹", "编曲：Beyond", "细雨带风"),
+            entries.map { it.mainLyric.joinToString("") { pair -> pair.second } }
+        )
+        assertEquals(
+            listOf("hei fun nei", "ci wong gaa keoi", "bin kuk Beyond", "sai jyu daai fung"),
+            entries.map { it.romanization }
+        )
+        assertTrue(MediaViewModelObject.otherSideForLines.all { !it })
+    }
+
+    @Test
+    fun translationAndRomanizationAlignIndependentlyWhenSlotCountsDiffer() {
+        // 翻译省略被过滤行（size=lyricCount），音译保留全部行（size=numericCount）
+        val languageJson = """
+            {"content":[
+              {"language":0,"lyricContent":[["译文一"],["译文二"]]},
+              {"language":1,"lyricContent":[["jyun","kuk"],["yi","hang"],["er","hang"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val entries = factory.formatKrcEntries(
+            """
+                [language:$encoded]
+                [0,500]<0,500,0>原曲歌手：歌手名
+                [1000,1000]<0,500,0>第一行
+                [2000,1000]<0,500,0>第二行
+            """.trimIndent()
+        )
+
+        assertEquals(listOf("译文一", "译文二"), entries.map { it.translation })
+        assertEquals(listOf("yi hang", "er hang"), entries.map { it.romanization })
+    }
+
+    @Test
+    fun nonEmptyAlignmentHandlesEmptyRowAlongsideFilteredMetadataRow() {
+        // 保留 `原曲歌手：` 槽位、省略无字空行（slotCount == nonEmptyCount）
+        val languageJson = """
+            {"content":[
+              {"language":0,"lyricContent":[["元信息译文"],["译文一"],["译文二"]]},
+              {"language":1,"lyricContent":[["jyun","kuk"],["yi","hang"],["er","hang"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val krc = """
+            [language:$encoded]
+            [0,500]<0,500,0>原曲歌手：歌手名
+            [1000,1000]<0,500,0>第一行
+            [2000,1000]<0,500,0>第二行
+            [3000,500]
+        """.trimIndent()
+
+        val entries = factory.formatKrcEntries(krc)
+        assertEquals(listOf("译文一", "译文二"), entries.map { it.translation })
+        assertEquals(listOf("yi hang", "er hang"), entries.map { it.romanization })
+        assertEquals(
+            "[00:00.000]元信息译文\n[00:01.000]译文一\n[00:02.000]译文二\n",
+            factory.extractTranslationLrcFromKrc(krc)
+        )
+    }
+
+    @Test
+    fun emptyWordTagRowDoesNotShiftRomanizationOrdinals() {
+        val languageJson = """
+            {"content":[
+              {"language":1,"lyricContent":[["yi","hang"],["er","hang"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val entries = factory.formatKrcEntries(
+            """
+                [language:$encoded]
+                [0,500]<0,500,0>
+                [1000,1000]<0,500,0>第一行
+                [2000,1000]<0,500,0>第二行
+            """.trimIndent()
+        )
+
+        assertEquals(listOf("第一行", "第二行"), entries.map { it.mainLyric.joinToString("") { pair -> pair.second } })
+        assertEquals(listOf("yi hang", "er hang"), entries.map { it.romanization })
+    }
+
+    @Test
+    fun emptyRomanizationPlaceholderEntryDoesNotHideLaterRomanization() {
+        val languageJson = """
+            {"content":[
+              {"language":1,"lyricContent":[[]]},
+              {"language":1,"lyricContent":[["ni","hao"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val entry = factory.formatKrcEntries(
+            "[language:$encoded]\n[1000,2000]<0,500,0>你好"
+        ).single()
+
+        assertEquals("ni hao", entry.romanization)
     }
 }

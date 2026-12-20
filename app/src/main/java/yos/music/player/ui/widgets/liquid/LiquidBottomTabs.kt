@@ -88,6 +88,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import yos.music.player.code.utils.others.GlassDiagnostics
 import yos.music.player.code.utils.others.GlassProbe
+import yos.music.player.ui.widgets.basic.rememberTabBarHaptics
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import kotlin.math.PI
@@ -217,6 +218,7 @@ fun LiquidBottomTabs(
             )
 
             val animationScope = rememberCoroutineScope()
+            val haptics = rememberTabBarHaptics()
             val latestSelectedTabIndex = rememberUpdatedState(selectedTabIndex)
             val latestOnTabSelected = rememberUpdatedState(onTabSelected)
             val latestOnTabReselected = rememberUpdatedState(onTabReselected)
@@ -243,9 +245,11 @@ fun LiquidBottomTabs(
                 return ((logicalX - width / 2f) / width).fastRoundToInt().fastCoerceIn(0, maxTabIndex)
             }
 
-            val selectionMotion = remember(animationScope, safeTabsCount, isLtr, density.density, indicatorHeightPx) {
+            val selectionMotion = remember(animationScope, safeTabsCount, isLtr, density.density, indicatorHeightPx, haptics) {
                 var touchAnchor = 0f
                 var pressedIndex = -1
+                var lastHoveredIndex = -1
+                var dragCrossedTab = false
                 var offsetJob: Job? = null
                 fun settlePlatter() {
                     offsetJob?.cancel()
@@ -266,6 +270,8 @@ fun LiquidBottomTabs(
                         val width = currentTabWidthPx.value
                         val logicalX = logicalTouchX(position)
                         pressedIndex = touchedIndex(logicalX)
+                        lastHoveredIndex = pressedIndex
+                        dragCrossedTab = false
                         val center = tabCenterPx(pressedIndex.toFloat(), width)
                         touchAnchor = ((logicalX - center) / width).coerceIn(-0.5f, 0.5f)
                         moveTo(center, width)
@@ -276,13 +282,23 @@ fun LiquidBottomTabs(
                         moveTo(tabCenterPx(target.toFloat(), width), width)
                         val currentSelected = latestSelectedTabIndex.value().fastCoerceIn(0, maxTabIndex)
                         if (target != currentSelected) {
+                            if (!dragCrossedTab) {
+                                haptics.click()
+                            } else if (target != lastHoveredIndex) {
+                                haptics.step()
+                            }
                             latestOnTabSelected.value(target)
                         } else if (isTap && pressedIndex == target) {
+                            haptics.click()
                             latestOnTabReselected.value()
                         }
+                        lastHoveredIndex = -1
+                        dragCrossedTab = false
                         settlePlatter()
                     },
                     onDragCancelled = {
+                        lastHoveredIndex = -1
+                        dragCrossedTab = false
                         val width = currentTabWidthPx.value
                         val currentSelected = latestSelectedTabIndex.value().fastCoerceIn(0, maxTabIndex)
                         moveTo(tabCenterPx(currentSelected.toFloat(), width), width)
@@ -290,9 +306,16 @@ fun LiquidBottomTabs(
                     },
                     onDrag = { position, displacement ->
                         val width = currentTabWidthPx.value
+                        val logicalX = logicalTouchX(position)
+                        val hoveredIndex = touchedIndex(logicalX)
+                        if (lastHoveredIndex >= 0 && hoveredIndex != lastHoveredIndex) {
+                            lastHoveredIndex = hoveredIndex
+                            dragCrossedTab = true
+                            haptics.step()
+                        }
                         val minCenter = tabCenterPx(0f, width)
                         val maxCenter = tabCenterPx(maxTabIndex.toFloat(), width)
-                        val center = (logicalTouchX(position) - touchAnchor * width)
+                        val center = (logicalX - touchAnchor * width)
                             .coerceIn(minCenter, maxCenter)
                         moveTo(center, width, tracking = true)
                         offsetJob?.cancel()

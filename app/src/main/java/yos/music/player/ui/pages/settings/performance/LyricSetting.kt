@@ -251,7 +251,6 @@ private fun LyricSettingContent(
     val customFontName = SettingsLibrary.LyricCustomFontName
     val lineBalance = SettingsLibrary.LyricLineBalance
     val duetAlignment = SettingsLibrary.LyricDuetAlignment
-    val showPhonetic = SettingsLibrary.LyricShowPhonetic
     var showResetFontSizeDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(independentLandscape) {
@@ -270,7 +269,6 @@ private fun LyricSettingContent(
         customFontPath,
         lineBalance,
         duetAlignment,
-        showPhonetic,
     ) {
         if (!hasInitializedWarmup) {
             hasInitializedWarmup = true

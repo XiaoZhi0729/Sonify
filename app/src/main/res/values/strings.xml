@@ -918,6 +918,10 @@
     <string name="onboarding_login_desc">Enter your phone number to receive a code and sync your favourites and playlists.</string>
     <string name="onboarding_login_skip">Skip for now</string>
     <string name="onboarding_login_next">Move on without signing in</string>
+    <string name="onboarding_skip_login_dialog_title">Skip signing in to Kugou?</string>
+    <string name="onboarding_skip_login_dialog_message">Without signing in, you won\'t be able to stream online songs or sync your favourites and playlists. You can always sign in later in Settings.</string>
+    <string name="onboarding_skip_login_dialog_confirm">Skip anyway</string>
+    <string name="onboarding_skip_login_dialog_cancel">Sign in</string>
     <string name="onboarding_login_card_title">Your cloud library, in sync</string>
     <string name="onboarding_login_card_desc">Your number is only used to verify your identity with Kugou. It is never stored on this device.</string>
     <string name="onboarding_login_use_qr">Sign in by scanning instead</string>
@@ -1249,6 +1253,11 @@
     <string name="lyrics_share_format_png">PNG</string>
     <string name="lyrics_share_toggle_translation">Translation</string>
     <string name="lyrics_share_toggle_phonetic">Phonetic</string>
+    <string name="lyric_caption_button_desc">Lyric translation and pronunciation</string>
+    <string name="lyric_caption_state_both">Translation and phonetic on</string>
+    <string name="lyric_caption_state_translation">Translation on</string>
+    <string name="lyric_caption_state_phonetic">Phonetic on</string>
+    <string name="lyric_caption_state_off">Off</string>
     <string name="lyrics_share_save">Save Image</string>
     <string name="lyrics_share_share">Share Card</string>
     <string name="lyrics_share_saved">Saved to Photos</string>

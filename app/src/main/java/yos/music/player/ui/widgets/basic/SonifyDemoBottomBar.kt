@@ -107,6 +107,7 @@ fun <T> SonifyDemoBottomBar(
         }
         val auxiliaryContactActive = remember(auxiliaryActive) { { auxiliaryActive.value } }
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+        val haptics = rememberTabBarHaptics()
         var hostOrigin by remember { mutableStateOf(Offset.Zero) }
         var sourceIconBounds by remember { mutableStateOf<Rect?>(null) }
         val sourceIconCenter = remember {
@@ -152,9 +153,15 @@ fun <T> SonifyDemoBottomBar(
                         SonifyFloatingTrailingControl(
                             compactProgress = compactProgress,
                             onClick = {
-                                if (selectedKey == trailingItem.key && onReselect != null) {
-                                    onReselect(trailingItem.key)
+                                if (selectedKey == trailingItem.key) {
+                                    if (onReselect != null) {
+                                        haptics.click()
+                                        onReselect(trailingItem.key)
+                                    } else {
+                                        onSelected(trailingItem.key)
+                                    }
                                 } else {
+                                    haptics.click()
                                     onSelected(trailingItem.key)
                                 }
                             },

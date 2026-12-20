@@ -275,6 +275,15 @@ object SettingsLibrary {
     )
 
     /**
+     * 歌词界面 - 短按翻译总开关时记忆的上次非空组合（bit 0 = 译文，bit 1 = 音译）
+     */
+    var LyricLastCaptionMask by mutableDataSaverStateOf(
+        dataSaverInterface = SettingsSaver,
+        key = "lyric_last_caption_mask",
+        initialValue = 1
+    )
+
+    /**
      * 资料库页是否显示本地音乐分区（历史兼容键，由 [libraryDisplayMode] 统一托管）
      */
     var ShowLocalLibrary by mutableDataSaverStateOf(
@@ -532,20 +541,20 @@ object SettingsLibrary {
     var NowplayingBackgroundEffect by mutableDataSaverStateOf(
         dataSaverInterface = SettingsSaver,
         key = "settings_performance_ui_nowplaying_background_effect",
-        initialValue = false
+        initialValue = true
     )
 
     /**
      * 背景动态效果采用哪一种样式。仅在 [NowplayingBackgroundEffect] 为 true 时生效。
      *
-     * - [BACKGROUND_MODE_DRIFT]：单张糊图慢速推拉（Ken Burns），默认。
-     * - [BACKGROUND_MODE_MESH]：Pear Wall 流体网格（三份封面副本反向慢旋 + 网格形变），
+     * - [BACKGROUND_MODE_DRIFT]：单张糊图慢速推拉（Ken Burns）。
+     * - [BACKGROUND_MODE_MESH]：Pear Wall 流体网格（三份封面副本反向慢旋 + 网格形变），默认，
      *   需要 OpenGL ES 3.0，不支持的设备自动退回漂移样式。
      */
     var NowplayingBackgroundMode by mutableDataSaverStateOf(
         dataSaverInterface = SettingsSaver,
         key = "settings_performance_ui_nowplaying_background_mode",
-        initialValue = BACKGROUND_MODE_DRIFT
+        initialValue = BACKGROUND_MODE_MESH
     )
 
     /**
@@ -1265,6 +1274,7 @@ object SettingsLibrary {
         OnlineArtistsSort = LibraryListSortEnum.DEFAULT.ordinal
         OnlineArtistsDescending = false
         NowPlayingTranslation = true
+        LyricLastCaptionMask = 1
         ShowLocalLibrary = true
         LibraryDisplayModeKey = LibraryDisplayMode.BOTH.key
         DefaultLibraryTabKey = LibrarySourceChoice.ONLINE.key
@@ -1288,8 +1298,8 @@ object SettingsLibrary {
         LyricCustomFontName = ""
         SmartWordByWordLyric = false
         LyricTimingOffset = 0
-        NowplayingBackgroundEffect = false
-        NowplayingBackgroundMode = BACKGROUND_MODE_DRIFT
+        NowplayingBackgroundEffect = true
+        NowplayingBackgroundMode = BACKGROUND_MODE_MESH
         NowplayingBackgroundFlowSpeed = 1
         NowplayingBackgroundPulse = true
         NowplayingBackgroundPulseStrength = 1

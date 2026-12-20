@@ -785,6 +785,10 @@
     <string name="onboarding_login_desc">輸入手機號取得驗證碼，即可同步你的收藏與歌單。</string>
     <string name="onboarding_login_skip">先不登入，跳過這一步</string>
     <string name="onboarding_login_next">先不登入，下一步</string>
+    <string name="onboarding_skip_login_dialog_title">先不登入酷狗？</string>
+    <string name="onboarding_skip_login_dialog_message">不登入就不能聽線上的歌，也無法同步你的收藏與歌單。之後仍可在設定中隨時登入。</string>
+    <string name="onboarding_skip_login_dialog_confirm">繼續跳過</string>
+    <string name="onboarding_skip_login_dialog_cancel">去登入</string>
     <string name="onboarding_login_card_title">雲端歌單即時互通</string>
     <string name="onboarding_login_card_desc">手機號僅用於向酷狗伺服器驗證身分，不會明文保存在本機。</string>
     <string name="onboarding_login_use_qr">改用酷狗 App 掃碼登入</string>
@@ -1118,6 +1122,11 @@
     <string name="lyrics_share_format_png">PNG</string>
     <string name="lyrics_share_toggle_translation">譯文</string>
     <string name="lyrics_share_toggle_phonetic">音譯</string>
+    <string name="lyric_caption_button_desc">歌詞譯文與音譯</string>
+    <string name="lyric_caption_state_both">已開啟譯文與音譯</string>
+    <string name="lyric_caption_state_translation">僅開啟譯文</string>
+    <string name="lyric_caption_state_phonetic">僅開啟音譯</string>
+    <string name="lyric_caption_state_off">已關閉</string>
     <string name="lyrics_share_save">儲存圖片</string>
     <string name="lyrics_share_share">分享卡片</string>
     <string name="lyrics_share_saved">已儲存至相簿</string>

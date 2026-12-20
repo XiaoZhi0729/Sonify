@@ -333,10 +333,9 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
                     trailingItem = trailingItem,
                     selectedKey = selectedPreviewTab.toHouseId(),
                     onSelected = { house ->
-                        Vibrator.click(context)
                         selectedPreviewTab = house.tabId
                     },
-                    onReselect = { Vibrator.click(context) },
+                    onReselect = {},
                     onExpand = {},
                     compactProgress = restingCompactProgress,
                     detachTrailingItem = detachTrailing,
@@ -352,11 +351,10 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
                     selectedTabIndex = { selectedIndex },
                     onTabSelected = { idx ->
                         visibleTabIds.getOrNull(idx)?.let { tabId ->
-                            Vibrator.click(context)
                             selectedPreviewTab = tabId
                         }
                     },
-                    onTabReselected = { Vibrator.click(context) },
+                    onTabReselected = {},
                     backdrop = previewBackdrop,
                     tabsCount = visibleTabIds.size.coerceAtLeast(1),
                     barHeight = if (horizontalLayout) HorizontalBottomBarHeight else 58.dp,
@@ -373,7 +371,6 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
                         if (horizontalLayout) {
                             LiquidHorizontalBottomTab(
                                 onClick = {
-                                    Vibrator.click(context)
                                     selectedPreviewTab = tabId
                                 },
                             ) {
@@ -395,7 +392,6 @@ private fun BottomBarPreviewCard(visibleTabIds: List<BottomBarTabId>) {
                         } else {
                             LiquidBottomTab(
                                 onClick = {
-                                    Vibrator.click(context)
                                     selectedPreviewTab = tabId
                                 },
                             ) {

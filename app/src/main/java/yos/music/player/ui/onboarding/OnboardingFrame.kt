@@ -81,6 +81,7 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import yos.music.player.ui.theme.HelloFontFamily
 import yos.music.player.ui.theme.HelloTextFeatures
 import yos.music.player.ui.widgets.basic.LiquidTopBarButton
+import yos.music.player.ui.widgets.basic.SonifyDialog
 import yos.music.player.ui.widgets.basic.navigationBarsPadding
 import yos.music.player.ui.widgets.basic.rawImeBottomPx
 import yos.music.player.ui.widgets.basic.statusBarsPadding
@@ -156,6 +157,7 @@ fun OnboardingOverlay(onFinish: () -> Unit, forceLogin: Boolean = false) {
     val backStack = remember { mutableStateListOf(HELLO_STEP) }
     var forward by remember { mutableStateOf(true) }
     var qrSheetOpen by remember { mutableStateOf(false) }
+    var skipDialogOpen by remember { mutableStateOf(false) }
     var splashActive by remember { mutableStateOf(false) }
 
     // ★手机号 / 倒计时 / 发码状态**必须活在帧层**，不能留在登录屏里。
@@ -240,12 +242,12 @@ fun OnboardingOverlay(onFinish: () -> Unit, forceLogin: Boolean = false) {
         }
     }
 
-    BackHandler(enabled = step == HELLO_STEP && !qrSheetOpen && !splashActive && !forceLogin && !OnboardingPrefs.completed) {
+    BackHandler(enabled = step == HELLO_STEP && !qrSheetOpen && !skipDialogOpen && !splashActive && !forceLogin && !OnboardingPrefs.completed) {
         (context as? android.app.Activity)?.moveTaskToBack(true)
     }
-    BackHandler(enabled = step > HELLO_STEP && !qrSheetOpen && !splashActive) { back() }
+    BackHandler(enabled = step > HELLO_STEP && !qrSheetOpen && !skipDialogOpen && !splashActive) { back() }
     // 扫码弹层：返回键先关弹层，不许穿透到"上一屏"。
-    BackHandler(enabled = qrSheetOpen) { qrSheetOpen = false }
+    BackHandler(enabled = qrSheetOpen && !skipDialogOpen) { qrSheetOpen = false }
     // ★收尾过渡那 ~2.5 秒里吞掉返回键。否则用户误按会退回「准备好了」，
     //   而过渡层已经在播退场，回来会看见一个半透的、状态错位的页面。
     BackHandler(enabled = splashActive) { }
@@ -326,7 +328,13 @@ fun OnboardingOverlay(onFinish: () -> Unit, forceLogin: Boolean = false) {
                         else R.string.onboarding_login_skip
                     ),
                     colors = colors,
-                    onClick = { go(THEME_STEP) },
+                    onClick = {
+                        if (KugouAccountState.isLoggedIn) {
+                            go(THEME_STEP)
+                        } else {
+                            skipDialogOpen = true
+                        }
+                    },
                 )
             }
         }
@@ -424,6 +432,24 @@ fun OnboardingOverlay(onFinish: () -> Unit, forceLogin: Boolean = false) {
                     qrSheetOpen = false
                     go(THEME_STEP)
                 },
+            )
+        }
+
+        // ── 跳过登录确认弹窗 ────────────────────────────────────────
+        if (skipDialogOpen) {
+            SonifyDialog(
+                title = stringResource(id = R.string.onboarding_skip_login_dialog_title),
+                message = stringResource(id = R.string.onboarding_skip_login_dialog_message),
+                positiveContent = stringResource(id = R.string.onboarding_skip_login_dialog_confirm),
+                onPositive = {
+                    skipDialogOpen = false
+                    go(THEME_STEP)
+                },
+                negativeContent = stringResource(id = R.string.onboarding_skip_login_dialog_cancel),
+                onNegative = { skipDialogOpen = false },
+                onDismissRequest = { skipDialogOpen = false },
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
             )
         }
 

@@ -177,7 +177,7 @@ internal fun OnboardingCard(
             .fillMaxWidth()
             .clip(YosRoundedCornerShape(corner))
             .background(colors.card)
-            .border(1.5.dp, colors.cardStroke, YosRoundedCornerShape(corner)),
+            .border(Ob.CardStrokeWidth, colors.cardStroke, YosRoundedCornerShape(corner)),
         content = content,
     )
 }

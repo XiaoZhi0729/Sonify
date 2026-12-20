@@ -202,12 +202,15 @@ fun BottomNavigator(
     val contentColor = LocalGlassContentColor.current ?: if (dark) Color.White else Color.Black
     val accentColor = MaterialTheme.colorScheme.primary
 
+    val haptics = rememberTabBarHaptics()
     val selectTab: (Int) -> Unit = { index ->
         if (chromeProgress() < 0.5f && selectedIndex != index) {
+            haptics.click()
             selectedIndex = index
             onIndexChange(index)
         } else if (chromeProgress() < 0.5f) {
             // iOS 惯例：再点当前 Tab 回到该 Tab 根页面（逃生门）
+            haptics.click()
             onTabReselected(index)
         }
     }

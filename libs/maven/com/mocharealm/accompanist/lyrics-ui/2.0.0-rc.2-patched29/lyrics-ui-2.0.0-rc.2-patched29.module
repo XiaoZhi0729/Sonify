@@ -1,0 +1,169 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.mocharealm.accompanist",
+    "module": "lyrics-ui",
+    "version": "2.0.0-rc.2-patched29",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.5.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "metadataApiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-metadata",
+        "org.jetbrains.kotlin.platform.type": "common"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "src-metadata.jar",
+          "url": "lyrics-ui-2.0.0-rc.2-patched29.jar",
+          "size": 795,
+          "sha512": "689cbfda13f87c565fc2ab2b063f44dba90e7b0a3f5ac967f020a153b298826bbecba7077067eef8ed78de2e3eb769c0bc35b9fbbc089d6ef9e7a6f7c6fea2d5",
+          "sha256": "19fab11b0068797bd3265ce4b10ef5bacff6fb2197af5db347e7bf26ef6d3ee7",
+          "sha1": "e7726e3ac4f5ff8a3ef66ccd8e9838d33fdc29b9",
+          "md5": "f7c44b096eed461bbea5ac8d32e0bfc1"
+        }
+      ]
+    },
+    {
+      "name": "metadataSourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "non-jvm",
+        "org.gradle.usage": "kotlin-runtime",
+        "org.jetbrains.kotlin.platform.type": "common"
+      },
+      "files": [
+        {
+          "name": "src-kotlin-sources.jar",
+          "url": "lyrics-ui-2.0.0-rc.2-patched29-sources.jar",
+          "size": 156622,
+          "sha512": "52b30befdf18e58bb852891b3a908b23772d89c4f453cba21ac47a358a544b8107bf4380db77e01f871780c1e4911dadfa2518f6691c144db8108bb6dac7da21",
+          "sha256": "d8610351d04c10b768c2127fde60289245d4f8b06de6198b25aa3b84ae10313f",
+          "sha1": "f40679cce85a90076d8063ff038e62cd77cfb70a",
+          "md5": "daa8e4dc46e499e130d33312c7630d26"
+        }
+      ]
+    },
+    {
+      "name": "androidApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "available-at": {
+        "url": "../../lyrics-ui-android/2.0.0-rc.2-patched29/lyrics-ui-android-2.0.0-rc.2-patched29.module",
+        "group": "com.mocharealm.accompanist",
+        "module": "lyrics-ui-android",
+        "version": "2.0.0-rc.2-patched29"
+      }
+    },
+    {
+      "name": "androidRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "available-at": {
+        "url": "../../lyrics-ui-android/2.0.0-rc.2-patched29/lyrics-ui-android-2.0.0-rc.2-patched29.module",
+        "group": "com.mocharealm.accompanist",
+        "module": "lyrics-ui-android",
+        "version": "2.0.0-rc.2-patched29"
+      }
+    },
+    {
+      "name": "androidSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "android",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "androidJvm"
+      },
+      "available-at": {
+        "url": "../../lyrics-ui-android/2.0.0-rc.2-patched29/lyrics-ui-android-2.0.0-rc.2-patched29.module",
+        "group": "com.mocharealm.accompanist",
+        "module": "lyrics-ui-android",
+        "version": "2.0.0-rc.2-patched29"
+      }
+    },
+    {
+      "name": "jvmApiElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "available-at": {
+        "url": "../../lyrics-ui-jvm/2.0.0-rc.2-patched29/lyrics-ui-jvm-2.0.0-rc.2-patched29.module",
+        "group": "com.mocharealm.accompanist",
+        "module": "lyrics-ui-jvm",
+        "version": "2.0.0-rc.2-patched29"
+      }
+    },
+    {
+      "name": "jvmRuntimeElements-published",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "available-at": {
+        "url": "../../lyrics-ui-jvm/2.0.0-rc.2-patched29/lyrics-ui-jvm-2.0.0-rc.2-patched29.module",
+        "group": "com.mocharealm.accompanist",
+        "module": "lyrics-ui-jvm",
+        "version": "2.0.0-rc.2-patched29"
+      }
+    },
+    {
+      "name": "jvmSourcesElements-published",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "available-at": {
+        "url": "../../lyrics-ui-jvm/2.0.0-rc.2-patched29/lyrics-ui-jvm-2.0.0-rc.2-patched29.module",
+        "group": "com.mocharealm.accompanist",
+        "module": "lyrics-ui-jvm",
+        "version": "2.0.0-rc.2-patched29"
+      }
+    }
+  ]
+}

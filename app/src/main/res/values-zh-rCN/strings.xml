@@ -917,6 +917,10 @@
     <string name="onboarding_login_desc">输入手机号获取验证码，即可同步你的红心收藏与歌单。</string>
     <string name="onboarding_login_skip">先不登录，跳过这一步</string>
     <string name="onboarding_login_next">先不登录，下一步</string>
+    <string name="onboarding_skip_login_dialog_title">先不登录酷狗？</string>
+    <string name="onboarding_skip_login_dialog_message">不登录就不能听在线的歌，也无法同步你的收藏与歌单。之后仍可在设置中随时登录。</string>
+    <string name="onboarding_skip_login_dialog_confirm">继续跳过</string>
+    <string name="onboarding_skip_login_dialog_cancel">去登录</string>
     <string name="onboarding_login_card_title">云端歌单实时互通</string>
     <string name="onboarding_login_card_desc">手机号仅用于向酷狗服务器验证身份，不会明文保存在本机。</string>
     <string name="onboarding_login_use_qr">改用酷狗 App 扫码登录</string>
@@ -1248,6 +1252,11 @@
     <string name="lyrics_share_format_png">PNG</string>
     <string name="lyrics_share_toggle_translation">译文</string>
     <string name="lyrics_share_toggle_phonetic">音译</string>
+    <string name="lyric_caption_button_desc">歌词译文与音译</string>
+    <string name="lyric_caption_state_both">已开启译文和音译</string>
+    <string name="lyric_caption_state_translation">仅开启译文</string>
+    <string name="lyric_caption_state_phonetic">仅开启音译</string>
+    <string name="lyric_caption_state_off">已关闭</string>
     <string name="lyrics_share_save">保存图片</string>
     <string name="lyrics_share_share">分享卡片</string>
     <string name="lyrics_share_saved">已保存到相册</string>

@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import yos.music.player.R
 import yos.music.player.ui.theme.YosMusicTheme
 import yos.music.player.ui.widgets.basic.ProvideRawWindowInsets
+import yos.music.player.ui.widgets.basic.SonifyDialogHost
 
 /**
  * 首次启动 / 重看引导的独立页面（Activity）。
@@ -33,16 +34,18 @@ class OnboardingActivity : ComponentActivity() {
         setContent {
             YosMusicTheme {
                 ProvideRawWindowInsets {
-                    OnboardingOverlay(
-                        forceLogin = forceLogin,
-                        onFinish = {
-                            OnboardingPrefs.completed = true
-                            if (!forceLogin) {
-                                OnboardingPrefs.pendingHomeReveal = true
+                    SonifyDialogHost {
+                        OnboardingOverlay(
+                            forceLogin = forceLogin,
+                            onFinish = {
+                                OnboardingPrefs.completed = true
+                                if (!forceLogin) {
+                                    OnboardingPrefs.pendingHomeReveal = true
+                                }
+                                finishWithFade()
                             }
-                            finishWithFade()
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

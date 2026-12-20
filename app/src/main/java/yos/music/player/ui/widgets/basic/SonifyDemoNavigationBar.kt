@@ -295,6 +295,7 @@ internal fun <T> SonifyDemoNavigationBar(
         }
     }
     val animationScope = rememberCoroutineScope()
+    val haptics = rememberTabBarHaptics()
     val onExpandState = rememberUpdatedState(onExpand)
     val selectedIndexState = rememberUpdatedState(selectedIndex)
     val selectedItemIndexState = rememberUpdatedState(selectedItemIndex)
@@ -373,9 +374,11 @@ internal fun <T> SonifyDemoNavigationBar(
                     .fastRoundToInt().fastCoerceIn(0, tabItemsState.value.lastIndex)
             }
 
-            val selectionMotion = remember(animationScope, tabItems.size, isLtr, density.density, indicatorHeightPx) {
+            val selectionMotion = remember(animationScope, tabItems.size, isLtr, density.density, indicatorHeightPx, haptics) {
                 var touchAnchor = 0f
                 var pressedIndex = -1
+                var lastHoveredIndex = -1
+                var dragCrossedTab = false
                 fun settlePlatter() {
                     animationScope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
                 }
@@ -392,6 +395,8 @@ internal fun <T> SonifyDemoNavigationBar(
                         val geometry = currentExpandedTabs.value
                         val logicalX = logicalTouchX(position)
                         pressedIndex = touchedIndex(logicalX)
+                        lastHoveredIndex = pressedIndex
+                        dragCrossedTab = false
                         val center = geometry.center(pressedIndex.toFloat())
                         touchAnchor = ((logicalX - center) / geometry.widthPx).coerceIn(-0.5f, 0.5f)
                         moveTo(center, geometry.widthPx)
@@ -402,15 +407,29 @@ internal fun <T> SonifyDemoNavigationBar(
                         val geometry = currentExpandedTabs.value
                         moveTo(geometry.center(target.toFloat()), geometry.widthPx)
                         if (compact) {
+                            haptics.click()
                             onExpandState.value()
                         } else if (target != selectedItemIndexState.value) {
+                            if (!dragCrossedTab) {
+                                haptics.click()
+                            } else if (target != lastHoveredIndex) {
+                                haptics.step()
+                            }
                             stableOnSelected(tabItemsState.value[target].key)
                         } else if (isTap && pressedIndex == target) {
-                            onReselectState.value?.invoke(tabItemsState.value[target].key)
+                            val reselect = onReselectState.value
+                            if (reselect != null) {
+                                haptics.click()
+                                reselect(tabItemsState.value[target].key)
+                            }
                         }
+                        lastHoveredIndex = -1
+                        dragCrossedTab = false
                         settlePlatter()
                     },
                     onDragCancelled = {
+                        lastHoveredIndex = -1
+                        dragCrossedTab = false
                         val geometry = currentExpandedTabs.value
                         moveTo(geometry.center(selectedIndexState.value.toFloat()), geometry.widthPx)
                         settlePlatter()
@@ -418,7 +437,14 @@ internal fun <T> SonifyDemoNavigationBar(
                     onDrag = { position, displacement ->
                         if (compactState.value < 0.74f) {
                             val geometry = currentExpandedTabs.value
-                            val center = (logicalTouchX(position) - touchAnchor * geometry.widthPx)
+                            val logicalX = logicalTouchX(position)
+                            val hoveredIndex = touchedIndex(logicalX)
+                            if (lastHoveredIndex >= 0 && hoveredIndex != lastHoveredIndex) {
+                                lastHoveredIndex = hoveredIndex
+                                dragCrossedTab = true
+                                haptics.step()
+                            }
+                            val center = (logicalX - touchAnchor * geometry.widthPx)
                                 .coerceIn(geometry.center(0f), geometry.center(tabItemsState.value.lastIndex.toFloat()))
                             moveTo(center, geometry.widthPx, tracking = true)
                             animationScope.launch { offsetAnimation.snapTo(displacement.x) }
@@ -426,14 +452,18 @@ internal fun <T> SonifyDemoNavigationBar(
                     },
                 )
             }
-            val onUserSelected: (T) -> Unit = remember(selectionMotion, compactState, stableOnSelected) {
+            val onUserSelected: (T) -> Unit = remember(selectionMotion, compactState, stableOnSelected, haptics) {
                 { key ->
                     selectionPressOrigin.value = compactState.value < 0.05f
                     selectionMotion.press()
                     val reselect = onReselectState.value
                     if (key == currentSelectedKey.value && reselect != null) {
+                        haptics.click()
                         reselect(key)
                     } else {
+                        if (key != currentSelectedKey.value) {
+                            haptics.click()
+                        }
                         stableOnSelected(key)
                     }
                     selectionMotion.release()
@@ -972,7 +1002,10 @@ internal fun <T> SonifyDemoNavigationBar(
                                 interactionSource = null,
                                 indication = null,
                                 role = Role.Tab,
-                                onClick = { onExpandState.value() },
+                                onClick = {
+                                    haptics.click()
+                                    onExpandState.value()
+                                },
                             )
                             .semantics(mergeDescendants = true) {
                                 contentDescription = (compactItem ?: selectedItem).contentDescription

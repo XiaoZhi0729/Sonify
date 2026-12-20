@@ -231,6 +231,8 @@ fun LiquidDropdownRow(
     marquee: Boolean = false,
     /** 危险操作（如从歌单移除）：文字与前置图标统一用项目 destructive 红 */
     destructive: Boolean = false,
+    /** 行高亮圆角：默认 17dp 对齐 34dp 面板；紧凑小弹窗传更小的值保持同心圆角 */
+    cornerRadius: Dp = 17.dp,
 ) {
     // 文字统一单色：深色模式白、浅色模式黑，不随选中态换 primary（选中只靠尾部的勾表达）。
     val isDarkDropdown = yos.music.player.ui.widgets.dropdown.isDropdownDarkTheme()
@@ -248,7 +250,7 @@ fun LiquidDropdownRow(
     val inCascadingChild = yos.music.player.ui.widgets.dropdown.LocalCascadingSubmenuChild.current
     // 行高可能小于 2.0125×17dp（歌曲菜单收紧行距时），未钳制的 squircle 角曲线会在
     // 左右两侧中点自相交出倒三角，必须走钳制版
-    val rowShape = squircle(17.dp)
+    val rowShape = squircle(cornerRadius)
 
     Row(
         modifier = modifier
@@ -280,7 +282,7 @@ fun LiquidDropdownRow(
                             if (pressed) {
                                 drawRoundRect(
                                     color = fallbackPressColor,
-                                    cornerRadius = CornerRadius(17.dp.toPx()),
+                                    cornerRadius = CornerRadius(cornerRadius.toPx()),
                                 )
                             }
                         }
