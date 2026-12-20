@@ -1,49 +1,49 @@
 {
-    "schemaVersion":  1,
-    "applicationId":  "com.sonify.music",
-    "versionCode":  18,
-    "versionName":  "0.2.9",
-    "publishedAt":  "2026-12-13T05:27:37Z",
-    "minSdk":  23,
-    "abis":  [
-                 "arm64-v8a",
-                 "armeabi-v7a"
-             ],
-    "apkUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.2.9/Sonify-v0.2.9.apk",
-    "mirrorApkUrls":  [
-                          "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.2.9/Sonify-v0.2.9.apk"
-                      ],
-    "apkSize":  30052261,
-    "sha256":  "1c84b83a7641e183f9f6e8696228cad9f8be476301bacffea23d5529efe02466",
-    "releasePageUrl":  "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.2.9",
-    "releaseNotes":  {
-                         "en":  [
-                                    "Personalization: 18 custom launcher icons (including new Prism style), Monet Surface Tint across pages, and Lyric Layout mode (Top Header / Bottom Info).",
-                                    "Playback & Audio: in-app software volume, cold-start auto-play, Cirro-style audio output panel with Listen Together controls, and 5-layer cascading player bar animations.",
-                                    "Library & Search: Library display modes (All / Online Only / Local Only), default tab setting, custom local library section sorting, Shazam-style audio recognition entry, and playlist pull-to-refresh.",
-                                    "Storage & Performance: non-linear cache limit sliders with Unlimited option, upgraded iOS 27 Liquid Glass & HazeBlur rendering, Baseline Profile, and lyrics-ui patched28.",
-                                    "Fixes: cold-start false network error auto-skip, buffering lyric jitter, widget sync & compact layouts, vocal separation toggle, and lyric share crash."
-                                ],
-                         "zh-CN":  [
-                                       "个性化与外观：支持 18 款桌面图标（含全新「棱镜」样式）即时切换、全页「界面莫奈染色」及歌词页排版切换（经典顶部/底部信息）。",
-                                       "播放与音频：新增「应用内独立音量」、冷启动自动播放、Cirro 风格音频输出面板（接入一起听控房）与播放页五层波浪级联显隐动效。",
-                                       "资料库与发现：支持资料库显示内容（全部/仅在线/仅本地）与默认页设置、本地板块自定义排序显隐、搜索框听歌识曲入口及精选歌单下拉刷新。",
-                                       "性能与存储：音/图缓存上限改为页内非线性滑块并支持无限制；升级 iOS 27 液态玻璃与全页流畅度，补充 Baseline Profile 并升级歌词库至 patched28。",
-                                       "功能修复：修复冷启动误报网络异常自动跳歌、缓冲期歌词抽搐、小组件同步与紧凑布局适配、伴唱切歌关闭及分享歌词闪退等问题。"
-                                   ],
-                         "zh-TW":  [
-                                       "個人化與外觀：支援 18 款桌面圖示（含全新「稜鏡」樣式）即時切換、全頁「介面莫奈染色」及歌詞頁排版切換（經典頂部/底部資訊）。",
-                                       "播放與音訊：新增「應用程式內獨立音量」、冷啟動自動播放、Cirro 風格音訊輸出面板（接入一起聽控房）與播放頁五層波浪級聯顯隱動效。",
-                                       "資料庫與探索：支援資料庫顯示內容（全部/僅線上/僅本機）與預設頁設定、本機板塊自訂排序顯隱、搜尋框聽歌識曲入口及精選歌單下拉重新整理。",
-                                       "效能與儲存：音/圖快取上限改為頁內非線性滑桿並支援無限制；升級 iOS 27 液態玻璃與全頁流暢度，補充 Baseline Profile 並升級歌詞庫至 patched28。",
-                                       "功能修復：修復冷啟動誤報網路異常自動跳歌、緩衝期歌詞抽搐、桌面小工具同步與緊湊版面適配、伴唱切歌關閉及分享歌詞閃退等問題。"
-                                   ],
-                         "ja":  [
-                                    "カスタマイズ・外観：18 種類のランチャーアイコン（新「プリズム」含む）即時切替、全ページモネ着色、歌詞レイアウト切替（クラシック上部/下部情報）を追加。",
-                                    "再生・オーディオ：アプリ内ソフトウェア音量、コールドスタート自動再生、Cirro 風オーディオ出力パネル（一緒に聴く連携）、再生画面の5層カスケードアニメーションを追加。",
-                                    "ライブラリ・検索：ライブラリ表示モード（すべて/オンラインのみ/ローカルのみ）、デフォルトタブ設定、ローカルセクション並び替え、音声認識入口、プレイリストのプル更新を追加。",
-                                    "ストレージ・性能：無制限対応の非線形キャッシュ上限スライダー、iOS 27 リキッドグラス最適化、Baseline Profile、lyrics-ui patched28 への更新を実施。",
-                                    "不具合修正：コールドスタート時の誤ネットワークエラー自動スキップ、バッファリング中の歌詞揺れ、ウィジェット同期・コンパクトレイアウト、ボーカル分離切替、歌詞シェアのクラッシュを修正。"
-                                ]
-                     }
+  "schemaVersion": 1,
+  "applicationId": "com.sonify.music",
+  "versionCode": 22,
+  "versionName": "0.3.0",
+  "publishedAt": "2026-12-20T11:40:54Z",
+  "minSdk": 31,
+  "abis": [
+    "arm64-v8a",
+    "armeabi-v7a"
+  ],
+  "apkUrl": "https://github.com/XiaoZhi0729/Sonify/releases/download/v0.3.0/Sonify-v0.3.0.apk",
+  "mirrorApkUrls": [
+    "https://gitee.com/XiaoZhi114514/Sonify/releases/download/v0.3.0/Sonify-v0.3.0.apk"
+  ],
+  "apkSize": 41388466,
+  "sha256": "9a82d664e9b1afbc7b88ed23f762ccebd23ab9d82c1f37105dab2bdfd81abc65",
+  "releasePageUrl": "https://github.com/XiaoZhi0729/Sonify/releases/tag/v0.3.0",
+  "releaseNotes": {
+    "en": [
+      "Glasmio 0.1.6 Liquid Glass & Tri-Mode Navigation: full migration to native Glasmio pipeline (minSdk raised to Android 12 / API 31), fused top-bar capsules, portrait/landscape/tablet navigation with morphing sidebar, Detach Search Button, standalone Music Gallery tab, and cascading menus.",
+      "Audio Engine, USB Exclusive & Equalizer: added native USB Exclusive output with quick controls, 10-band parametric equalizer with interactive frequency curve, and BeatNet-based AutoMix.",
+      "Playback Queue, Lyrics & Interactions: rebuilt Player Queue & mini-player swipe-to-skip, added Lyricon protocol support, upgraded translation/phonetic popover and lyrics-ui patched29, added multi-artist picker popover, global haptic feedback toggle, and tab-bar drag haptics.",
+      "Onboarding & Visuals: upgraded onboarding live previews and background mode selector (Off / Drift / Mesh) with skip-login confirmation, and enabled Pear Wall fluid mesh background by default.",
+      "Performance & Fixes: trimmed unused glasmio-icons shards, enabled 120Hz single-pass backdrop rendering and 60Hz idle lyric dimming, and fixed tablet split-pane/sidebar, mini-player surface, lyric occlusion, and KRC alignment issues."
+    ],
+    "zh-CN": [
+      "液态玻璃与三模导航（Glasmio 0.1.6）：全应用迁移至原生 Glasmio 管线（最低支持 Android 12 / API 31），对齐顶栏融合胶囊动效，新增竖屏/横屏/平板三模导航与侧边栏变形、独立搜索按钮、音乐画廊独立标签及级联菜单。",
+      "音频引擎、USB 独占与均衡器：新增原生 USB 独占输出与快捷控制面板、十段参数均衡器与交互式频响曲线，以及基于 BeatNet 节拍分析的智能自动混音。",
+      "播放队列、歌词与互动体验：重构播放队列与迷你播放器滑动切歌，接入 Lyricon 歌词协议，升级译文/音译快捷弹窗与 lyrics-ui patched29，新增多歌手选择弹窗、全局震动反馈开关与底栏滑动触感。",
+      "引导页与默认外观：升级引导页实时预览、动态背景模式选择与跳过登录提示弹窗，播放页默认开启流体网格（Pear Wall）动态背景。",
+      "性能与修复：裁剪冗余图标分片，启用无损 120Hz 单遍背景录制与歌词页静置降频 60Hz 省电；修复平板分栏与侧边栏暗闪、迷你播放器表面渲染、歌词遮挡及 KRC 对齐问题。"
+    ],
+    "zh-TW": [
+      "液態玻璃與三模導航（Glasmio 0.1.6）：全應用遷移至原生 Glasmio 管線（最低支援 Android 12 / API 31），對齊頂欄融合膠囊動效，新增直向/橫向/平板三模導航與側邊欄變形、獨立搜尋按鈕、音樂畫廊獨立分頁及級聯選單。",
+      "音訊引擎、USB 獨佔與等化器：新增原生 USB 獨佔輸出與快捷控制面板、十段參數等化器與互動式頻響曲線，以及基於 BeatNet 節拍分析的智慧自動混音。",
+      "播放佇列、歌詞與互動體驗：重構播放佇列與迷你播放器滑動切歌，接入 Lyricon 歌詞協定，升級譯文/音譯快捷彈窗與 lyrics-ui patched29，新增多歌手選擇彈窗、全域震動回饋開關與底欄滑動觸感。",
+      "引導頁與預設外觀：升級引導頁即時預覽、動態背景模式選擇與略過登入提示彈窗，播放頁預設開啟流體網格（Pear Wall）動態背景。",
+      "效能與修復：裁剪冗餘圖示分片，啟用無損 120Hz 單遍背景錄製與歌詞頁靜置降頻 60Hz 省電；修復平板分欄與側邊欄暗閃、迷你播放器表面渲染、歌詞遮擋及 KRC 對齊問題。"
+    ],
+    "ja": [
+      "Glasmio 0.1.6 リキッドグラス・3モードナビ：ネイティブ Glasmio パイプラインへ全面移行（Android 12 / API 31 以上）、統合トップバーカプセル、縦横/タブレット対応ナビとサイドバー変形、独立検索ボタン、音楽ギャラリータブ、カスケードメニューを追加。",
+      "オーディオ・USB排他・EQ：ネイティブ USB 排他出力とクイック操作、対話型カーブ付き 10 バンド EQ、BeatNet ベースの自動ミックス機能を追加。",
+      "再生キュー・歌詞・操作性：再生キュー刷新とミニプレーヤーのスワイプ曲送り、Lyricon 連携、訳詞/音訳ポップオーバーと lyrics-ui patched29、複数アーティスト選択、振動フィードバック設定とタブバー触覚を追加。",
+      "オンボーディング・外観：ライブプレビュー、背景モード選択、ログインスキップ確認ダイアログを改善し、再生画面の流体メッシュ背景をデフォルト有効化。",
+      "性能・修正：未使用アイコン削減、120Hz シングルパス背景描画と歌詞画面の 60Hz 省電力化を実装。タブレット分割表示・サイドバー暗転、ミニプレーヤー描画、歌詞重なり、KRC 同期を修正。"
+    ]
+  }
 }
