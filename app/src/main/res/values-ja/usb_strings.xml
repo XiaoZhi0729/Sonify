@@ -60,5 +60,11 @@
     <string name="usb_permission_denied">USB の許可が得られませんでした。「再接続」で再試行できます。</string>
     <string name="usb_device_disconnected">USB デバイスが切断されました。再生を一時停止しました。</string>
     <string name="usb_permission_timeout">USB の許可がタイムアウトしました。「再接続」で再試行できます。</string>
-    <string name="usb_unsupported_detail">この DAC または楽曲形式には対応していません。16／24 bit のモノラル／ステレオ音声を選ぶか、DAC を再接続してください。</string>
+    <string name="usb_unsupported_detail">この DAC または楽曲形式には対応していません。USB 設定で「自動互換モード」を有効にするか、対応する楽曲を選んでください。</string>
+    <string name="usb_adaptive_title">自動互換モード</string>
+    <string name="usb_adaptive_desc">DAC が楽曲のサンプルレートやビット深度に非対応の場合、高精度リサンプリングと TPDF ディザで出力します。</string>
+    <string name="usb_adaptive_footer">既定はオフ（厳密なビットパーフェクト）。48 kHz 専用 USB-C イヤホンで 44.1 kHz 楽曲を再生する場合にオンにしてください。</string>
+    <string name="usb_mode_bit_exact">Bit-Perfect</string>
+    <string name="usb_mode_adaptive">リサンプリング</string>
+    <string name="usb_volume_muted">ミュート</string>
 </resources>

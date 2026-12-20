@@ -2,6 +2,7 @@ package yos.music.player.ui.widgets.audiooutput
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import kotlin.math.roundToInt
 import yos.music.player.R
 import yos.music.player.code.usb.UsbExclusiveState
 import yos.music.player.code.usb.UsbExclusiveStatus
@@ -27,6 +28,25 @@ fun usbPcmFormatText(format: UsbPcmFormat?): String = if (format == null) {
     stringResource(R.string.usb_format_unknown)
 } else {
     stringResource(R.string.usb_pcm_format, format.sampleRate, format.validBits, format.channels)
+}
+
+@Composable
+fun usbOutputFormatWithBadgeText(state: UsbExclusiveState): String {
+    val base = usbPcmFormatText(state.outputFormat)
+    if (state.outputFormat == null) return base
+    val badge = stringResource(if (state.resamplingActive) R.string.usb_mode_adaptive else R.string.usb_mode_bit_exact)
+    return "$base · $badge"
+}
+
+@Composable
+fun usbVolumeDisplayText(state: UsbExclusiveState): String {
+    val pct = (state.effectiveVolume * 100f).roundToInt()
+    val db = state.volumeAttenuationDb
+    return when {
+        pct <= 0 || db == Float.NEGATIVE_INFINITY -> "0% (${stringResource(R.string.usb_volume_muted)})"
+        db != null && db.isFinite() -> "$pct% (${"%.1f".format(db)} dB)"
+        else -> "$pct%"
+    }
 }
 
 @Composable

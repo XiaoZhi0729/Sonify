@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +108,7 @@ import yos.music.player.ui.theme.YosRoundedCornerShape
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.toUI
 import yos.music.player.ui.widgets.basic.DiscoveryMinImageSize
+import yos.music.player.ui.widgets.basic.LocalSonifyStablePaneWidthDp
 import yos.music.player.ui.widgets.basic.SharedCoverStyle
 import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
@@ -198,9 +200,14 @@ fun NewLibrary(
     val density = LocalDensity.current
     val windowInfo = LocalWindowInfo.current
     val fallbackScreenWidthDp = LocalConfiguration.current.screenWidthDp
-    val containerWidth = with(density) {
-        val px = windowInfo.containerSize.width
-        if (px > 0) px.toDp() else fallbackScreenWidthDp.dp
+    val stablePaneWidth = LocalSonifyStablePaneWidthDp.current
+    val containerWidth = if (stablePaneWidth.isSpecified) {
+        stablePaneWidth
+    } else {
+        with(density) {
+            val px = windowInfo.containerSize.width
+            if (px > 0) px.toDp() else fallbackScreenWidthDp.dp
+        }
     }
     val gridLayout = remember(containerWidth) {
         calculateAdaptiveImageLayout(
@@ -216,10 +223,8 @@ fun NewLibrary(
 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val heroPagerState = rememberPagerState(pageCount = { 3 })
     val recentListState = rememberLazyListState()
     val artistsListState = rememberLazyListState()
-    val localHeroPagerState = rememberPagerState(pageCount = { 3 })
     val localPillsListState = rememberLazyListState()
     val localRecentListState = rememberLazyListState()
     val localArtistsListState = rememberLazyListState()
@@ -256,12 +261,20 @@ fun NewLibrary(
     val libraryLayout by LibraryLayoutStore.sections
     val visibleLibrarySections = remember(libraryLayout) { libraryLayout.filter { it.visible } }
     val onlineHeroCardOrder by LibraryLayoutStore.heroCards
+    val onlineHeroRailLayout = remember(containerWidth, onlineHeroCardOrder.size) {
+        resolveHeroRailLayout(containerWidth, onlineHeroCardOrder.size)
+    }
+    val heroPagerState = rememberPagerState(pageCount = { onlineHeroRailLayout.pageCount.coerceAtLeast(1) })
 
     val localLibraryLayout by LocalLibraryLayoutStore.sections
     val visibleLocalLibrarySections = remember(localLibraryLayout) {
         localLibraryLayout.filter { it.visible }
     }
     val localHeroCardOrder by LocalLibraryLayoutStore.heroCards
+    val localHeroRailLayout = remember(containerWidth, localHeroCardOrder.size) {
+        resolveHeroRailLayout(containerWidth, localHeroCardOrder.size)
+    }
+    val localHeroPagerState = rememberPagerState(pageCount = { localHeroRailLayout.pageCount.coerceAtLeast(1) })
 
     val accountUserid = KugouAccountState.userid
     val isLoggedIn = KugouAccountState.isLoggedIn
@@ -908,6 +921,8 @@ fun NewLibrary(
                 yos.music.player.ui.widgets.basic.SonifyHeaderAction(
                     actionKey = "profile",
                     visualKey = listOf(profileAvatarUrl, accountUserid, isLoggedIn, isVip),
+                    groupKey = "profile",
+                    glassHosted = false,
                 ) {
                 KugouProfileAvatarButton(
                     isLoggedIn = isLoggedIn,
@@ -922,7 +937,9 @@ fun NewLibrary(
             rightBarIcon = {
                 TitleBarIcon(
                     icon = Icons.Filled.MoreVert,
-                    onBack = onOpenSettings
+                    onBack = onOpenSettings,
+                    actionKey = "more",
+                    visualKey = Icons.Filled.MoreVert.name,
                 )
             }
         ) {
@@ -1266,7 +1283,7 @@ fun NewLibrary(
                             null -> Unit
                         }
                     }
-                    if (lastRenderedLocalSection == LocalLibrarySectionId.HeroWidgets && containerWidth < 600.dp) {
+                    if (lastRenderedLocalSection == LocalLibrarySectionId.HeroWidgets && localHeroRailLayout.usesPager) {
                         item("local_hero_widget_tail_spacer", contentType = "spacer") {
                             Spacer(Modifier.height(22.dp))
                         }
@@ -1567,7 +1584,7 @@ fun NewLibrary(
                             null -> Unit
                         }
                     }
-                    if (lastRenderedSection == LibrarySectionId.HeroWidgets && containerWidth < 600.dp) {
+                    if (lastRenderedSection == LibrarySectionId.HeroWidgets && onlineHeroRailLayout.usesPager) {
                         item("hero_widget_tail_spacer", contentType = "spacer") {
                             Spacer(Modifier.height(22.dp))
                         }

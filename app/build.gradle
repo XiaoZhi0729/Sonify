@@ -114,18 +114,18 @@ dependencies {
     // LocalNavigationEventDispatcherOwner 做 house 级返回隔离，需编译期可见
     implementation 'androidx.navigationevent:navigationevent-compose:1.0.0'
 
-    implementation "androidx.compose.foundation:foundation:1.10.2"
-    implementation "androidx.compose.animation:animation:1.10.2"
-    implementation "androidx.compose.ui:ui:1.10.2"
+    implementation "androidx.compose.foundation:foundation:1.12.1"
+    implementation "androidx.compose.animation:animation:1.12.1"
+    implementation "androidx.compose.ui:ui:1.12.1"
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
-    implementation 'androidx.compose.runtime:runtime-livedata:1.10.2'
+    implementation 'androidx.compose.runtime:runtime-livedata:1.12.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0'
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
     testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
-    androidTestImplementation "androidx.compose.foundation:foundation:1.10.2"
+    androidTestImplementation "androidx.compose.foundation:foundation:1.12.1"
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-tooling'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
@@ -215,13 +215,16 @@ dependencies {
     implementation "org.tensorflow:tensorflow-lite-gpu-api:2.16.1"
 }
 
-// 裁剪 glasmio-icons 未使用的 SF Symbols 分片（仅保留 app/src/main/assets/glasmio/sfcompose/{index,0}.sfc）
+// 裁剪 glasmio-icons 未使用的 SF Symbols 编号分片。
+// 保留 index.sfc（索引）、names.sfc（运行时按名称解析）和 0.sfc（当前使用的首片）；
+// 其余编号分片继续删除，names.sfc 不属于可裁剪的图标数据分片。
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
     doLast {
         def sfcDir = new File(outputDir.get().asFile, "glasmio/sfcompose")
         if (sfcDir.isDirectory()) {
+            def retainedSfcFiles = ["index.sfc", "names.sfc", "0.sfc"] as Set
             sfcDir.listFiles()?.each { f ->
-                if (f.name != "index.sfc" && f.name != "0.sfc") {
+                if (!retainedSfcFiles.contains(f.name)) {
                     f.delete()
                 }
             }

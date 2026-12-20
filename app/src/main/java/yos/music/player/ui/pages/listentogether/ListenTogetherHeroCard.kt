@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +67,7 @@ import yos.music.player.data.listentogether.ListenTogetherObject
 import yos.music.player.data.listentogether.MusicRoomBrief
 import yos.music.player.data.listentogether.RoomSession
 import yos.music.player.ui.pages.library.DailyRecommendPaging
+import yos.music.player.ui.pages.library.HeroCardPagedMultiColumnList
 import yos.music.player.ui.pages.library.libraryCoverRingColor
 import yos.music.player.ui.pages.library.libraryHairlineColor
 import yos.music.player.ui.theme.isFlamingoInDarkMode
@@ -89,6 +91,7 @@ import kotlin.math.roundToInt
 fun ListenTogetherWidgetCard(
     modifier: Modifier = Modifier,
     isCompactPhone: Boolean = false,
+    cardWidth: Dp = 360.dp,
     onOpenSquare: () -> Unit,
     onQuickCreate: () -> Unit,
     onQuickJoin: () -> Unit,
@@ -119,6 +122,7 @@ fun ListenTogetherWidgetCard(
             hairline = hairline,
             accent = accent,
             isDark = isDark,
+            cardWidth = cardWidth,
             onOpenPlayer = { ListenTogetherObject.requestOpenPlayer(openHub = false) },
             onOpenRoomHub = { ListenTogetherObject.requestOpenPlayer(openHub = true) },
             onOpenSquare = onOpenSquare,
@@ -136,6 +140,7 @@ fun ListenTogetherWidgetCard(
             hairline = hairline,
             accent = accent,
             isCompactPhone = isCompactPhone,
+            cardWidth = cardWidth,
             onOpenSquare = onOpenSquare,
             onQuickCreate = onQuickCreate,
             onQuickJoin = onQuickJoin,
@@ -155,6 +160,7 @@ private fun ActiveRoomWidgetCardContent(
     hairline: Color,
     accent: Color,
     isDark: Boolean,
+    cardWidth: Dp,
     onOpenPlayer: () -> Unit,
     onOpenRoomHub: () -> Unit,
     onOpenSquare: () -> Unit,
@@ -182,7 +188,7 @@ private fun ActiveRoomWidgetCardContent(
             .background(bgBrush)
             .border(0.6.dp, accent.copy(alpha = 0.36f), cardShape)
             .clickable(onClick = onOpenPlayer)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = if (cardWidth >= 520.dp) 18.dp else 14.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -327,6 +333,7 @@ private fun IdleSquareWidgetCardContent(
     hairline: Color,
     accent: Color,
     isCompactPhone: Boolean,
+    cardWidth: Dp,
     onOpenSquare: () -> Unit,
     onQuickCreate: () -> Unit,
     onQuickJoin: () -> Unit,
@@ -337,9 +344,9 @@ private fun IdleSquareWidgetCardContent(
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val context = LocalContext.current
-    val density = LocalDensity.current
 
-    val pageCount = DailyRecommendPaging.pageCount(rooms.size)
+    val listColumns = DailyRecommendPaging.resolveColumns(cardWidth.value, isCompactPhone)
+    val pageCount = DailyRecommendPaging.pageCount(rooms.size, listColumns)
     var currentPage by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(pageCount) {
@@ -523,111 +530,22 @@ private fun IdleSquareWidgetCardContent(
                 }
             }
         } else {
-            val pages = remember(pageCount) { (0 until pageCount).toList() }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MochiPeerTransition(
-                    targetState = safePage,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    pages = pages,
-                    onPageChange = { target -> switchToPage(target) },
-                    orientation = Orientation.Vertical,
-                    background = Color.Transparent,
-                    backdrop = Color.Transparent,
-                    edgeFadeExtent = 20.dp,
-                    spec = MochiPeerTransitionSpec(),
-                    retainPages = false,
-                ) { page ->
-                    val range = DailyRecommendPaging.pageRange(rooms.size, page)
-                    val rowCount = if (range.isEmpty()) 0 else (range.last - range.first + 1)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 13.dp, bottom = 12.dp),
-                    ) {
-                        for (slot in 0 until DailyRecommendPaging.PAGE_SIZE) {
-                            if (slot < rowCount) {
-                                val room = rooms[range.first + slot]
-                                HotRoomCompactRow(
-                                    room = room,
-                                    onClick = { onSelectRoom(room) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                )
-                            } else {
-                                Spacer(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                )
-                            }
-                            if (slot < DailyRecommendPaging.PAGE_SIZE - 1) {
-                                if (slot < rowCount - 1) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(0.5.dp)
-                                            .background(hairline),
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.height(0.5.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (pageCount > 1) {
-                    val trackHeight = 44.dp
-                    val thumbHeight = (trackHeight / pageCount).coerceIn(10.dp, 22.dp)
-                    val thumbProgress by animateFloatAsState(
-                        targetValue = safePage.toFloat() / (pageCount - 1),
-                        animationSpec = MochiSprings.crisp(320),
-                        label = "listen_together_page_thumb",
-                    )
-                    val travelPx = with(density) { (trackHeight - thumbHeight).toPx() }
-                    Box(
-                        modifier = Modifier
-                            .width(12.dp)
-                            .fillMaxHeight()
-                            .padding(top = 13.dp, bottom = 12.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    val nextPage = (safePage + 1) % pageCount
-                                    switchToPage(nextPage)
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(trackHeight)
-                                .clip(CircleShape)
-                                .background(onSurface.copy(alpha = 0.14f)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .offset { IntOffset(0, (travelPx * thumbProgress).roundToInt()) }
-                                    .width(3.dp)
-                                    .height(thumbHeight)
-                                    .clip(CircleShape)
-                                    .background(onSurface.copy(alpha = 0.50f)),
-                            )
-                        }
-                    }
-                }
+            HeroCardPagedMultiColumnList(
+                itemCount = rooms.size,
+                columns = listColumns,
+                safePage = safePage,
+                pageCount = pageCount,
+                hairline = hairline,
+                thumbLabel = "listen_together_page_thumb",
+                onPageChange = { target -> switchToPage(target) },
+                modifier = Modifier.weight(1f),
+            ) { globalIdx, itemModifier ->
+                val room = rooms[globalIdx]
+                HotRoomCompactRow(
+                    room = room,
+                    onClick = { onSelectRoom(room) },
+                    modifier = itemModifier,
+                )
             }
         }
     }

@@ -836,6 +836,60 @@ class KugouApiService private constructor() {
         }
     }
 
+    /** 歌词候选（/search/lyric candidates 数组元素）。 */
+    data class LyricCandidate(val id: String, val accesskey: String)
+
+    /**
+     * 获取某首歌的全部歌词候选（对齐 md3Music 的翻译回退链）：
+     * 酷狗中文翻译（TME 翻译版）常是独立于官方主版本的候选 id，主候选可能只带罗马音，
+     * 需要遍历其余候选找翻译。
+     *   GET /search/lyric?hash=<hash> -> data.candidates[].id / accesskey
+     */
+    suspend fun getLyricCandidates(hash: String): Result<List<LyricCandidate>> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(Exception("Server not running"))
+            val (sCode, sBody) = httpGetWithRetry("/search/lyric", mapOf("hash" to hash.lowercase()))
+            if (sCode !in 200..299) return@withContext Result.failure(IOException("/search/lyric HTTP $sCode: ${sBody.take(200)}"))
+            val sJson = JSONObject(sBody)
+            val sData = sJson.optJSONObject("data") ?: sJson
+            val candidates = sData.optJSONArray("candidates")
+                ?: return@withContext Result.failure(IOException("No lyric candidates in /search/lyric response"))
+            val list = mutableListOf<LyricCandidate>()
+            for (i in 0 until candidates.length()) {
+                val c = candidates.optJSONObject(i) ?: continue
+                val id = c.optString("id", "")
+                if (id.isNotEmpty()) list += LyricCandidate(id, c.optString("accesskey", ""))
+            }
+            Result.success(list)
+        } catch (e: Exception) {
+            Log.e(TAG, "getLyricCandidates exception", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 按指定候选拉取歌词（翻译回退用）：
+     *   GET /lyric?id&accesskey&fmt&decode=true
+     * 与 [getLyric] 的第二步同参，只是候选 id 由调用方指定而非固定 candidates[0]。
+     */
+    suspend fun getLyricByCandidate(id: String, accesskey: String, fmt: String = "krc"): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!ensureServer()) return@withContext Result.failure(Exception("Server not running"))
+            val params = mutableMapOf(
+                "id" to id,
+                "fmt" to fmt,
+                "decode" to "true"
+            )
+            if (accesskey.isNotEmpty()) params["accesskey"] = accesskey
+            val (code, body) = httpGetWithRetry("/lyric", params)
+            if (code !in 200..299) return@withContext Result.failure(IOException("/lyric HTTP $code: ${body.take(200)}"))
+            Result.success(JSONObject(body))
+        } catch (e: Exception) {
+            Log.e(TAG, "getLyricByCandidate exception", e)
+            Result.failure(e)
+        }
+    }
+
     /**
      * 我的歌单（对齐 Dart kugou_api_client.dart:2325-2342）。
      *   GET /user/playlist?page&pagesize[&userid]（token/userid 也走 Authorization 头，

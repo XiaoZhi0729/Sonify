@@ -219,6 +219,94 @@ class YosLrcFactoryTest {
         assertEquals(listOf("fo x cap", "ture"), entries.map { it.romanization })
     }
 
+    @Test
+    fun translationEntryWithNonZeroLanguageIsStillExtracted() {
+        // 恋してる自分すら愛せるんだ 的形态：翻译条目 language=2（非 0 非 1），
+        // 罗马音条目 language=1。旧逻辑要求翻译 language==0 → 整条翻译被排除，
+        // 只剩罗马音上屏。结构分类下 language 非 0 不再是翻译的排除条件。
+        val languageJson = """
+            {"content":[
+              {"language":1,"lyricContent":[["koi","shi"],["te","ru"]]},
+              {"language":2,"lyricContent":[["译文一"],["译文二"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val entries = factory.formatKrcEntries(
+            """
+                [language:$encoded]
+                [1000,1000]<0,500,0>First<500,500,0>line
+                [3000,1000]<0,500,0>Second<500,500,0>line
+            """.trimIndent()
+        )
+
+        assertEquals(listOf("译文一", "译文二"), entries.map { it.translation })
+        assertEquals(listOf("koi shi", "te ru"), entries.map { it.romanization })
+    }
+
+    @Test
+    fun translationEntryWithoutLanguageFieldIsStillExtracted() {
+        // 翻译条目缺 language 字段：旧逻辑 language==0 对 null 不成立 → 翻译被排除。
+        // 结构分类：单元素非空即翻译，与 language 是否缺失无关。
+        val languageJson = """
+            {"content":[
+              {"lyricContent":[["译文一"]]},
+              {"language":1,"lyricContent":[["ni","hao"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val entry = factory.formatKrcEntries(
+            "[language:$encoded]\n[1000,2000]<0,500,0>H<500,500,0>i"
+        ).single()
+
+        assertEquals("译文一", entry.translation)
+        assertEquals("ni hao", entry.romanization)
+    }
+
+    @Test
+    fun extractTranslationLrcSynthesizesTimestampsFromKrcRows() {
+        // 候选回退场景：把候选 KRC 的内嵌翻译合成带时间戳的 LRC，供跨候选合并
+        val languageJson = """
+            {"content":[
+              {"language":1,"lyricContent":[["koi","shi"],["te","ru"]]},
+              {"language":2,"lyricContent":[["译文一"],["译文二"]]}
+            ]}
+        """.trimIndent()
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val lrc = factory.extractTranslationLrcFromKrc(
+            """
+                [language:$encoded]
+                [1000,1000]<0,500,0>First<500,500,0>line
+                [3000,1000]<0,500,0>Second<500,500,0>line
+            """.trimIndent()
+        )
+
+        assertEquals("[00:01.000]译文一\n[00:03.000]译文二\n", lrc)
+    }
+
+    @Test
+    fun extractTranslationLrcReturnsNullWhenOnlyRomanizationExists() {
+        // 候选只带罗马音（无整行翻译条目）时返回 null，调用方继续扫描下一候选
+        val languageJson = """{"content":[{"language":1,"lyricContent":[["ni","hao"]]}]}"""
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val lrc = factory.extractTranslationLrcFromKrc(
+            "[language:$encoded]\n[1000,2000]<0,500,0>H<500,500,0>i"
+        )
+
+        assertNull(lrc)
+    }
+
+    @Test
+    fun extractTranslationLrcRoundTripsIntoKrcEntries() {
+        // 合成 LRC 回灌 formatKrcEntries：时间戳与原文行同源，nearestText 精确命中
+        val languageJson = """{"content":[{"language":0,"lyricContent":[["你好"]]}]}"""
+        val encoded = Base64.getEncoder().encodeToString(languageJson.toByteArray())
+        val krc = "[language:$encoded]\n[1000,2000]<0,500,0>H<500,500,0>i"
+        val lrc = factory.extractTranslationLrcFromKrc(krc)
+        val entry = factory.formatKrcEntries(krc, lrc).single()
+
+        assertEquals("你好", entry.translation)
+    }
+
     // ---- 逐字时间戳 LRC（每个字符各带 [mm:ss.xxx] 标签，常见于 FLAC 内嵌歌词）----
 
     @Test

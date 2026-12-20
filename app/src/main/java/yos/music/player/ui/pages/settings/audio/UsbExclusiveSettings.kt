@@ -52,7 +52,9 @@ import yos.music.player.ui.widgets.basic.Title
 import yos.music.player.ui.widgets.basic.TitleBarIcon
 import yos.music.player.ui.widgets.audiooutput.usbExclusiveErrorText
 import yos.music.player.ui.widgets.audiooutput.usbExclusiveStatusText
+import yos.music.player.ui.widgets.audiooutput.usbOutputFormatWithBadgeText
 import yos.music.player.ui.widgets.audiooutput.usbPcmFormatText
+import yos.music.player.ui.widgets.audiooutput.usbVolumeDisplayText
 import yos.music.player.ui.widgets.liquid.YosSlider
 
 @Composable
@@ -106,6 +108,18 @@ fun UsbExclusiveSettings(navController: NavController) {
                 }
                 ListFooter(stringResource(R.string.usb_exclusive_effects_note))
             }
+            item("usb-adaptive") {
+                GroupSpacer()
+                RoundColumn {
+                    SwitchItem(
+                        title = stringResource(R.string.usb_adaptive_title),
+                        desc = stringResource(R.string.usb_adaptive_desc),
+                        checkedLambda = { state.adaptiveCompatibility },
+                        onClick = { UsbExclusiveController.setAdaptiveCompatibility(!state.adaptiveCompatibility) },
+                    )
+                }
+                ListFooter(stringResource(R.string.usb_adaptive_footer))
+            }
             item("usb-devices") {
                 GroupSpacer()
                 ListHeader(stringResource(R.string.usb_devices))
@@ -146,7 +160,7 @@ fun UsbExclusiveSettings(navController: NavController) {
                     Divider()
                     LabelItem(title = stringResource(R.string.usb_decoded_format), desc = usbPcmFormatText(state.decodedFormat), showArrow = false, onClick = null)
                     Divider()
-                    LabelItem(title = stringResource(R.string.usb_output_format), desc = usbPcmFormatText(state.outputFormat), showArrow = false, onClick = null)
+                    LabelItem(title = stringResource(R.string.usb_output_format), desc = usbOutputFormatWithBadgeText(state), showArrow = false, onClick = null)
                 }
                 ListFooter(stringResource(R.string.usb_format_note))
             }
@@ -155,7 +169,7 @@ fun UsbExclusiveSettings(navController: NavController) {
                 ListHeader(stringResource(R.string.usb_effective_volume))
                 RoundColumn {
                     LabelItem(
-                        title = "${(state.effectiveVolume * 100f).roundToInt()}%",
+                        title = usbVolumeDisplayText(state),
                         desc = stringResource(
                             when (state.volumeControlPath) {
                                 yos.music.player.code.usb.UsbVolumeControlPath.HARDWARE -> R.string.usb_volume_path_hardware

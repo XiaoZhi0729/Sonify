@@ -32,8 +32,14 @@ internal fun AdaptiveWidthContainer(
     }
 }
 
-/** The smallest square cover size used by discovery card rails and grids. */
+/** The smallest square cover size used by discovery card rails. */
 val DiscoveryMinImageSize = 150.dp
+
+/**
+ * 独立封面网格允许卡片比首页横排更紧凑：包含 40dp 水平边距与 15dp 列间距时，
+ * 页宽达到 295dp 仍保持双列；更窄的极端显示缩放窗口才退回单列。
+ */
+val DiscoveryGridMinItemSize = 120.dp
 
 /**
  * Calculates a card size for a horizontal rail without allowing the cover to

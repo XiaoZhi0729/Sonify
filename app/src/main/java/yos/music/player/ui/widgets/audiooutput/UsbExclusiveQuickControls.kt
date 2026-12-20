@@ -49,7 +49,7 @@ internal fun UsbExclusiveQuickControls(contentColor: Color, secondaryColor: Colo
                 color = contentColor, fontSize = 14.sp,
             )
             state.outputFormat?.let {
-                Text(usbPcmFormatText(it), color = secondaryColor, fontSize = 12.sp)
+                Text(usbOutputFormatWithBadgeText(state), color = secondaryColor, fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -58,7 +58,7 @@ internal fun UsbExclusiveQuickControls(contentColor: Color, secondaryColor: Colo
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f),
                 )
-                Text("${(state.effectiveVolume * 100f).roundToInt()}%", color = contentColor, fontSize = 12.sp)
+                Text(usbVolumeDisplayText(state), color = contentColor, fontSize = 12.sp)
             }
             Text(
                 stringResource(

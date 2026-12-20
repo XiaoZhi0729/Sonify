@@ -252,6 +252,8 @@ fun CacheDetail(navController: NavController, category: String) {
                     TitleBarIcon(
                         icon = Icons.Rounded.DeleteOutline,
                         contentColor = primary,
+                        actionKey = "cache-primary-action",
+                        visualKey = "delete",
                         onBack = {
                             Vibrator.click(context)
                             confirmClearSelected = true
@@ -260,6 +262,8 @@ fun CacheDetail(navController: NavController, category: String) {
                 } else {
                     TitleBarIcon(
                         icon = Icons.Rounded.Refresh,
+                        actionKey = "cache-primary-action",
+                        visualKey = "refresh",
                         onBack = { reload(manual = true) },
                     )
                 }
@@ -306,7 +310,6 @@ fun CacheDetail(navController: NavController, category: String) {
                     onExpand = { menuExpanded = true },
                     onDismiss = { menuExpanded = false },
                     items = menuItems,
-                    modifier = Modifier.padding(end = 10.dp),
                 )
             },
             content = {

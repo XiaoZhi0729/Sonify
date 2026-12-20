@@ -927,72 +927,193 @@ private fun GalleryTopBar(
     val focusedFavorite = focusedItem?.let { FavoriteRepository.isFavorite(it) } == true
     val favoriteFailedText = stringResource(R.string.song_menu_favorite_failed)
 
-    val leadingActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        if (onBack != null) {
-            yos.music.player.ui.widgets.basic.SonifyHeaderAction(
-                actionKey = "navigation-back", visualKey = "navigation-back",
-            ) {
-                GalleryCircleButton(
-                    iconRes = R.drawable.ic_back,
-                    backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
-                    glassOn = glassOn,
-                    contentDescription = stringResource(R.string.page_music_gallery_back),
-                    iconSize = 18.dp,
-                    iconOffset = DpOffset((-2).dp, 0.dp),
-                    onClick = onBack,
-                    modifier = Modifier.offset(x = (-3).dp),
-                )
+    val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val galleryAccent = MaterialTheme.colorScheme.primary
+    val galleryGlassColors = remember(galleryAccent) {
+        io.github.neoruaa.glasmio.core.defaultGlassColors(isDark = true, accent = galleryAccent)
+    }
+    val backDescription = stringResource(R.string.page_music_gallery_back)
+    val favoriteDescription = stringResource(
+        if (focusedFavorite) R.string.song_menu_unfavorite else R.string.song_menu_favorite
+    )
+    val settingsDescription = stringResource(R.string.page_music_gallery_settings_title)
+    val onToggleFavorite: () -> Unit = {
+        val item = focusedItem
+        if (item != null) {
+            Vibrator.click(context)
+            scope.launch {
+                val result = if (FavoriteRepository.isFavorite(item)) {
+                    FavoriteRepository.removeFavorite(item)
+                } else {
+                    FavoriteRepository.addFavorite(item)
+                }
+                result.onFailure {
+                    Toast.makeText(context, favoriteFailedText, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
-    val trailingActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        yos.music.player.ui.widgets.basic.SonifyHeaderAction(
-            actionKey = "gallery-favorite", visualKey = focusedFavorite,
-        ) {
+
+    val leadingFallback: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        if (onBack != null) {
             GalleryCircleButton(
-                iconRes = if (focusedFavorite) R.drawable.ic_artist_star_fill else R.drawable.ic_artist_star,
+                iconRes = R.drawable.ic_back,
                 backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
                 glassOn = glassOn,
-                contentDescription = stringResource(
-                    if (focusedFavorite) R.string.song_menu_unfavorite else R.string.song_menu_favorite
-                ),
-                iconTint = Color.White.copy(alpha = if (focusedItem != null) 1f else 0.35f),
-                enabled = focusedItem != null,
-                modifier = Modifier.padding(end = 10.dp),
-                onClick = {
-                    val item = focusedItem
-                    if (item != null) {
-                        Vibrator.click(context)
-                        scope.launch {
-                            val result = if (FavoriteRepository.isFavorite(item)) {
-                                FavoriteRepository.removeFavorite(item)
-                            } else {
-                                FavoriteRepository.addFavorite(item)
-                            }
-                            result.onFailure {
-                                Toast.makeText(context, favoriteFailedText, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                },
-            )
-        }
-        yos.music.player.ui.widgets.basic.SonifyHeaderAction(
-            actionKey = "gallery-settings", visualKey = "gallery-settings",
-        ) {
-            GalleryCircleButton(
-                iconRes = R.drawable.ic_gallery_settings,
-                backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
-                glassOn = glassOn,
-                contentDescription = stringResource(R.string.page_music_gallery_settings_title),
-                onClick = onOpenSettings,
+                contentDescription = backDescription,
+                iconSize = 18.dp,
+                iconOffset = DpOffset((-2).dp, 0.dp),
+                onClick = onBack,
             )
         }
     }
+    val trailingFallback: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        GalleryCircleButton(
+            iconRes = if (focusedFavorite) R.drawable.ic_artist_star_fill else R.drawable.ic_artist_star,
+            backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+            glassOn = glassOn,
+            contentDescription = favoriteDescription,
+            iconTint = Color.White.copy(alpha = if (focusedItem != null) 1f else 0.35f),
+            enabled = focusedItem != null,
+            onClick = onToggleFavorite,
+        )
+        Spacer(Modifier.width(8.dp))
+        GalleryCircleButton(
+            iconRes = R.drawable.ic_gallery_settings,
+            backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+            glassOn = glassOn,
+            contentDescription = settingsDescription,
+            onClick = onOpenSettings,
+        )
+    }
+
     val sharedHeader = yos.music.player.ui.widgets.basic.RegisterSonifyHeader(
-        leading = leadingActions,
-        trailing = trailingActions,
-        trailingInset = 24.dp,
+        leading = {
+            if (onBack != null) {
+                if (glassOn) {
+                    val backPainter = painterResource(R.drawable.ic_back)
+                    yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                        actionKey = "navigation-back",
+                        visualKey = "navigation-back",
+                        contentDescription = backDescription,
+                        groupKey = yos.music.player.ui.widgets.basic.SonifyHeaderLeadingGroupKey,
+                        glassHosted = true,
+                        onClick = {
+                            hapticFeedback.performHapticFeedback(
+                                androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm
+                            )
+                            onBack()
+                        },
+                    ) {
+                        Icon(
+                            painter = backPainter,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .offset(x = (-2).dp),
+                            tint = io.github.neoruaa.glasmio.core.LocalGlassColors.current.content,
+                        )
+                    }
+                } else {
+                    yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                        actionKey = "navigation-back",
+                        visualKey = "navigation-back",
+                        contentDescription = backDescription,
+                        groupKey = yos.music.player.ui.widgets.basic.SonifyHeaderLeadingGroupKey,
+                        glassHosted = false,
+                    ) {
+                        GalleryCircleButton(
+                            iconRes = R.drawable.ic_back,
+                            backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                            glassOn = false,
+                            contentDescription = backDescription,
+                            iconSize = 18.dp,
+                            iconOffset = DpOffset((-2).dp, 0.dp),
+                            onClick = onBack,
+                        )
+                    }
+                }
+            }
+        },
+        trailing = {
+            if (glassOn) {
+                val favPainter = painterResource(
+                    if (focusedFavorite) R.drawable.ic_artist_star_fill else R.drawable.ic_artist_star
+                )
+                val settingsPainter = painterResource(R.drawable.ic_gallery_settings)
+                yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                    actionKey = "gallery-favorite",
+                    visualKey = focusedFavorite,
+                    contentDescription = favoriteDescription,
+                    groupKey = yos.music.player.ui.widgets.basic.SonifyHeaderTrailingGroupKey,
+                    glassHosted = true,
+                    enabled = focusedItem != null,
+                    onClick = onToggleFavorite,
+                ) {
+                    Icon(
+                        painter = favPainter,
+                        contentDescription = null,
+                        modifier = Modifier.size(23.dp),
+                        tint = io.github.neoruaa.glasmio.core.LocalGlassColors.current.content
+                            .copy(alpha = if (focusedItem != null) 1f else 0.35f),
+                    )
+                }
+                yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                    actionKey = "gallery-settings",
+                    visualKey = "gallery-settings",
+                    contentDescription = settingsDescription,
+                    groupKey = yos.music.player.ui.widgets.basic.SonifyHeaderTrailingGroupKey,
+                    glassHosted = true,
+                    onClick = {
+                        hapticFeedback.performHapticFeedback(
+                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm
+                        )
+                        onOpenSettings()
+                    },
+                ) {
+                    Icon(
+                        painter = settingsPainter,
+                        contentDescription = null,
+                        modifier = Modifier.size(23.dp),
+                        tint = io.github.neoruaa.glasmio.core.LocalGlassColors.current.content,
+                    )
+                }
+            } else {
+                yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                    actionKey = "gallery-favorite",
+                    visualKey = focusedFavorite,
+                    contentDescription = favoriteDescription,
+                    groupKey = yos.music.player.ui.widgets.basic.SonifyHeaderTrailingGroupKey,
+                    glassHosted = false,
+                ) {
+                    GalleryCircleButton(
+                        iconRes = if (focusedFavorite) R.drawable.ic_artist_star_fill else R.drawable.ic_artist_star,
+                        backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                        glassOn = false,
+                        contentDescription = favoriteDescription,
+                        iconTint = Color.White.copy(alpha = if (focusedItem != null) 1f else 0.35f),
+                        enabled = focusedItem != null,
+                        onClick = onToggleFavorite,
+                    )
+                }
+                yos.music.player.ui.widgets.basic.SonifyHeaderAction(
+                    actionKey = "gallery-settings",
+                    visualKey = "gallery-settings",
+                    contentDescription = settingsDescription,
+                    groupKey = yos.music.player.ui.widgets.basic.SonifyHeaderTrailingGroupKey,
+                    glassHosted = false,
+                ) {
+                    GalleryCircleButton(
+                        iconRes = R.drawable.ic_gallery_settings,
+                        backdrop = yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop.current ?: pageBackdrop,
+                        glassOn = false,
+                        contentDescription = settingsDescription,
+                        onClick = onOpenSettings,
+                    )
+                }
+            }
+        },
+        colors = if (glassOn) galleryGlassColors else null,
     )
 
     Row(
@@ -1000,7 +1121,7 @@ private fun GalleryTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            if (sharedHeader) Spacer(Modifier.size(48.dp)) else leadingActions()
+            if (sharedHeader) Spacer(Modifier.size(44.dp)) else leadingFallback()
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -1026,7 +1147,7 @@ private fun GalleryTopBar(
                 )
             }
         }
-        if (sharedHeader) Spacer(Modifier.width(106.dp)) else trailingActions()
+        if (sharedHeader) Spacer(Modifier.width(96.dp)) else trailingFallback()
     }
 }
 

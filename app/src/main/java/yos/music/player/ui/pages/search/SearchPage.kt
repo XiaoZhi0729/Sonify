@@ -1622,7 +1622,9 @@ private fun SearchBrowseLayer(
                         if (SearchObject.displayMode.value == SearchDisplayMode.BROWSE) {
                             onOpenSettings()
                         }
-                    }
+                    },
+                    actionKey = "more",
+                    visualKey = Icons.Filled.MoreVert.name,
                 )
                 }
             },

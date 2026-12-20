@@ -41,6 +41,18 @@ class UsbExclusiveStateTest {
     }
 
     @Test
+    fun refreshPromotesRequestingPermissionToReadyOnceGranted() {
+        val previous = UsbExclusiveState(enabled = true, status = UsbExclusiveStatus.REQUESTING_PERMISSION)
+
+        val status = statusAfterDeviceRefresh(
+            previous,
+            UsbExclusiveDevice(id = 7, name = "USB DAC", vendorId = 1, productId = 2, hasPermission = true),
+        )
+
+        assertEquals(UsbExclusiveStatus.READY, status)
+    }
+
+    @Test
     fun disabledModeAlwaysReportsNormalOutput() {
         val previous = UsbExclusiveState(enabled = false, status = UsbExclusiveStatus.PLAYING)
 

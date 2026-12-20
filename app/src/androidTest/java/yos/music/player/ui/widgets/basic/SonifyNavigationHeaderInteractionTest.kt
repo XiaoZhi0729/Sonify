@@ -1,24 +1,37 @@
 package yos.music.player.ui.widgets.basic
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -109,6 +122,143 @@ class SonifyNavigationHeaderInteractionTest {
             assertEquals(2, sourceClicks)
             assertEquals(0, targetClicks)
         }
+    }
+
+    @Test
+    fun glassHostedSingleIconUsesSquare44dpBoundsAndFusedCapsuleMorphsTrailingAnchor() {
+        val host = SonifyHeaderHostState()
+        val owner = SonifyHeaderOwner("house", "page", "entry")
+        val progress = mutableFloatStateOf(1f)
+        val count = mutableIntStateOf(1)
+        var clicks = 0
+
+        compose.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                val backdrop = rememberLayerBackdrop()
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    CompositionLocalProvider(
+                        LocalSonifyHeaderHost provides host,
+                        LocalSonifyHeaderOwner provides owner,
+                    ) {
+                        RegisterSonifyHeader(
+                            trailing = {
+                                if (count.intValue >= 2) {
+                                    SonifyHeaderAction(
+                                        actionKey = "search",
+                                        visualKey = "search",
+                                        contentDescription = "Search",
+                                        glassHosted = true,
+                                        onClick = { clicks++ },
+                                    ) {
+                                        Box(Modifier.size(20.dp))
+                                    }
+                                }
+                                SonifyHeaderAction(
+                                    actionKey = "more",
+                                    visualKey = "more",
+                                    contentDescription = "More",
+                                    glassHosted = true,
+                                    onClick = { clicks++ },
+                                ) {
+                                    Box(Modifier.size(20.dp))
+                                }
+                            },
+                        )
+                    }
+                    SideEffect {
+                        host.publishFrame("house", SonifyHeaderFrame(owner, owner, progress))
+                    }
+                    SonifyNavigationHeader(host, listOf("house"), backdrop)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val singleBounds = compose.onNodeWithTag("SonifyHeaderGroup:primary")
+            .fetchSemanticsNode().boundsInRoot
+        val expected44 = with(compose.density) { 44.dp.toPx() }
+        assertEquals("Single glass button must be square", singleBounds.height, singleBounds.width, 1f)
+        assertEquals(expected44, singleBounds.width, 1f)
+
+        compose.runOnIdle { count.intValue = 2 }
+        compose.waitForIdle()
+        val fusedBounds = compose.onNodeWithTag("SonifyHeaderGroup:primary")
+            .fetchSemanticsNode().boundsInRoot
+        val expected96 = with(compose.density) { (44.dp + 8.dp + 44.dp).toPx() }
+        assertEquals("Two buttons must fuse into one 96dp capsule", expected96, fusedBounds.width, 1.5f)
+        assertEquals("Trailing edge must remain pinned during morph", singleBounds.right, fusedBounds.right, 1f)
+
+        compose.onNodeWithContentDescription("Search").performClick()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.runOnIdle { assertEquals(2, clicks) }
+    }
+
+    @Test
+    fun fusedGlassGroupPreservesPressPhysicsAndWholeCapsuleMenuPortal() {
+        val host = SonifyHeaderHostState()
+        val owner = SonifyHeaderOwner("house", "page", "entry")
+        val progress = mutableFloatStateOf(1f)
+        val anchor = GlasmioMenuAnchorState()
+
+        compose.setContent {
+            GlasmioTheme(appearance = GlassAppearance(reduceTransparency = true)) {
+                val backdrop = rememberLayerBackdrop()
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    CompositionLocalProvider(
+                        LocalSonifyHeaderHost provides host,
+                        LocalSonifyHeaderOwner provides owner,
+                    ) {
+                        RegisterSonifyHeader(
+                            trailing = {
+                                SonifyHeaderAction(
+                                    actionKey = "refresh",
+                                    visualKey = "refresh",
+                                    contentDescription = "Refresh",
+                                    glassHosted = true,
+                                    onClick = {},
+                                ) { Text("R") }
+                                SonifyHeaderAction(
+                                    actionKey = "overflow",
+                                    visualKey = "ellipsis",
+                                    contentDescription = "Menu",
+                                    glassHosted = true,
+                                    menuAnchor = anchor,
+                                    onClick = {},
+                                ) { Text("M") }
+                            },
+                        )
+                    }
+                    SideEffect {
+                        host.publishFrame("house", SonifyHeaderFrame(owner, owner, progress))
+                    }
+                    SonifyNavigationHeader(host, listOf("house"), backdrop)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val group = compose.onNodeWithTag("SonifyHeaderGroup:primary").fetchSemanticsNode().boundsInRoot
+        val before = requireNotNull(anchor.liveBounds)
+        assertEquals(group.width, before.width, 1f)
+
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription("Menu").performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(160)
+            val pressed = requireNotNull(anchor.liveBounds)
+            assertTrue("Pressing must deform the fused capsule", kotlin.math.abs(before.width - pressed.width) > .5f)
+            compose.onNodeWithContentDescription("Menu").performTouchInput { up() }
+            compose.mainClock.advanceTimeBy(1000)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.runOnIdle {
+            val acquired = requireNotNull(anchor.acquire())
+            assertTrue("Menu must acquire the complete fused capsule", anchor.isGroupedSource)
+            assertTrue(anchor.sourceHasGlassBackground)
+            assertEquals(group.width, acquired.width, 1f)
+            anchor.release()
+        }
+        compose.onNodeWithContentDescription("Refresh").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Menu").assertCountEquals(1)
     }
 
     @Composable

@@ -67,15 +67,15 @@ class SonifyHeaderRegistrationTest {
 
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
-        assertEquals("source back", host.resolve(listOf(nav))!!.to.leading.single().contentDescription)
+        assertEquals("source back", host.resolve(listOf(nav))!!.to.leadingActions.single().contentDescription)
 
         compose.runOnIdle { showTarget.value = true }
         compose.waitForIdle()
-        assertEquals("source back", host.resolve(listOf(nav))!!.to.leading.single().contentDescription)
+        assertEquals("source back", host.resolve(listOf(nav))!!.to.leadingActions.single().contentDescription)
 
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
-        assertEquals("target back", host.resolve(listOf(nav))!!.to.leading.single().contentDescription)
+        assertEquals("target back", host.resolve(listOf(nav))!!.to.leadingActions.single().contentDescription)
     }
 
     @Test
@@ -143,11 +143,11 @@ class SonifyHeaderRegistrationTest {
         }
 
         compose.runOnIdle {
-            assertEquals(listOf("second"), host.resolve(listOf("house"))!!.to.trailing.map { it.key })
+            assertEquals(listOf("second"), host.resolve(listOf("house"))!!.to.trailingActions.map { it.key })
             showFirst.value = true
         }
         compose.runOnIdle {
-            assertEquals(listOf("first", "second"), host.resolve(listOf("house"))!!.to.trailing.map { it.key })
+            assertEquals(listOf("first", "second"), host.resolve(listOf("house"))!!.to.trailingActions.map { it.key })
         }
     }
 

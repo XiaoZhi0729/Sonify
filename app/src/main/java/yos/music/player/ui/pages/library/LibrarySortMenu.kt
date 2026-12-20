@@ -86,7 +86,7 @@ fun LibrarySortMenuButton(
         onExpand = { expanded.value = true },
         onDismiss = { expanded.value = false },
         items = items,
-        modifier = modifier.padding(end = 10.dp),
+        modifier = modifier,
     )
 }
 

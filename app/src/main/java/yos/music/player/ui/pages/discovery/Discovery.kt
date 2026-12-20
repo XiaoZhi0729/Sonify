@@ -668,36 +668,21 @@ private fun DiscoveryFeed(
         onBack = null,
         stableWidthDuringSidebarMorph = true,
         rightBarIcon = {
-            AnimatedVisibility(
-                visible = showSearchShortcut,
-                enter = fadeIn(tween(180)) +
-                    scaleIn(initialScale = 0.82f, animationSpec = MochiSprings.smooth(260)) +
-                    expandHorizontally(
-                        expandFrom = Alignment.End,
-                        clip = false,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    ),
-                exit = fadeOut(tween(140)) +
-                    scaleOut(targetScale = 0.82f, animationSpec = tween(160)) +
-                    shrinkHorizontally(
-                        shrinkTowards = Alignment.End,
-                        clip = false,
-                        animationSpec = tween(180, easing = FastOutSlowInEasing)
-                    )
-            ) {
+            if (showSearchShortcut) {
                 TitleBarIcon(
                     painter = painterResource(id = R.drawable.ic_uitabbar_search),
                     iconSize = 20.dp,
                     contentDescription = stringResource(id = R.string.page_search_title),
-                    onBack = openSearch
+                    onBack = openSearch,
+                    actionKey = "search",
+                    visualKey = "search",
                 )
             }
             TitleBarIcon(
                 icon = Icons.Filled.MoreVert,
-                onBack = openSettings
+                onBack = openSettings,
+                actionKey = "more",
+                visualKey = Icons.Filled.MoreVert.name,
             )
         },
         topRightIcon = null,

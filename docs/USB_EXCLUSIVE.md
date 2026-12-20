@@ -99,7 +99,10 @@ formats and transport state, without song URLs or authentication tokens.
 失败时，在 USB 页面点击「导出诊断信息」，同时记录手机型号、耳机型号、歌曲格式
 和具体操作。当前尚未完成实体 USB 耳机/DAC 的传输验收。
 
-## 已知设备问题与自愈
+## 统一生产架构（2026-12-20）
 
-- **等时流停滞看门狗**：某些设备/内核组合下，已提交的 isochronous URB 会停止完成——总线上音频中途静默中断，但不产生任何错误回调，`USBDEVFS_REAPURB` 随之无限阻塞，外在表现为「只响约两秒后无声，手动暂停才恢复」（暂停内部会 `cancelIso()`，把阻塞的 reaper 唤醒，所以看似暂停才正常）。流线程改用带超时的 `reapIsoAnyTimeout()`（`poll()` + `REAPURBNDELAY`），主流 URB 超过 1.5 秒无任何完成即判定停滞，打出完整计数器日志并经 `onFatalStreamError()` 走既有 fatal 处理，而不是无声卡死。判读诊断时注意：`submitted` 只统计主循环重提交（不含 prefill 的 9 个 URB），`reap errors = 0` 并不代表流健康。
-- **多配置设备**：`reassertKernelEviction()` 现在扫描会话实际激活的配置（`topology.configurationValue`），而非硬编码 `getConfiguration(0)`，避免音频接口位于非默认配置时漏 evict 内核驱动（找不到匹配配置时回退到 config(0)，保持原行为）。
+- **协议与协商层**：由 `UsbNegotiator` + `UsbAudioController` 统一负责完整 UAC 1.0 / 2.0 / 3.0 拓扑解析、多配置扫描、时钟源配置与等待锁定、Feature Unit 解静音与带 `RES` 步进对齐的硬件音量范围（UAC1 `GET_MIN/MAX/RES` 与 UAC2/3 `RANGE`）。
+- **单一 Native Write-Driven ISO 传输层**：`write_driven_output.cpp`（`libwritedriven`）接收由 `UsbPcmPacking` 一次性打包到目标 `subslotSize` 的 PCM（杜绝重复打包），严格依据真实总线速度（`USBDEVFS_GET_SPEED`）与端点 `bInterval` 分包，使用 `poll(POLLOUT | POLLERR | POLLHUP)` + `eventfd` 零轮询阻塞唤醒，仅在内核实际 reap 完成 URB 时累加 `framesCompleted`（杜绝无声进度虚跑与回弹），并内置 Linux 同款 3B/4B 移位自适应异步反馈解码。
+- **感知对数音量曲线与安全保护**：采用与 Android `STREAM_MUSIC` 听感一致的三次幂 / dB 音量曲线（50% ≈ `-18 dB`，10% ≈ `-60 dB`，强制 `0 dB` 封顶不放大）。DAC 硬件音量可覆盖区间内 PCM 保持 `1.0` Bit-Perfect 直通；超出 DAC 硬件下限时由 PCM 软件衰减无缝补足极低音量段。同时通过广播 + `ContentObserver` 双路监听系统媒体音量。
+- **非破坏性 Seek / 暂停**：Seek 仅排空在飞 URB 与重置计数，不再拆毁并重枚举 USB 设备；普通暂停不重建 `ExoPlayer`，保障在线流与本地无损的无缝续播。
+- **可选自适应兼容模式**：默认严格直通（Strict Bit-Exact）；设置页提供可选「自适应兼容模式」，在设备不支持歌曲采样率/位深（如仅 48 kHz 的 Type-C 耳机）时自动启用 Kaiser 窗 Sinc 重采样与 TPDF 抖动，并在 UI 清晰标识直通或重采样状态。

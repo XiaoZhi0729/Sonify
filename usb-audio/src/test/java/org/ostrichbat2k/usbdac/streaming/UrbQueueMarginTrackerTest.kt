@@ -59,7 +59,7 @@ class UrbQueueMarginTrackerTest {
     @Test
     fun `a queue shape is kept within what the native layer accepts`() {
         assertEquals(UrbQueueShape(2, 1), UrbQueueShape(0, 0).coerced())
-        assertEquals(UrbQueueShape(64, 64), UrbQueueShape(500, 500).coerced())
+        assertEquals(UrbQueueShape(96, 64), UrbQueueShape(500, 500).coerced())
         assertEquals(UrbQueueShape(16, 2), UrbQueueShape(16, 2).coerced())
     }
 

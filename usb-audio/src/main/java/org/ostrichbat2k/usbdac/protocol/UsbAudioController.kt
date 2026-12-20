@@ -103,6 +103,9 @@ internal object UsbAudioController {
     // against the Linux kernel's UAC_SET_CUR/UAC_GET_CUR in include/linux/usb/audio.h), so a
     // GET on a UAC 1.0 device needs bRequest=0x81, not the 0x01 that would mean SET_CUR.
     private const val UAC1_REQUEST_GET_CUR = 0x81
+    private const val UAC1_REQUEST_GET_MIN = 0x82
+    private const val UAC1_REQUEST_GET_MAX = 0x83
+    private const val UAC1_REQUEST_GET_RES = 0x84
     private const val CS_SAM_FREQ_CONTROL = 0x01
     private const val CS_CLOCK_VALID_CONTROL = 0x02
 
@@ -731,20 +734,43 @@ internal object UsbAudioController {
         return ((buffer[0].toInt() and 0xFF) or (buffer[1].toInt() shl 8)).toShort().toInt()
     }
 
+    /** Feature Unit volume bounds and step resolution in 1/256 dB units. */
+    data class VolumeRange(val min: Int, val max: Int, val res: Int) {
+        /** Safe upper ceiling: never boost above 0 dB unity unless the DAC's own min > 0. */
+        val ceilingRaw: Int get() = maxOf(min, minOf(max, 0))
+        val minDb: Float get() = min / 256f
+        val maxDb: Float get() = max / 256f
+        val ceilingDb: Float get() = ceilingRaw / 256f
+    }
+
     /**
-     * Reads the Feature Unit's volume MIN/MAX for [channel] via the UAC2/3 RANGE request, or
-     * null on failure. We've been assuming 0 (1/256 dB units, i.e. 0dB/unity) is this device's
-     * loudest setting, per the general UAC convention -- but that's never actually been
-     * confirmed against this specific device's own reported range. If its real MAX is some
-     * other, non-zero value (firmware quirk, or a device that encodes gain rather than
-     * attenuation), writing 0 could be landing well short of audible instead of at unity.
+     * Reads the Feature Unit's volume MIN/MAX/RES for [channel] in 1/256 dB units.
+     * Supports UAC 1.0 (GET_MIN/GET_MAX/GET_RES) and UAC 2.0/3.0 (RANGE with multi-subrange handling).
      */
-    fun getVolumeRange(session: UsbAudioSession, channel: Int): Pair<Int, Int>? {
+    fun getVolumeRangeWithRes(session: UsbAudioSession, channel: Int): VolumeRange? {
         val unitId = session.topology.outputFeatureUnitId
         if (unitId < 0) return null
-        val buffer = ByteArray(8) // wNumSubRanges(2) + MIN(2) + MAX(2) + RES(2), one subrange
         val wValue = (FU_VOLUME_CONTROL shl 8) or channel
         val wIndex = (unitId shl 8) or session.controlInterface.id
+
+        if (session.topology.uacVersion == 1) {
+            fun readI16(request: Int): Int? {
+                val buf = ByteArray(2)
+                val r = session.classControlTransfer(
+                    REQ_TYPE_CLASS_INTERFACE_GET, request, wValue, wIndex, buf, buf.size, 1000)
+                if (r != 2) return null
+                return ((buf[0].toInt() and 0xFF) or (buf[1].toInt() shl 8)).toShort().toInt()
+            }
+            val min = readI16(UAC1_REQUEST_GET_MIN) ?: return null
+            val max = readI16(UAC1_REQUEST_GET_MAX) ?: return null
+            val res = (readI16(UAC1_REQUEST_GET_RES) ?: 256).coerceAtLeast(1)
+            if (max <= min) return null
+            L.i("UAC1 volume range (unit=$unitId ch=$channel): min=$min max=$max res=$res")
+            return VolumeRange(min, max, res)
+        }
+
+        // UAC 2.0/3.0: wNumSubRanges(2) + N * (wMIN(2) + wMAX(2) + wRES(2))
+        val buffer = ByteArray(2 + 8 * 6)
         val result =
             session.classControlTransfer(
                 REQ_TYPE_CLASS_INTERFACE_GET, UAC_REQUEST_RANGE, wValue, wIndex, buffer, buffer.size, 1000)
@@ -752,11 +778,66 @@ internal object UsbAudioController {
             L.w("GET_RANGE volume (unit=$unitId ch=$channel) failed: result=$result")
             return null
         }
-        val numSubRanges = (buffer[0].toInt() and 0xFF) or ((buffer[1].toInt() and 0xFF) shl 8)
-        val min = (buffer[2].toInt() and 0xFF) or (buffer[3].toInt() shl 8)
-        val max = (buffer[4].toInt() and 0xFF) or (buffer[5].toInt() shl 8)
-        L.i("Volume range (unit=$unitId ch=$channel): numSubRanges=$numSubRanges min=$min max=$max")
-        return min to max
+        val numSubRanges = ((buffer[0].toInt() and 0xFF) or ((buffer[1].toInt() and 0xFF) shl 8)).coerceIn(1, 8)
+        var overallMin = Int.MAX_VALUE
+        var overallMax = Int.MIN_VALUE
+        var bestRes = Int.MAX_VALUE
+        for (i in 0 until numSubRanges) {
+            val o = 2 + i * 6
+            if (o + 6 > result) break
+            val subMin = ((buffer[o].toInt() and 0xFF) or (buffer[o + 1].toInt() shl 8)).toShort().toInt()
+            val subMax = ((buffer[o + 2].toInt() and 0xFF) or (buffer[o + 3].toInt() shl 8)).toShort().toInt()
+            val subRes = ((buffer[o + 4].toInt() and 0xFF) or ((buffer[o + 5].toInt() and 0xFF) shl 8))
+            if (subMin <= subMax) {
+                if (subMin < overallMin) overallMin = subMin
+                if (subMax > overallMax) overallMax = subMax
+                if (subRes > 0 && subRes < bestRes) bestRes = subRes
+            }
+        }
+        if (overallMin >= overallMax) return null
+        val res = if (bestRes == Int.MAX_VALUE) 256 else bestRes.coerceAtLeast(1)
+        L.i("Volume range (unit=$unitId ch=$channel): subRanges=$numSubRanges min=$overallMin max=$overallMax res=$res")
+        return VolumeRange(overallMin, overallMax, res)
+    }
+
+    /** Backwards-compatible MIN/MAX pair accessor. */
+    fun getVolumeRange(session: UsbAudioSession, channel: Int): Pair<Int, Int>? =
+        getVolumeRangeWithRes(session, channel)?.let { it.min to it.max }
+
+    /**
+     * Clamps [targetRaw] to `[range.min, range.ceilingRaw]` (never exceeding 0 dB unity)
+     * and snaps it to the nearest legal [VolumeRange.res] hardware step.
+     */
+    fun snapVolumeToRange(targetRaw: Int, range: VolumeRange): Int {
+        val clamped = targetRaw.coerceIn(range.min, range.ceilingRaw)
+        val step = range.res.coerceAtLeast(1)
+        val steps = kotlin.math.round((clamped - range.min).toDouble() / step).toInt()
+        return (range.min + steps * step).coerceIn(range.min, range.ceilingRaw)
+    }
+
+    /**
+     * Unmutes or mutes master (0) and playback channels (1..[channelCount]) on the Feature Unit,
+     * tolerating devices that implement mute only on master or only per-channel.
+     */
+    fun setMuteAllPlaybackChannels(session: UsbAudioSession, muted: Boolean, channelCount: Int): Boolean {
+        if (session.topology.outputFeatureUnitId < 0) return true
+        var anyAttempted = false
+        var anySucceeded = false
+        for (ch in 0..channelCount) {
+            val current = getMute(session, ch)
+            if (current != null) {
+                anyAttempted = true
+                if (current == muted || setMute(session, muted, ch) == ControlWriteOutcome.Success) {
+                    anySucceeded = true
+                }
+            }
+        }
+        if (!anyAttempted) {
+            // Some DACs reject GET_CUR mute but still accept SET_CUR on master (ch=0).
+            setMute(session, muted, 0)
+            return true
+        }
+        return anySucceeded
     }
 
     /**

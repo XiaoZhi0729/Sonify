@@ -206,7 +206,6 @@ fun NormalMusic(
                             onExpand = { expanded.value = true },
                             onDismiss = { expanded.value = false },
                             items = sortItems,
-                            modifier = Modifier.padding(end = 10.dp),
                         )
                     },
                     indexBarLabels = indexedResult.labels,

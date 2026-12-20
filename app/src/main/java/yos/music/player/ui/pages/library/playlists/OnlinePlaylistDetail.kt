@@ -1042,7 +1042,6 @@ fun OnlinePlaylistDetail(
                 onExpand = { menuOpen.value = true },
                 onDismiss = { menuOpen.value = false },
                 items = items,
-                modifier = Modifier.padding(end = 10.dp),
             )
         },
         overlayContent = {

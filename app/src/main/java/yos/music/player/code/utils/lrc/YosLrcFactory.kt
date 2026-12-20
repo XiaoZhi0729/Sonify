@@ -91,19 +91,21 @@ class YosLrcFactory(private val formatText: Boolean = true) {
     }
 
     fun formatKrcEntries(krcText: String, translationText: String? = null): List<LyricEntry> {
-        // 内嵌翻译/罗马音分类 = 结构优先 + language 兜底（对齐 md3Music `_extractTranslationFromKrc`
-        // 的结构分类，保留 language!=0 归罗马音的既有语义）。不能只看 language 值：实测存在
-        // 罗马音与翻译都是 language=0、且罗马音条目排在前面的数据（Precious My Heroes），
-        // 按值取第一个命中会把罗马音条目当翻译，逐行匹配不上单元素格式 → 整首译文全空。
+        // 内嵌翻译/罗马音分类对齐 md3Music `_extractTranslationFromKrc`：按数组结构分类，
+        // 不把 language==0 作为翻译的硬门槛——实测部分歌曲（如 恋してる自分すら愛せるんだ）
+        // 的翻译条目 language 非 0 或缺失，旧逻辑直接把整条翻译排除，只剩罗马音上屏。
+        // 结构判据：任一行多元素 = 逐字/音节拆分 → 罗马音；单元素非空 = 整行翻译。
+        // 仅保留 language==1 明确归罗马音的既有语义（即便它是单元素行），其余条目一律
+        // 按结构分类，兼容罗马音与翻译同为 language=0 的数据（Precious My Heroes）。
         val languageEntries = embeddedLanguageEntries(krcText)
         val embeddedTranslations = languageEntries
-            .firstOrNull { it.language == 0 && !it.syllableStyle && it.hasText }
+            .firstOrNull { it.language != 1 && !it.syllableStyle && it.hasText }
             ?.rows
-            ?.map { row -> row.firstOrNull()?.takeIf(String::isNotBlank) }
+            ?.map { row -> row.joinToString(" ").trim().takeIf(String::isNotBlank) }
         val embeddedRomanizations = languageEntries
-            .firstOrNull { it.language != 0 || it.syllableStyle }
+            .firstOrNull { it.language == 1 || it.syllableStyle }
             ?.rows
-            ?.map { row -> row.joinToString(" ").takeIf(String::isNotBlank) }
+            ?.map { row -> row.joinToString(" ").trim().takeIf(String::isNotBlank) }
         val explicitTranslations = translationText?.let {
             runCatching { parseLrcRows(it) }.getOrDefault(emptyList())
         }.orEmpty()
@@ -145,6 +147,37 @@ class YosLrcFactory(private val formatText: Boolean = true) {
             }
         }
         return processOtherSide(entries)
+    }
+
+    /**
+     * 从 KRC 明文提取中文翻译并合成为 LRC 文本（对齐 md3Music `_extractTranslationFromKrc`
+     * 的 translation 分支）：翻译条目 = 单元素非空行（language==1 的音译条目除外），
+     * 每行时间戳按行序取自 KRC 原文行首 `[start_ms,duration]`。
+     *
+     * 用途：酷狗中文翻译（TME 翻译版）常是独立候选 id，主候选只带罗马音。把其他候选的
+     * 翻译合成 LRC 后传给 [formatKrcEntries]/[formatLrcEntries] 的 translationText，
+     * 即可按时间戳最近邻合并进主歌词。无翻译或数据损坏时返回 null。
+     */
+    fun extractTranslationLrcFromKrc(krcText: String): String? {
+        val translationEntry = embeddedLanguageEntries(krcText)
+            .firstOrNull { it.language != 1 && !it.syllableStyle && it.hasText }
+            ?: return null
+        val timestampRegex = Regex("^\\[(-?\\d+),(-?\\d+)]")
+        val timestamps = krcText.lineSequence()
+            .mapNotNull { timestampRegex.find(it.trim())?.groupValues?.get(1)?.toLongOrNull() }
+            .toList()
+        val sb = StringBuilder()
+        translationEntry.rows.forEachIndexed { index, row ->
+            val text = row.joinToString(" ").trim()
+            if (text.isEmpty() || index >= timestamps.size) return@forEachIndexed
+            val ms = timestamps[index].coerceAtLeast(0L)
+            sb.append('[')
+                .append("%02d:%02d.%03d".format(ms / 60_000, ms % 60_000 / 1_000, ms % 1_000))
+                .append(']')
+                .append(text)
+                .append('\n')
+        }
+        return sb.toString().ifBlank { null }
     }
 
     private fun String.isNonLyricMetadata(): Boolean {

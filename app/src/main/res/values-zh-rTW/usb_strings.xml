@@ -60,5 +60,11 @@
     <string name="usb_permission_denied">未取得 USB 授權，可點選「重新連接」重試。</string>
     <string name="usb_device_disconnected">USB 裝置已中斷連線，播放已暫停。</string>
     <string name="usb_permission_timeout">等待 USB 授權逾時，可點選「重新連接」重試。</string>
-    <string name="usb_unsupported_detail">此解碼器或歌曲格式暫不支援。請選擇 16／24 位單聲道或立體聲音訊，或重新連接解碼器。</string>
+    <string name="usb_unsupported_detail">此解碼器或歌曲格式暫不支援。可開啟「自適應相容模式」，或切換支援的歌曲與解碼器。</string>
+    <string name="usb_adaptive_title">自適應相容模式</string>
+    <string name="usb_adaptive_desc">當裝置不支援歌曲取樣率或位元深度時，自動使用高精度重取樣與 TPDF 抖動適配輸出。</string>
+    <string name="usb_adaptive_footer">預設關閉（嚴格無損直通）。若使用僅支援 48 kHz 的普通 Type-C 耳機播放 44.1 kHz 歌曲，可開啟此項。</string>
+    <string name="usb_mode_bit_exact">Bit-Perfect 直通</string>
+    <string name="usb_mode_adaptive">重取樣適配</string>
+    <string name="usb_volume_muted">靜音</string>
 </resources>

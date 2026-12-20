@@ -60,5 +60,11 @@
     <string name="usb_permission_denied">USB permission was declined. Tap Reconnect to try again.</string>
     <string name="usb_device_disconnected">The USB device was disconnected. Playback is paused.</string>
     <string name="usb_permission_timeout">USB permission did not arrive. Tap Reconnect to try again.</string>
-    <string name="usb_unsupported_detail">This DAC or track format is not supported. Choose 16/24-bit mono or stereo audio, or reconnect the DAC.</string>
+    <string name="usb_unsupported_detail">This DAC or track format is not supported. Choose 16/24-bit mono or stereo audio, or enable Adaptive Compatibility in USB settings.</string>
+    <string name="usb_adaptive_title">Adaptive compatibility</string>
+    <string name="usb_adaptive_desc">Use high-precision resampling and TPDF dither when the DAC does not natively support the track\'s sample rate or bit depth.</string>
+    <string name="usb_adaptive_footer">Off by default (strict bit-exact). Turn on for 48 kHz-only USB-C headsets playing 44.1 kHz tracks.</string>
+    <string name="usb_mode_bit_exact">Bit-Perfect</string>
+    <string name="usb_mode_adaptive">Resampled</string>
+    <string name="usb_volume_muted">Muted</string>
 </resources>

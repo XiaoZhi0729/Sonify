@@ -80,4 +80,17 @@ class UsbPcmPackingTest {
     @Test fun refusesPartialSamples() {
         assertThrows(IllegalArgumentException::class.java) { UsbPcmPacking.pack(ByteBuffer.wrap(byteArrayOf(1, 0, 0, 0)), 3, 24, 3) }
     }
+    @Test fun adaptiveModeSupportsMonoToStereoAnd24To16Dither() {
+        val mono16 = ByteBuffer.wrap(byteArrayOf(0x34, 0x12, 0x00, 0x40))
+        val stereo16 = UsbPcmPacking.pack(mono16, 2, 16, 2, channels = 1, targetChannels = 2)
+        assertArrayEquals(byteArrayOf(0x34, 0x12, 0x34, 0x12, 0x00, 0x40, 0x00, 0x40), stereo16.array())
+
+        val pcm24 = ByteBuffer.wrap(byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0x7F))
+        val rng = org.ostrichbat2k.usbdac.writedriven.XorShift32(42u)
+        val reduced = UsbPcmPacking.pack(
+            pcm24, 3, 16, 2, sourceBits = 24, allowBitReduction = true, dither = true, rng = rng,
+        )
+        val sample = (reduced.get().toInt() and 0xFF) or (reduced.get().toInt() shl 8)
+        assertTrue("Expected near +32767, got $sample", sample in 32765..32767)
+    }
 }

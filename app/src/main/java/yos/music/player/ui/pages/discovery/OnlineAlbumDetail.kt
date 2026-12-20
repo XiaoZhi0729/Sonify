@@ -484,7 +484,6 @@ fun OnlineAlbumDetail(
                 onExpand = { menuOpen = true },
                 onDismiss = { menuOpen = false },
                 items = items,
-                modifier = Modifier.padding(end = 10.dp),
             )
         },
         overlayContent = {

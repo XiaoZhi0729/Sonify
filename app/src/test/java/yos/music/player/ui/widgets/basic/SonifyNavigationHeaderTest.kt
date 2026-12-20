@@ -173,7 +173,7 @@ class SonifyNavigationHeaderTest {
 
     @Test
     fun springRetargetKeepsPresentationAndVelocity() {
-        val track = HeaderSpringTrack(0f)
+        val track = HeaderMotionTrack(0f)
         track.target = 1f
         repeat(8) { track.advance(1f / 120f) }
         val position = track.value
@@ -192,8 +192,8 @@ class SonifyNavigationHeaderTest {
 
     @Test
     fun springIsIndependentOfFrameSubdivision() {
-        val fine = HeaderSpringTrack(0f)
-        val coarse = HeaderSpringTrack(0f)
+        val fine = HeaderMotionTrack(0f)
+        val coarse = HeaderMotionTrack(0f)
         fine.target = 1f
         coarse.target = 1f
 
@@ -202,5 +202,84 @@ class SonifyNavigationHeaderTest {
 
         assertEquals(fine.value, coarse.value, .00001f)
         assertEquals(fine.velocity, coarse.velocity, .0001f)
+    }
+
+    @Test
+    fun springsMatchGlasmio016Constants() {
+        assertEquals(.416f, HeaderMotionSprings.geometry.duration, 0f)
+        assertEquals(.25f, HeaderMotionSprings.geometry.bounce, 0f)
+        assertEquals(.75f, HeaderMotionSprings.geometry.damping, 1e-6f)
+        assertEquals(.2f, HeaderMotionSprings.interactive.duration, 0f)
+        assertEquals(1f, HeaderMotionSprings.interactive.damping, 1e-6f)
+        assertEquals(.292f, HeaderMotionSprings.up.duration, 0f)
+        assertEquals(.5f, HeaderMotionSprings.up.damping, 1e-6f)
+        assertEquals(.416f, HeaderMotionSprings.downHeight.duration, 0f)
+        assertEquals(.584f, HeaderMotionSprings.downHeight.damping, 1e-6f)
+        assertEquals(.416f, HeaderMotionSprings.downWidth.duration, 0f)
+        assertEquals(.5f, HeaderMotionSprings.downWidth.damping, 1e-6f)
+        assertEquals(.25f, HeaderMotionSprings.kick.duration, 0f)
+        assertEquals(1f, HeaderMotionSprings.kick.damping, 1e-6f)
+        assertEquals(.5f, HeaderMotionSprings.returning.duration, 0f)
+        assertEquals(.834f, HeaderMotionSprings.returning.damping, 1e-6f)
+    }
+
+    @Test
+    fun appearScaleMatchesGlasmioCounterMotionAndReduceMotion() {
+        assertEquals(1.2f, headerGroupAppearScale(0f, reduceMotion = false), 1e-6f)
+        assertEquals(1.1f, headerGroupAppearScale(.5f, reduceMotion = false), 1e-6f)
+        assertEquals(1.0f, headerGroupAppearScale(1f, reduceMotion = false), 1e-6f)
+        assertEquals(1.0f, headerGroupAppearScale(0f, reduceMotion = true), 1e-6f)
+    }
+
+    @Test
+    fun headerPulseExpandsAndSettlesAcrossMidFlightRetrigger() {
+        val pulse = HeaderMotionPulse()
+        assertEquals(1f, pulse.scale(132f, 48f, horizontal = true), 1e-4f)
+        assertTrue(pulse.settled)
+
+        pulse.trigger()
+        assertFalse(pulse.settled)
+        var peakX = 1f
+        repeat(20) {
+            pulse.advance(1f / 120f, reduced = false)
+            peakX = maxOf(peakX, pulse.scale(132f, 48f, horizontal = true))
+        }
+        assertTrue("Pulse should expand beyond 1.0x: peak=$peakX", peakX > 1.04f)
+
+        // Mid-flight retrigger should keep running cleanly and settle back to 1.0x.
+        pulse.trigger()
+        repeat(300) { pulse.advance(1f / 120f, reduced = false) }
+        assertTrue(pulse.settled)
+        assertEquals(1f, pulse.scale(132f, 48f, horizontal = true), .002f)
+        assertEquals(1f, pulse.scale(132f, 48f, horizontal = false), .002f)
+    }
+
+    @Test
+    fun transitionHistorySynthesizesFromToAcrossTabSwitch() {
+        val history = SonifyHeaderTransitionHistory()
+        val homeNav = Any()
+        val libNav = Any()
+        val homeOwner = SonifyHeaderOwner(homeNav, "home", "home-1")
+        val libOwner = SonifyHeaderOwner(libNav, "lib", "lib-1")
+        val homeSpec = SonifyHeaderSpec(topPadding = 5.dp)
+        val libSpec = SonifyHeaderSpec(topPadding = 6.dp)
+        val p = mutableFloatStateOf(1f)
+
+        val homeResolved = ResolvedSonifyHeader(SonifyHeaderFrame(homeOwner, homeOwner, p), homeSpec, homeSpec)
+        val first = history.peekEndpoints(homeResolved)
+        history.commit(homeResolved)
+        assertSame(homeSpec, first.first)
+        assertSame(homeSpec, first.second)
+
+        val libResolved = ResolvedSonifyHeader(SonifyHeaderFrame(libOwner, libOwner, p), libSpec, libSpec)
+        val switched = history.peekEndpoints(libResolved)
+        history.commit(libResolved)
+        assertSame(homeSpec, switched.first)
+        assertSame(libSpec, switched.second)
+
+        // Subsequent idle recomposition on Library keeps synthetic source until owner changes again.
+        val steady = history.peekEndpoints(libResolved)
+        assertSame(homeSpec, steady.first)
+        assertSame(libSpec, steady.second)
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -33,11 +34,13 @@ import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceBrightness
 import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
+import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -52,6 +55,7 @@ import yos.music.player.ui.widgets.basic.LocalSonifyHeaderActionActive
 import yos.music.player.ui.widgets.basic.LocalSonifyHeaderActionCollector
 import yos.music.player.ui.widgets.basic.LocalSonifyHeaderBackdrop
 import yos.music.player.ui.widgets.basic.SonifyHeaderAction
+import yos.music.player.ui.widgets.basic.SonifyHeaderTrailingGroupKey
 import yos.music.player.ui.widgets.basic.DismissSonifyHeaderMenuOnOwnerChange
 
 /**
@@ -83,6 +87,8 @@ fun GlassSelectionMenu(
     items: List<GlassSelectionMenuItem>,
     modifier: Modifier = Modifier,
     anchorEnabled: Boolean = true,
+    menuAnchorState: GlasmioMenuAnchorState? = null,
+    externalAnchorBounds: Rect? = null,
     anchor: @Composable (onClick: () -> Unit) -> Unit,
 ) {
     val isDark = isFlamingoInDarkMode()
@@ -123,10 +129,12 @@ fun GlassSelectionMenu(
             itemCount = items.size,
             modifier = modifier,
             backdrop = backdrop,
+            externalAnchorBounds = externalAnchorBounds,
             // 默认宽度扣掉左侧勾选位与内边距后，文字区只剩 ~120dp（7 个汉字就被省略号）。
             // 给一个更宽的固定值，配合下面的「短标题 + 副标题」写法，长条目也能读全。
             menuWidth = 232.dp,
             exportChildBackdrop = false,
+            menuAnchorState = menuAnchorState,
             // The shared wrappers already own the click/long-press gesture for
             // their anchors. Disable Glasmio's built-in hold-to-open gesture so
             // it cannot fire on top of the caller's gesture, while still using
@@ -183,10 +191,58 @@ fun GlassSelectionMenuButton(
     onDismiss: () -> Unit,
     items: List<GlassSelectionMenuItem>,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
     if (LocalSonifyHeaderActionCollector.current != null) {
-        SonifyHeaderAction(actionKey = "overflow", visualKey = "ellipsis") {
-            GlassSelectionMenuButton(expanded, onExpand, onDismiss, items, modifier)
+        val barGlass = LocalTitleBarGlass.current
+        if (barGlass != null) {
+            val menuAnchor = rememberGlasmioMenuAnchorState()
+            val hapticFeedback = LocalHapticFeedback.current
+            val currentExpanded = rememberUpdatedState(expanded)
+            val currentOnExpand = rememberUpdatedState(onExpand)
+            val currentOnDismiss = rememberUpdatedState(onDismiss)
+            val currentItems = rememberUpdatedState(items)
+            DismissSonifyHeaderMenuOnOwnerChange(expanded, onDismiss)
+            SonifyHeaderAction(
+                actionKey = "overflow",
+                visualKey = "ellipsis",
+                contentDescription = contentDescription,
+                groupKey = SonifyHeaderTrailingGroupKey,
+                glassHosted = true,
+                menuAnchor = menuAnchor,
+                onClick = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                    currentOnExpand.value()
+                },
+                overlay = {
+                    GlassSelectionMenu(
+                        expanded = currentExpanded.value,
+                        onExpandedChange = {
+                            if (it) currentOnExpand.value() else currentOnDismiss.value()
+                        },
+                        items = currentItems.value,
+                        menuAnchorState = menuAnchor,
+                        externalAnchorBounds = menuAnchor.bounds,
+                        anchor = {},
+                    )
+                },
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_ellipsis),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = LocalGlassColors.current.content,
+                )
+            }
+        } else {
+            SonifyHeaderAction(
+                actionKey = "overflow",
+                visualKey = "ellipsis",
+                contentDescription = contentDescription,
+                glassHosted = false,
+            ) {
+                GlassSelectionMenuButton(expanded, onExpand, onDismiss, items, Modifier, contentDescription)
+            }
         }
         return
     }
@@ -232,7 +288,7 @@ private fun GlassSelectionMenuTrigger(modifier: Modifier = Modifier, onClick: ()
                         alpha = barGlass.backdropAlpha().coerceIn(0f, 1f)
                     },
                     navigationSurfaceAlphaMultiplier = 1.25f,
-                    nativeNavigationFlex = true,
+                    nativeNavigationFlex = false,
                     size = 44.dp,
                 ) {
                     Icon(

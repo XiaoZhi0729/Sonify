@@ -5,17 +5,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioManager
+import android.database.ContentObserver
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.content.ContextCompat
-import androidx.media3.common.C
 import androidx.media3.common.Format
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import java.util.concurrent.Executors
@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.ostrichbat2k.usbdac.writedriven.UsbAudioStream
 
 /** The sole owner of raw USB interfaces. Enabled is an intent, never a claim of active playback. */
 @UnstableApi
@@ -40,7 +41,7 @@ object UsbExclusiveController {
     private val modeChangeGeneration = AtomicLong()
     private val volumeEpoch = AtomicLong()
     private val driverLock = Any()
-    @Volatile private var driver: UsbDeviceDriver? = null
+    @Volatile private var driver: UsbOutputDriver? = null
     @Volatile private var playbackAuthorized = false
     private var onModeChanged: ((Boolean) -> Unit)? = null
     private var onPlaybackBlocked: ((String) -> Unit)? = null
@@ -49,6 +50,7 @@ object UsbExclusiveController {
     private val acknowledgedDevices = mutableSetOf<Int>()
     private var permissionAction = ""
     private var volumeReceiverRegistered = false
+    private var volumeObserverRegistered = false
     @Volatile private var volumeSyncActive = false
     private val volumeUpdates = LatestValueDispatcher<VolumeUpdate>(worker) { update -> applyVolumeUpdate(update) }
 
@@ -68,49 +70,72 @@ object UsbExclusiveController {
         permissionAction = "${context.packageName}.USB_EXCLUSIVE_PERMISSION"
         val preferences = context.getSharedPreferences("usb_exclusive", Context.MODE_PRIVATE)
         val saved = preferences.getBoolean("enabled", false)
+        val savedAdaptive = preferences.getBoolean("adaptive_compatibility", false)
         val savedSoftwareVolume = preferences.getFloat("software_volume", 1f)
             .takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
         val systemVolume = readSystemVolume()
+        val effective = UsbVolumePolicy.effectiveVolume(systemVolume, savedSoftwareVolume)
         mutableState.value = UsbExclusiveState(
             enabled = saved,
             status = if (saved) UsbExclusiveStatus.WAITING_DEVICE else UsbExclusiveStatus.OFF,
+            adaptiveCompatibility = savedAdaptive,
             softwareVolume = savedSoftwareVolume,
             systemVolume = systemVolume,
-            effectiveVolume = UsbVolumePolicy.effectiveVolume(systemVolume, savedSoftwareVolume),
+            effectiveVolume = effective,
+            volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(effective),
         )
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             addAction(permissionAction)
         }
-        // USB permission results use our PendingIntent. Keep this dynamic receiver private so
-        // unrelated apps cannot spoof permission callbacks or attachment state.
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         refreshDevices()
     }
-    fun attachHost(onModeChanged: (Boolean) -> Unit, onPlaybackBlocked: (String) -> Unit, onPlaybackReady: () -> Unit = {}) {
+
+    fun attachHost(
+        onModeChanged: (Boolean) -> Unit,
+        onPlaybackBlocked: (String) -> Unit,
+        onPlaybackReady: () -> Unit = {},
+    ) {
         this.onModeChanged = onModeChanged
         this.onPlaybackBlocked = onPlaybackBlocked
         this.onPlaybackReady = onPlaybackReady
     }
+
     fun detachHost() {
         onModeChanged = null
         onPlaybackBlocked = null
         onPlaybackReady = null
-        releaseStream("service_detached")
+        releaseStream("service_detached", releaseToSystem = true)
     }
+
     fun setEnabled(value: Boolean) {
         check(::context.isInitialized)
         if (enabled == value) return
         val modeToken = modeChangeGeneration.incrementAndGet()
         permissionGeneration = null
         context.getSharedPreferences("usb_exclusive", Context.MODE_PRIVATE).edit().putBoolean("enabled", value).apply()
-        mutableState.update { it.copy(enabled = value, status = if (value) UsbExclusiveStatus.WAITING_DEVICE else UsbExclusiveStatus.OFF,
-            errorCode = null, errorDetail = null, outputFormat = null, hardwareVolume = null, volumeControlPath = null) }
+        mutableState.update {
+            it.copy(
+                enabled = value,
+                status = if (value) UsbExclusiveStatus.WAITING_DEVICE else UsbExclusiveStatus.OFF,
+                resamplingActive = false,
+                errorCode = null,
+                errorDetail = null,
+                outputFormat = null,
+                hardwareVolume = null,
+                hardwareVolumeRangeDb = null,
+                volumeControlPath = null,
+            )
+        }
         releaseStream(
             reason = "mode_changed",
+            releaseToSystem = !value,
             onReleased = {
-                if (modeChangeGeneration.get() == modeToken && state.value.enabled == value) onModeChanged?.invoke(value)
+                if (modeChangeGeneration.get() == modeToken && state.value.enabled == value) {
+                    onModeChanged?.invoke(value)
+                }
             },
             releaseStillRelevant = {
                 modeChangeGeneration.get() == modeToken && state.value.enabled == value
@@ -118,11 +143,33 @@ object UsbExclusiveController {
         )
         refreshDevices()
     }
+
+    /** Optional adaptive compatibility mode (high-precision resampling & TPDF dither when DAC lacks native format). */
+    fun setAdaptiveCompatibility(value: Boolean) {
+        check(::context.isInitialized)
+        if (state.value.adaptiveCompatibility == value) return
+        context.getSharedPreferences("usb_exclusive", Context.MODE_PRIVATE)
+            .edit().putBoolean("adaptive_compatibility", value).apply()
+        mutableState.update { it.copy(adaptiveCompatibility = value) }
+        if (enabled) {
+            // Re-negotiate cleanly on next playback so strict/adaptive format takes effect immediately.
+            releaseStream("adaptive_mode_changed", releaseToSystem = false)
+            if (state.value.status == UsbExclusiveStatus.UNSUPPORTED) {
+                mutableState.update { it.copy(status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null) }
+            }
+        }
+    }
+
     fun refreshDevices() {
         if (!::usb.isInitialized) return
         val devices = usb.deviceList.values.filter(::isPlaybackDevice).map { device ->
-            UsbExclusiveDevice(device.deviceId, device.productName ?: device.deviceName,
-                device.vendorId, device.productId, usb.hasPermission(device))
+            UsbExclusiveDevice(
+                device.deviceId,
+                device.productName ?: device.deviceName,
+                device.vendorId,
+                device.productId,
+                usb.hasPermission(device),
+            )
         }.sortedBy { it.id }
         mutableState.update { old ->
             val selected = old.selectedDeviceId?.takeIf { id -> devices.any { it.id == id } } ?: devices.singleOrNull()?.id
@@ -131,9 +178,10 @@ object UsbExclusiveController {
             old.copy(devices = devices, selectedDeviceId = selected, deviceName = item?.name, status = status)
         }
     }
+
     fun selectDevice(deviceId: Int) {
         if (state.value.devices.none { it.id == deviceId }) return
-        releaseStream("device_changed")
+        releaseStream("device_changed", releaseToSystem = true)
         generation.incrementAndGet()
         permissionGeneration = null
         val selected = state.value.devices.first { it.id == deviceId }
@@ -142,7 +190,9 @@ object UsbExclusiveController {
                 selectedDeviceId = deviceId,
                 deviceName = selected.name,
                 outputFormat = null,
+                resamplingActive = false,
                 hardwareVolume = null,
+                hardwareVolumeRangeDb = null,
                 volumeControlPath = null,
                 fixedVolumeAcknowledged = synchronized(acknowledgedDevices) { deviceId in acknowledgedDevices },
                 status = when {
@@ -157,6 +207,7 @@ object UsbExclusiveController {
         main.post { onPlaybackBlocked?.invoke("USB_DEVICE_CHANGED") }
         refreshDevices()
     }
+
     fun beforePlay(): Boolean {
         if (!enabled) return true
         refreshDevices()
@@ -170,22 +221,32 @@ object UsbExclusiveController {
             return false
         }
         if (state.value.status == UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION && !state.value.fixedVolumeAcknowledged) return false
-        // Explicit play is a retry intent. Errors remain visible until this deliberate action.
-        if (state.value.status in setOf(UsbExclusiveStatus.ERROR, UsbExclusiveStatus.UNSUPPORTED, UsbExclusiveStatus.PERMISSION_REQUIRED, UsbExclusiveStatus.CONNECTING)) {
+        permissionGeneration = null
+        if (state.value.status in setOf(
+                UsbExclusiveStatus.ERROR,
+                UsbExclusiveStatus.UNSUPPORTED,
+                UsbExclusiveStatus.PERMISSION_REQUIRED,
+                UsbExclusiveStatus.REQUESTING_PERMISSION,
+                UsbExclusiveStatus.CONNECTING,
+            )) {
             mutableState.update { it.copy(status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null) }
         }
         return true
     }
+
     fun retry() {
         if (!enabled) return
-        releaseStream("retry")
+        releaseStream("retry", releaseToSystem = false)
         mutableState.update { it.copy(status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null) }
         if (beforePlay()) main.post { onPlaybackReady?.invoke() }
     }
+
     fun acknowledgeFixedVolume() {
         val id = state.value.selectedDeviceId ?: return
         synchronized(acknowledgedDevices) { acknowledgedDevices.add(id) }
-        mutableState.update { it.copy(fixedVolumeAcknowledged = true, status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null) }
+        mutableState.update {
+            it.copy(fixedVolumeAcknowledged = true, status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null)
+        }
         main.post { onPlaybackReady?.invoke() }
     }
 
@@ -194,7 +255,12 @@ object UsbExclusiveController {
         if (!level.isFinite()) return
         val volume = level.coerceIn(0f, 1f)
         mutableState.update { old ->
-            old.copy(softwareVolume = volume, effectiveVolume = UsbVolumePolicy.effectiveVolume(old.systemVolume, volume))
+            val effective = UsbVolumePolicy.effectiveVolume(old.systemVolume, volume)
+            old.copy(
+                softwareVolume = volume,
+                effectiveVolume = effective,
+                volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(effective),
+            )
         }
         if (::context.isInitialized) {
             context.getSharedPreferences("usb_exclusive", Context.MODE_PRIVATE)
@@ -202,15 +268,19 @@ object UsbExclusiveController {
         }
         scheduleVolumeSync()
     }
+
     fun setPlaybackAuthorized(authorized: Boolean) {
         playbackAuthorized = authorized && enabled
-        if (!playbackAuthorized) driver?.paused = true
+        if (!playbackAuthorized) driver?.pause()
     }
-    fun releaseStream(reason: String) {
-        releaseStream(reason, onReleased = null)
+
+    fun releaseStream(reason: String, releaseToSystem: Boolean = false) {
+        releaseStream(reason, releaseToSystem, onReleased = null)
     }
+
     private fun releaseStream(
         reason: String,
+        releaseToSystem: Boolean,
         onReleased: (() -> Unit)?,
         releaseStillRelevant: (() -> Boolean)? = null,
     ) {
@@ -219,58 +289,113 @@ object UsbExclusiveController {
         permissionGeneration = null
         generation.incrementAndGet()
         val releaseToken = releaseGeneration.incrementAndGet()
-        UsbDiagnosticLog.i("Release requested: $reason")
+        UsbDiagnosticLog.i("Release requested: $reason (releaseToSystem=$releaseToSystem)")
         val stillRelevant = releaseStillRelevant ?: { releaseGeneration.get() == releaseToken }
-        closeDriverAfterRelease(releaseToken, onReleased, stillRelevant)
+        closeDriverAfterRelease(releaseToken, releaseToSystem, onReleased, stillRelevant)
     }
+
     private fun closeDriverAfterRelease(
         releaseToken: Long,
+        releaseToSystem: Boolean,
         onReleased: (() -> Unit)?,
         releaseStillRelevant: () -> Boolean,
     ) {
         worker.execute {
-            val closed = synchronized(driverLock) { closeDriver() }
+            val closed = synchronized(driverLock) { closeDriver(releaseToSystem) }
             main.post {
                 if (!releaseStillRelevant()) return@post
                 if (closed) {
                     if (releaseStillRelevant()) onReleased?.invoke()
                 } else {
-                    main.postDelayed({ closeDriverAfterRelease(releaseToken, onReleased, releaseStillRelevant) }, 250)
+                    main.postDelayed(
+                        { closeDriverAfterRelease(releaseToken, releaseToSystem, onReleased, releaseStillRelevant) },
+                        250,
+                    )
                 }
             }
         }
     }
-    internal fun releaseSink(owned: UsbDeviceDriver?) {
-        worker.submit { synchronized(driverLock) { if (driver === owned) closeDriver() } }.get()
+
+    internal fun releaseSink(owned: UsbOutputDriver?) {
+        worker.submit { synchronized(driverLock) { if (driver === owned) closeDriver(releaseToSystem = false) } }.get()
     }
-    private fun closeDriver(): Boolean {
+
+    private fun closeDriver(releaseToSystem: Boolean): Boolean {
         val old = driver ?: return true
-        if (!old.stop()) return false
+        if (!old.stop(releaseToSystem)) return false
         driver = null
         invalidateVolumeUpdates()
-        mutableState.update { it.copy(outputFormat = null, hardwareVolume = null, volumeControlPath = null,
-            status = if (!it.enabled) UsbExclusiveStatus.OFF else if (it.status in setOf(UsbExclusiveStatus.ERROR, UsbExclusiveStatus.UNSUPPORTED, UsbExclusiveStatus.PERMISSION_REQUIRED, UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION, UsbExclusiveStatus.WAITING_DEVICE)) it.status else if (it.devices.isEmpty()) UsbExclusiveStatus.WAITING_DEVICE else UsbExclusiveStatus.PAUSED) }
+        mutableState.update {
+            it.copy(
+                outputFormat = null,
+                resamplingActive = false,
+                hardwareVolume = null,
+                hardwareVolumeRangeDb = null,
+                volumeControlPath = null,
+                status = if (!it.enabled) UsbExclusiveStatus.OFF
+                else if (it.status in setOf(
+                        UsbExclusiveStatus.ERROR,
+                        UsbExclusiveStatus.UNSUPPORTED,
+                        UsbExclusiveStatus.PERMISSION_REQUIRED,
+                        UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION,
+                        UsbExclusiveStatus.WAITING_DEVICE,
+                    )) it.status
+                else if (it.devices.isEmpty()) UsbExclusiveStatus.WAITING_DEVICE
+                else UsbExclusiveStatus.PAUSED,
+            )
+        }
         return true
     }
+
     internal fun deviceReadyToOpen(): Boolean {
         if (!::usb.isInitialized || !enabled) return false
         val device = selectedDevice() ?: return false
         return usb.hasPermission(device)
     }
-    internal fun open(input: UsbPcmFormat): UsbDeviceDriver? {
+
+    internal fun open(input: UsbPcmFormat): UsbOutputDriver? {
         val token = generation.get()
-        return worker.submit<UsbDeviceDriver?> {
+        return worker.submit<UsbOutputDriver?> {
             synchronized(driverLock) {
                 if (!enabled || generation.get() != token) return@synchronized null
                 val old = driver
-                if (old != null && !old.closed && old.pcm.copy(subslotBytes = input.subslotBytes) == input) return@synchronized old
-                if (!closeDriver()) throw UsbDriverException("USB_STREAM_STOP_TIMEOUT", "Previous USB stream has not stopped")
-                if (driver != null) throw UsbDriverException("USB_STREAM_STOP_TIMEOUT", "Previous USB stream has not stopped")
+                if (old != null && !old.closed &&
+                    old.pcm.sampleRate == input.sampleRate &&
+                    old.pcm.channels == input.channels &&
+                    old.pcm.validBits == input.validBits &&
+                    old.pcm.containerBytes == input.containerBytes) {
+                    return@synchronized old
+                }
+                if (!closeDriver(releaseToSystem = false)) {
+                    throw UsbDriverException("USB_STREAM_STOP_TIMEOUT", "Previous USB stream has not stopped")
+                }
+                if (driver != null) {
+                    throw UsbDriverException("USB_STREAM_STOP_TIMEOUT", "Previous USB stream has not stopped")
+                }
                 val device = selectedDevice() ?: throw UsbDriverException("USB_DEVICE_REQUIRED", "USB output disconnected")
-                if (!usb.hasPermission(device)) { main.post { requestPermission(device) }; return@synchronized null }
-                mutableState.update { it.copy(status = UsbExclusiveStatus.CONNECTING, decodedFormat = input, errorCode = null, errorDetail = null) }
-                val opened = UsbDeviceDriver.open(context, device, input) { reportPlaybackError(it) }
-                if (!enabled || generation.get() != token) { opened.stop(); return@synchronized null }
+                if (!usb.hasPermission(device)) {
+                    main.post { requestPermission(device) }
+                    return@synchronized null
+                }
+                refreshSystemVolume()
+                val adaptive = state.value.adaptiveCompatibility
+                val targetInitialEffective = state.value.effectiveVolume
+                mutableState.update {
+                    it.copy(status = UsbExclusiveStatus.CONNECTING, decodedFormat = input, errorCode = null, errorDetail = null)
+                }
+                UsbDiagnosticLog.i("Opening unified USB exclusive driver (adaptive=$adaptive, in=$input)")
+                val opened: UsbOutputDriver = UsbDeviceDriver.open(
+                    context = context,
+                    device = device,
+                    input = input,
+                    adaptiveCompatibility = adaptive,
+                    initialEffectiveVolume = targetInitialEffective,
+                    failure = { reportPlaybackError(it) },
+                )
+                if (!enabled || generation.get() != token) {
+                    opened.stop(releaseToSystem = !enabled)
+                    return@synchronized null
+                }
                 refreshSystemVolume()
                 val initialVolume = UsbVolumePolicy.initializeControlPath(
                     effectiveVolume = state.value.effectiveVolume,
@@ -278,18 +403,36 @@ object UsbExclusiveController {
                     writeHardwareVolume = opened::setVolume,
                 )
                 if (opened.currentVolume != null && initialVolume.path == UsbVolumeControlPath.SOFTWARE) {
-                    UsbDiagnosticLog.w("Initial hardware volume write failed; using PCM attenuation")
+                    UsbDiagnosticLog.w("Initial hardware volume write failed; using perceptual PCM attenuation")
                 }
                 driver = opened
                 volumeSyncActive = true
                 val acknowledged = synchronized(acknowledgedDevices) { device.deviceId in acknowledgedDevices }
                 val needsAck = opened.currentVolume == null && !acknowledged
-                mutableState.update { it.copy(status = if (needsAck) UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION else UsbExclusiveStatus.READY,
-                    decodedFormat = input, outputFormat = input.copy(containerBytes = opened.target.subslotSize, subslotBytes = opened.target.subslotSize),
-                    hardwareVolume = initialVolume.hardwareVolume, fixedVolumeAcknowledged = acknowledged,
-                    volumeControlPath = initialVolume.path,
-                    uacVersion = opened.session.topology.uacVersion, usbSpeed = opened.speed,
-                    errorCode = if (needsAck) "USB_FIXED_VOLUME_CONFIRMATION" else null, errorDetail = null) }
+                val outputPcm = UsbPcmFormat(
+                    sampleRate = opened.targetSampleRate,
+                    channels = opened.targetChannels,
+                    validBits = opened.target.bitResolution.coerceIn(16, 32),
+                    containerBytes = opened.target.subslotSize,
+                    subslotBytes = opened.target.subslotSize,
+                )
+                mutableState.update {
+                    it.copy(
+                        status = if (needsAck) UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION else UsbExclusiveStatus.READY,
+                        decodedFormat = input,
+                        outputFormat = outputPcm,
+                        resamplingActive = opened.resamplingActive || opened.ditherRequired,
+                        hardwareVolume = initialVolume.hardwareVolume,
+                        hardwareVolumeRangeDb = opened.volumeRange?.let { r -> r.minDb to r.ceilingDb },
+                        fixedVolumeAcknowledged = acknowledged,
+                        volumeControlPath = initialVolume.path,
+                        volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(it.effectiveVolume),
+                        uacVersion = opened.session.topology.uacVersion,
+                        usbSpeed = opened.speed,
+                        errorCode = if (needsAck) "USB_FIXED_VOLUME_CONFIRMATION" else null,
+                        errorDetail = null,
+                    )
+                }
                 scheduleVolumeSync()
                 startVolumeObservation(volumeEpoch.get())
                 if (needsAck) main.post { onPlaybackBlocked?.invoke("USB_FIXED_VOLUME_CONFIRMATION") }
@@ -297,53 +440,108 @@ object UsbExclusiveController {
             }
         }.get()
     }
+
     internal fun outputAllowed(): Boolean = enabled && playbackAuthorized &&
         state.value.status in setOf(UsbExclusiveStatus.READY, UsbExclusiveStatus.PLAYING, UsbExclusiveStatus.PAUSED)
-    internal fun markPlaying() { mutableState.update { if (outputAllowed()) it.copy(status = UsbExclusiveStatus.PLAYING) else it } }
-    internal fun markPaused() { mutableState.update { if (it.enabled && it.status == UsbExclusiveStatus.PLAYING) it.copy(status = UsbExclusiveStatus.PAUSED) else it } }
-    fun reportSourceFormat(format: Format) {
-        mutableState.update { it.copy(sourceFormat = listOfNotNull(format.sampleMimeType, format.sampleRate.takeIf { rate -> rate > 0 }?.let { rate -> "$rate Hz" }).joinToString(" / ")) }
+
+    internal fun markPlaying() {
+        mutableState.update { if (outputAllowed()) it.copy(status = UsbExclusiveStatus.PLAYING) else it }
     }
+
+    internal fun markPaused() {
+        mutableState.update { if (it.enabled && it.status == UsbExclusiveStatus.PLAYING) it.copy(status = UsbExclusiveStatus.PAUSED) else it }
+    }
+
+    fun reportSourceFormat(format: Format) {
+        mutableState.update {
+            it.copy(
+                sourceFormat = listOfNotNull(
+                    format.sampleMimeType,
+                    format.sampleRate.takeIf { rate -> rate > 0 }?.let { rate -> "$rate Hz" },
+                ).joinToString(" / "),
+            )
+        }
+    }
+
     fun reportPlaybackError(reason: String) = block(reason, reason, UsbExclusiveStatus.ERROR)
     fun reportUnsupported(reason: String) = block("USB_UNSUPPORTED_FORMAT", reason, UsbExclusiveStatus.UNSUPPORTED)
+
     internal fun fail(error: Throwable) {
         val actual = error.cause ?: error
         val code = (actual as? UsbDriverException)?.reason ?: "USB_DRIVER_ERROR"
         block(code, actual.message ?: code, if (code.contains("UNSUPPORTED")) UsbExclusiveStatus.UNSUPPORTED else UsbExclusiveStatus.ERROR)
     }
+
     private fun block(code: String, detail: String, status: UsbExclusiveStatus) {
         if (!enabled) return
         UsbDiagnosticLog.e("$code: $detail")
-        mutableState.update { it.copy(status = status, errorCode = code, errorDetail = detail, outputFormat = null) }
-        releaseStream(code)
+        mutableState.update { it.copy(status = status, errorCode = code, errorDetail = detail, outputFormat = null, resamplingActive = false) }
+        releaseStream(code, releaseToSystem = false)
         main.post { onPlaybackBlocked?.invoke(code) }
     }
+
     fun createAudioSink(): AudioSink = UsbAudioSink()
+
     fun exportDiagnostics(): String = buildString {
-        appendLine("Sonify USB exclusive / driver libusbdac v0.3.0 (7f8fcdc)")
+        appendLine("Sonify USB Exclusive (Unified Write-Driven ISO Engine)")
         appendLine(state.value)
-        appendLine("Volume: system=${state.value.systemVolume}, attenuation=${state.value.softwareVolume}, effective=${state.value.effectiveVolume}, path=${state.value.volumeControlPath}")
+        appendLine(
+            "Volume: system=${state.value.systemVolume}, attenuation=${state.value.softwareVolume}, " +
+                "effective=${state.value.effectiveVolume}, dB=${state.value.volumeAttenuationDb}, " +
+                "path=${state.value.volumeControlPath}, hwRangeDb=${state.value.hardwareVolumeRangeDb}",
+        )
         val active = driver
-        if (active != null) appendLine("accepted=${active.acceptedFrames}, completed=${active.completedFrames}, buffered=${active.ring.availableToRead()}")
+        if (active != null) appendLine("Driver: ${active.diagnosticSummary()}")
+        appendLine("--- Control Log ---")
         appendLine(UsbDiagnosticLog.snapshot())
+        val nativeLogs = UsbAudioStream.recentNativeLogs()
+        if (nativeLogs.isNotBlank()) {
+            appendLine("--- Native ISO Log ---")
+            appendLine(nativeLogs.lines().takeLast(80).joinToString("\n"))
+        }
     }
-    private fun selectedDevice(): UsbDevice? = usb.deviceList.values.firstOrNull { it.deviceId == state.value.selectedDeviceId && isPlaybackDevice(it) }
+
+    private fun selectedDevice(): UsbDevice? =
+        usb.deviceList.values.firstOrNull { it.deviceId == state.value.selectedDeviceId && isPlaybackDevice(it) }
+
     private fun requestPermission(device: UsbDevice) {
         if (permissionGeneration != null || !enabled) return
         val token = generation.incrementAndGet()
         permissionGeneration = token
+        val deviceId = device.deviceId
         mutableState.update { it.copy(status = UsbExclusiveStatus.REQUESTING_PERMISSION, errorCode = null, errorDetail = null) }
         val intent = Intent(permissionAction).setPackage(context.packageName)
-            .setData(Uri.parse("sonify-usb://permission/$token/${device.deviceId}"))
-            .putExtra("generation", token).putExtra("device_id", device.deviceId)
-        val pending = PendingIntent.getBroadcast(context, token.toInt(), intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE)
-        runCatching { usb.requestPermission(device, pending) }.onFailure { permissionGeneration = null; fail(it) }
-        main.postDelayed({
-            if (permissionGeneration == token) {
+            .setData(Uri.parse("sonify-usb://permission/$token/$deviceId"))
+            .putExtra("generation", token).putExtra("device_id", deviceId)
+        val pending = PendingIntent.getBroadcast(
+            context, token.toInt(), intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        runCatching { usb.requestPermission(device, pending) }.onFailure { permissionGeneration = null; fail(it); return }
+        // Poll hasPermission() as an OEM-proof fallback in case Android 14/15 ColorOS/HyperOS delays or drops the PendingIntent broadcast.
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        fun pollPermission() {
+            if (permissionGeneration != token || !enabled) return
+            val currentDevice = usb.deviceList.values.firstOrNull { it.deviceId == deviceId }
+            if (currentDevice == null) {
+                permissionGeneration = null
+                refreshDevices()
+                return
+            }
+            if (usb.hasPermission(currentDevice)) {
+                permissionGeneration = null
+                refreshDevices()
+                mutableState.update { it.copy(status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null) }
+                onPlaybackReady?.invoke()
+                return
+            }
+            if (android.os.SystemClock.elapsedRealtime() - startedAt >= 30_000L) {
                 permissionGeneration = null
                 block("USB_PERMISSION_TIMEOUT", "USB permission request timed out", UsbExclusiveStatus.PERMISSION_REQUIRED)
+                return
             }
-        }, 30_000)
+            main.postDelayed(::pollPermission, 500L)
+        }
+        main.postDelayed(::pollPermission, 500L)
     }
 
     private fun readSystemVolume(): Float = runCatching {
@@ -355,9 +553,11 @@ object UsbExclusiveController {
         if (!::audioManager.isInitialized) return
         val systemVolume = readSystemVolume()
         mutableState.update { old ->
+            val effective = UsbVolumePolicy.effectiveVolume(systemVolume, old.softwareVolume)
             old.copy(
                 systemVolume = systemVolume,
-                effectiveVolume = UsbVolumePolicy.effectiveVolume(systemVolume, old.softwareVolume),
+                effectiveVolume = effective,
+                volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(effective),
             )
         }
         scheduleVolumeSync()
@@ -365,7 +565,7 @@ object UsbExclusiveController {
 
     private fun scheduleVolumeSync() {
         if (!volumeSyncActive) return
-        val active = driver ?: return
+        if (driver == null) return
         val current = state.value
         if (!current.enabled || current.selectedDeviceId == null) return
         val epoch = volumeEpoch.get()
@@ -393,15 +593,22 @@ object UsbExclusiveController {
             if (path == UsbVolumeControlPath.HARDWARE) {
                 if (active.setVolume(update.effectiveVolume)) {
                     mutableState.update {
-                        if (volumeEpoch.get() == update.epoch) it.copy(hardwareVolume = update.effectiveVolume) else it
+                        if (volumeEpoch.get() == update.epoch) {
+                            it.copy(
+                                hardwareVolume = update.effectiveVolume,
+                                volumeAttenuationDb = UsbVolumePolicy.perceptualAttenuationDb(update.effectiveVolume),
+                            )
+                        } else it
                     }
                 } else {
-                    UsbDiagnosticLog.w("Hardware volume write failed; switching to PCM attenuation")
+                    UsbDiagnosticLog.w("Hardware volume write failed; switching to perceptual PCM attenuation")
                     mutableState.update {
-                        if (volumeEpoch.get() == update.epoch) it.copy(
-                            hardwareVolume = null,
-                            volumeControlPath = UsbVolumeControlPath.SOFTWARE,
-                        ) else it
+                        if (volumeEpoch.get() == update.epoch) {
+                            it.copy(
+                                hardwareVolume = null,
+                                volumeControlPath = UsbVolumeControlPath.SOFTWARE,
+                            )
+                        } else it
                     }
                 }
             }
@@ -417,6 +624,10 @@ object UsbExclusiveController {
                 runCatching { context.unregisterReceiver(volumeReceiver) }
                 volumeReceiverRegistered = false
             }
+            if (volumeObserverRegistered) {
+                runCatching { context.contentResolver.unregisterContentObserver(volumeContentObserver) }
+                volumeObserverRegistered = false
+            }
         }
     }
 
@@ -428,9 +639,28 @@ object UsbExclusiveController {
                 runCatching {
                     ContextCompat.registerReceiver(context, volumeReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
                     volumeReceiverRegistered = true
-                }.onFailure { UsbDiagnosticLog.w("Could not observe Android media volume: ${it.message}") }
+                }.onFailure { UsbDiagnosticLog.w("Could not register volume broadcast: ${it.message}") }
+            }
+            if (!volumeObserverRegistered) {
+                runCatching {
+                    context.contentResolver.registerContentObserver(
+                        Settings.System.CONTENT_URI, true, volumeContentObserver,
+                    )
+                    volumeObserverRegistered = true
+                }.onFailure { UsbDiagnosticLog.w("Could not register volume observer: ${it.message}") }
             }
             refreshSystemVolume()
+        }
+    }
+
+    private val volumeContentObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+            if (enabled && volumeSyncActive && driver != null) {
+                val current = readSystemVolume()
+                if (current != state.value.systemVolume) {
+                    refreshSystemVolume()
+                }
+            }
         }
     }
 
@@ -441,25 +671,33 @@ object UsbExclusiveController {
             }
         }
     }
+
     private fun isPlaybackDevice(device: UsbDevice): Boolean = (0 until device.interfaceCount).any { index ->
         val iface = device.getInterface(index)
         iface.interfaceClass == UsbConstants.USB_CLASS_AUDIO && iface.interfaceSubclass == 2 &&
-            (0 until iface.endpointCount).any { ep -> iface.getEndpoint(ep).let { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC } }
+            (0 until iface.endpointCount).any { ep ->
+                iface.getEndpoint(ep).let { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC }
+            }
     }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             @Suppress("DEPRECATION") val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
             when (intent.action) {
                 permissionAction -> {
+                    if (!enabled || device == null || device.deviceId != state.value.selectedDeviceId ||
+                        usb.deviceList.values.none { it.deviceId == device.deviceId }) return
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && usb.hasPermission(device)
                     val token = intent.getLongExtra("generation", -1)
-                    if (!enabled || permissionGeneration != token || generation.get() != token ||
-                        device == null || device.deviceId != state.value.selectedDeviceId || usb.deviceList.values.none { it.deviceId == device.deviceId }) return
+                    if (!granted && permissionGeneration != token) return
                     permissionGeneration = null
                     refreshDevices()
-                    if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && usb.hasPermission(device)) {
+                    if (granted) {
                         mutableState.update { it.copy(status = UsbExclusiveStatus.READY, errorCode = null, errorDetail = null) }
                         onPlaybackReady?.invoke()
-                    } else block("USB_PERMISSION_DENIED", "USB device permission was denied", UsbExclusiveStatus.PERMISSION_REQUIRED)
+                    } else {
+                        block("USB_PERMISSION_DENIED", "USB device permission was denied", UsbExclusiveStatus.PERMISSION_REQUIRED)
+                    }
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     val wasSelected = device?.deviceId == state.value.selectedDeviceId
@@ -470,7 +708,7 @@ object UsbExclusiveController {
                     }
                     refreshDevices()
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> refreshDevices() // Never claim or play on attachment.
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> refreshDevices()
             }
         }
     }

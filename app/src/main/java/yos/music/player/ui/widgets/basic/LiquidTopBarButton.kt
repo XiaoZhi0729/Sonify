@@ -119,7 +119,7 @@ fun LiquidTopBarButton(
                     },
                 backdrop = effectiveButtonBackdrop,
                 navigationSurfaceColor = containerColor.takeIf { it != Color.Unspecified },
-                nativeNavigationFlex = true,
+                nativeNavigationFlex = false,
                 size = buttonHeight,
             ) {
                 val resolvedTint = if (iconTint != Color.Unspecified) {
@@ -200,7 +200,7 @@ fun LiquidTopBarButton(
                             pressProgress = interactiveHighlight.pressProgress,
                             offset = interactiveHighlight.offset,
                             nativeButtonLift = true,
-                            allowPressOvershoot = true,
+                            allowPressOvershoot = false,
                         )
                     }
                     .clickable(

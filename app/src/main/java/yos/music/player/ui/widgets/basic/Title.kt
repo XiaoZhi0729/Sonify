@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import yos.music.player.ui.widgets.basic.statusBarsPadding
@@ -85,9 +86,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -99,7 +102,10 @@ import com.cormor.overscroll.core.overScrollVertical
 import com.cormor.overscroll.core.rememberOverscrollFlingBehavior
 import yos.music.player.ui.widgets.basic.rawStatusBarsTopPx
 import yos.music.player.ui.widgets.basic.navigationBarsHeight
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionGroup
+import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionStyle
 import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope as GlasmioBackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop as GlasmioLayerBackdrop
@@ -280,7 +286,7 @@ fun TitleWithLazyVerticalGrid(
     onRightIcon: (() -> Unit)? = null,
     rightBarIcon: @Composable (RowScope.() -> Unit)? = null,
     leftBarIcon: @Composable (RowScope.() -> Unit)? = null,
-    minItemSize: Dp = DiscoveryMinImageSize,
+    minItemSize: Dp = DiscoveryGridMinItemSize,
     extraTopPadding: Dp = 0.dp,
     topRightIcon: ImageVector? = null,
     onTopRightIcon: (() -> Unit)? = null,
@@ -325,7 +331,7 @@ private fun BaseTitle(
     onRightIcon: (() -> Unit)? = null,
     rightBarIcon: @Composable (RowScope.() -> Unit)? = null,
     leftBarIcon: @Composable (RowScope.() -> Unit)? = null,
-    minItemSize: Dp = DiscoveryMinImageSize,
+    minItemSize: Dp = DiscoveryGridMinItemSize,
     grid: Boolean,
     bottomPadding: Dp = 134.dp,
     extraTopPadding: Dp = 0.dp,
@@ -479,7 +485,7 @@ private fun BaseTitleGrid(
     onRightIcon: (() -> Unit)? = null,
     rightBarIcon: @Composable (RowScope.() -> Unit)? = null,
     leftBarIcon: @Composable (RowScope.() -> Unit)? = null,
-    minItemSize: Dp = DiscoveryMinImageSize,
+    minItemSize: Dp = DiscoveryGridMinItemSize,
     extraTopPadding: Dp = 0.dp,
     topRightIcon: ImageVector? = null,
     onTopRightIcon: (() -> Unit)? = null,
@@ -1294,31 +1300,47 @@ fun TitleBarIcon(
     actionKey: Any? = null,
     visualKey: Any? = null,
 ) {
+    val resolvedPainter = painter ?: icon?.let { rememberVectorPainter(it) } ?: return
+    val glass = LocalTitleBarGlass.current
     if (LocalSonifyHeaderActionCollector.current != null) {
-        SonifyHeaderAction(
-            actionKey = actionKey ?: icon?.name ?: contentDescription ?: currentCompositeKeyHash,
-            visualKey = visualKey ?: icon?.name ?: painter ?: "icon",
-            contentDescription = contentDescription,
-        ) {
-            TitleBarIcon(
-                modifier, icon, painter, iconSize, contentDescription, onBack, contentColor,
-                actionKey, visualKey,
-            )
+        if (glass != null) {
+            val hapticFeedback = LocalHapticFeedback.current
+            val currentOnBack = rememberUpdatedState(onBack)
+            SonifyHeaderAction(
+                actionKey = actionKey ?: icon?.name ?: contentDescription ?: currentCompositeKeyHash,
+                visualKey = visualKey ?: icon?.name ?: painter ?: "icon",
+                contentDescription = contentDescription,
+                glassHosted = true,
+                onClick = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                    currentOnBack.value?.invoke()
+                },
+            ) {
+                Icon(
+                    painter = resolvedPainter,
+                    contentDescription = null,
+                    modifier = Modifier.size(iconSize),
+                    tint = LocalGlassColors.current.content,
+                )
+            }
+        } else {
+            SonifyHeaderAction(
+                actionKey = actionKey ?: icon?.name ?: contentDescription ?: currentCompositeKeyHash,
+                visualKey = visualKey ?: icon?.name ?: painter ?: "icon",
+                contentDescription = contentDescription,
+                glassHosted = false,
+            ) {
+                TitleBarIcon(
+                    modifier, icon, painter, iconSize, contentDescription, onBack, contentColor,
+                    actionKey, visualKey,
+                )
+            }
         }
         return
     }
-    val resolvedPainter = painter ?: icon?.let { rememberVectorPainter(it) } ?: return
-    val glass = LocalTitleBarGlass.current
     if (glass != null) {
-        // 液态玻璃圆钮（NexioSchedule LiquidTopBarButton 材质）：页面在顶部时是
-        // 半透明平底圆，滚动后变毛玻璃 + 投影；尺寸从 28dp 增至 42dp、图标 19→23dp。
-        // 图标着色沿用 Nexio 原版（浅色黑 85% / 深色白 85%），如需主题红改
-        // LiquidTopBarButton 的 iconTint 调用处即可。
-        Box(
-            modifier = Modifier
-                .padding(end = 10.dp)
-                .then(modifier)
-        ) {
+        // 独立回退（预览/无持久化宿主）：直接渲染 Glasmio 44dp 圆钮，由外层 GlasmioToolbarActionGroup 管间距与融合。
+        Box(modifier = modifier) {
             LiquidTopBarButton(
                 onClick = { onBack?.invoke() },
                 backdrop = glass.backdrop,
@@ -1366,9 +1388,6 @@ fun TitleBarIcon(
         }
         Box(
             modifier = Modifier
-                // TitleBar 内容区已在外层 Box(629 行)做过 statusBarsPadding，
-                // 此处再加会让 accompanist inset 二次扣高、按钮变形，见 TitleBar 注释。
-                .padding(end = 10.dp)
                 .size(42.dp)
                 .clip(CircleShape)
                 .then(backdropModifier)
@@ -1474,11 +1493,44 @@ fun TitleBar(
     val sharedButtons = RegisterSonifyHeader(
         leading = {
             if (onBack != null) {
-                SonifyHeaderAction(actionKey = "navigation-back", visualKey = "navigation-back") {
-                    TitleBarBackButton(
-                        onBack, backdrop, { glassBackdropAlpha.value }, barVisible,
-                        alwaysShowButtonGlass, backIconTint,
-                    )
+                val backDescription = stringResource(R.string.artist_detail_back)
+                if (SettingsLibrary.BarBlurEffect) {
+                    val backIcon = painterResource(R.drawable.ic_back)
+                    val hapticFeedback = LocalHapticFeedback.current
+                    val currentOnBack = rememberUpdatedState(onBack)
+                    SonifyHeaderAction(
+                        actionKey = "navigation-back",
+                        visualKey = "navigation-back",
+                        contentDescription = backDescription,
+                        groupKey = SonifyHeaderLeadingGroupKey,
+                        glassHosted = true,
+                        onClick = {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                            currentOnBack.value()
+                        },
+                    ) {
+                        Icon(
+                            painter = backIcon,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .offset(x = (-2).dp),
+                            tint = LocalGlassColors.current.content,
+                        )
+                    }
+                } else {
+                    SonifyHeaderAction(
+                        actionKey = "navigation-back",
+                        visualKey = "navigation-back",
+                        contentDescription = backDescription,
+                        groupKey = SonifyHeaderLeadingGroupKey,
+                        glassHosted = false,
+                    ) {
+                        TitleBarBackButton(
+                            onBack, backdrop, { glassBackdropAlpha.value }, barVisible,
+                            alwaysShowButtonGlass, backIconTint,
+                        )
+                    }
                 }
             } else {
                 leftBarIcon?.invoke(this)
@@ -1617,7 +1669,12 @@ fun TitleBar(
                     }
 
                     if (rightBarIcon != null && !sharedButtons) {
-                        Row(Modifier.fillMaxSize().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(end = SonifyHeaderHorizontalPadding),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
                             if (SettingsLibrary.BarBlurEffect) {
                                 CompositionLocalProvider(
                                     LocalTitleBarGlass provides TitleBarGlassContext(
@@ -1627,14 +1684,21 @@ fun TitleBar(
                                     LocalTitleBarMenuBackdrop provides backdrop,
                                     LocalTitleBackdropContentEpoch provides backdropContentEpoch,
                                 ) {
-                                    rightBarIcon()
+                                    GlasmioToolbarActionGroup(style = GlasmioToolbarActionStyle.Merged) {
+                                        rightBarIcon()
+                                    }
                                 }
                             } else {
                                 CompositionLocalProvider(
                                     LocalTitleBarMenuBackdrop provides backdrop,
                                     LocalTitleBackdropContentEpoch provides backdropContentEpoch,
                                 ) {
-                                    rightBarIcon()
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(SonifyHeaderActionGap),
+                                    ) {
+                                        rightBarIcon()
+                                    }
                                 }
                             }
                         }

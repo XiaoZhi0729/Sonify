@@ -2789,7 +2789,7 @@ class YosPlaybackService : MediaSessionService() {
             ExoPlayer.Builder(this, renderFactory(VocalSeparationController.PLAYER_PRIMARY))
                 .setAudioAttributes(audioAttributes, SettingsLibrary.AudioAttributes && !UsbExclusiveController.enabled)
                 .setLoadControl(loadControl())
-                .setHandleAudioBecomingNoisy(true)
+                .setHandleAudioBecomingNoisy(!UsbExclusiveController.enabled)
                 .setMediaSourceFactory(buildKugouMediaSourceFactory(this))
                 .build().also {
                     it.setWakeMode(C.WAKE_MODE_LOCAL)
@@ -3616,7 +3616,7 @@ class YosPlaybackService : MediaSessionService() {
             old.release()
             VocalSeparationController.release()
             LiveSortTransitionController.release()
-            UsbExclusiveController.releaseStream("output_changed")
+            UsbExclusiveController.releaseStream("output_changed", releaseToSystem = !enabled)
             abandonUsbFocus()
             val next = primaryPlayerBuilder!!.invoke()
             currentPlayer = next
@@ -3701,8 +3701,11 @@ class YosPlaybackService : MediaSessionService() {
         OnlineSkipState.cancelRearm("usb_$reason")
         FadeExo.cancelOnError()
         pauseUsbEngine()
-        // Fixed-volume confirmation keeps the configured sink while awaiting the user's response.
-        if (UsbExclusiveController.state.value.status != UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION) {
+        // Keep the USB session & ExoPlayer alive across normal user pauses/focus losses so
+        // resuming is instant and online streams don't reload or jump position. Only release
+        // and mark for rebuild on fatal errors, detach, stop, or device/mode changes.
+        val isNormalPause = reason in setOf("user_pause", "engine_paused", "focus_lost", "focus_denied")
+        if (!isNormalPause && UsbExclusiveController.state.value.status != UsbExclusiveStatus.FIXED_VOLUME_CONFIRMATION) {
             UsbExclusiveController.releaseStream(reason)
             usbNeedsRebuild = true
         }

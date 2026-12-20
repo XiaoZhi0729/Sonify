@@ -102,6 +102,8 @@ private fun ClassicLibrary(
                 yos.music.player.ui.widgets.basic.SonifyHeaderAction(
                     actionKey = "profile",
                     visualKey = listOf(KugouProfileState.avatarUrl, KugouAccountState.userid, isLoggedIn, isVip),
+                    groupKey = "profile",
+                    glassHosted = false,
                 ) {
                 KugouProfileAvatarButton(
                     isLoggedIn = isLoggedIn,
@@ -116,7 +118,9 @@ private fun ClassicLibrary(
             rightBarIcon = {
                 TitleBarIcon(
                     icon = Icons.Filled.MoreVert,
-                    onBack = onOpenSettings
+                    onBack = onOpenSettings,
+                    actionKey = "more",
+                    visualKey = Icons.Filled.MoreVert.name,
                 )
             }
         ) {

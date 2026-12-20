@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import yos.music.player.code.utils.lrc.YosLrcFactory
 import yos.music.player.code.utils.others.YosDiagnostics
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.native.KugouApiService
@@ -3634,11 +3635,24 @@ object KugouRepository {
                         ?.let { parseKugouLyricResponse(it, krcResponse = true) }
                 }
             val krcFetchFailed = krcParsed == null
+            var translation = lrcResponse.translation ?: krcParsed?.translation
+            if (translation.isNullOrBlank()) {
+                // 主候选 KRC 内嵌翻译合成为 LRC：时间戳取自同一 KRC 原文行，
+                // 后续 formatKrcEntries 的 nearestText 按近 0ms 差精确命中。
+                translation = krcParsed?.krc?.let { krc ->
+                    runCatching { YosLrcFactory().extractTranslationLrcFromKrc(krc) }.getOrNull()
+                }
+            }
+            if (translation.isNullOrBlank()) {
+                // 主候选（含 KRC 内嵌）仍无翻译：酷狗中文翻译（TME 翻译版）是独立候选 id，
+                // 遍历其余候选找翻译（对齐 md3Music _resolveTranslationFallback）。
+                translation = resolveTranslationFallback(songHash)
+            }
             Result.success(
                 KugouLyrics(
                     lrc = lrc,
                     krc = krcParsed?.krc,
-                    translation = lrcResponse.translation ?: krcParsed?.translation,
+                    translation = translation,
                     krcFetchFailed = krcFetchFailed
                 )
             )
@@ -3646,6 +3660,37 @@ object KugouRepository {
             Log.e(TAG, "getLyrics exception", e)
             Result.failure(e)
         }
+    }
+
+    /**
+     * 主候选无中文翻译时的翻译回退（对齐 md3Music `_resolveTranslationFallback`）。
+     *
+     * 酷狗的中文翻译（如 TME 翻译版）是独立于官方主版本的歌词 id：官方推荐版本
+     * （score 最高）可能只带罗马音，翻译另存为其他候选。从 candidates[1..] 依次拉 KRC，
+     * 提取第一个带整行翻译的候选并合成带时间戳的 LRC，供与主歌词按时间戳合并。
+     * 单个候选失败不影响继续扫描；全部无翻译返回 null。
+     */
+    private suspend fun resolveTranslationFallback(songHash: String): String? {
+        val api = KugouApiService.getInstance()
+        val candidates = api.getLyricCandidates(songHash).getOrNull() ?: return null
+        if (candidates.size < 2) return null
+        val seen = mutableSetOf<String>()
+        val factory = YosLrcFactory()
+        for (candidate in candidates.drop(1)) {
+            if (!seen.add(candidate.id)) continue
+            try {
+                val krcJson = api.getLyricByCandidate(candidate.id, candidate.accesskey, "krc").getOrNull() ?: continue
+                val krc = parseKugouLyricResponse(krcJson, krcResponse = true).krc ?: continue
+                val extracted = factory.extractTranslationLrcFromKrc(krc)
+                if (!extracted.isNullOrBlank()) {
+                    Log.d(TAG, "翻译回退命中候选 id=${candidate.id} hash=$songHash")
+                    return extracted
+                }
+            } catch (_: Exception) {
+                // 单个候选失败不影响继续扫描其他候选
+            }
+        }
+        return null
     }
 
     // ---------- 第二阶段：我的在线歌单 ----------

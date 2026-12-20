@@ -60,5 +60,11 @@
     <string name="usb_permission_denied">未获得 USB 授权，可点击“重新连接”重试。</string>
     <string name="usb_device_disconnected">USB 设备已断开，播放已暂停。</string>
     <string name="usb_permission_timeout">等待 USB 授权超时，可点击“重新连接”重试。</string>
-    <string name="usb_unsupported_detail">此解码器或歌曲格式暂不支持。请选择 16／24 位单声道或立体声音频，或重新连接解码器。</string>
+    <string name="usb_unsupported_detail">此解码器或歌曲格式暂不支持。可开启“自适应兼容模式”，或切换支持的歌曲与解码器。</string>
+    <string name="usb_adaptive_title">自适应兼容模式</string>
+    <string name="usb_adaptive_desc">当设备不支持歌曲采样率或位深时，自动使用高精度重采样与 TPDF 抖动适配输出。</string>
+    <string name="usb_adaptive_footer">默认关闭（严格无损直通）。若使用仅支持 48 kHz 的普通 Type-C 耳机播放 44.1 kHz 歌曲，可开启此项。</string>
+    <string name="usb_mode_bit_exact">Bit-Perfect 直通</string>
+    <string name="usb_mode_adaptive">重采样适配</string>
+    <string name="usb_volume_muted">静音</string>
 </resources>

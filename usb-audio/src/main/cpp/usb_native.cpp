@@ -642,7 +642,7 @@ Java_org_ostrichbat2k_usbdac_streaming_UsbNative_reapIsoAnyTimeout(
 
     struct pollfd pfd {};
     pfd.fd = stream->fd;
-    pfd.events = POLLIN;
+    pfd.events = POLLOUT;  // Linux usbdev_poll signals async_completed with EPOLLOUT, never EPOLLIN
     int pr = poll(&pfd, 1, timeoutMs);
     if (pr < 0) return reapErrorCodeForErrno(errno);  // EINTR -> transient
     if (pr == 0) return kReapErrorTimeout;            // deadline elapsed, nothing completed
